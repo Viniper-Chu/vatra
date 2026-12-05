@@ -13,6 +13,7 @@ import { renderMarkdownHtml } from "../lib/markdown";
 import { DerivativeFieldCanvas, STARTER_DERIVATIVE_PROMPT } from "./DerivativeFieldCanvas";
 import {
   ArrowRightMiniIcon,
+  AsymmetricInfinityMark,
   CheckIcon,
   ChevronIcon,
   ChevronLeftIcon,
@@ -130,6 +131,50 @@ const BranchSwitcher: React.FC<{
   </span>
 );
 
+const LivePreviewBox: React.FC<{
+  text: string;
+  label?: string;
+  markdown?: boolean;
+}> = ({ text, label, markdown = true }) => {
+  const viewportRef = useRef<HTMLDivElement>(null);
+  const pinnedRef = useRef(true);
+  const renderedHtml = useMemo(() => (markdown ? renderMarkdownHtml(text) : ""), [markdown, text]);
+
+  useEffect(() => {
+    const el = viewportRef.current;
+    if (!el || !pinnedRef.current) return;
+    el.scrollTop = el.scrollHeight;
+  }, [text]);
+
+  return (
+    <div className="v-codex-live-preview">
+      <span className="v-live-shimmer-bar" aria-hidden="true" />
+      <div
+        ref={viewportRef}
+        className="v-codex-live-scroll v-scroll"
+        onScroll={() => {
+          const el = viewportRef.current;
+          if (!el) return;
+          pinnedRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 20;
+        }}
+      >
+        {label ? <div className="v-codex-live-tag">{label}</div> : null}
+        {markdown ? (
+          <div
+            className="v-prose v-codex-live-prose v-prose-streaming"
+            dangerouslySetInnerHTML={{ __html: renderedHtml }}
+          />
+        ) : (
+          <pre className="v-codex-live-text">
+            {text}
+            <span className="v-stream-cursor" aria-hidden="true" />
+          </pre>
+        )}
+      </div>
+    </div>
+  );
+};
+
 const ThinkingBlock: React.FC<{
   segments: ThinkingSegment[];
   isStreaming: boolean;
@@ -144,7 +189,7 @@ const ThinkingBlock: React.FC<{
 
   if (segments.length === 0) return null;
 
-  const activeSeg = segments.find((s) => s.endedAt == null);
+  const activeSeg = isStreaming ? segments.find((s) => s.endedAt == null) : undefined;
   const totalTokens = segments.reduce((sum, seg) => sum + seg.tokens, 0);
   const totalMs = segments.reduce((sum, seg) => {
     if (seg.endedAt != null) return sum + seg.durationMs;
@@ -169,13 +214,20 @@ const ThinkingBlock: React.FC<{
         onClick={() => setExpanded((prev) => !prev)}
       >
         <ChevronIcon size={12} rotated={expanded} />
-        {activeSeg ? <span className="v-dot v-dot-pulse" /> : null}
+        <AsymmetricInfinityMark size={16} active={Boolean(activeSeg)} />
         <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
-          <span>{headText}</span>
+          <span className={activeSeg ? "v-shimmer-text" : undefined}>{headText}</span>
           <span>{formatDuration(totalMs)}</span>
           <span>{totalTokens} tokens</span>
         </span>
       </button>
+
+      {activeSeg && !expanded ? (
+        <LivePreviewBox
+          text={activeSeg.text || "正在推理推演中…"}
+          label={activeSeg.modelLabel ? `${activeSeg.modelLabel}` : undefined}
+        />
+      ) : null}
 
       {expanded ? (
         <div className="v-thinking-body">
@@ -222,9 +274,9 @@ const PlanHandoffsBlock: React.FC<{
         onClick={() => setExpanded((o) => !o)}
       >
         <ChevronIcon size={12} rotated={expanded} />
-        {active ? <span className="v-dot v-dot-pulse" /> : <SplitModelIcon size={12} />}
+        {active ? <AsymmetricInfinityMark size={15} active /> : <SplitModelIcon size={12} />}
         <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-          <span>
+          <span className={active ? "v-shimmer-text" : undefined}>
             {latest.status === "planning"
               ? "正在规划"
               : handoffs.length > 1
@@ -238,6 +290,10 @@ const PlanHandoffsBlock: React.FC<{
           </span>
         </span>
       </button>
+
+      {active && !expanded && latest.plan ? (
+        <LivePreviewBox text={latest.plan} label={`${latest.plannerModelLabel} 规划草案`} />
+      ) : null}
 
       {expanded ? (
         <div className="v-plan-body">
@@ -297,11 +353,15 @@ const ToolCallsBlock: React.FC<{ toolCalls: ToolCallRecord[] }> = ({ toolCalls }
         onClick={() => setExpanded((o) => !o)}
       >
         <ChevronIcon size={12} rotated={expanded} />
-        {activeTool ? <span className="v-dot v-dot-pulse" /> : null}
+        {activeTool ? <AsymmetricInfinityMark size={15} active /> : null}
         <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-          <span>{summaryLabel}</span>
+          <span className={activeTool ? "v-shimmer-text" : undefined}>{summaryLabel}</span>
         </span>
       </button>
+
+      {activeTool && !expanded && activeTool.output ? (
+        <LivePreviewBox text={activeTool.output} label={activeTool.title} markdown={false} />
+      ) : null}
 
       {expanded ? (
         <div className="v-tools-body">
@@ -687,19 +747,39 @@ const AssistantMessageItem: React.FC<{
       ) : null}
 
       {message.content ? (
-        <div
-          ref={proseRef}
-          className="v-prose"
-          onClick={(e) => void handleProseClick(e)}
-          dangerouslySetInnerHTML={{ __html: renderedHtml }}
-        />
+        message.status === "streaming" ? (
+          <div className="v-streaming-output-frame">
+            <span className="v-streaming-shimmer-bar" aria-hidden="true" />
+            <div
+              ref={proseRef}
+              className="v-prose v-prose-streaming"
+              onClick={(e) => void handleProseClick(e)}
+              dangerouslySetInnerHTML={{ __html: renderedHtml }}
+            />
+            <span className="v-streaming-foot-indicator" aria-hidden="true">
+              <AsymmetricInfinityMark size={14} active />
+              <span className="v-shimmer-text" style={{ fontSize: 11.5 }}>正在实时输出</span>
+            </span>
+          </div>
+        ) : (
+          <div
+            ref={proseRef}
+            className="v-prose"
+            onClick={(e) => void handleProseClick(e)}
+            dangerouslySetInnerHTML={{ __html: renderedHtml }}
+          />
+        )
       ) : message.status === "streaming" &&
         (message.planHandoffs?.length ?? 0) === 0 &&
         message.thinkingSegments.length === 0 &&
         (message.toolCalls?.length ?? 0) === 0 &&
         !showApprovalHere ? (
-        <div style={{ display: "flex", alignItems: "center", gap: 6, color: "var(--text-muted)", fontSize: 13 }}>
-          <span className="v-dot v-dot-pulse" />
+        <div className="v-streaming-output-frame is-waiting">
+          <span className="v-streaming-shimmer-bar" aria-hidden="true" />
+          <div style={{ display: "flex", alignItems: "center", gap: 8, color: "var(--text-muted)", fontSize: 13 }}>
+            <AsymmetricInfinityMark size={17} active />
+            <span className="v-shimmer-text">正在组织回答</span>
+          </div>
         </div>
       ) : null}
 

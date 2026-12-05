@@ -8,12 +8,17 @@ import {
   type AgentPhase,
   type AgentStepRecord,
   type AppSettings,
+  type AutomationFrequency,
+  type AutomationItem,
+  type ChatFontScale,
   type ChatMessage,
   type CheckpointFileSummary,
   type ConnectionConfig,
   type ConnectionSaveInput,
+  type ModelCombo,
   type PermissionMode,
   type PlanHandoffRecord,
+  type ProjectIconKind,
   type ProjectSummary,
   type QueuedMessage,
   type SessionDetail,
@@ -90,17 +95,44 @@ export class VatreDatabase {
       CREATE TABLE IF NOT EXISTS settings (
         id INTEGER PRIMARY KEY CHECK (id = 1),
         theme_mode TEXT NOT NULL DEFAULT 'system',
+        font_scale TEXT NOT NULL DEFAULT 'default',
         sidebar_collapsed INTEGER NOT NULL DEFAULT 0,
         sidebar_sort_mode TEXT NOT NULL DEFAULT 'project',
         new_session_draft TEXT NOT NULL DEFAULT '',
         default_permission_mode TEXT NOT NULL DEFAULT 'ask',
         default_dual_model_enabled INTEGER NOT NULL DEFAULT 0,
+        default_combo_id TEXT,
         default_planner_connection_id TEXT NOT NULL DEFAULT 'conn-local-qwen4',
         default_planner_model_id TEXT NOT NULL DEFAULT 'qwen4-35b-a3b',
         default_planner_effort TEXT NOT NULL DEFAULT 'high',
         default_executor_connection_id TEXT NOT NULL DEFAULT 'conn-local-qwen4',
         default_executor_model_id TEXT NOT NULL DEFAULT 'qwen4-35b-a3b',
         default_executor_effort TEXT NOT NULL DEFAULT 'low'
+      );
+
+      CREATE TABLE IF NOT EXISTS model_combos (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        planner_connection_id TEXT NOT NULL,
+        planner_model_id TEXT NOT NULL,
+        planner_effort TEXT NOT NULL,
+        executor_connection_id TEXT NOT NULL,
+        executor_model_id TEXT NOT NULL,
+        executor_effort TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS automations (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        prompt TEXT NOT NULL,
+        frequency TEXT NOT NULL DEFAULT 'daily',
+        schedule_text TEXT NOT NULL DEFAULT '每天 09:00',
+        project_id TEXT,
+        enabled INTEGER NOT NULL DEFAULT 1,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
       );
 
       CREATE TABLE IF NOT EXISTS connections (
@@ -124,6 +156,7 @@ export class VatreDatabase {
         name TEXT NOT NULL,
         folder_path TEXT,
         custom_instructions TEXT NOT NULL DEFAULT '',
+        icon_kind TEXT NOT NULL DEFAULT 'folder',
         collapsed INTEGER NOT NULL DEFAULT 0,
         sort_order INTEGER NOT NULL DEFAULT 0,
         created_at INTEGER NOT NULL,
@@ -137,6 +170,7 @@ export class VatreDatabase {
         model_id TEXT NOT NULL,
         reasoning_effort TEXT NOT NULL,
         dual_model_enabled INTEGER NOT NULL DEFAULT 0,
+        combo_id TEXT,
         planner_connection_id TEXT,
         planner_model_id TEXT,
         planner_reasoning_effort TEXT,
@@ -218,11 +252,13 @@ export class VatreDatabase {
       );
     `);
 
-    // 幂等补齐阶段 1A / 1B / 2 / 2B 新增列
+    // 幂等补齐阶段 1A / 1B / 2 / 2B / 第一板块升级新增列
+    this.ensureColumn("settings", "font_scale", "TEXT NOT NULL DEFAULT 'default'");
     this.ensureColumn("settings", "sidebar_sort_mode", "TEXT NOT NULL DEFAULT 'project'");
     this.ensureColumn("settings", "new_session_draft", "TEXT NOT NULL DEFAULT ''");
     this.ensureColumn("settings", "default_permission_mode", "TEXT NOT NULL DEFAULT 'ask'");
     this.ensureColumn("settings", "default_dual_model_enabled", "INTEGER NOT NULL DEFAULT 0");
+    this.ensureColumn("settings", "default_combo_id", "TEXT");
     this.ensureColumn("settings", "default_planner_connection_id", "TEXT NOT NULL DEFAULT 'conn-local-qwen4'");
     this.ensureColumn("settings", "default_planner_model_id", "TEXT NOT NULL DEFAULT 'qwen4-35b-a3b'");
     this.ensureColumn("settings", "default_planner_effort", "TEXT NOT NULL DEFAULT 'high'");
@@ -231,9 +267,11 @@ export class VatreDatabase {
     this.ensureColumn("settings", "default_executor_effort", "TEXT NOT NULL DEFAULT 'low'");
 
     this.ensureColumn("projects", "custom_instructions", "TEXT NOT NULL DEFAULT ''");
+    this.ensureColumn("projects", "icon_kind", "TEXT NOT NULL DEFAULT 'folder'");
 
     this.ensureColumn("sessions", "project_id", "TEXT");
     this.ensureColumn("sessions", "dual_model_enabled", "INTEGER NOT NULL DEFAULT 0");
+    this.ensureColumn("sessions", "combo_id", "TEXT");
     this.ensureColumn("sessions", "planner_connection_id", "TEXT");
     this.ensureColumn("sessions", "planner_model_id", "TEXT");
     this.ensureColumn("sessions", "planner_reasoning_effort", "TEXT");
@@ -437,24 +475,50 @@ export class VatreDatabase {
           now,
         );
     }
+
+    const comboCountRow = this.db.prepare("SELECT COUNT(*) AS cnt FROM model_combos").get() as { cnt: number };
+    if (comboCountRow.cnt === 0) {
+      const now = Date.now();
+      this.db
+        .prepare(`
+          INSERT INTO model_combos (
+            id, name, planner_connection_id, planner_model_id, planner_effort,
+            executor_connection_id, executor_model_id, executor_effort, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `)
+        .run(
+          "combo-default-qwen4",
+          "深思规划与高速执行",
+          "conn-local-qwen4",
+          "qwen4-35b-a3b",
+          "high",
+          "conn-local-qwen4",
+          "qwen4-35b-a3b",
+          "low",
+          now,
+          now,
+        );
+    }
   }
 
   getSettings(): AppSettings {
     const row = this.db
       .prepare(
-        `SELECT theme_mode, sidebar_collapsed, sidebar_sort_mode, new_session_draft, default_permission_mode,
-                default_dual_model_enabled, default_planner_connection_id, default_planner_model_id, default_planner_effort,
+        `SELECT theme_mode, font_scale, sidebar_collapsed, sidebar_sort_mode, new_session_draft, default_permission_mode,
+                default_dual_model_enabled, default_combo_id, default_planner_connection_id, default_planner_model_id, default_planner_effort,
                 default_executor_connection_id, default_executor_model_id, default_executor_effort
          FROM settings WHERE id = 1`,
       )
       .get() as Record<string, unknown>;
     return {
       themeMode: (row?.theme_mode as ThemeMode) || "system",
+      fontScale: normalizeFontScale(row?.font_scale),
       sidebarCollapsed: Boolean(row?.sidebar_collapsed),
       sidebarSortMode: normalizeSortMode(row?.sidebar_sort_mode),
       newSessionDraft: row?.new_session_draft == null ? "" : String(row.new_session_draft),
       defaultPermissionMode: normalizePermissionMode(row?.default_permission_mode),
       defaultDualModelEnabled: Boolean(row?.default_dual_model_enabled),
+      defaultComboId: row?.default_combo_id == null ? null : String(row.default_combo_id),
       defaultPlannerConnectionId: String(row?.default_planner_connection_id || "conn-local-qwen4"),
       defaultPlannerModelId: String(row?.default_planner_model_id || "qwen4-35b-a3b"),
       defaultPlannerEffort: normalizeEffort(row?.default_planner_effort, "high"),
@@ -468,6 +532,7 @@ export class VatreDatabase {
     const current = this.getSettings();
     const next: AppSettings = {
       themeMode: patch.themeMode ?? current.themeMode,
+      fontScale: patch.fontScale ? normalizeFontScale(patch.fontScale) : current.fontScale,
       sidebarCollapsed: patch.sidebarCollapsed ?? current.sidebarCollapsed,
       sidebarSortMode: patch.sidebarSortMode ? normalizeSortMode(patch.sidebarSortMode) : current.sidebarSortMode,
       newSessionDraft: patch.newSessionDraft ?? current.newSessionDraft,
@@ -475,6 +540,7 @@ export class VatreDatabase {
         ? normalizePermissionMode(patch.defaultPermissionMode)
         : current.defaultPermissionMode,
       defaultDualModelEnabled: patch.defaultDualModelEnabled ?? current.defaultDualModelEnabled,
+      defaultComboId: patch.defaultComboId !== undefined ? patch.defaultComboId : current.defaultComboId,
       defaultPlannerConnectionId: patch.defaultPlannerConnectionId ?? current.defaultPlannerConnectionId,
       defaultPlannerModelId: patch.defaultPlannerModelId ?? current.defaultPlannerModelId,
       defaultPlannerEffort: patch.defaultPlannerEffort
@@ -489,18 +555,20 @@ export class VatreDatabase {
     this.db
       .prepare(
         `UPDATE settings SET
-           theme_mode = ?, sidebar_collapsed = ?, sidebar_sort_mode = ?, new_session_draft = ?, default_permission_mode = ?,
-           default_dual_model_enabled = ?, default_planner_connection_id = ?, default_planner_model_id = ?, default_planner_effort = ?,
+           theme_mode = ?, font_scale = ?, sidebar_collapsed = ?, sidebar_sort_mode = ?, new_session_draft = ?, default_permission_mode = ?,
+           default_dual_model_enabled = ?, default_combo_id = ?, default_planner_connection_id = ?, default_planner_model_id = ?, default_planner_effort = ?,
            default_executor_connection_id = ?, default_executor_model_id = ?, default_executor_effort = ?
          WHERE id = 1`,
       )
       .run(
         next.themeMode,
+        next.fontScale,
         next.sidebarCollapsed ? 1 : 0,
         next.sidebarSortMode,
         next.newSessionDraft,
         next.defaultPermissionMode,
         next.defaultDualModelEnabled ? 1 : 0,
+        next.defaultComboId,
         next.defaultPlannerConnectionId,
         next.defaultPlannerModelId,
         next.defaultPlannerEffort,
@@ -509,12 +577,15 @@ export class VatreDatabase {
         next.defaultExecutorEffort,
       );
 
-    // 设置中修改规划/执行协同策略后，同步至现有会话，做到“在设置里调好了就行”
     const syncClauses: string[] = [];
-    const syncValues: Array<string | number> = [];
+    const syncValues: Array<string | number | null> = [];
     if (patch.defaultDualModelEnabled !== undefined) {
       syncClauses.push("dual_model_enabled = ?");
       syncValues.push(next.defaultDualModelEnabled ? 1 : 0);
+    }
+    if (patch.defaultComboId !== undefined) {
+      syncClauses.push("combo_id = ?");
+      syncValues.push(next.defaultComboId);
     }
     if (patch.defaultPlannerConnectionId !== undefined) {
       syncClauses.push("planner_connection_id = ?");
@@ -545,6 +616,182 @@ export class VatreDatabase {
     }
 
     return next;
+  }
+
+  // ---- 自定义规划/执行模型组合管理 ----
+
+  listModelCombos(): ModelCombo[] {
+    const rows = this.db
+      .prepare("SELECT * FROM model_combos ORDER BY created_at ASC")
+      .all() as Array<Record<string, unknown>>;
+    return rows.map(rowToModelCombo);
+  }
+
+  getModelCombo(id: string): ModelCombo | undefined {
+    const row = this.db.prepare("SELECT * FROM model_combos WHERE id = ?").get(id) as
+      | Record<string, unknown>
+      | undefined;
+    return row ? rowToModelCombo(row) : undefined;
+  }
+
+  upsertModelCombo(params: {
+    id: string;
+    name: string;
+    plannerConnectionId: string;
+    plannerModelId: string;
+    plannerEffort: ReasoningEffort;
+    executorConnectionId: string;
+    executorModelId: string;
+    executorEffort: ReasoningEffort;
+    setAsDefault?: boolean;
+  }): ModelCombo {
+    const now = Date.now();
+    const existing = this.getModelCombo(params.id);
+    if (existing) {
+      this.db
+        .prepare(`
+          UPDATE model_combos SET
+            name = ?, planner_connection_id = ?, planner_model_id = ?, planner_effort = ?,
+            executor_connection_id = ?, executor_model_id = ?, executor_effort = ?, updated_at = ?
+          WHERE id = ?
+        `)
+        .run(
+          params.name,
+          params.plannerConnectionId,
+          params.plannerModelId,
+          params.plannerEffort,
+          params.executorConnectionId,
+          params.executorModelId,
+          params.executorEffort,
+          now,
+          params.id,
+        );
+      this.db
+        .prepare(`
+          UPDATE sessions SET
+            dual_model_enabled = 1,
+            planner_connection_id = ?, planner_model_id = ?, planner_reasoning_effort = ?,
+            executor_connection_id = ?, executor_model_id = ?, executor_reasoning_effort = ?
+          WHERE combo_id = ?
+        `)
+        .run(
+          params.plannerConnectionId,
+          params.plannerModelId,
+          params.plannerEffort,
+          params.executorConnectionId,
+          params.executorModelId,
+          params.executorEffort,
+          params.id,
+        );
+    } else {
+      this.db
+        .prepare(`
+          INSERT INTO model_combos (
+            id, name, planner_connection_id, planner_model_id, planner_effort,
+            executor_connection_id, executor_model_id, executor_effort, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `)
+        .run(
+          params.id,
+          params.name,
+          params.plannerConnectionId,
+          params.plannerModelId,
+          params.plannerEffort,
+          params.executorConnectionId,
+          params.executorModelId,
+          params.executorEffort,
+          now,
+          now,
+        );
+    }
+    if (params.setAsDefault) {
+      this.updateSettings({
+        defaultDualModelEnabled: true,
+        defaultComboId: params.id,
+        defaultPlannerConnectionId: params.plannerConnectionId,
+        defaultPlannerModelId: params.plannerModelId,
+        defaultPlannerEffort: params.plannerEffort,
+        defaultExecutorConnectionId: params.executorConnectionId,
+        defaultExecutorModelId: params.executorModelId,
+        defaultExecutorEffort: params.executorEffort,
+      });
+    }
+    return this.getModelCombo(params.id)!;
+  }
+
+  deleteModelCombo(id: string): void {
+    this.db.exec("BEGIN");
+    try {
+      this.db.prepare("UPDATE sessions SET combo_id = NULL, dual_model_enabled = 0 WHERE combo_id = ?").run(id);
+      this.db.prepare("UPDATE settings SET default_combo_id = NULL WHERE default_combo_id = ?").run(id);
+      this.db.prepare("DELETE FROM model_combos WHERE id = ?").run(id);
+      this.db.exec("COMMIT");
+    } catch (err) {
+      this.db.exec("ROLLBACK");
+      throw err;
+    }
+  }
+
+  // ---- 定时自动化任务 ----
+
+  listAutomations(): AutomationItem[] {
+    const rows = this.db
+      .prepare("SELECT * FROM automations ORDER BY created_at DESC")
+      .all() as Array<Record<string, unknown>>;
+    return rows.map(rowToAutomation);
+  }
+
+  upsertAutomation(params: {
+    id: string;
+    name: string;
+    prompt: string;
+    frequency: AutomationFrequency;
+    scheduleText: string;
+    projectId: string | null;
+    enabled: boolean;
+  }): AutomationItem {
+    const now = Date.now();
+    const existing = this.db.prepare("SELECT id FROM automations WHERE id = ?").get(params.id);
+    if (existing) {
+      this.db
+        .prepare(`
+          UPDATE automations SET name = ?, prompt = ?, frequency = ?, schedule_text = ?, project_id = ?, enabled = ?, updated_at = ?
+          WHERE id = ?
+        `)
+        .run(
+          params.name,
+          params.prompt,
+          params.frequency,
+          params.scheduleText,
+          params.projectId,
+          params.enabled ? 1 : 0,
+          now,
+          params.id,
+        );
+    } else {
+      this.db
+        .prepare(`
+          INSERT INTO automations (id, name, prompt, frequency, schedule_text, project_id, enabled, created_at, updated_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `)
+        .run(
+          params.id,
+          params.name,
+          params.prompt,
+          params.frequency,
+          params.scheduleText,
+          params.projectId,
+          params.enabled ? 1 : 0,
+          now,
+          now,
+        );
+    }
+    const row = this.db.prepare("SELECT * FROM automations WHERE id = ?").get(params.id) as Record<string, unknown>;
+    return rowToAutomation(row);
+  }
+
+  deleteAutomation(id: string): void {
+    this.db.prepare("DELETE FROM automations WHERE id = ?").run(id);
   }
 
   listConnections(): ConnectionConfig[] {
@@ -638,6 +885,7 @@ export class VatreDatabase {
     name: string;
     folderPath?: string | null;
     customInstructions?: string;
+    iconKind?: ProjectIconKind;
   }): ProjectSummary {
     const now = Date.now();
     const maxRow = this.db.prepare("SELECT MAX(sort_order) AS maxOrder FROM projects").get() as {
@@ -646,14 +894,15 @@ export class VatreDatabase {
     const nextOrder = typeof maxRow?.maxOrder === "number" ? maxRow.maxOrder + 10 : 0;
     this.db
       .prepare(`
-        INSERT INTO projects (id, name, folder_path, custom_instructions, collapsed, sort_order, created_at, updated_at)
-        VALUES (?, ?, ?, ?, 0, ?, ?, ?)
+        INSERT INTO projects (id, name, folder_path, custom_instructions, icon_kind, collapsed, sort_order, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?)
       `)
       .run(
         params.id,
         params.name,
         params.folderPath ?? null,
         params.customInstructions ?? "",
+        normalizeProjectIconKind(params.iconKind),
         nextOrder,
         now,
         now,
@@ -668,6 +917,7 @@ export class VatreDatabase {
       folderPath?: string | null;
       collapsed?: boolean;
       customInstructions?: string;
+      iconKind?: ProjectIconKind;
     },
   ): ProjectSummary | undefined {
     const existing = this.getProject(projectId);
@@ -675,13 +925,14 @@ export class VatreDatabase {
     const now = Date.now();
     this.db
       .prepare(`
-        UPDATE projects SET name = ?, folder_path = ?, custom_instructions = ?, collapsed = ?, updated_at = ?
+        UPDATE projects SET name = ?, folder_path = ?, custom_instructions = ?, icon_kind = ?, collapsed = ?, updated_at = ?
         WHERE id = ?
       `)
       .run(
         patch.name !== undefined ? patch.name : existing.name,
         patch.folderPath !== undefined ? patch.folderPath : existing.folderPath,
         patch.customInstructions !== undefined ? patch.customInstructions : existing.customInstructions,
+        patch.iconKind !== undefined ? normalizeProjectIconKind(patch.iconKind) : existing.iconKind,
         patch.collapsed !== undefined ? (patch.collapsed ? 1 : 0) : existing.collapsed ? 1 : 0,
         now,
         projectId,
@@ -801,6 +1052,7 @@ export class VatreDatabase {
     modelId: string;
     reasoningEffort: ReasoningEffort;
     dualModelEnabled?: boolean;
+    comboId?: string | null;
     plannerConnectionId?: string;
     plannerModelId?: string;
     plannerReasoningEffort?: ReasoningEffort;
@@ -819,6 +1071,7 @@ export class VatreDatabase {
     const settings = this.getSettings();
     const perm = params.permissionMode ?? settings.defaultPermissionMode;
     const dualModelEnabled = params.dualModelEnabled ?? settings.defaultDualModelEnabled;
+    const comboId = params.comboId !== undefined ? params.comboId : settings.defaultComboId;
     const plannerConnectionId = params.plannerConnectionId ?? params.connectionId;
     const plannerModelId = params.plannerModelId ?? params.modelId;
     const plannerReasoningEffort = params.plannerReasoningEffort ?? settings.defaultPlannerEffort;
@@ -830,14 +1083,14 @@ export class VatreDatabase {
       .prepare(`
         INSERT INTO sessions (
           id, title, connection_id, model_id, reasoning_effort,
-          dual_model_enabled, planner_connection_id, planner_model_id, planner_reasoning_effort,
+          dual_model_enabled, combo_id, planner_connection_id, planner_model_id, planner_reasoning_effort,
           executor_connection_id, executor_model_id, executor_reasoning_effort,
           project_id, permission_mode, workspace_dir,
           sandbox_path, sandbox_branch, sandbox_base_dir,
           pinned, sort_order, draft_text, active_leaf_id,
           created_at, updated_at
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, 0, ?, '', NULL, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, 0, ?, '', NULL, ?, ?)
       `)
       .run(
         params.id,
@@ -846,6 +1099,7 @@ export class VatreDatabase {
         params.modelId,
         params.reasoningEffort,
         dualModelEnabled ? 1 : 0,
+        comboId,
         plannerConnectionId,
         plannerModelId,
         plannerReasoningEffort,
@@ -875,6 +1129,7 @@ export class VatreDatabase {
       modelId?: string;
       reasoningEffort?: ReasoningEffort;
       dualModelEnabled?: boolean;
+      comboId?: string | null;
       plannerConnectionId?: string;
       plannerModelId?: string;
       plannerReasoningEffort?: ReasoningEffort;
@@ -891,6 +1146,7 @@ export class VatreDatabase {
     const nextModelId = patch.modelId ?? existing.modelId;
     const nextEffort = patch.reasoningEffort ?? existing.reasoningEffort;
     const nextDual = patch.dualModelEnabled ?? existing.dualModelEnabled;
+    const nextComboId = patch.comboId !== undefined ? patch.comboId : existing.comboId;
     const nextPlannerConn = patch.plannerConnectionId ?? existing.plannerConnectionId;
     const nextPlannerModel = patch.plannerModelId ?? existing.plannerModelId;
     const nextPlannerEffort = patch.plannerReasoningEffort ?? existing.plannerReasoningEffort;
@@ -901,7 +1157,7 @@ export class VatreDatabase {
       .prepare(`
         UPDATE sessions SET
           connection_id = ?, model_id = ?, reasoning_effort = ?,
-          dual_model_enabled = ?, planner_connection_id = ?, planner_model_id = ?, planner_reasoning_effort = ?,
+          dual_model_enabled = ?, combo_id = ?, planner_connection_id = ?, planner_model_id = ?, planner_reasoning_effort = ?,
           executor_connection_id = ?, executor_model_id = ?, executor_reasoning_effort = ?,
           updated_at = ?
         WHERE id = ?
@@ -911,6 +1167,7 @@ export class VatreDatabase {
         nextModelId,
         nextEffort,
         nextDual ? 1 : 0,
+        nextComboId,
         nextPlannerConn,
         nextPlannerModel,
         nextPlannerEffort,
@@ -1454,6 +1711,16 @@ export class VatreDatabase {
   }
 }
 
+function normalizeFontScale(raw: unknown): ChatFontScale {
+  if (raw === "compact" || raw === "comfortable" || raw === "default") return raw;
+  return "default";
+}
+
+function normalizeProjectIconKind(raw: unknown): ProjectIconKind {
+  if (raw === "math" || raw === "code" || raw === "book" || raw === "folder") return raw;
+  return "folder";
+}
+
 function normalizeSortMode(raw: unknown): SidebarSortMode {
   if (raw === "time" || raw === "manual" || raw === "project") return raw;
   return "project";
@@ -1567,12 +1834,43 @@ function rowToConnection(row: Record<string, unknown>): ConnectionConfig {
   };
 }
 
+function rowToModelCombo(row: Record<string, unknown>): ModelCombo {
+  return {
+    id: String(row.id),
+    name: String(row.name),
+    plannerConnectionId: String(row.planner_connection_id),
+    plannerModelId: String(row.planner_model_id),
+    plannerEffort: normalizeEffort(row.planner_effort, "high"),
+    executorConnectionId: String(row.executor_connection_id),
+    executorModelId: String(row.executor_model_id),
+    executorEffort: normalizeEffort(row.executor_effort, "low"),
+    createdAt: Number(row.created_at),
+    updatedAt: Number(row.updated_at),
+  };
+}
+
+function rowToAutomation(row: Record<string, unknown>): AutomationItem {
+  const freq = row.frequency === "weekly" || row.frequency === "interval" ? row.frequency : "daily";
+  return {
+    id: String(row.id),
+    name: String(row.name),
+    prompt: String(row.prompt),
+    frequency: freq,
+    scheduleText: String(row.schedule_text || "每天 09:00"),
+    projectId: row.project_id == null ? null : String(row.project_id),
+    enabled: Boolean(row.enabled),
+    createdAt: Number(row.created_at),
+    updatedAt: Number(row.updated_at),
+  };
+}
+
 function rowToProject(row: Record<string, unknown>): ProjectSummary {
   return {
     id: String(row.id),
     name: String(row.name),
     folderPath: row.folder_path == null ? null : String(row.folder_path),
     customInstructions: row.custom_instructions == null ? "" : String(row.custom_instructions),
+    iconKind: normalizeProjectIconKind(row.icon_kind),
     collapsed: Boolean(row.collapsed),
     sortOrder: Number(row.sort_order ?? 0),
     createdAt: Number(row.created_at),
@@ -1614,6 +1912,7 @@ function rowToSessionSummary(
     modelId,
     reasoningEffort,
     dualModelEnabled: Boolean(row.dual_model_enabled),
+    comboId: row.combo_id == null ? null : String(row.combo_id),
     plannerConnectionId,
     plannerModelId,
     plannerReasoningEffort,

@@ -124,22 +124,31 @@ func renderIcon(size: Int, outPath: String) throws {
     ctx.restoreGState()
   }
 
-  let pLeft = CGMutablePath()
-  pLeft.move(to: mapPt(8.2, 13.0))
-  pLeft.addCurve(to: mapPt(32.0, 52.6), control1: mapPt(16.4, 20.6), control2: mapPt(24.6, 40.4))
-  strokeGradientPath(pLeft, width: 4.7 * s)
+  let pL1 = CGMutablePath()
+  pL1.move(to: mapPt(7.2, 14.0))
+  pL1.addCurve(to: mapPt(32.0, 53.2), control1: mapPt(15.6, 22.4), control2: mapPt(24.4, 41.2))
+  strokeGradientPath(pL1, width: 5.45 * s)
 
-  let pRight = CGMutablePath()
-  pRight.move(to: mapPt(55.8, 13.0))
-  pRight.addCurve(to: mapPt(37.22, 43.22), control1: mapPt(49.5, 18.85), control2: mapPt(43.17, 31.94))
-  strokeGradientPath(pRight, width: 4.7 * s)
+  let pR1 = CGMutablePath()
+  pR1.move(to: mapPt(56.8, 14.0))
+  pR1.addCurve(to: mapPt(38.6, 42.6), control1: mapPt(49.6, 21.0), control2: mapPt(43.6, 33.6))
+  strokeGradientPath(pR1, width: 5.45 * s)
 
-  let pInner = CGMutablePath()
-  pInner.move(to: mapPt(21.4, 14.0))
-  pInner.addCurve(to: mapPt(30.4, 33.8), control1: mapPt(24.6, 21.8), control2: mapPt(27.8, 28.8))
-  pInner.addCurve(to: mapPt(33.6, 33.8), control1: mapPt(31.4, 35.8), control2: mapPt(32.6, 35.8))
-  pInner.addCurve(to: mapPt(42.6, 14.0), control1: mapPt(36.2, 28.8), control2: mapPt(39.4, 21.8))
-  strokeGradientPath(pInner, width: 4.25 * s)
+  let pR2 = CGMutablePath()
+  pR2.move(to: mapPt(45.2, 13.8))
+  pR2.addCurve(to: mapPt(32.0, 38.6), control1: mapPt(40.8, 22.8), control2: mapPt(36.2, 31.8))
+  strokeGradientPath(pR2, width: 4.9 * s)
+
+  let pL2 = CGMutablePath()
+  pL2.move(to: mapPt(18.8, 13.8))
+  pL2.addCurve(to: mapPt(27.0, 29.6), control1: mapPt(21.8, 19.6), control2: mapPt(24.6, 25.0))
+  strokeGradientPath(pL2, width: 4.9 * s)
+
+  let pCore = CGMutablePath()
+  pCore.move(to: mapPt(28.4, 14.2))
+  pCore.addCurve(to: mapPt(32.0, 22.4), control1: mapPt(29.8, 17.6), control2: mapPt(31.0, 20.6))
+  pCore.addCurve(to: mapPt(35.6, 14.2), control1: mapPt(33.0, 20.6), control2: mapPt(34.2, 17.6))
+  strokeGradientPath(pCore, width: 4.55 * s)
 
   guard let cgImg = ctx.makeImage() else {
     fputs("Failed to make CGImage\\n", stderr)

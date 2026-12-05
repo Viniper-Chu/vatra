@@ -15,9 +15,12 @@ import {
   PERMISSION_MODE_DESCRIPTIONS,
   PERMISSION_MODE_LABELS,
   type AppSettings,
+  type ChatFontScale,
   type ConnectionConfig,
   type ConnectionSaveInput,
   type ConnectionTestResult,
+  type ModelCombo,
+  type ModelComboSaveInput,
   type PermissionMode,
   type ThemeMode,
   type UsageAnalyticsSummary,
@@ -27,38 +30,52 @@ import { FullAccessConfirmModal } from "./FullAccessConfirmModal";
 import {
   ArrowRightMiniIcon,
   ChartBarIcon,
+  CheckIcon,
   CloseIcon,
   LinkPlugIcon,
+  PaletteAppearanceIcon,
   PlusIcon,
   RefreshIcon,
   SlidersIcon,
+  SplitModelIcon,
 } from "./Icons";
 
-export type SettingsTab = "general" | "connections" | "usage";
+export type SettingsTab = "general" | "appearance" | "combos" | "connections" | "usage";
 
 interface SettingsModalProps {
   open: boolean;
   initialTab?: SettingsTab;
   settings: AppSettings;
   connections: ConnectionConfig[];
+  modelCombos: ModelCombo[];
   onClose: () => void;
   onUpdateTheme: (mode: ThemeMode) => Promise<void>;
   onUpdateDefaultPermission: (mode: PermissionMode) => Promise<void>;
   onUpdateSettings: (patch: Partial<AppSettings>) => Promise<void>;
+  onSaveCombo: (input: ModelComboSaveInput) => Promise<ModelCombo>;
+  onDeleteCombo: (id: string) => Promise<void>;
   onSaveConnection: (input: ConnectionSaveInput) => Promise<void>;
   onDeleteConnection: (id: string) => Promise<void>;
   onTestConnection: (params: { id?: string; draft?: ConnectionSaveInput }) => Promise<ConnectionTestResult>;
   onQueryUsage: (range: UsageRangeKey) => Promise<UsageAnalyticsSummary>;
 }
 
-const THEME_OPTIONS: Array<{ id: ThemeMode; label: string }> = [
-  { id: "light", label: "浅色" },
-  { id: "dark", label: "深色" },
-  { id: "system", label: "跟随系统" },
+const THEME_OPTIONS: Array<{ id: ThemeMode; label: string; desc: string }> = [
+  { id: "light", label: "浅色", desc: "温润纸白画布，适于白天阅读推导" },
+  { id: "dark", label: "深色", desc: "柔和深灰视窗，夜间专注低眩光" },
+  { id: "system", label: "跟随系统", desc: "随 macOS 外观设定自动切换" },
+];
+
+const FONT_SCALE_OPTIONS: Array<{ id: ChatFontScale; label: string }> = [
+  { id: "compact", label: "紧凑" },
+  { id: "default", label: "标准" },
+  { id: "comfortable", label: "舒展" },
 ];
 
 const NAV_TABS: Array<{ id: SettingsTab; label: string; icon: React.ReactNode }> = [
   { id: "general", label: "通用", icon: <SlidersIcon size={14} /> },
+  { id: "appearance", label: "外观", icon: <PaletteAppearanceIcon size={14} /> },
+  { id: "combos", label: "规划与执行", icon: <SplitModelIcon size={14} /> },
   { id: "connections", label: "模型连接", icon: <LinkPlugIcon size={14} /> },
   { id: "usage", label: "用量与 Token", icon: <ChartBarIcon size={14} /> },
 ];
@@ -152,16 +169,36 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   initialTab = "general",
   settings,
   connections,
+  modelCombos,
   onClose,
   onUpdateTheme,
   onUpdateDefaultPermission,
   onUpdateSettings,
+  onSaveCombo,
+  onDeleteCombo,
   onSaveConnection,
   onDeleteConnection,
   onTestConnection,
   onQueryUsage,
 }) => {
   const [activeTab, setActiveTab] = useState<SettingsTab>(initialTab);
+
+  // 规划与执行自定义组合编辑态
+  const [comboSelectedId, setComboSelectedId] = useState<string | "new">(
+    modelCombos[0]?.id ?? "new",
+  );
+  const [comboName, setComboName] = useState("");
+  const [comboPlannerConnId, setComboPlannerConnId] = useState(settings.defaultPlannerConnectionId);
+  const [comboPlannerModelId, setComboPlannerModelId] = useState(settings.defaultPlannerModelId);
+  const [comboPlannerEffort, setComboPlannerEffort] = useState<ReasoningEffort>(settings.defaultPlannerEffort);
+  const [comboExecutorConnId, setComboExecutorConnId] = useState(settings.defaultExecutorConnectionId);
+  const [comboExecutorModelId, setComboExecutorModelId] = useState(settings.defaultExecutorModelId);
+  const [comboExecutorEffort, setComboExecutorEffort] = useState<ReasoningEffort>(settings.defaultExecutorEffort);
+  const [comboSetAsDefault, setComboSetAsDefault] = useState(false);
+  const [comboSaving, setComboSaving] = useState(false);
+  const [comboError, setComboError] = useState<string | null>(null);
+  const [comboNotice, setComboNotice] = useState<string | null>(null);
+  const [comboConfirmDelete, setComboConfirmDelete] = useState(false);
 
   // 连接管理表单态
   const [selectedId, setSelectedId] = useState<string | "new">(connections[0]?.id ?? "new");
@@ -226,6 +263,39 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     [onQueryUsage],
   );
 
+  const loadCombo = useCallback(
+    (combo: ModelCombo) => {
+      setComboSelectedId(combo.id);
+      setComboName(combo.name);
+      setComboPlannerConnId(combo.plannerConnectionId);
+      setComboPlannerModelId(combo.plannerModelId);
+      setComboPlannerEffort(combo.plannerEffort);
+      setComboExecutorConnId(combo.executorConnectionId);
+      setComboExecutorModelId(combo.executorModelId);
+      setComboExecutorEffort(combo.executorEffort);
+      setComboSetAsDefault(settings.defaultComboId === combo.id);
+      setComboError(null);
+      setComboNotice(null);
+      setComboConfirmDelete(false);
+    },
+    [settings.defaultComboId],
+  );
+
+  const startNewCombo = useCallback(() => {
+    setComboSelectedId("new");
+    setComboName("");
+    setComboPlannerConnId(settings.defaultPlannerConnectionId);
+    setComboPlannerModelId(settings.defaultPlannerModelId);
+    setComboPlannerEffort(settings.defaultPlannerEffort);
+    setComboExecutorConnId(settings.defaultExecutorConnectionId);
+    setComboExecutorModelId(settings.defaultExecutorModelId);
+    setComboExecutorEffort(settings.defaultExecutorEffort);
+    setComboSetAsDefault(modelCombos.length === 0);
+    setComboError(null);
+    setComboNotice(null);
+    setComboConfirmDelete(false);
+  }, [modelCombos.length, settings]);
+
   useEffect(() => {
     if (!open) return;
     setActiveTab(initialTab);
@@ -234,7 +304,53 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       if (matched) loadFromConnection(matched);
       else startNewWithPreset("deepseek");
     }
+    if (comboSelectedId !== "new") {
+      const matchedCombo = modelCombos.find((c) => c.id === comboSelectedId) ?? modelCombos[0];
+      if (matchedCombo) loadCombo(matchedCombo);
+      else startNewCombo();
+    }
   }, [open, initialTab]);
+
+  const handleSaveCombo = async () => {
+    const trimmed = comboName.trim();
+    if (!trimmed) {
+      setComboError("请填写组合名称，便于在输入框直接识别选用");
+      return;
+    }
+    setComboSaving(true);
+    setComboError(null);
+    setComboNotice(null);
+    try {
+      const saved = await onSaveCombo({
+        id: comboSelectedId === "new" ? undefined : comboSelectedId,
+        name: trimmed,
+        plannerConnectionId: comboPlannerConnId,
+        plannerModelId: comboPlannerModelId,
+        plannerEffort: comboPlannerEffort,
+        executorConnectionId: comboExecutorConnId,
+        executorModelId: comboExecutorModelId,
+        executorEffort: comboExecutorEffort,
+        setAsDefault: comboSetAsDefault,
+      });
+      setComboSelectedId(saved.id);
+      setComboName(saved.name);
+      setComboNotice("已保存并同步对应会话");
+      setComboConfirmDelete(false);
+    } catch (err) {
+      setComboError(err instanceof Error ? err.message : "保存失败");
+    } finally {
+      setComboSaving(false);
+    }
+  };
+
+  const handleDeleteCombo = async () => {
+    if (comboSelectedId === "new") return;
+    const targetId = comboSelectedId;
+    await onDeleteCombo(targetId);
+    const remaining = modelCombos.filter((c) => c.id !== targetId);
+    if (remaining[0]) loadCombo(remaining[0]);
+    else startNewCombo();
+  };
 
   useEffect(() => {
     if (open && activeTab === "usage") {
@@ -386,28 +502,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           <div className="v-settings-pane v-scroll">
             {activeTab === "general" ? (
               <>
-                <section style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
-                  <div>
-                    <div style={{ fontWeight: 500 }}>外观</div>
-                    <div style={{ fontSize: 12.5, color: "var(--text-muted)" }}>在浅色、深色或跟随系统间切换</div>
-                  </div>
-                  <div className="v-segmented" role="group" aria-label="外观模式">
-                    {THEME_OPTIONS.map((opt) => (
-                      <button
-                        key={opt.id}
-                        type="button"
-                        className="v-segmented-item"
-                        data-active={settings.themeMode === opt.id ? "true" : "false"}
-                        onClick={() => void onUpdateTheme(opt.id)}
-                      >
-                        {opt.label}
-                      </button>
-                    ))}
-                  </div>
-                </section>
-
-                <div style={{ borderTop: "1px solid var(--border-hairline)" }} />
-
                 <section style={{ display: "flex", flexDirection: "column", gap: 8 }}>
                   <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
                     <div>
@@ -446,66 +540,341 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
                 <div style={{ borderTop: "1px solid var(--border-hairline)" }} />
 
-                <section style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                <section style={{ display: "flex", flexDirection: "column", gap: 10 }}>
                   <div className="v-grouped-panel">
                     <div className="v-grouped-row">
                       <div>
-                        <div style={{ fontWeight: 500 }}>规划与执行</div>
+                        <div style={{ fontWeight: 500 }}>默认启用规划与执行</div>
                         <div style={{ fontSize: 12, color: "var(--text-muted)" }}>
-                          复杂任务先只读梳理方案再移交执行，简单提问直接回答
+                          开启后新对话自动使用默认自定义组合，关闭则以单模型直答发起
                         </div>
                       </div>
                       <button
                         type="button"
                         role="switch"
-                        aria-label="启用规划与执行"
+                        aria-label="默认启用规划与执行"
                         aria-checked={settings.defaultDualModelEnabled}
                         className="v-switch"
                         data-checked={settings.defaultDualModelEnabled ? "true" : "false"}
-                        onClick={() =>
+                        onClick={() => {
+                          const nextEnabled = !settings.defaultDualModelEnabled;
+                          const nextDefaultId =
+                            nextEnabled && !settings.defaultComboId && modelCombos[0]
+                              ? modelCombos[0].id
+                              : settings.defaultComboId;
                           void onUpdateSettings({
-                            defaultDualModelEnabled: !settings.defaultDualModelEnabled,
-                          })
-                        }
+                            defaultDualModelEnabled: nextEnabled,
+                            defaultComboId: nextDefaultId,
+                          });
+                        }}
                       >
                         <span className="v-switch-thumb" />
                       </button>
                     </div>
-
-                    <OrchestrationModelRow
-                      label="规划模型"
-                      connections={connections}
-                      connectionId={settings.defaultPlannerConnectionId}
-                      modelId={settings.defaultPlannerModelId}
-                      effort={settings.defaultPlannerEffort}
-                      dimmed={!settings.defaultDualModelEnabled}
-                      onChange={(cid, mid, eff) =>
-                        void onUpdateSettings({
-                          defaultPlannerConnectionId: cid,
-                          defaultPlannerModelId: mid,
-                          defaultPlannerEffort: eff,
-                        })
-                      }
-                    />
-
-                    <OrchestrationModelRow
-                      label="执行模型"
-                      connections={connections}
-                      connectionId={settings.defaultExecutorConnectionId}
-                      modelId={settings.defaultExecutorModelId}
-                      effort={settings.defaultExecutorEffort}
-                      dimmed={!settings.defaultDualModelEnabled}
-                      onChange={(cid, mid, eff) =>
-                        void onUpdateSettings({
-                          defaultExecutorConnectionId: cid,
-                          defaultExecutorModelId: mid,
-                          defaultExecutorEffort: eff,
-                        })
-                      }
-                    />
+                    <div className="v-grouped-row">
+                      <div>
+                        <div style={{ fontWeight: 500, fontSize: 13 }}>当前默认组合</div>
+                        <div style={{ fontSize: 12, color: "var(--text-muted)" }}>
+                          {settings.defaultDualModelEnabled
+                            ? modelCombos.find((c) => c.id === settings.defaultComboId)?.name ??
+                              "未指定组合（可在“规划与执行”页创建并命名）"
+                            : "已设为单模型直答（在下方输入框仍可随时按组合名称切换）"}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        className="v-ghost-btn"
+                        style={{ padding: "5px 10px", fontSize: 12.5, color: "var(--accent)" }}
+                        onClick={() => setActiveTab("combos")}
+                      >
+                        <span>管理组合</span>
+                        <ArrowRightMiniIcon size={12} />
+                      </button>
+                    </div>
                   </div>
                 </section>
               </>
+            ) : null}
+
+            {activeTab === "appearance" ? (
+              <section style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+                <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+                  <div>
+                    <div style={{ fontWeight: 500 }}>主题外观</div>
+                    <div style={{ fontSize: 12.5, color: "var(--text-muted)" }}>
+                      选择贴合当前光线环境的工作台色彩与明暗对比
+                    </div>
+                  </div>
+                  <div className="v-theme-cards" role="radiogroup" aria-label="主题外观">
+                    {THEME_OPTIONS.map((opt) => {
+                      const active = settings.themeMode === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          role="radio"
+                          aria-checked={active}
+                          className="v-theme-card"
+                          data-theme-preview={opt.id}
+                          data-active={active ? "true" : "false"}
+                          onClick={() => void onUpdateTheme(opt.id)}
+                        >
+                          <div className="v-theme-preview-box" aria-hidden="true">
+                            <span className="v-theme-preview-sidebar" />
+                            <span className="v-theme-preview-stage">
+                              <span className="v-theme-preview-line is-short" />
+                              <span className="v-theme-preview-line is-accent" />
+                            </span>
+                          </div>
+                          <div className="v-theme-card-meta">
+                            <span style={{ fontWeight: active ? 600 : 500, fontSize: 13 }}>{opt.label}</span>
+                            <span style={{ fontSize: 11.5, color: "var(--text-muted)", textAlign: "left" }}>
+                              {opt.desc}
+                            </span>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div style={{ borderTop: "1px solid var(--border-hairline)" }} />
+
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
+                  <div>
+                    <div style={{ fontWeight: 500 }}>对话阅读字号与密度</div>
+                    <div style={{ fontSize: 12.5, color: "var(--text-muted)" }}>
+                      统一调节消息正文、数学公式周围文字与思考轨迹字号
+                    </div>
+                  </div>
+                  <div className="v-segmented" role="group" aria-label="对话字号">
+                    {FONT_SCALE_OPTIONS.map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        className="v-segmented-item"
+                        data-active={settings.fontScale === opt.id ? "true" : "false"}
+                        onClick={() => void onUpdateSettings({ fontScale: opt.id })}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </section>
+            ) : null}
+
+            {activeTab === "combos" ? (
+              <section style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
+                  <div>
+                    <div style={{ fontWeight: 500 }}>规划与执行自定义组合</div>
+                    <div style={{ fontSize: 12.5, color: "var(--text-muted)" }}>
+                      为「只读规划模型」与「工具执行模型」配对并自定义名称，可在聊天输入框直接点选
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    className="v-ghost-btn"
+                    style={{ padding: "5px 10px", fontSize: 12.5, color: "var(--accent)", flexShrink: 0 }}
+                    onClick={startNewCombo}
+                  >
+                    <PlusIcon size={14} />
+                    <span>新建组合</span>
+                  </button>
+                </div>
+
+                <div style={{ display: "grid", gridTemplateColumns: "196px 1fr", gap: 14, alignItems: "start" }}>
+                  <div style={{ display: "flex", flexDirection: "column", gap: 3 }}>
+                    {modelCombos.map((combo) => {
+                      const active = comboSelectedId === combo.id;
+                      const isDefault = settings.defaultComboId === combo.id;
+                      return (
+                        <button
+                          key={combo.id}
+                          type="button"
+                          className="v-ghost-btn"
+                          data-active={active ? "true" : "false"}
+                          style={{
+                            flexDirection: "column",
+                            alignItems: "flex-start",
+                            gap: 2,
+                            padding: "7px 10px",
+                            width: "100%",
+                          }}
+                          onClick={() => loadCombo(combo)}
+                        >
+                          <span
+                            style={{
+                              display: "flex",
+                              alignItems: "center",
+                              justifyContent: "space-between",
+                              width: "100%",
+                              gap: 6,
+                              fontSize: 13,
+                              fontWeight: active ? 600 : 500,
+                            }}
+                          >
+                            <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                              {combo.name}
+                            </span>
+                            {isDefault ? (
+                              <span className="v-nav-kbd" style={{ color: "var(--accent)" }}>
+                                默认
+                              </span>
+                            ) : null}
+                          </span>
+                          <span
+                            style={{
+                              display: "flex",
+                              flexDirection: "column",
+                              alignItems: "flex-start",
+                              gap: 1,
+                              fontSize: 11,
+                              lineHeight: 1.32,
+                              color: "var(--text-muted)",
+                              maxWidth: "100%",
+                              textAlign: "left",
+                            }}
+                          >
+                            <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", maxWidth: "100%" }}>
+                              规划：{combo.plannerModelId}（{REASONING_EFFORT_LABELS[combo.plannerEffort]}）
+                            </span>
+                            <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", maxWidth: "100%" }}>
+                              执行：{combo.executorModelId}（{REASONING_EFFORT_LABELS[combo.executorEffort]}）
+                            </span>
+                          </span>
+                        </button>
+                      );
+                    })}
+
+                    {comboSelectedId === "new" ? (
+                      <div
+                        className="v-ghost-btn"
+                        data-active="true"
+                        style={{ justifyContent: "flex-start", padding: "7px 10px", fontSize: 13 }}
+                      >
+                        + 新建组合
+                      </div>
+                    ) : null}
+                  </div>
+
+                  <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+                    <div className="v-grouped-panel">
+                      <label className="v-grouped-row">
+                        <span className="v-grouped-label">组合名称</span>
+                        <input
+                          className="v-row-input"
+                          placeholder="例如：高思规划 + 极速执行"
+                          value={comboName}
+                          onChange={(e) => {
+                            setComboName(e.target.value);
+                            setComboError(null);
+                            setComboNotice(null);
+                          }}
+                        />
+                      </label>
+
+                      <OrchestrationModelRow
+                        label="规划模型"
+                        connections={connections}
+                        connectionId={comboPlannerConnId}
+                        modelId={comboPlannerModelId}
+                        effort={comboPlannerEffort}
+                        onChange={(cid, mid, eff) => {
+                          setComboPlannerConnId(cid);
+                          setComboPlannerModelId(mid);
+                          setComboPlannerEffort(eff);
+                          setComboNotice(null);
+                        }}
+                      />
+
+                      <OrchestrationModelRow
+                        label="执行模型"
+                        connections={connections}
+                        connectionId={comboExecutorConnId}
+                        modelId={comboExecutorModelId}
+                        effort={comboExecutorEffort}
+                        onChange={(cid, mid, eff) => {
+                          setComboExecutorConnId(cid);
+                          setComboExecutorModelId(mid);
+                          setComboExecutorEffort(eff);
+                          setComboNotice(null);
+                        }}
+                      />
+
+                      <div className="v-grouped-row">
+                        <div>
+                          <div style={{ fontSize: 13, fontWeight: 500 }}>设为新对话默认组合</div>
+                          <div style={{ fontSize: 11.5, color: "var(--text-muted)" }}>
+                            新开会话时自动选用本组合进行任务拆分与执行
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-label="设为新对话默认组合"
+                          aria-checked={comboSetAsDefault}
+                          className="v-switch"
+                          data-checked={comboSetAsDefault ? "true" : "false"}
+                          onClick={() => setComboSetAsDefault((v) => !v)}
+                        >
+                          <span className="v-switch-thumb" />
+                        </button>
+                      </div>
+                    </div>
+
+                    {comboError ? <div style={{ fontSize: 12.5, color: "var(--danger)" }}>{comboError}</div> : null}
+                    {comboNotice ? <div style={{ fontSize: 12.5, color: "var(--success)" }}>{comboNotice}</div> : null}
+
+                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", paddingTop: 2 }}>
+                      <div>
+                        {comboSelectedId !== "new" ? (
+                          comboConfirmDelete ? (
+                            <div style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                              <button
+                                type="button"
+                                className="v-ghost-btn"
+                                style={{ padding: "5px 10px", fontSize: 12.5, color: "var(--danger)" }}
+                                onClick={() => void handleDeleteCombo()}
+                              >
+                                确认删除
+                              </button>
+                              <button
+                                type="button"
+                                className="v-ghost-btn"
+                                style={{ padding: "5px 9px", fontSize: 12.5 }}
+                                onClick={() => setComboConfirmDelete(false)}
+                              >
+                                取消
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              className="v-ghost-btn"
+                              style={{ padding: "6px 10px", fontSize: 12.5, color: "var(--danger)" }}
+                              onClick={() => setComboConfirmDelete(true)}
+                            >
+                              删除组合
+                            </button>
+                          )
+                        ) : null}
+                      </div>
+
+                      <button
+                        type="button"
+                        className="v-primary-btn"
+                        disabled={comboSaving}
+                        onClick={() => void handleSaveCombo()}
+                      >
+                        <CheckIcon size={13} />
+                        <span>{comboSaving ? "保存中…" : "保存组合"}</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </section>
             ) : null}
 
             {activeTab === "connections" ? (

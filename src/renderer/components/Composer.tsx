@@ -12,12 +12,14 @@ import {
   type ChatMessage,
   type ConnectionConfig,
   type LocalModelStatus,
+  type ModelCombo,
   type PermissionMode,
   type QueuedMessage,
   type WorkspaceFileItem,
 } from "../../shared/protocol";
 import { ContextTelemetry } from "./ContextTelemetry";
 import { FullAccessConfirmModal } from "./FullAccessConfirmModal";
+import type { SettingsTab } from "./SettingsModal";
 import {
   AlertTriangleIcon,
   CheckIcon,
@@ -29,12 +31,14 @@ import {
   RefreshIcon,
   SendArrowIcon,
   ShieldIcon,
+  SplitModelIcon,
   SteerIcon,
   StopSquareIcon,
   UndoIcon,
 } from "./Icons";
 
 export interface DraftModelConfig {
+  comboId: string | null;
   connectionId: string;
   modelId: string;
   reasoningEffort: ReasoningEffort;
@@ -49,6 +53,7 @@ export interface DraftModelConfig {
 
 interface ComposerProps {
   connections: ConnectionConfig[];
+  modelCombos: ModelCombo[];
   modelStatuses: Record<string, LocalModelStatus>;
   modelConfig: DraftModelConfig;
   permissionMode: PermissionMode;
@@ -73,11 +78,12 @@ interface ComposerProps {
   onClearQueue: () => Promise<void>;
   onStop: () => Promise<void>;
   onRefreshStatus: (connectionId: string) => Promise<void>;
-  onOpenSettings: (tab?: "general" | "connections" | "usage") => void;
+  onOpenSettings: (tab?: SettingsTab) => void;
 }
 
 export const Composer: React.FC<ComposerProps> = ({
   connections,
+  modelCombos,
   modelStatuses,
   modelConfig,
   permissionMode,
@@ -129,6 +135,11 @@ export const Composer: React.FC<ComposerProps> = ({
   const currentConnection = currentResolved.conn;
   const currentModel = currentModelMeta ?? currentResolved.model;
   const currentStatus = currentConnection ? modelStatuses[currentConnection.id] : undefined;
+
+  const activeCombo =
+    modelConfig.dualModelEnabled && modelConfig.comboId
+      ? modelCombos.find((c) => c.id === modelConfig.comboId) ?? null
+      : null;
 
   const supportedEfforts = currentModel?.supportedEfforts ?? ["low"];
   const activeEffortValue = modelConfig.reasoningEffort;
@@ -468,25 +479,35 @@ export const Composer: React.FC<ComposerProps> = ({
 
         <div className="v-composer-bar">
           <div className="v-composer-left">
-            {/* 模型下拉触发器（保持纯净单模型选择器，规划/执行统一于设置配置） */}
+            {/* 模型与自定义规划执行组合选择器 */}
             <div ref={modelMenuRef} style={{ position: "relative" }}>
               <button
                 type="button"
                 className="v-ghost-btn v-model-trigger"
                 data-active={modelMenuOpen ? "true" : "false"}
-                title="选择模型"
+                title={
+                  activeCombo
+                    ? `自定义组合：${activeCombo.name}（${activeCombo.plannerModelId} → ${activeCombo.executorModelId}）`
+                    : "选择模型或规划执行组合"
+                }
                 onClick={() => {
                   setPermMenuOpen(false);
                   setModelMenuOpen((o) => !o);
                 }}
               >
-                {currentConnection?.isLocal ? (
+                {activeCombo ? (
+                  <SplitModelIcon size={12} />
+                ) : currentConnection?.isLocal ? (
                   <span
                     className={`v-dot ${currentStatus?.online ? "v-dot-online" : "v-dot-offline"}`}
                     title={currentStatus?.message}
                   />
                 ) : null}
-                <span>{currentModel?.label ?? currentModel?.id ?? "未选择模型"}</span>
+                <span>
+                  {activeCombo
+                    ? activeCombo.name
+                    : currentModel?.label ?? currentModel?.id ?? "未选择模型"}
+                </span>
                 <ChevronDownIcon size={12} />
               </button>
 
@@ -494,8 +515,108 @@ export const Composer: React.FC<ComposerProps> = ({
                 <div
                   className="v-popover v-scroll"
                   data-origin="bottom-left"
-                  style={{ bottom: 36, left: 0, width: 274, maxHeight: 380 }}
+                  style={{ bottom: 36, left: 0, width: 292, maxHeight: 400 }}
                 >
+                  <div style={{ padding: "4px 0 6px", borderBottom: "1px solid var(--border-hairline)", marginBottom: 4 }}>
+                    <div
+                      style={{
+                        padding: "3px 10px",
+                        fontSize: 11.5,
+                        color: "var(--text-muted)",
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                      }}
+                    >
+                      <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
+                        <SplitModelIcon size={11} />
+                        <span>规划与执行组合</span>
+                      </span>
+                      <button
+                        type="button"
+                        className="v-ghost-btn"
+                        style={{ padding: "1px 6px", fontSize: 11, color: "var(--accent)" }}
+                        onClick={() => {
+                          setModelMenuOpen(false);
+                          onOpenSettings("combos");
+                        }}
+                      >
+                        管理
+                      </button>
+                    </div>
+
+                    {modelCombos.length === 0 ? (
+                      <button
+                        type="button"
+                        className="v-popover-item"
+                        style={{ fontSize: 12, color: "var(--text-muted)" }}
+                        onClick={() => {
+                          setModelMenuOpen(false);
+                          onOpenSettings("combos");
+                        }}
+                      >
+                        创建并命名规划 + 执行组合…
+                      </button>
+                    ) : (
+                      modelCombos.map((combo) => {
+                        const isComboSelected = Boolean(modelConfig.dualModelEnabled && activeCombo?.id === combo.id);
+                        return (
+                          <button
+                            key={combo.id}
+                            type="button"
+                            className="v-popover-item"
+                            onClick={() => {
+                              onUpdateModelConfig({
+                                comboId: combo.id,
+                                dualModelEnabled: true,
+                                connectionId: combo.plannerConnectionId,
+                                modelId: combo.plannerModelId,
+                                reasoningEffort: combo.plannerEffort,
+                                plannerConnectionId: combo.plannerConnectionId,
+                                plannerModelId: combo.plannerModelId,
+                                plannerReasoningEffort: combo.plannerEffort,
+                                executorConnectionId: combo.executorConnectionId,
+                                executorModelId: combo.executorModelId,
+                                executorReasoningEffort: combo.executorEffort,
+                              });
+                              setModelMenuOpen(false);
+                            }}
+                          >
+                            <span style={{ display: "flex", flexDirection: "column", gap: 1, minWidth: 0 }}>
+                              <span
+                                style={{
+                                  fontWeight: isComboSelected ? 600 : 500,
+                                  overflow: "hidden",
+                                  textOverflow: "ellipsis",
+                                  whiteSpace: "nowrap",
+                                }}
+                              >
+                                {combo.name}
+                              </span>
+                              <span
+                                style={{
+                                  fontSize: 11,
+                                  color: "var(--text-muted)",
+                                  overflow: "hidden",
+                                  textOverflow: "ellipsis",
+                                  whiteSpace: "nowrap",
+                                }}
+                              >
+                                {combo.plannerModelId}({REASONING_EFFORT_LABELS[combo.plannerEffort]}) →{" "}
+                                {combo.executorModelId}({REASONING_EFFORT_LABELS[combo.executorEffort]})
+                              </span>
+                            </span>
+                            {isComboSelected ? (
+                              <span style={{ color: "var(--accent)", flexShrink: 0 }}>
+                                <CheckIcon size={14} />
+                              </span>
+                            ) : null}
+                          </button>
+                        );
+                      })
+                    )}
+                  </div>
+
                   {connections.map((conn) => {
                     const st = modelStatuses[conn.id];
                     return (
@@ -522,7 +643,11 @@ export const Composer: React.FC<ComposerProps> = ({
                         </div>
 
                         {conn.models.map((m) => {
-                          const isSelected = conn.id === modelConfig.connectionId && m.id === modelConfig.modelId;
+                          const isSelected =
+                            !activeCombo &&
+                            !modelConfig.dualModelEnabled &&
+                            conn.id === modelConfig.connectionId &&
+                            m.id === modelConfig.modelId;
                           return (
                             <button
                               key={`${conn.id}:${m.id}`}
@@ -532,17 +657,13 @@ export const Composer: React.FC<ComposerProps> = ({
                                 const nextEffort = m.supportedEfforts.includes(modelConfig.reasoningEffort)
                                   ? modelConfig.reasoningEffort
                                   : m.supportedEfforts[0];
-                                const patch: Partial<DraftModelConfig> = {
+                                onUpdateModelConfig({
+                                  comboId: null,
+                                  dualModelEnabled: false,
                                   connectionId: conn.id,
                                   modelId: m.id,
                                   reasoningEffort: nextEffort,
-                                };
-                                if (modelConfig.dualModelEnabled) {
-                                  patch.plannerConnectionId = conn.id;
-                                  patch.plannerModelId = m.id;
-                                  patch.plannerReasoningEffort = nextEffort;
-                                }
-                                onUpdateModelConfig(patch);
+                                });
                                 setModelMenuOpen(false);
                               }}
                             >

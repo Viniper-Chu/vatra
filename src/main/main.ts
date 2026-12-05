@@ -241,7 +241,11 @@ async function createMainWindow(): Promise<void> {
   });
 
   mainWindow.once("ready-to-show", () => {
-    mainWindow?.show();
+    if (process.env.VATRE_SHOW_INACTIVE === "1") {
+      mainWindow?.showInactive();
+    } else {
+      mainWindow?.show();
+    }
   });
 
   mainWindow.on("closed", () => {

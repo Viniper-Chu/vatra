@@ -1,4 +1,4 @@
-/* Vatre 方案 2：深靛冷白（Light） / 午夜墨蓝（Dark） · Apple Design Skill 精修视觉系统 */
+/* Vatre 方案 2：深靛冷白（Light） / 午夜墨蓝（Dark）- Apple Design Skill 精修视觉系统 */
 :root,
 html[data-resolved-theme="light"] {
   color-scheme: light;
@@ -7,6 +7,8 @@ html[data-resolved-theme="light"] {
   --bg-sidebar: #F3F5F9;
   --bg-elevated: #FFFFFF;
   --bg-popover: rgba(255, 255, 255, 0.90);
+  --bg-stream-glass: rgba(255, 255, 255, 0.56);
+  --border-stream-glass: rgba(37, 75, 133, 0.16);
   --bg-segment: rgba(15, 23, 42, 0.055);
   --bg-hover: rgba(15, 23, 42, 0.048);
   --bg-active: rgba(37, 75, 133, 0.088);
@@ -51,6 +53,8 @@ html[data-resolved-theme="dark"] {
   --bg-sidebar: #0D1017;
   --bg-elevated: #191E2B;
   --bg-popover: rgba(29, 35, 50, 0.90);
+  --bg-stream-glass: rgba(25, 30, 43, 0.52);
+  --border-stream-glass: rgba(99, 149, 245, 0.22);
   --bg-segment: rgba(255, 255, 255, 0.068);
   --bg-hover: rgba(255, 255, 255, 0.055);
   --bg-active: rgba(99, 149, 245, 0.14);
@@ -162,7 +166,7 @@ textarea {
   border-radius: 9px;
   color: var(--text-secondary);
   cursor: pointer;
-  transition: background-color 140ms var(--ease-out-quart), color 140ms var(--ease-out-quart), opacity 140ms ease, transform 100ms ease-out;
+  transition: background-color 120ms ease, opacity 120ms ease, transform 100ms ease-out;
 }
 .v-ghost-btn:hover:not(:disabled) {
   background: var(--bg-hover);
@@ -359,7 +363,7 @@ textarea {
   align-items: center;
   justify-content: flex-end;
   gap: 12px;
-  padding: 58px 24px 36px;
+  padding: 54px 24px 44px;
   text-align: center;
   user-select: none;
 }
@@ -565,8 +569,8 @@ textarea {
   align-items: center;
   gap: 8px;
   font-size: 12px;
-  color: var(--text-muted);
-  opacity: 0.15;
+  color: var(--text-secondary);
+  opacity: 0.62;
   transition: opacity 150ms ease;
 }
 .v-msg-assistant:hover .v-msg-foot,
@@ -658,7 +662,10 @@ textarea {
   padding: 0 6px;
   border-radius: 7px;
   font-size: 11.5px;
-  color: var(--text-muted);
+  color: var(--text-secondary);
+}
+.v-effort-btn:disabled {
+  opacity: 0.38;
 }
 
 .v-send-btn {
@@ -796,7 +803,7 @@ textarea {
   background: transparent;
   color: var(--text-secondary);
   cursor: pointer;
-  transition: background-color 180ms var(--ease-out-quart), color 180ms var(--ease-out-quart), box-shadow 180ms var(--ease-out-quart);
+  transition: box-shadow 140ms var(--ease-out-quart);
 }
 .v-segmented-item:hover {
   color: var(--text-primary);
@@ -909,6 +916,10 @@ textarea {
   border-color: var(--accent);
 }
 .v-primary-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
   padding: 6px 15px;
   border-radius: 8px;
   border: none;
@@ -935,8 +946,20 @@ textarea {
   .v-popover,
   .v-modal,
   .v-modal-backdrop,
-  .v-selection-pill {
+  .v-selection-pill,
+  .v-infinity-comet,
+  .v-shimmer-text,
+  .v-live-shimmer-bar,
+  .v-streaming-shimmer-bar,
+  .v-stream-cursor,
+  .v-codex-live-preview,
+  .v-streaming-output-frame {
     animation: none !important;
+  }
+  .v-shimmer-text {
+    background: none !important;
+    color: var(--accent) !important;
+    -webkit-text-fill-color: currentColor !important;
   }
   .v-ghost-btn,
   .v-send-btn,
@@ -946,7 +969,8 @@ textarea {
   .v-danger-btn,
   .v-turn-line,
   .v-turn-tooltip,
-  .v-telemetry-bar-fill {
+  .v-telemetry-bar-fill,
+  .v-theme-card {
     transition: opacity 120ms ease, background-color 120ms ease !important;
     transform: none !important;
   }
@@ -961,7 +985,9 @@ textarea {
   .v-modal-backdrop,
   .v-drag-pill,
   .v-turn-tooltip,
-  .v-selection-pill {
+  .v-selection-pill,
+  .v-codex-live-preview,
+  .v-streaming-output-frame {
     backdrop-filter: none !important;
     -webkit-backdrop-filter: none !important;
   }
@@ -971,7 +997,9 @@ textarea {
   .v-popover,
   .v-drag-pill,
   .v-turn-tooltip,
-  .v-selection-pill {
+  .v-selection-pill,
+  .v-codex-live-preview,
+  .v-streaming-output-frame {
     background: var(--bg-elevated);
   }
 }
@@ -1230,7 +1258,7 @@ textarea {
   display: inline-flex;
   align-items: center;
   gap: 1px;
-  opacity: 0;
+  opacity: 0.54;
   flex-shrink: 0;
   transition: opacity 120ms ease;
 }
@@ -2274,4 +2302,480 @@ html[data-resolved-theme="dark"] .v-popover .v-segmented-item[data-active="true"
   flex-wrap: wrap;
   font-size: 11.5px;
   color: var(--text-muted);
+}
+
+/* ---- 第一板块 7 项精修：主导航、三分区项目管理、独立外观设置、非对称无穷闪烁与 Codex 流式视窗 ---- */
+
+/* 1. 对话阅读字号档位 */
+html[data-font-scale="compact"] .v-prose {
+  font-size: 13.5px;
+  line-height: 1.66;
+}
+html[data-font-scale="compact"] .v-msg-user,
+html[data-font-scale="compact"] .v-textarea {
+  font-size: 13.5px;
+}
+html[data-font-scale="comfortable"] .v-prose {
+  font-size: 15.5px;
+  line-height: 1.82;
+}
+html[data-font-scale="comfortable"] .v-msg-user,
+html[data-font-scale="comfortable"] .v-textarea {
+  font-size: 15.5px;
+}
+
+/* 2. 左上角工作区主导航与三分区强化 */
+.v-sidebar-nav {
+  padding: 2px 8px 8px;
+  margin-bottom: 4px;
+  border-bottom: 1px solid var(--border-hairline);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex-shrink: 0;
+}
+.v-nav-item {
+  width: 100%;
+  height: 31px;
+  padding: 0 9px;
+  justify-content: space-between;
+  font-size: 13px;
+  font-weight: 450;
+  border-radius: 9px;
+}
+.v-nav-item[data-active="true"] {
+  background: var(--bg-active);
+  color: var(--text-primary);
+  font-weight: 550;
+}
+.v-nav-item-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.v-nav-kbd {
+  font-size: 10.5px;
+  line-height: 1;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  padding: 2px 5px;
+  border-radius: 5px;
+  background: var(--bg-hover);
+}
+
+.v-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 6px 6px 3px 10px;
+  min-height: 26px;
+}
+.v-section-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.012em;
+  color: var(--text-muted);
+}
+.v-section-count {
+  font-size: 10.5px;
+  font-weight: 500;
+  color: var(--text-muted);
+  opacity: 0.78;
+}
+.v-section-add-btn {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border-radius: 6px;
+  color: var(--text-muted);
+}
+.v-project-folder-icon {
+  transition: transform 160ms var(--ease-spring), color 160ms ease;
+}
+.v-project-folder-icon[data-expanded="true"] {
+  transform: scale(1.04);
+}
+.v-project-empty-trigger {
+  width: 100%;
+  justify-content: flex-start;
+  padding: 6px 10px;
+  font-size: 12.5px;
+  color: var(--text-muted);
+  border-radius: 8px;
+}
+.v-project-empty-btn {
+  width: 100%;
+  justify-content: flex-start;
+  padding: 5px 8px;
+  font-size: 12px;
+  color: var(--text-muted);
+  border-radius: 7px;
+}
+
+/* 3. 自动化与技能插件主区子页面 */
+.v-subpage {
+  flex: 1;
+  min-height: 0;
+  padding: 62px 28px 34px;
+}
+.v-subpage-inner {
+  max-width: 780px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.v-subpage-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+.v-subpage-title {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  color: var(--text-primary);
+}
+.v-subpage-sub {
+  margin: 4px 0 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text-muted);
+}
+.v-subpage-empty {
+  padding: 36px 20px;
+  text-align: center;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+.v-ext-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(232px, 1fr));
+  gap: 10px;
+}
+.v-ext-card {
+  padding: 13px 14px;
+  border-radius: 13px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-hairline);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+.v-ext-card:hover {
+  border-color: var(--border-composer);
+}
+.v-ext-desc {
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--text-secondary);
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.v-ext-path {
+  margin-top: auto;
+  padding-top: 4px;
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  font-size: 10.5px;
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 4. 独立外观页主题视觉预览卡（同心圆角：14px - 6px = 8px） */
+.v-theme-cards {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+.v-theme-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 6px 6px 10px;
+  border-radius: 14px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-canvas);
+  color: var(--text-primary);
+  cursor: pointer;
+  transition: border-color 140ms ease, transform 120ms ease-out;
+}
+.v-theme-card:hover {
+  border-color: var(--border-composer);
+  background: var(--bg-hover);
+}
+.v-theme-card:active {
+  transform: scale(0.985);
+}
+.v-theme-card[data-active="true"] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.v-theme-preview-box {
+  height: 68px;
+  width: 100%;
+  border-radius: 8px;
+  overflow: hidden;
+  border: 1px solid var(--border-hairline);
+  display: flex;
+  position: relative;
+}
+.v-theme-preview-sidebar {
+  width: 28%;
+  height: 100%;
+  border-right: 1px solid rgba(128, 140, 160, 0.16);
+}
+.v-theme-preview-stage {
+  flex: 1;
+  padding: 12px 10px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+.v-theme-preview-line {
+  display: block;
+  height: 6px;
+  border-radius: 999px;
+}
+.v-theme-preview-line.is-short {
+  width: 62%;
+  opacity: 0.45;
+}
+.v-theme-preview-line.is-accent {
+  width: 82%;
+}
+.v-theme-card[data-theme-preview="light"] .v-theme-preview-box {
+  background: #FAFBFD;
+}
+.v-theme-card[data-theme-preview="light"] .v-theme-preview-sidebar {
+  background: #F1F4F9;
+}
+.v-theme-card[data-theme-preview="light"] .v-theme-preview-line.is-short {
+  background: #475569;
+}
+.v-theme-card[data-theme-preview="light"] .v-theme-preview-line.is-accent {
+  background: #254B85;
+}
+.v-theme-card[data-theme-preview="dark"] .v-theme-preview-box {
+  background: #12151E;
+}
+.v-theme-card[data-theme-preview="dark"] .v-theme-preview-sidebar {
+  background: #0D1017;
+}
+.v-theme-card[data-theme-preview="dark"] .v-theme-preview-line.is-short {
+  background: #94A3B8;
+}
+.v-theme-card[data-theme-preview="dark"] .v-theme-preview-line.is-accent {
+  background: #6395F5;
+}
+.v-theme-card[data-theme-preview="system"] .v-theme-preview-box {
+  background: linear-gradient(90deg, #FAFBFD 50%, #12151E 50%);
+}
+.v-theme-card[data-theme-preview="system"] .v-theme-preview-sidebar {
+  background: #F1F4F9;
+}
+.v-theme-card[data-theme-preview="system"] .v-theme-preview-stage {
+  background: linear-gradient(90deg, #FAFBFD 30.5%, #12151E 30.5%);
+}
+.v-theme-card[data-theme-preview="system"] .v-theme-preview-line.is-short {
+  background: linear-gradient(90deg, #475569 30.5%, #94A3B8 30.5%);
+}
+.v-theme-card[data-theme-preview="system"] .v-theme-preview-line.is-accent {
+  background: linear-gradient(90deg, #254B85 30.5%, #6395F5 30.5%);
+}
+.v-theme-card-meta {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 0 4px;
+}
+
+/* 5. 非对称无穷艺术符号与金属扫光（参考 Codex / Antigravity） */
+.v-infinity-svg {
+  display: inline-block;
+  flex-shrink: 0;
+  color: var(--text-muted);
+  vertical-align: middle;
+  transition: color 180ms ease;
+}
+.v-infinity-svg[data-active="true"] {
+  color: var(--accent);
+}
+.v-infinity-track {
+  opacity: 0.62;
+}
+.v-infinity-svg[data-active="true"] .v-infinity-track {
+  opacity: 0.30;
+}
+.v-infinity-comet {
+  stroke-dasharray: 28 72;
+  stroke-dashoffset: 100;
+  animation:
+    v-infinity-chase 1.55s cubic-bezier(0.42, 0.04, 0.58, 0.96) infinite,
+    v-infinity-breathe 1.55s ease-in-out infinite;
+}
+@keyframes v-infinity-chase {
+  from { stroke-dashoffset: 100; }
+  to { stroke-dashoffset: 0; }
+}
+@keyframes v-infinity-breathe {
+  0%, 100% {
+    opacity: 0.72;
+    filter: drop-shadow(0 0 2px var(--accent));
+  }
+  50% {
+    opacity: 1;
+    filter: drop-shadow(0 0 6px var(--accent));
+  }
+}
+
+.v-shimmer-text {
+  background: linear-gradient(
+    102deg,
+    var(--text-secondary) 16%,
+    var(--accent) 44%,
+    var(--text-primary) 52%,
+    var(--accent) 60%,
+    var(--text-secondary) 84%
+  );
+  background-size: 240% 100%;
+  background-position: 120% 0;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+  animation: v-text-shimmer 2.1s linear infinite;
+}
+@keyframes v-text-shimmer {
+  0% { background-position: 140% 0; }
+  100% { background-position: -100% 0; }
+}
+
+/* 6. Codex 式透明实时思考/工具预览框 与 实时流式输出闪烁框 */
+.v-codex-live-preview {
+  position: relative;
+  margin-top: 2px;
+  border-radius: 12px;
+  background: var(--bg-stream-glass);
+  backdrop-filter: blur(12px) saturate(140%);
+  -webkit-backdrop-filter: blur(12px) saturate(140%);
+  border: 1px solid var(--border-stream-glass);
+  overflow: hidden;
+  animation: v-stream-frame-breathe 2.4s ease-in-out infinite;
+}
+.v-codex-live-scroll {
+  max-height: 108px;
+  padding: 8px 12px 10px;
+  mask-image: linear-gradient(to bottom, transparent 0%, #000 12%, #000 88%, transparent 100%);
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0%, #000 12%, #000 88%, transparent 100%);
+}
+.v-codex-live-tag {
+  font-size: 10.5px;
+  font-weight: 500;
+  color: var(--text-muted);
+  margin-bottom: 3px;
+}
+.v-codex-live-text {
+  margin: 0;
+  font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", sans-serif;
+  font-size: 12.5px;
+  line-height: 1.56;
+  color: var(--text-secondary);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.v-codex-live-prose {
+  font-size: 12.5px;
+  line-height: 1.58;
+  color: var(--text-secondary);
+}
+.v-codex-live-prose p {
+  margin: 0.3em 0;
+}
+
+.v-streaming-output-frame {
+  position: relative;
+  padding: 13px 16px 10px;
+  border-radius: 14px;
+  background: var(--bg-stream-glass);
+  backdrop-filter: blur(10px) saturate(135%);
+  -webkit-backdrop-filter: blur(10px) saturate(135%);
+  border: 1px solid var(--border-stream-glass);
+  overflow: hidden;
+  animation: v-stream-frame-breathe 2.2s ease-in-out infinite;
+}
+.v-streaming-output-frame.is-waiting {
+  padding: 10px 14px;
+}
+.v-live-shimmer-bar,
+.v-streaming-shimmer-bar {
+  position: absolute;
+  top: 0;
+  left: -45%;
+  width: 45%;
+  height: 2px;
+  background: linear-gradient(90deg, transparent, var(--accent), transparent);
+  opacity: 0.8;
+  pointer-events: none;
+  animation: v-bar-sweep 1.85s ease-in-out infinite;
+}
+.v-streaming-foot-indicator {
+  margin-top: 8px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border-hairline);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.v-stream-cursor {
+  display: inline-block;
+  width: 6px;
+  height: 12px;
+  margin-left: 3px;
+  vertical-align: -1.5px;
+  border-radius: 1.5px;
+  background: var(--accent);
+  animation: v-cursor-blink 0.9s steps(2, start) infinite;
+}
+.v-prose-streaming > *:last-child::after {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 13px;
+  margin-left: 4px;
+  vertical-align: -2px;
+  border-radius: 1.5px;
+  background: var(--accent);
+  animation: v-cursor-blink 0.9s steps(2, start) infinite;
+}
+@keyframes v-bar-sweep {
+  0% { left: -45%; }
+  100% { left: 100%; }
+}
+@keyframes v-stream-frame-breathe {
+  0%, 100% {
+    border-color: var(--border-hairline);
+    box-shadow: 0 1px 6px rgba(15, 23, 42, 0.02);
+  }
+  50% {
+    border-color: var(--border-stream-glass);
+    box-shadow: 0 2px 14px rgba(37, 75, 133, 0.08);
+  }
+}
+@keyframes v-cursor-blink {
+  0%, 49% { opacity: 1; }
+  50%, 100% { opacity: 0.15; }
 }

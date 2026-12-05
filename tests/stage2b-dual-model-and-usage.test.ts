@@ -489,3 +489,117 @@ test("3. usage.query 按时间窗口、模型与阶段精确聚合真实 Token �
   assert.equal(synced.summary.dualModelEnabled, true);
   assert.equal(synced.summary.executorReasoningEffort, "high");
 });
+
+test("4. 自定义规划执行组合、自动化规则、外观字号与技能扫描契约闭环", async () => {
+  const ctx = { db: backend.db, secrets, runs: backend.runs };
+  const allConns = ctx.db.listConnections();
+  const plannerConn = allConns.find((c) => c.models.some((m) => m.id === "planner-think-pro"))!;
+  const execConn = allConns.find((c) => c.models.some((m) => m.id === "exec-fast-code"))!;
+  assert.ok(plannerConn && execConn);
+
+  // 创建并命名自定义组合并设为默认
+  const savedComboRes = await dispatchRpc(ctx, "combos.save", {
+    name: "深度教研双模",
+    plannerConnectionId: plannerConn.id,
+    plannerModelId: "planner-think-pro",
+    plannerEffort: "high",
+    executorConnectionId: execConn.id,
+    executorModelId: "exec-fast-code",
+    executorEffort: "medium",
+    setAsDefault: true,
+  });
+  assert.equal(savedComboRes.combo.name, "深度教研双模");
+  assert.equal(savedComboRes.settings.defaultComboId, savedComboRes.combo.id);
+
+  // 改名已有组合应保留 ID 并同步列出
+  const renamedRes = await dispatchRpc(ctx, "combos.save", {
+    id: savedComboRes.combo.id,
+    name: "高精度几何推演组",
+    plannerConnectionId: plannerConn.id,
+    plannerModelId: "planner-think-pro",
+    plannerEffort: "xhigh",
+    executorConnectionId: execConn.id,
+    executorModelId: "exec-fast-code",
+    executorEffort: "low",
+  });
+  assert.equal(renamedRes.combo.id, savedComboRes.combo.id);
+  assert.equal(renamedRes.combo.name, "高精度几何推演组");
+
+  // 用自定义组合创建会话并切换回单模型，再切回该组合
+  const comboSession = await dispatchRpc(ctx, "sessions.create", {
+    comboId: savedComboRes.combo.id,
+    dualModelEnabled: true,
+    permissionMode: "ask",
+  });
+  assert.equal(comboSession.summary.comboId, savedComboRes.combo.id);
+  assert.equal(comboSession.summary.dualModelEnabled, true);
+  assert.equal(comboSession.summary.plannerReasoningEffort, "xhigh");
+
+  const updatedToSingle = await dispatchRpc(ctx, "sessions.updateModel", {
+    sessionId: comboSession.summary.id,
+    comboId: null,
+    dualModelEnabled: false,
+    connectionId: execConn.id,
+    modelId: "exec-fast-code",
+    reasoningEffort: "low",
+  });
+  assert.equal(updatedToSingle.comboId, null);
+  assert.equal(updatedToSingle.dualModelEnabled, false);
+
+  const backToCombo = await dispatchRpc(ctx, "sessions.updateModel", {
+    sessionId: comboSession.summary.id,
+    comboId: savedComboRes.combo.id,
+    dualModelEnabled: true,
+  });
+  assert.equal(backToCombo.comboId, savedComboRes.combo.id);
+  assert.equal(backToCombo.executorModelId, "exec-fast-code");
+
+  // 删除组合后，引用会话的 comboId 应安全置空且 defaultComboId 清理
+  const deletedComboRes = await dispatchRpc(ctx, "combos.delete", {
+    id: savedComboRes.combo.id,
+  });
+  assert.equal(deletedComboRes.deletedId, savedComboRes.combo.id);
+  assert.equal(deletedComboRes.settings.defaultComboId, null);
+  const afterDelSession = await dispatchRpc(ctx, "sessions.get", { sessionId: comboSession.summary.id });
+  assert.equal(afterDelSession.summary.comboId, null);
+
+  // 自动化任务增改删与项目动态图标、字号档位持久化
+  const autoSave = await dispatchRpc(ctx, "automations.save", {
+    name: "每日错题讲义巡检",
+    prompt: "检查最新试卷讲义中的排版与 LaTeX 分隔符问题",
+    frequency: "daily",
+    scheduleText: "每日 08:30",
+    enabled: true,
+  });
+  assert.ok(autoSave.automations.some((a) => a.id === autoSave.automation.id && a.enabled));
+
+  const autoDel = await dispatchRpc(ctx, "automations.delete", { id: autoSave.automation.id });
+  assert.equal(autoDel.automations.some((a) => a.id === autoSave.automation.id), false);
+
+  const styledSettings = await dispatchRpc(ctx, "settings.update", { fontScale: "comfortable" });
+  assert.equal(styledSettings.fontScale, "comfortable");
+
+  const proj = await dispatchRpc(ctx, "projects.create", {
+    name: "线性代数专栏",
+    iconKind: "math",
+  });
+  assert.equal(proj.iconKind, "math");
+  const projCollapsed = await dispatchRpc(ctx, "projects.update", {
+    projectId: proj.id,
+    collapsed: true,
+    iconKind: "code",
+  });
+  assert.equal(projCollapsed.collapsed, true);
+  assert.equal(projCollapsed.iconKind, "code");
+
+  // 技能与插件列表与 bootstrap 返回闭环
+  const extRes = await dispatchRpc(ctx, "extensions.list", { workspaceDir: tmpRoot });
+  assert.ok(Array.isArray(extRes.skills));
+  const appleSkill = extRes.skills.find((s) => s.name === "apple-design");
+  assert.ok(appleSkill, "应发现内置 apple-design 技能");
+  assert.ok(appleSkill.description.includes("Apple HIG") && appleSkill.description !== ">");
+
+  const boot = await dispatchRpc(ctx, "bootstrap.load", {});
+  assert.ok(Array.isArray(boot.modelCombos));
+  assert.ok(Array.isArray(boot.automations));
+});

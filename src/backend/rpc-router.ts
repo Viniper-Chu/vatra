@@ -1,10 +1,14 @@
 import { randomUUID } from "node:crypto";
-import { existsSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { homedir } from "node:os";
+import { basename, join, resolve } from "node:path";
 import { resolveLatestDescendantLeafId } from "../shared/branch-tree";
 import { VENDOR_PRESETS, type ReasoningEffort } from "../shared/model-presets";
 import type {
   ConnectionConfig,
+  DiscoveredSkillItem,
   LocalModelStatus,
+  ProjectIconKind,
   RpcMethod,
   VatreRpcMap,
 } from "../shared/protocol";
@@ -118,6 +122,8 @@ export async function dispatchRpc<M extends RpcMethod>(
       const rawConnections = ctx.db.listConnections();
       const modelStatuses = await resolveAllLocalStatuses(rawConnections);
       const connections = rawConnections.map((c) => mergeLocalPolicyIntoConnection(c, modelStatuses[c.id]));
+      const modelCombos = ctx.db.listModelCombos();
+      const automations = ctx.db.listAutomations();
       const projects = ctx.db.listProjects();
       const sessions = ctx.db.listSessions(runningIds);
       const targetSessionId =
@@ -130,7 +136,16 @@ export async function dispatchRpc<M extends RpcMethod>(
       if (activeSession) {
         activeSession.pendingApproval = ctx.runs.getPendingApproval(activeSession.summary.id);
       }
-      return { settings, connections, projects, sessions, activeSession, modelStatuses } as VatreRpcMap[M]["result"];
+      return {
+        settings,
+        connections,
+        modelCombos,
+        automations,
+        projects,
+        sessions,
+        activeSession,
+        modelStatuses,
+      } as VatreRpcMap[M]["result"];
     }
 
     case "settings.update": {
@@ -145,6 +160,98 @@ export async function dispatchRpc<M extends RpcMethod>(
     case "usage.query": {
       const p = params as VatreRpcMap["usage.query"]["params"];
       return ctx.db.queryUsageAnalytics(p?.range ?? "7d") as VatreRpcMap[M]["result"];
+    }
+
+    case "combos.save": {
+      const p = params as VatreRpcMap["combos.save"]["params"];
+      const comboName = p.name?.trim();
+      if (!comboName) throw new Error("请输入自定义组合名称。");
+      const fallback = pickDefaultSelection(
+        ctx.db.listConnections(),
+        {},
+      );
+      const planner = resolveValidatedModelSelection(
+        ctx,
+        p.plannerConnectionId,
+        p.plannerModelId,
+        p.plannerEffort,
+        { ...fallback, reasoningEffort: "high" },
+      );
+      const executor = resolveValidatedModelSelection(
+        ctx,
+        p.executorConnectionId,
+        p.executorModelId,
+        p.executorEffort,
+        fallback,
+      );
+      const id = p.id?.trim() || `combo_${randomUUID().slice(0, 8)}`;
+      const combo = ctx.db.upsertModelCombo({
+        id,
+        name: comboName,
+        plannerConnectionId: planner.connectionId,
+        plannerModelId: planner.modelId,
+        plannerEffort: planner.reasoningEffort,
+        executorConnectionId: executor.connectionId,
+        executorModelId: executor.modelId,
+        executorEffort: executor.reasoningEffort,
+        setAsDefault: p.setAsDefault,
+      });
+      return {
+        combo,
+        combos: ctx.db.listModelCombos(),
+        settings: ctx.db.getSettings(),
+        sessions: ctx.db.listSessions(runningIds),
+      } as VatreRpcMap[M]["result"];
+    }
+
+    case "combos.delete": {
+      const p = params as VatreRpcMap["combos.delete"]["params"];
+      ctx.db.deleteModelCombo(p.id);
+      return {
+        deletedId: p.id,
+        combos: ctx.db.listModelCombos(),
+        settings: ctx.db.getSettings(),
+        sessions: ctx.db.listSessions(runningIds),
+      } as VatreRpcMap[M]["result"];
+    }
+
+    case "automations.save": {
+      const p = params as VatreRpcMap["automations.save"]["params"];
+      const autoName = p.name?.trim();
+      const autoPrompt = p.prompt?.trim();
+      if (!autoName || !autoPrompt) {
+        throw new Error("请完整填写自动化任务名称与执行指令。");
+      }
+      const id = p.id?.trim() || `auto_${randomUUID().slice(0, 8)}`;
+      const automation = ctx.db.upsertAutomation({
+        id,
+        name: autoName,
+        prompt: autoPrompt,
+        frequency: p.frequency,
+        scheduleText: p.scheduleText?.trim() || "每天 09:00",
+        projectId: p.projectId && ctx.db.getProject(p.projectId) ? p.projectId : null,
+        enabled: p.enabled ?? true,
+      });
+      return {
+        automation,
+        automations: ctx.db.listAutomations(),
+      } as VatreRpcMap[M]["result"];
+    }
+
+    case "automations.delete": {
+      const p = params as VatreRpcMap["automations.delete"]["params"];
+      ctx.db.deleteAutomation(p.id);
+      return {
+        deletedId: p.id,
+        automations: ctx.db.listAutomations(),
+      } as VatreRpcMap[M]["result"];
+    }
+
+    case "extensions.list": {
+      const p = params as VatreRpcMap["extensions.list"]["params"];
+      return {
+        skills: scanDiscoveredSkills(p?.workspaceDir ?? null),
+      } as VatreRpcMap[M]["result"];
     }
 
     case "connections.save": {
@@ -261,6 +368,7 @@ export async function dispatchRpc<M extends RpcMethod>(
         name,
         folderPath,
         customInstructions: p.customInstructions ?? "",
+        iconKind: p.iconKind,
       }) as VatreRpcMap[M]["result"];
     }
 
@@ -271,6 +379,7 @@ export async function dispatchRpc<M extends RpcMethod>(
         folderPath?: string | null;
         collapsed?: boolean;
         customInstructions?: string;
+        iconKind?: ProjectIconKind;
       } = {};
       if (p.name !== undefined) {
         const trimmed = p.name.trim();
@@ -285,6 +394,9 @@ export async function dispatchRpc<M extends RpcMethod>(
       }
       if (p.customInstructions !== undefined) {
         patch.customInstructions = p.customInstructions;
+      }
+      if (p.iconKind !== undefined) {
+        patch.iconKind = p.iconKind;
       }
       const updated = ctx.db.updateProject(p.projectId, patch);
       if (!updated) throw new Error("项目不存在。");
@@ -331,19 +443,23 @@ export async function dispatchRpc<M extends RpcMethod>(
       );
 
       const validProjectId = p.projectId && ctx.db.getProject(p.projectId) ? p.projectId : null;
+      const targetComboId =
+        p.comboId !== undefined ? p.comboId : settings.defaultComboId;
+      const activeCombo = targetComboId ? ctx.db.getModelCombo(targetComboId) : undefined;
       const summary = ctx.db.createSession({
         id: `sess_${randomUUID()}`,
         title: "新对话",
         connectionId: single.connectionId,
         modelId: single.modelId,
         reasoningEffort: single.reasoningEffort,
-        dualModelEnabled: p.dualModelEnabled ?? settings.defaultDualModelEnabled,
-        plannerConnectionId: planner.connectionId,
-        plannerModelId: planner.modelId,
-        plannerReasoningEffort: planner.reasoningEffort,
-        executorConnectionId: executor.connectionId,
-        executorModelId: executor.modelId,
-        executorReasoningEffort: executor.reasoningEffort,
+        dualModelEnabled: activeCombo ? true : (p.dualModelEnabled ?? settings.defaultDualModelEnabled),
+        comboId: activeCombo ? activeCombo.id : null,
+        plannerConnectionId: activeCombo ? activeCombo.plannerConnectionId : planner.connectionId,
+        plannerModelId: activeCombo ? activeCombo.plannerModelId : planner.modelId,
+        plannerReasoningEffort: activeCombo ? activeCombo.plannerEffort : planner.reasoningEffort,
+        executorConnectionId: activeCombo ? activeCombo.executorConnectionId : executor.connectionId,
+        executorModelId: activeCombo ? activeCombo.executorModelId : executor.modelId,
+        executorReasoningEffort: activeCombo ? activeCombo.executorEffort : executor.reasoningEffort,
         projectId: validProjectId,
         permissionMode: p.permissionMode,
         workspaceDir: p.workspaceDir ?? null,
@@ -400,6 +516,23 @@ export async function dispatchRpc<M extends RpcMethod>(
       if (!existing) throw new Error("会话不存在。");
 
       const patch: Parameters<typeof ctx.db.updateSessionModel>[1] = {};
+      if (p.comboId !== undefined) {
+        if (p.comboId === null) {
+          patch.comboId = null;
+          if (p.dualModelEnabled === undefined) patch.dualModelEnabled = false;
+        } else {
+          const combo = ctx.db.getModelCombo(p.comboId);
+          if (!combo) throw new Error("所选模型组合不存在或已被删除。");
+          patch.comboId = combo.id;
+          patch.dualModelEnabled = true;
+          patch.plannerConnectionId = combo.plannerConnectionId;
+          patch.plannerModelId = combo.plannerModelId;
+          patch.plannerReasoningEffort = combo.plannerEffort;
+          patch.executorConnectionId = combo.executorConnectionId;
+          patch.executorModelId = combo.executorModelId;
+          patch.executorReasoningEffort = combo.executorEffort;
+        }
+      }
       if (p.dualModelEnabled !== undefined) {
         patch.dualModelEnabled = p.dualModelEnabled;
       }
@@ -644,4 +777,105 @@ export async function dispatchRpc<M extends RpcMethod>(
       throw new Error(`未知 RPC 方法: ${String(exhaustive)}`);
     }
   }
+}
+
+function parseSkillFrontmatter(raw: string, fallbackName: string): { name: string; description: string } {
+  const match = /^---\s*\n([\s\S]*?)\n---/u.exec(raw);
+  if (!match) {
+    return { name: fallbackName, description: "扩展技能说明" };
+  }
+  const block = match[1];
+  const nameLine = /^name:\s*(.+)$/mu.exec(block)?.[1]?.trim().replace(/^["']|["']$/gu, "");
+
+  let desc = "";
+  const lines = block.split(/\r?\n/u);
+  const descIdx = lines.findIndex((line) => /^description:\s*/u.test(line));
+  if (descIdx >= 0) {
+    const firstVal = lines[descIdx]!.replace(/^description:\s*/u, "").trim();
+    if (!firstVal || /^[>|][-+]?$/u.test(firstVal)) {
+      const collected: string[] = [];
+      for (let i = descIdx + 1; i < lines.length; i += 1) {
+        const line = lines[i]!;
+        if (/^[ \t]+\S/u.test(line)) {
+          collected.push(line.trim());
+        } else if (line.trim() === "") {
+          if (collected.length > 0 && i + 1 < lines.length && /^[ \t]+\S/u.test(lines[i + 1]!)) {
+            continue;
+          }
+          break;
+        } else {
+          break;
+        }
+      }
+      desc = collected.join(" ").trim();
+    } else {
+      desc = firstVal.replace(/^["']|["']$/gu, "").trim();
+    }
+  }
+
+  return {
+    name: nameLine || fallbackName,
+    description: desc || "自定义工作流技能",
+  };
+}
+
+function scanDiscoveredSkills(workspaceDir: string | null): DiscoveredSkillItem[] {
+  const roots: Array<{ dir: string; scope: DiscoveredSkillItem["scope"] }> = [];
+  const builtinApp = resolve(__dirname, "..", "..", "skills");
+  const builtinCwd = join(process.cwd(), "skills");
+  roots.push({ dir: builtinApp, scope: "builtin" });
+  if (builtinCwd !== builtinApp) roots.push({ dir: builtinCwd, scope: "builtin" });
+  if (workspaceDir) {
+    roots.push({ dir: join(workspaceDir, "skills"), scope: "workspace" });
+    roots.push({ dir: join(workspaceDir, ".vatre", "skills"), scope: "workspace" });
+    roots.push({ dir: join(workspaceDir, ".agents", "skills"), scope: "workspace" });
+  }
+  const home = homedir();
+  if (home) {
+    roots.push({ dir: join(home, ".agents", "skills"), scope: "user" });
+    roots.push({ dir: join(home, ".gemini", "config", "skills"), scope: "user" });
+  }
+
+  const seenDirs = new Set<string>();
+  const seenIds = new Set<string>();
+  const out: DiscoveredSkillItem[] = [];
+
+  for (const root of roots) {
+    if (!existsSync(root.dir)) continue;
+    const normalizedRoot = resolve(root.dir);
+    if (seenDirs.has(normalizedRoot)) continue;
+    seenDirs.add(normalizedRoot);
+
+    let entries: string[] = [];
+    try {
+      entries = readdirSync(normalizedRoot);
+    } catch {
+      continue;
+    }
+
+    for (const entry of entries) {
+      if (out.length >= 60) break;
+      const skillDir = join(normalizedRoot, entry);
+      try {
+        if (!statSync(skillDir).isDirectory()) continue;
+        const skillMd = join(skillDir, "SKILL.md");
+        if (!existsSync(skillMd)) continue;
+        const content = readFileSync(skillMd, "utf8");
+        const meta = parseSkillFrontmatter(content, basename(skillDir));
+        const dedupeKey = `${root.scope}:${meta.name}`;
+        if (seenIds.has(dedupeKey)) continue;
+        seenIds.add(dedupeKey);
+        out.push({
+          id: `${root.scope}-${entry}-${out.length}`,
+          name: meta.name,
+          description: meta.description,
+          scope: root.scope,
+          filePath: skillMd,
+        });
+      } catch {
+        // 忽略无权限或损坏的技能目录
+      }
+    }
+  }
+  return out;
 }

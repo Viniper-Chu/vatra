@@ -4,14 +4,20 @@ import type { ReasoningEffort } from "../shared/model-presets";
 import type {
   AppSettings,
   ApprovalDecision,
+  AutomationItem,
+  AutomationSaveInput,
   ChatMessage,
   ChatStreamEvent,
   CheckpointDetail,
   ConnectionConfig,
   ConnectionSaveInput,
+  DiscoveredSkillItem,
   LocalModelStatus,
+  ModelCombo,
+  ModelComboSaveInput,
   PermissionMode,
   PlanHandoffRecord,
+  ProjectIconKind,
   ProjectSummary,
   SandboxStatusDetail,
   SessionDetail,
@@ -21,13 +27,15 @@ import type {
   ToolCallRecord,
   WorkspaceCheckpoint,
 } from "../shared/protocol";
+import { AutomationsView } from "./components/AutomationsView";
 import { CheckpointDiffModal } from "./components/CheckpointDiffModal";
 import { Composer, type DraftModelConfig } from "./components/Composer";
+import { ExtensionsView } from "./components/ExtensionsView";
 import { FolderIcon, GitBranchSandboxIcon, PlusIcon, SidebarToggleIcon } from "./components/Icons";
 import { MessageList } from "./components/MessageList";
 import { ProjectSettingsModal } from "./components/ProjectSettingsModal";
 import { SettingsModal, type SettingsTab } from "./components/SettingsModal";
-import { Sidebar } from "./components/Sidebar";
+import { Sidebar, type MainSurface } from "./components/Sidebar";
 import {
   callRpc,
   pickProjectDirectory,
@@ -209,11 +217,13 @@ function applyStreamEventToAllMessages(
 export const App: React.FC = () => {
   const [settings, setSettings] = useState<AppSettings>({
     themeMode: "system",
+    fontScale: "default",
     sidebarCollapsed: false,
     sidebarSortMode: "project",
     newSessionDraft: "",
     defaultPermissionMode: "ask",
     defaultDualModelEnabled: false,
+    defaultComboId: null,
     defaultPlannerConnectionId: "conn-local-qwen4",
     defaultPlannerModelId: "qwen4-35b-a3b",
     defaultPlannerEffort: "high",
@@ -223,6 +233,11 @@ export const App: React.FC = () => {
   });
   const [connections, setConnections] = useState<ConnectionConfig[]>([]);
   const [modelStatuses, setModelStatuses] = useState<Record<string, LocalModelStatus>>({});
+  const [modelCombos, setModelCombos] = useState<ModelCombo[]>([]);
+  const [automations, setAutomations] = useState<AutomationItem[]>([]);
+  const [skills, setSkills] = useState<DiscoveredSkillItem[]>([]);
+  const [skillsLoading, setSkillsLoading] = useState(false);
+  const [mainSurface, setMainSurface] = useState<MainSurface>("chat");
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const [sessions, setSessions] = useState<SessionSummary[]>([]);
   const [activeSession, setActiveSession] = useState<SessionDetail | null>(null);
@@ -231,6 +246,7 @@ export const App: React.FC = () => {
   const [composerFocusKey, setComposerFocusKey] = useState(0);
 
   const [draftSelection, setDraftSelection] = useState<DraftModelConfig>({
+    comboId: null,
     connectionId: "conn-local-qwen4",
     modelId: "qwen4-35b-a3b",
     reasoningEffort: "low",
@@ -263,7 +279,7 @@ export const App: React.FC = () => {
     text: "",
   });
 
-  // 同步 HTML 主题属性
+  // 同步 HTML 主题属性与阅读字号档位
   useEffect(() => {
     const apply = () => {
       document.documentElement.setAttribute("data-resolved-theme", resolveDomTheme(settings.themeMode));
@@ -275,6 +291,10 @@ export const App: React.FC = () => {
     mq.addEventListener("change", onChange);
     return () => mq.removeEventListener("change", onChange);
   }, [settings.themeMode]);
+
+  useEffect(() => {
+    document.documentElement.setAttribute("data-font-scale", settings.fontScale ?? "default");
+  }, [settings.fontScale]);
 
   useEffect(() => {
     if (!workspaceMenuOpen) return;
@@ -297,6 +317,8 @@ export const App: React.FC = () => {
       setDraftPermissionMode(data.settings.defaultPermissionMode);
       setConnections(data.connections);
       setModelStatuses(data.modelStatuses);
+      setModelCombos(data.modelCombos ?? []);
+      setAutomations(data.automations ?? []);
       setProjects(data.projects);
       setSessions(data.sessions);
       setActiveSession(data.activeSession);
@@ -305,6 +327,7 @@ export const App: React.FC = () => {
         setDraftText(initDraft);
         latestDraftRef.current = { sessionId: data.activeSession.summary.id, text: initDraft };
         setDraftSelection({
+          comboId: data.activeSession.summary.comboId ?? null,
           connectionId: data.activeSession.summary.connectionId,
           modelId: data.activeSession.summary.modelId,
           reasoningEffort: data.activeSession.summary.reasoningEffort,
@@ -322,17 +345,29 @@ export const App: React.FC = () => {
         latestDraftRef.current = { sessionId: null, text: initGlobal };
         const c = data.connections[0];
         const m = c ? c.models.find((x) => x.id === c.defaultModelId) ?? c.models[0] : undefined;
+        const combos = data.modelCombos ?? [];
+        const defaultCombo =
+          data.settings.defaultDualModelEnabled && data.settings.defaultComboId
+            ? combos.find((x) => x.id === data.settings.defaultComboId) ?? combos[0]
+            : data.settings.defaultDualModelEnabled
+              ? combos[0]
+              : undefined;
         setDraftSelection({
-          connectionId: c?.id ?? "conn-local-qwen4",
-          modelId: m?.id ?? "qwen4-35b-a3b",
-          reasoningEffort: m ? (m.supportedEfforts.includes("low") ? "low" : m.supportedEfforts[0]) : "low",
-          dualModelEnabled: data.settings.defaultDualModelEnabled,
-          plannerConnectionId: data.settings.defaultPlannerConnectionId,
-          plannerModelId: data.settings.defaultPlannerModelId,
-          plannerReasoningEffort: data.settings.defaultPlannerEffort,
-          executorConnectionId: data.settings.defaultExecutorConnectionId,
-          executorModelId: data.settings.defaultExecutorModelId,
-          executorReasoningEffort: data.settings.defaultExecutorEffort,
+          comboId: defaultCombo?.id ?? null,
+          connectionId: defaultCombo ? defaultCombo.plannerConnectionId : c?.id ?? "conn-local-qwen4",
+          modelId: defaultCombo ? defaultCombo.plannerModelId : m?.id ?? "qwen4-35b-a3b",
+          reasoningEffort: defaultCombo
+            ? defaultCombo.plannerEffort
+            : m
+              ? (m.supportedEfforts.includes("low") ? "low" : m.supportedEfforts[0])
+              : "low",
+          dualModelEnabled: Boolean(defaultCombo) || data.settings.defaultDualModelEnabled,
+          plannerConnectionId: defaultCombo?.plannerConnectionId ?? data.settings.defaultPlannerConnectionId,
+          plannerModelId: defaultCombo?.plannerModelId ?? data.settings.defaultPlannerModelId,
+          plannerReasoningEffort: defaultCombo?.plannerEffort ?? data.settings.defaultPlannerEffort,
+          executorConnectionId: defaultCombo?.executorConnectionId ?? data.settings.defaultExecutorConnectionId,
+          executorModelId: defaultCombo?.executorModelId ?? data.settings.defaultExecutorModelId,
+          executorReasoningEffort: defaultCombo?.executorEffort ?? data.settings.defaultExecutorEffort,
         });
       }
       setReady(true);
@@ -511,6 +546,7 @@ export const App: React.FC = () => {
   const handleNewSession = useCallback(
     async (projectId: string | null = null) => {
       flushDraftImmediate();
+      setMainSurface("chat");
       setQuotedText(null);
       setWorkspaceMenuOpen(false);
       setSandboxInfo(null);
@@ -549,6 +585,7 @@ export const App: React.FC = () => {
   }, [diffDetail, editingProject, handleNewSession, settingsOpen, workspaceMenuOpen]);
 
   const handleSelectSession = async (sessionId: string) => {
+    setMainSurface("chat");
     if (sessionId === activeSessionId) return;
     flushDraftImmediate();
     setQuotedText(null);
@@ -561,6 +598,7 @@ export const App: React.FC = () => {
     setDraftText(loadedDraft);
     latestDraftRef.current = { sessionId: detail.summary.id, text: loadedDraft };
     setDraftSelection({
+      comboId: detail.summary.comboId ?? null,
       connectionId: detail.summary.connectionId,
       modelId: detail.summary.modelId,
       reasoningEffort: detail.summary.reasoningEffort,
@@ -597,6 +635,7 @@ export const App: React.FC = () => {
         setDraftText(nextDraft);
         latestDraftRef.current = { sessionId: nextDetail.summary.id, text: nextDraft };
         setDraftSelection({
+          comboId: nextDetail.summary.comboId ?? null,
           connectionId: nextDetail.summary.connectionId,
           modelId: nextDetail.summary.modelId,
           reasoningEffort: nextDetail.summary.reasoningEffort,
@@ -648,6 +687,7 @@ export const App: React.FC = () => {
     setSettings(updated);
 
     const orchPatch: Partial<DraftModelConfig> & {
+      comboId?: string | null;
       dualModelEnabled?: boolean;
       plannerConnectionId?: string;
       plannerModelId?: string;
@@ -658,6 +698,25 @@ export const App: React.FC = () => {
     } = {};
     if (patch.defaultDualModelEnabled !== undefined) {
       orchPatch.dualModelEnabled = updated.defaultDualModelEnabled;
+      if (!updated.defaultDualModelEnabled) {
+        orchPatch.comboId = null;
+      } else if (updated.defaultComboId) {
+        orchPatch.comboId = updated.defaultComboId;
+      }
+    }
+    if (patch.defaultComboId !== undefined) {
+      orchPatch.comboId = updated.defaultDualModelEnabled ? updated.defaultComboId : null;
+      if (updated.defaultComboId && updated.defaultDualModelEnabled) {
+        const matchedCombo = modelCombos.find((c) => c.id === updated.defaultComboId);
+        if (matchedCombo) {
+          orchPatch.plannerConnectionId = matchedCombo.plannerConnectionId;
+          orchPatch.plannerModelId = matchedCombo.plannerModelId;
+          orchPatch.plannerReasoningEffort = matchedCombo.plannerEffort;
+          orchPatch.executorConnectionId = matchedCombo.executorConnectionId;
+          orchPatch.executorModelId = matchedCombo.executorModelId;
+          orchPatch.executorReasoningEffort = matchedCombo.executorEffort;
+        }
+      }
     }
     if (patch.defaultPlannerConnectionId !== undefined) {
       orchPatch.plannerConnectionId = updated.defaultPlannerConnectionId;
@@ -708,8 +767,12 @@ export const App: React.FC = () => {
     }
   };
 
-  const handleCreateProject = async (name: string, folderPath?: string | null) => {
-    const created = await callRpc("projects.create", { name, folderPath });
+  const handleCreateProject = async (
+    name: string,
+    folderPath?: string | null,
+    iconKind?: ProjectIconKind,
+  ) => {
+    const created = await callRpc("projects.create", { name, folderPath, iconKind });
     setProjects((prev) => [...prev, created]);
   };
 
@@ -719,6 +782,7 @@ export const App: React.FC = () => {
       name?: string;
       folderPath?: string | null;
       collapsed?: boolean;
+      iconKind?: ProjectIconKind;
       customInstructions?: string;
     },
   ) => {
@@ -1044,6 +1108,106 @@ export const App: React.FC = () => {
     setConnections(res.nextConnections);
   };
 
+  const handleSaveCombo = async (input: ModelComboSaveInput): Promise<ModelCombo> => {
+    const res = await callRpc("combos.save", input);
+    setModelCombos(res.combos);
+    setSettings(res.settings);
+    setSessions(res.sessions);
+    if (activeSessionId) {
+      const updatedActive = res.sessions.find((s) => s.id === activeSessionId);
+      if (updatedActive) {
+        setActiveSession((prev) => (prev ? { ...prev, summary: updatedActive } : null));
+        if (updatedActive.comboId === res.combo.id) {
+          setDraftSelection((prev) => ({
+            ...prev,
+            comboId: res.combo.id,
+            dualModelEnabled: true,
+            connectionId: res.combo.plannerConnectionId,
+            modelId: res.combo.plannerModelId,
+            reasoningEffort: res.combo.plannerEffort,
+            plannerConnectionId: res.combo.plannerConnectionId,
+            plannerModelId: res.combo.plannerModelId,
+            plannerReasoningEffort: res.combo.plannerEffort,
+            executorConnectionId: res.combo.executorConnectionId,
+            executorModelId: res.combo.executorModelId,
+            executorReasoningEffort: res.combo.executorEffort,
+          }));
+        }
+      }
+    } else if (draftSelection.comboId === res.combo.id || input.setAsDefault) {
+      setDraftSelection((prev) => ({
+        ...prev,
+        comboId: res.combo.id,
+        dualModelEnabled: true,
+        connectionId: res.combo.plannerConnectionId,
+        modelId: res.combo.plannerModelId,
+        reasoningEffort: res.combo.plannerEffort,
+        plannerConnectionId: res.combo.plannerConnectionId,
+        plannerModelId: res.combo.plannerModelId,
+        plannerReasoningEffort: res.combo.plannerEffort,
+        executorConnectionId: res.combo.executorConnectionId,
+        executorModelId: res.combo.executorModelId,
+        executorReasoningEffort: res.combo.executorEffort,
+      }));
+    }
+    return res.combo;
+  };
+
+  const handleDeleteCombo = async (id: string) => {
+    const res = await callRpc("combos.delete", { id });
+    setModelCombos(res.combos);
+    setSettings(res.settings);
+    setSessions(res.sessions);
+    if (activeSessionId) {
+      const updatedActive = res.sessions.find((s) => s.id === activeSessionId);
+      if (updatedActive) {
+        setActiveSession((prev) => (prev ? { ...prev, summary: updatedActive } : null));
+        if (draftSelection.comboId === res.deletedId) {
+          setDraftSelection((prev) => ({
+            ...prev,
+            comboId: updatedActive.comboId ?? null,
+            dualModelEnabled: updatedActive.dualModelEnabled,
+          }));
+        }
+      }
+    } else if (draftSelection.comboId === res.deletedId) {
+      setDraftSelection((prev) => ({
+        ...prev,
+        comboId: null,
+        dualModelEnabled: false,
+      }));
+    }
+  };
+
+  const handleSaveAutomation = async (input: AutomationSaveInput) => {
+    const res = await callRpc("automations.save", input);
+    setAutomations(res.automations);
+  };
+
+  const handleDeleteAutomation = async (id: string) => {
+    const res = await callRpc("automations.delete", { id });
+    setAutomations(res.automations);
+  };
+
+  const effectivePermissionMode = activeSession?.summary.permissionMode ?? draftPermissionMode;
+  const effectiveWorkspaceDir = activeSession?.summary.effectiveWorkspaceDir ?? null;
+  const inSandbox = Boolean(activeSession?.summary.sandboxPath);
+
+  const refreshExtensions = useCallback(async (dir?: string | null) => {
+    setSkillsLoading(true);
+    try {
+      const res = await callRpc("extensions.list", { workspaceDir: dir ?? null });
+      setSkills(res.skills);
+    } finally {
+      setSkillsLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!ready || mainSurface !== "extensions") return;
+    void refreshExtensions(effectiveWorkspaceDir);
+  }, [ready, mainSurface, effectiveWorkspaceDir, refreshExtensions]);
+
   const currentConnection =
     connections.find((c) => c.id === draftSelection.connectionId) ?? connections[0];
   const currentModel =
@@ -1058,10 +1222,6 @@ export const App: React.FC = () => {
     [activeSession?.allMessages, activeSession?.summary.activeLeafId],
   );
 
-  const effectivePermissionMode = activeSession?.summary.permissionMode ?? draftPermissionMode;
-  const effectiveWorkspaceDir = activeSession?.summary.effectiveWorkspaceDir ?? null;
-  const inSandbox = Boolean(activeSession?.summary.sandboxPath);
-
   if (!ready) {
     return <div className="v-app" />;
   }
@@ -1074,6 +1234,9 @@ export const App: React.FC = () => {
           projects={projects}
           sortMode={settings.sidebarSortMode}
           activeSessionId={activeSessionId}
+          mainSurface={mainSurface}
+          enabledAutomationsCount={automations.filter((a) => a.enabled).length}
+          onChangeMainSurface={setMainSurface}
           onToggleCollapse={() => void handleToggleSidebar()}
           onChangeSortMode={(mode) => void handleChangeSortMode(mode)}
           onNewSession={(pid) => void handleNewSession(pid ?? null)}
@@ -1095,7 +1258,9 @@ export const App: React.FC = () => {
         <header
           className="v-topbar v-drag"
           data-sidebar-collapsed={settings.sidebarCollapsed ? "true" : "false"}
-          data-has-title={activeSession && branchView.visibleMessages.length > 0 ? "true" : "false"}
+          data-has-title={
+            mainSurface === "chat" && activeSession && branchView.visibleMessages.length > 0 ? "true" : "false"
+          }
         >
           <div className="v-topbar-left">
             {settings.sidebarCollapsed ? (
@@ -1121,12 +1286,14 @@ export const App: React.FC = () => {
               </div>
             ) : null}
 
-            {activeSession && branchView.visibleMessages.length > 0 ? (
+            {mainSurface === "chat" && activeSession && branchView.visibleMessages.length > 0 ? (
               <span className="v-topbar-title">{activeSession.summary.title}</span>
             ) : null}
           </div>
 
           <div ref={workspaceMenuRef} className="v-topbar-right v-no-drag">
+            {mainSurface === "chat" ? (
+              <>
             <button
               type="button"
               className="v-ghost-btn v-workspace-pill"
@@ -1266,61 +1433,84 @@ export const App: React.FC = () => {
                 ) : null}
               </div>
             ) : null}
+              </>
+            ) : null}
           </div>
         </header>
 
-        <MessageList
-          messages={branchView.visibleMessages}
-          branchByMessageId={branchView.branchByMessageId}
-          checkpoints={activeSession?.checkpoints ?? []}
-          pendingApproval={activeSession?.pendingApproval ?? null}
-          modelLabel={currentModel?.label ?? currentModel?.id}
-          isRunning={Boolean(activeSession?.summary.isRunning)}
-          onRegenerate={handleRegenerate}
-          onEditAndResend={handleEditAndResend}
-          onSwitchBranch={handleSwitchBranch}
-          onResumeInterrupted={handleResumeInterrupted}
-          onRespondApproval={handleRespondApproval}
-          onPreviewCheckpoint={handlePreviewCheckpoint}
-          onRestoreCheckpoint={handleRestoreCheckpoint}
-          onQuoteSelection={(text) => {
-            setQuotedText(text);
-            setComposerFocusKey((k) => k + 1);
-          }}
-          onFillStarterPrompt={(promptText) => {
-            handleDraftChange(promptText);
-            setComposerFocusKey((k) => k + 1);
-          }}
-        />
+        {mainSurface === "automations" ? (
+          <AutomationsView
+            automations={automations}
+            projects={projects}
+            onSaveAutomation={handleSaveAutomation}
+            onDeleteAutomation={handleDeleteAutomation}
+            onBackToChat={() => setMainSurface("chat")}
+          />
+        ) : mainSurface === "extensions" ? (
+          <ExtensionsView
+            skills={skills}
+            loading={skillsLoading}
+            workspaceDir={effectiveWorkspaceDir}
+            onRefresh={() => refreshExtensions(effectiveWorkspaceDir)}
+            onBackToChat={() => setMainSurface("chat")}
+          />
+        ) : (
+          <>
+            <MessageList
+              messages={branchView.visibleMessages}
+              branchByMessageId={branchView.branchByMessageId}
+              checkpoints={activeSession?.checkpoints ?? []}
+              pendingApproval={activeSession?.pendingApproval ?? null}
+              modelLabel={currentModel?.label ?? currentModel?.id}
+              isRunning={Boolean(activeSession?.summary.isRunning)}
+              onRegenerate={handleRegenerate}
+              onEditAndResend={handleEditAndResend}
+              onSwitchBranch={handleSwitchBranch}
+              onResumeInterrupted={handleResumeInterrupted}
+              onRespondApproval={handleRespondApproval}
+              onPreviewCheckpoint={handlePreviewCheckpoint}
+              onRestoreCheckpoint={handleRestoreCheckpoint}
+              onQuoteSelection={(text) => {
+                setQuotedText(text);
+                setComposerFocusKey((k) => k + 1);
+              }}
+              onFillStarterPrompt={(promptText) => {
+                handleDraftChange(promptText);
+                setComposerFocusKey((k) => k + 1);
+              }}
+            />
 
-        <Composer
-          connections={connections}
-          modelStatuses={modelStatuses}
-          modelConfig={draftSelection}
-          permissionMode={effectivePermissionMode}
-          hasWorkspace={Boolean(effectiveWorkspaceDir)}
-          draftText={draftText}
-          quotedText={quotedText}
-          queuedMessages={activeSession?.queuedMessages ?? []}
-          branchMessages={branchView.visibleMessages}
-          currentModelMeta={currentModel}
-          isRunning={Boolean(activeSession?.summary.isRunning)}
-          focusRequestKey={composerFocusKey}
-          onDraftChange={handleDraftChange}
-          onClearQuotedText={() => setQuotedText(null)}
-          onUpdateModelConfig={(patch) => void handleUpdateModelConfig(patch)}
-          onChangePermissionMode={handleChangePermissionMode}
-          onSearchWorkspaceFiles={handleSearchWorkspaceFiles}
-          onBindDirectoryQuick={handleQuickBindDirectory}
-          onSend={handleSend}
-          onEnqueue={handleEnqueue}
-          onSteer={handleSteer}
-          onRemoveQueued={handleRemoveQueued}
-          onClearQueue={handleClearQueue}
-          onStop={handleStop}
-          onRefreshStatus={handleRefreshStatus}
-          onOpenSettings={(tab) => openSettingsAt(tab ?? "connections")}
-        />
+            <Composer
+              connections={connections}
+              modelCombos={modelCombos}
+              modelStatuses={modelStatuses}
+              modelConfig={draftSelection}
+              permissionMode={effectivePermissionMode}
+              hasWorkspace={Boolean(effectiveWorkspaceDir)}
+              draftText={draftText}
+              quotedText={quotedText}
+              queuedMessages={activeSession?.queuedMessages ?? []}
+              branchMessages={branchView.visibleMessages}
+              currentModelMeta={currentModel}
+              isRunning={Boolean(activeSession?.summary.isRunning)}
+              focusRequestKey={composerFocusKey}
+              onDraftChange={handleDraftChange}
+              onClearQuotedText={() => setQuotedText(null)}
+              onUpdateModelConfig={(patch) => void handleUpdateModelConfig(patch)}
+              onChangePermissionMode={handleChangePermissionMode}
+              onSearchWorkspaceFiles={handleSearchWorkspaceFiles}
+              onBindDirectoryQuick={handleQuickBindDirectory}
+              onSend={handleSend}
+              onEnqueue={handleEnqueue}
+              onSteer={handleSteer}
+              onRemoveQueued={handleRemoveQueued}
+              onClearQueue={handleClearQueue}
+              onStop={handleStop}
+              onRefreshStatus={handleRefreshStatus}
+              onOpenSettings={(tab) => openSettingsAt(tab ?? "connections")}
+            />
+          </>
+        )}
       </main>
 
       <SettingsModal
@@ -1328,10 +1518,13 @@ export const App: React.FC = () => {
         initialTab={settingsTab}
         settings={settings}
         connections={connections}
+        modelCombos={modelCombos}
         onClose={() => setSettingsOpen(false)}
         onUpdateTheme={handleUpdateTheme}
         onUpdateDefaultPermission={handleUpdateDefaultPermission}
         onUpdateSettings={handleUpdateSettings}
+        onSaveCombo={handleSaveCombo}
+        onDeleteCombo={handleDeleteCombo}
         onSaveConnection={handleSaveConnection}
         onDeleteConnection={handleDeleteConnection}
         onTestConnection={(params) => callRpc("connections.test", params)}

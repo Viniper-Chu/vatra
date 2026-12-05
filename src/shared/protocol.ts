@@ -6,7 +6,9 @@ import type {
 } from "./model-presets";
 
 export type ThemeMode = "light" | "dark" | "system";
+export type ChatFontScale = "compact" | "default" | "comfortable";
 export type SidebarSortMode = "project" | "time" | "manual";
+export type ProjectIconKind = "folder" | "math" | "code" | "book";
 
 export const PERMISSION_MODES = ["ask", "sensitive", "auto", "full"] as const;
 export type PermissionMode = (typeof PERMISSION_MODES)[number];
@@ -152,17 +154,76 @@ export interface SandboxStatusDetail {
 
 export interface AppSettings {
   themeMode: ThemeMode;
+  fontScale: ChatFontScale;
   sidebarCollapsed: boolean;
   sidebarSortMode: SidebarSortMode;
   newSessionDraft: string;
   defaultPermissionMode: PermissionMode;
   defaultDualModelEnabled: boolean;
+  defaultComboId: string | null;
   defaultPlannerConnectionId: string;
   defaultPlannerModelId: string;
   defaultPlannerEffort: ReasoningEffort;
   defaultExecutorConnectionId: string;
   defaultExecutorModelId: string;
   defaultExecutorEffort: ReasoningEffort;
+}
+
+export interface ModelCombo {
+  id: string;
+  name: string;
+  plannerConnectionId: string;
+  plannerModelId: string;
+  plannerEffort: ReasoningEffort;
+  executorConnectionId: string;
+  executorModelId: string;
+  executorEffort: ReasoningEffort;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface ModelComboSaveInput {
+  id?: string;
+  name: string;
+  plannerConnectionId: string;
+  plannerModelId: string;
+  plannerEffort: ReasoningEffort;
+  executorConnectionId: string;
+  executorModelId: string;
+  executorEffort: ReasoningEffort;
+  setAsDefault?: boolean;
+}
+
+export type AutomationFrequency = "daily" | "weekly" | "interval";
+
+export interface AutomationItem {
+  id: string;
+  name: string;
+  prompt: string;
+  frequency: AutomationFrequency;
+  scheduleText: string;
+  projectId: string | null;
+  enabled: boolean;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface AutomationSaveInput {
+  id?: string;
+  name: string;
+  prompt: string;
+  frequency: AutomationFrequency;
+  scheduleText: string;
+  projectId?: string | null;
+  enabled?: boolean;
+}
+
+export interface DiscoveredSkillItem {
+  id: string;
+  name: string;
+  description: string;
+  scope: "builtin" | "workspace" | "user";
+  filePath: string;
 }
 
 export type UsageRangeKey = "1d" | "7d" | "30d" | "all";
@@ -228,6 +289,7 @@ export interface ProjectSummary {
   name: string;
   folderPath: string | null;
   customInstructions: string;
+  iconKind: ProjectIconKind;
   collapsed: boolean;
   sortOrder: number;
   createdAt: number;
@@ -336,6 +398,7 @@ export interface SessionSummary {
   modelId: string;
   reasoningEffort: ReasoningEffort;
   dualModelEnabled: boolean;
+  comboId: string | null;
   plannerConnectionId: string;
   plannerModelId: string;
   plannerReasoningEffort: ReasoningEffort;
@@ -381,6 +444,11 @@ export const RPC_METHODS = [
   "bootstrap.load",
   "settings.update",
   "usage.query",
+  "combos.save",
+  "combos.delete",
+  "automations.save",
+  "automations.delete",
+  "extensions.list",
   "connections.save",
   "connections.delete",
   "connections.test",
@@ -423,6 +491,8 @@ export interface VatreRpcMap {
     result: {
       settings: AppSettings;
       connections: ConnectionConfig[];
+      modelCombos: ModelCombo[];
+      automations: AutomationItem[];
       projects: ProjectSummary[];
       sessions: SessionSummary[];
       activeSession: SessionDetail | null;
@@ -436,6 +506,44 @@ export interface VatreRpcMap {
   "usage.query": {
     params: { range: UsageRangeKey };
     result: UsageAnalyticsSummary;
+  };
+  "combos.save": {
+    params: ModelComboSaveInput;
+    result: {
+      combo: ModelCombo;
+      combos: ModelCombo[];
+      settings: AppSettings;
+      sessions: SessionSummary[];
+    };
+  };
+  "combos.delete": {
+    params: { id: string };
+    result: {
+      deletedId: string;
+      combos: ModelCombo[];
+      settings: AppSettings;
+      sessions: SessionSummary[];
+    };
+  };
+  "automations.save": {
+    params: AutomationSaveInput;
+    result: {
+      automation: AutomationItem;
+      automations: AutomationItem[];
+    };
+  };
+  "automations.delete": {
+    params: { id: string };
+    result: {
+      deletedId: string;
+      automations: AutomationItem[];
+    };
+  };
+  "extensions.list": {
+    params: { workspaceDir?: string | null };
+    result: {
+      skills: DiscoveredSkillItem[];
+    };
   };
   "connections.save": {
     params: ConnectionSaveInput;
@@ -460,7 +568,12 @@ export interface VatreRpcMap {
     result: Record<string, LocalModelStatus>;
   };
   "projects.create": {
-    params: { name: string; folderPath?: string | null; customInstructions?: string };
+    params: {
+      name: string;
+      folderPath?: string | null;
+      customInstructions?: string;
+      iconKind?: ProjectIconKind;
+    };
     result: ProjectSummary;
   };
   "projects.update": {
@@ -470,6 +583,7 @@ export interface VatreRpcMap {
       folderPath?: string | null;
       collapsed?: boolean;
       customInstructions?: string;
+      iconKind?: ProjectIconKind;
     };
     result: ProjectSummary;
   };
@@ -490,6 +604,7 @@ export interface VatreRpcMap {
       modelId?: string;
       reasoningEffort?: ReasoningEffort;
       dualModelEnabled?: boolean;
+      comboId?: string | null;
       plannerConnectionId?: string;
       plannerModelId?: string;
       plannerReasoningEffort?: ReasoningEffort;
@@ -521,6 +636,7 @@ export interface VatreRpcMap {
       modelId?: string;
       reasoningEffort?: ReasoningEffort;
       dualModelEnabled?: boolean;
+      comboId?: string | null;
       plannerConnectionId?: string;
       plannerModelId?: string;
       plannerReasoningEffort?: ReasoningEffort;
