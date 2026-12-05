@@ -1,6 +1,13 @@
-import type { ChatMessage, ConnectionConfig, ConnectionTestResult, TurnUsage } from "../../shared/protocol";
+import type {
+  ChatMessage,
+  ConnectionConfig,
+  ConnectionTestResult,
+  TurnUsage,
+  WorkspaceToolName,
+} from "../../shared/protocol";
 import { readSseFrames } from "./sse-reader";
 import {
+  formatUserMessageTextForProvider,
   readHttpErrorText,
   trimBaseUrl,
   VATRE_BASE_SYSTEM_PROMPT,
@@ -9,12 +16,21 @@ import {
   type ProviderStreamOptions,
 } from "./types";
 
+type GeminiPart =
+  | { text: string }
+  | { functionCall: { name: string; args: Record<string, unknown> } }
+  | { functionResponse: { name: string; response: { content: string; isError?: boolean } } };
+
 interface GeminiChunk {
   candidates?: Array<{
     content?: {
       parts?: Array<{
         text?: string;
         thought?: boolean;
+        functionCall?: {
+          name?: string;
+          args?: Record<string, unknown>;
+        };
       }>;
     };
   }>;
@@ -26,32 +42,116 @@ interface GeminiChunk {
   };
 }
 
-function toGeminiContents(history: ChatMessage[]): Array<{ role: "user" | "model"; parts: Array<{ text: string }> }> {
-  const out: Array<{ role: "user" | "model"; parts: Array<{ text: string }> }> = [];
-  for (const msg of history) {
-    const text = msg.content.trim();
-    if (!text) continue;
-    const role = msg.role === "assistant" ? "model" : "user";
+function safeJsonObject(raw: string): Record<string, unknown> {
+  try {
+    const parsed = JSON.parse(raw || "{}");
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : {};
+  } catch {
+    return {};
+  }
+}
+
+function toGeminiContents(
+  history: ChatMessage[],
+  includeTools: boolean,
+): Array<{ role: "user" | "model"; parts: GeminiPart[] }> {
+  const out: Array<{ role: "user" | "model"; parts: GeminiPart[] }> = [];
+
+  const pushParts = (role: "user" | "model", parts: GeminiPart[]) => {
+    if (parts.length === 0) return;
     const last = out[out.length - 1];
     if (last && last.role === role) {
-      last.parts[0].text += `\n\n${text}`;
+      last.parts.push(...parts);
     } else {
-      out.push({ role, parts: [{ text }] });
+      out.push({ role, parts: [...parts] });
+    }
+  };
+
+  for (const msg of history) {
+    if (msg.role === "user") {
+      const text = formatUserMessageTextForProvider(msg).trim();
+      if (text) pushParts("user", [{ text }]);
+      continue;
+    }
+
+    if (includeTools && msg.agentSteps && msg.agentSteps.length > 0) {
+      for (const step of msg.agentSteps) {
+        const modelParts: GeminiPart[] = [];
+        if (step.content?.trim()) {
+          modelParts.push({ text: step.content });
+        }
+        for (const tc of step.toolCalls) {
+          modelParts.push({
+            functionCall: {
+              name: tc.name,
+              args: safeJsonObject(tc.argsJson),
+            },
+          });
+        }
+        pushParts("model", modelParts);
+
+        const responseParts: GeminiPart[] = step.toolCalls.map((tc) => ({
+          functionResponse: {
+            name: tc.name,
+            response: {
+              content: tc.output,
+              ...(tc.isError ? { isError: true } : {}),
+            },
+          },
+        }));
+        pushParts("user", responseParts);
+      }
+      continue;
+    }
+
+    const text = msg.content.trim();
+    if (text) {
+      pushParts("model", [{ text }]);
     }
   }
+
   return out;
 }
 
 export const geminiAdapter: ProtocolAdapter = {
   async *stream(options: ProviderStreamOptions): AsyncIterable<ProviderDeltaEvent> {
-    const { connection, apiKey, modelId, reasoningEffort, messages, signal } = options;
+    const {
+      connection,
+      apiKey,
+      modelId,
+      reasoningEffort,
+      messages,
+      tools,
+      extraSystemPrompt,
+      signal,
+    } = options;
     if (!apiKey) {
       throw new Error("请先在设置中填写 Gemini API Key。");
     }
 
+    const systemText = extraSystemPrompt?.trim()
+      ? `${VATRE_BASE_SYSTEM_PROMPT}\n\n${extraSystemPrompt.trim()}`
+      : VATRE_BASE_SYSTEM_PROMPT;
+    const hasTools = Boolean(tools && tools.length > 0);
+
     const body: Record<string, unknown> = {
-      systemInstruction: { parts: [{ text: VATRE_BASE_SYSTEM_PROMPT }] },
-      contents: toGeminiContents(messages),
+      systemInstruction: { parts: [{ text: systemText }] },
+      contents: toGeminiContents(messages, hasTools),
+      ...(hasTools
+        ? {
+            tools: [
+              {
+                functionDeclarations: tools!.map((t) => ({
+                  name: t.name,
+                  description: t.description,
+                  parameters: t.inputSchema,
+                })),
+              },
+            ],
+          }
+        : {}),
     };
 
     if (reasoningEffort !== "off") {
@@ -90,6 +190,7 @@ export const geminiAdapter: ProtocolAdapter = {
     }
 
     let lastMeta: GeminiChunk["usageMetadata"];
+    const emittedCalls: Array<{ id: string; name: WorkspaceToolName; argsJson: string }> = [];
 
     for await (const frame of readSseFrames(res.body, signal)) {
       const data = frame.data.trim();
@@ -103,6 +204,14 @@ export const geminiAdapter: ProtocolAdapter = {
       if (payload.usageMetadata) lastMeta = payload.usageMetadata;
       for (const candidate of payload.candidates ?? []) {
         for (const part of candidate.content?.parts ?? []) {
+          if (part.functionCall?.name) {
+            emittedCalls.push({
+              id: `gem_call_${emittedCalls.length}`,
+              name: part.functionCall.name as WorkspaceToolName,
+              argsJson: JSON.stringify(part.functionCall.args ?? {}),
+            });
+            continue;
+          }
           if (!part.text) continue;
           if (part.thought) {
             yield { type: "reasoning-delta", text: part.text };
@@ -111,6 +220,15 @@ export const geminiAdapter: ProtocolAdapter = {
           }
         }
       }
+    }
+
+    for (const call of emittedCalls) {
+      yield {
+        type: "tool-call",
+        id: call.id,
+        name: call.name,
+        argsJson: call.argsJson,
+      };
     }
 
     if (lastMeta) {

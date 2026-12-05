@@ -17,6 +17,7 @@ export interface ResolvedLocalPolicy {
   preserveReasoningHistory: boolean;
   mathOutputGuidance?: string;
   authPlaceholder?: string;
+  parallelToolCalls: boolean;
   thinkingSampling?: {
     temperature?: number;
     top_p?: number;
@@ -103,6 +104,7 @@ export function resolveLocalPolicy(connection: ConnectionConfig): ResolvedLocalP
     effortWireInTemplate: true,
     preserveReasoningHistory: true,
     authPlaceholder: "local-qwen-only",
+    parallelToolCalls: false,
   };
 
   const raw = readProfileFileIfPresent();
@@ -160,6 +162,7 @@ export function resolveLocalPolicy(connection: ConnectionConfig): ResolvedLocalP
       preserveReasoningHistory: cfg.preserve_reasoning_history !== false,
       mathOutputGuidance: typeof cfg.math_output_guidance === "string" ? cfg.math_output_guidance : undefined,
       authPlaceholder,
+      parallelToolCalls: cfg.parallel_tool_calls === true,
       thinkingSampling: sampling,
     };
   } catch {

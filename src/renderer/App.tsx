@@ -3,20 +3,28 @@ import { resolveBranchView } from "../shared/branch-tree";
 import type { ReasoningEffort } from "../shared/model-presets";
 import type {
   AppSettings,
+  ApprovalDecision,
   ChatMessage,
   ChatStreamEvent,
+  CheckpointDetail,
   ConnectionConfig,
   ConnectionSaveInput,
   LocalModelStatus,
+  PermissionMode,
   ProjectSummary,
+  SandboxStatusDetail,
   SessionDetail,
   SessionSummary,
   SidebarSortMode,
   ThemeMode,
+  ToolCallRecord,
+  WorkspaceCheckpoint,
 } from "../shared/protocol";
+import { CheckpointDiffModal } from "./components/CheckpointDiffModal";
 import { Composer } from "./components/Composer";
-import { PlusIcon, SidebarToggleIcon } from "./components/Icons";
+import { FolderIcon, GitBranchSandboxIcon, PlusIcon, SidebarToggleIcon } from "./components/Icons";
 import { MessageList } from "./components/MessageList";
+import { ProjectSettingsModal } from "./components/ProjectSettingsModal";
 import { SettingsModal } from "./components/SettingsModal";
 import { Sidebar } from "./components/Sidebar";
 import {
@@ -39,6 +47,32 @@ function upsertMessage(list: ChatMessage[], incoming: ChatMessage): ChatMessage[
     return list.map((m, i) => (i === idx ? incoming : m));
   }
   return [...list, incoming];
+}
+
+function upsertToolCall(list: ToolCallRecord[], incoming: ToolCallRecord): ToolCallRecord[] {
+  const idx = list.findIndex((t) => t.id === incoming.id);
+  if (idx >= 0) {
+    return list.map((t, i) => (i === idx ? incoming : t));
+  }
+  return [...list, incoming];
+}
+
+function upsertCheckpoint(
+  list: WorkspaceCheckpoint[],
+  incoming: WorkspaceCheckpoint,
+): WorkspaceCheckpoint[] {
+  const idx = list.findIndex((c) => c.id === incoming.id);
+  if (idx >= 0) {
+    return list.map((c, i) => (i === idx ? incoming : c));
+  }
+  return [...list, incoming];
+}
+
+function folderBaseName(folderPath: string | null | undefined): string {
+  if (!folderPath) return "";
+  const trimmed = folderPath.replace(/[/\\]+$/u, "");
+  const parts = trimmed.split(/[/\\]/u);
+  return parts[parts.length - 1] || trimmed;
 }
 
 function applyStreamEventToAllMessages(
@@ -113,6 +147,13 @@ function applyStreamEventToAllMessages(
       };
     }
 
+    if (event.type === "tool.started" || event.type === "tool.completed") {
+      return {
+        ...m,
+        toolCalls: upsertToolCall(m.toolCalls ?? [], event.toolCall),
+      };
+    }
+
     if (event.type === "turn.usage") {
       return { ...m, usage: event.usage };
     }
@@ -131,6 +172,7 @@ export const App: React.FC = () => {
     sidebarCollapsed: false,
     sidebarSortMode: "project",
     newSessionDraft: "",
+    defaultPermissionMode: "ask",
   });
   const [connections, setConnections] = useState<ConnectionConfig[]>([]);
   const [modelStatuses, setModelStatuses] = useState<Record<string, LocalModelStatus>>({});
@@ -138,6 +180,9 @@ export const App: React.FC = () => {
   const [sessions, setSessions] = useState<SessionSummary[]>([]);
   const [activeSession, setActiveSession] = useState<SessionDetail | null>(null);
   const [draftText, setDraftText] = useState("");
+  const [quotedText, setQuotedText] = useState<string | null>(null);
+  const [composerFocusKey, setComposerFocusKey] = useState(0);
+
   const [draftSelection, setDraftSelection] = useState<{
     connectionId: string;
     modelId: string;
@@ -147,9 +192,20 @@ export const App: React.FC = () => {
     modelId: "qwen4-35b-a3b",
     reasoningEffort: "low",
   });
+  const [draftPermissionMode, setDraftPermissionMode] = useState<PermissionMode>("ask");
+
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [editingProject, setEditingProject] = useState<ProjectSummary | null>(null);
+  const [diffDetail, setDiffDetail] = useState<CheckpointDetail | null>(null);
+
+  const [workspaceMenuOpen, setWorkspaceMenuOpen] = useState(false);
+  const [sandboxInfo, setSandboxInfo] = useState<SandboxStatusDetail | null>(null);
+  const [sandboxBusy, setSandboxBusy] = useState(false);
+  const [sandboxError, setSandboxError] = useState<string | null>(null);
+
   const [ready, setReady] = useState(false);
 
+  const workspaceMenuRef = useRef<HTMLDivElement>(null);
   const draftTimerRef = useRef<number | null>(null);
   const latestDraftRef = useRef<{ sessionId: string | null; text: string }>({
     sessionId: null,
@@ -169,6 +225,17 @@ export const App: React.FC = () => {
     return () => mq.removeEventListener("change", onChange);
   }, [settings.themeMode]);
 
+  useEffect(() => {
+    if (!workspaceMenuOpen) return;
+    const close = (e: MouseEvent) => {
+      if (workspaceMenuRef.current && !workspaceMenuRef.current.contains(e.target as Node)) {
+        setWorkspaceMenuOpen(false);
+      }
+    };
+    window.addEventListener("mousedown", close);
+    return () => window.removeEventListener("mousedown", close);
+  }, [workspaceMenuOpen]);
+
   // 初次加载
   useEffect(() => {
     let alive = true;
@@ -176,6 +243,7 @@ export const App: React.FC = () => {
       const data = await callRpc("bootstrap.load", {});
       if (!alive) return;
       setSettings(data.settings);
+      setDraftPermissionMode(data.settings.defaultPermissionMode);
       setConnections(data.connections);
       setModelStatuses(data.modelStatuses);
       setProjects(data.projects);
@@ -211,7 +279,7 @@ export const App: React.FC = () => {
     };
   }, []);
 
-  // 全局单一流订阅：同步所有会话运行点、标题、队列与当前激活分支树
+  // 全局单一流订阅
   useEffect(() => {
     const unsub = subscribeSessionStream("*", (event) => {
       if (event.type === "session.renamed") {
@@ -238,6 +306,38 @@ export const App: React.FC = () => {
                 ...prev,
                 summary: { ...prev.summary, queuedCount: event.queuedMessages.length },
                 queuedMessages: event.queuedMessages,
+              }
+            : prev,
+        );
+        return;
+      }
+
+      if (event.type === "tool.approval.requested") {
+        setActiveSession((prev) =>
+          prev && prev.summary.id === event.sessionId
+            ? { ...prev, pendingApproval: event.approval }
+            : prev,
+        );
+        return;
+      }
+
+      if (event.type === "tool.approval.resolved") {
+        setActiveSession((prev) =>
+          prev &&
+          prev.summary.id === event.sessionId &&
+          prev.pendingApproval?.id === event.approvalId
+            ? { ...prev, pendingApproval: null }
+            : prev,
+        );
+        return;
+      }
+
+      if (event.type === "checkpoint.created" || event.type === "checkpoint.updated") {
+        setActiveSession((prev) =>
+          prev && prev.summary.id === event.sessionId
+            ? {
+                ...prev,
+                checkpoints: upsertCheckpoint(prev.checkpoints, event.checkpoint),
               }
             : prev,
         );
@@ -297,6 +397,10 @@ export const App: React.FC = () => {
             activeLeafId: view.effectiveLeafId,
             hasInterrupted: nextInterrupted,
           },
+          pendingApproval:
+            event.type === "run.completed" || event.type === "run.stopped" || event.type === "run.error"
+              ? null
+              : prev.pendingApproval,
           allMessages: nextAll,
           messages: view.visibleMessages,
         };
@@ -344,21 +448,26 @@ export const App: React.FC = () => {
   const handleNewSession = useCallback(
     async (projectId: string | null = null) => {
       flushDraftImmediate();
+      setQuotedText(null);
+      setWorkspaceMenuOpen(false);
+      setSandboxInfo(null);
+      setSandboxError(null);
       const created = await callRpc("sessions.create", {
         connectionId: draftSelection.connectionId,
         modelId: draftSelection.modelId,
         reasoningEffort: draftSelection.reasoningEffort,
         projectId,
+        permissionMode: settings.defaultPermissionMode,
       });
       setSessions((prev) => [created.summary, ...prev]);
       setActiveSession(created);
       setDraftText("");
       latestDraftRef.current = { sessionId: created.summary.id, text: "" };
     },
-    [draftSelection, flushDraftImmediate],
+    [draftSelection, flushDraftImmediate, settings.defaultPermissionMode],
   );
 
-  // 全局快捷键：⌘N 新建对话，⌘, 打开设置，Esc 关闭设置
+  // 全局快捷键：⌘N 新建对话，⌘, 打开设置，Esc 关闭弹窗
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "n") {
@@ -367,17 +476,24 @@ export const App: React.FC = () => {
       } else if ((e.metaKey || e.ctrlKey) && e.key === ",") {
         e.preventDefault();
         setSettingsOpen((o) => !o);
-      } else if (e.key === "Escape" && settingsOpen) {
-        setSettingsOpen(false);
+      } else if (e.key === "Escape") {
+        if (diffDetail) setDiffDetail(null);
+        else if (editingProject) setEditingProject(null);
+        else if (settingsOpen) setSettingsOpen(false);
+        else if (workspaceMenuOpen) setWorkspaceMenuOpen(false);
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [handleNewSession, settingsOpen]);
+  }, [diffDetail, editingProject, handleNewSession, settingsOpen, workspaceMenuOpen]);
 
   const handleSelectSession = async (sessionId: string) => {
     if (sessionId === activeSessionId) return;
     flushDraftImmediate();
+    setQuotedText(null);
+    setWorkspaceMenuOpen(false);
+    setSandboxInfo(null);
+    setSandboxError(null);
     const detail = await callRpc("sessions.get", { sessionId });
     setActiveSession(detail);
     const loadedDraft = detail.summary.draftText ?? "";
@@ -403,6 +519,9 @@ export const App: React.FC = () => {
     const remaining = sessions.filter((s) => s.id !== sessionId);
     setSessions(remaining);
     if (activeSessionId === sessionId) {
+      setQuotedText(null);
+      setWorkspaceMenuOpen(false);
+      setSandboxInfo(null);
       if (remaining[0]) {
         const nextDetail = await callRpc("sessions.get", { sessionId: remaining[0].id });
         setActiveSession(nextDetail);
@@ -441,6 +560,14 @@ export const App: React.FC = () => {
     await setDesktopTheme(themeMode);
   };
 
+  const handleUpdateDefaultPermission = async (defaultPermissionMode: PermissionMode) => {
+    const updated = await callRpc("settings.update", { defaultPermissionMode });
+    setSettings(updated);
+    if (!activeSession) {
+      setDraftPermissionMode(updated.defaultPermissionMode);
+    }
+  };
+
   const handleOrganizeSessions = async (params: {
     sessionId?: string;
     pinned?: boolean;
@@ -464,10 +591,23 @@ export const App: React.FC = () => {
 
   const handleUpdateProject = async (
     projectId: string,
-    patch: { name?: string; folderPath?: string | null; collapsed?: boolean },
+    patch: {
+      name?: string;
+      folderPath?: string | null;
+      collapsed?: boolean;
+      customInstructions?: string;
+    },
   ) => {
     const updated = await callRpc("projects.update", { projectId, ...patch });
     setProjects((prev) => prev.map((p) => (p.id === projectId ? updated : p)));
+    // 若修改了当前活动会话所属项目的目录，重新同步有效目录
+    if (patch.folderPath !== undefined && activeSession?.summary.projectId === projectId) {
+      const refreshed = await callRpc("sessions.get", { sessionId: activeSession.summary.id });
+      setActiveSession(refreshed);
+      setSessions((prev) =>
+        prev.map((s) => (s.id === refreshed.summary.id ? refreshed.summary : s)),
+      );
+    }
   };
 
   const handleDeleteProject = async (projectId: string) => {
@@ -509,7 +649,133 @@ export const App: React.FC = () => {
     await handleSelectModel(draftSelection.connectionId, draftSelection.modelId, effort);
   };
 
-  const handleSend = async (content: string) => {
+  const handleChangePermissionMode = async (mode: PermissionMode) => {
+    if (!activeSession) {
+      setDraftPermissionMode(mode);
+      return;
+    }
+    const updated = await callRpc("sessions.updateAccess", {
+      sessionId: activeSession.summary.id,
+      permissionMode: mode,
+    });
+    setSessions((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
+    setActiveSession((prev) => (prev ? { ...prev, summary: updated } : null));
+  };
+
+  const handleQuickBindDirectory = useCallback(async () => {
+    const dir = await pickProjectDirectory();
+    if (!dir) return;
+    setSandboxError(null);
+    if (!activeSession) {
+      const created = await callRpc("sessions.create", {
+        connectionId: draftSelection.connectionId,
+        modelId: draftSelection.modelId,
+        reasoningEffort: draftSelection.reasoningEffort,
+        permissionMode: draftPermissionMode,
+        workspaceDir: dir,
+      });
+      setSessions((prev) => [created.summary, ...prev]);
+      setActiveSession(created);
+      return;
+    }
+    const updated = await callRpc("sessions.updateAccess", {
+      sessionId: activeSession.summary.id,
+      workspaceDir: dir,
+    });
+    setSessions((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
+    setActiveSession((prev) => (prev ? { ...prev, summary: updated } : null));
+  }, [activeSession, draftPermissionMode, draftSelection]);
+
+  const handleClearSessionDirectory = async () => {
+    if (!activeSession) return;
+    const updated = await callRpc("sessions.updateAccess", {
+      sessionId: activeSession.summary.id,
+      workspaceDir: null,
+    });
+    setSessions((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
+    setActiveSession((prev) => (prev ? { ...prev, summary: updated } : null));
+    if (!updated.effectiveWorkspaceDir) {
+      setWorkspaceMenuOpen(false);
+    }
+  };
+
+  const handleEnableSandbox = async () => {
+    if (!activeSession || sandboxBusy) return;
+    setSandboxBusy(true);
+    setSandboxError(null);
+    try {
+      const res = await callRpc("sandbox.enable", { sessionId: activeSession.summary.id });
+      setSessions((prev) => prev.map((s) => (s.id === res.summary.id ? res.summary : s)));
+      setActiveSession((prev) => (prev ? { ...prev, summary: res.summary } : null));
+      setSandboxInfo(res.sandbox);
+    } catch (err) {
+      setSandboxError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSandboxBusy(false);
+    }
+  };
+
+  const handleResolveSandbox = async (action: "apply" | "discard") => {
+    if (!activeSession || sandboxBusy) return;
+    setSandboxBusy(true);
+    setSandboxError(null);
+    try {
+      const res = await callRpc("sandbox.resolve", {
+        sessionId: activeSession.summary.id,
+        action,
+      });
+      setSessions((prev) => prev.map((s) => (s.id === res.summary.id ? res.summary : s)));
+      setActiveSession((prev) =>
+        prev
+          ? {
+              ...prev,
+              summary: res.summary,
+              checkpoints: res.appliedCheckpoint
+                ? upsertCheckpoint(prev.checkpoints, res.appliedCheckpoint)
+                : prev.checkpoints,
+            }
+          : null,
+      );
+      setSandboxInfo(null);
+      setWorkspaceMenuOpen(false);
+    } catch (err) {
+      setSandboxError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSandboxBusy(false);
+    }
+  };
+
+  const handleOpenWorkspaceMenu = async () => {
+    const summary = activeSession?.summary;
+    if (!summary?.effectiveWorkspaceDir) {
+      await handleQuickBindDirectory();
+      return;
+    }
+    const nextOpen = !workspaceMenuOpen;
+    setWorkspaceMenuOpen(nextOpen);
+    setSandboxError(null);
+    if (nextOpen && summary.sandboxPath) {
+      try {
+        const info = await callRpc("sandbox.inspect", { sessionId: summary.id });
+        setSandboxInfo(info);
+      } catch (err) {
+        setSandboxError(err instanceof Error ? err.message : String(err));
+      }
+    }
+  };
+
+  const handleSearchWorkspaceFiles = useCallback(
+    async (query: string) => {
+      return callRpc("workspace.searchFiles", {
+        sessionId: activeSessionId,
+        query,
+        limit: 24,
+      });
+    },
+    [activeSessionId],
+  );
+
+  const handleSend = async (content: string, quoteArg?: string) => {
     if (draftTimerRef.current !== null) {
       window.clearTimeout(draftTimerRef.current);
       draftTimerRef.current = null;
@@ -522,13 +788,18 @@ export const App: React.FC = () => {
         connectionId: draftSelection.connectionId,
         modelId: draftSelection.modelId,
         reasoningEffort: draftSelection.reasoningEffort,
+        permissionMode: draftPermissionMode,
       });
       targetId = created.summary.id;
       setSessions((prev) => [created.summary, ...prev]);
       setActiveSession(created);
     }
     latestDraftRef.current = { sessionId: targetId, text: "" };
-    await callRpc("chat.send", { sessionId: targetId, content });
+    await callRpc("chat.send", {
+      sessionId: targetId,
+      content,
+      ...(quoteArg ? { quotedText: quoteArg } : {}),
+    });
   };
 
   const handleEnqueue = async (content: string) => {
@@ -537,7 +808,7 @@ export const App: React.FC = () => {
     await callRpc("chat.enqueue", { sessionId: activeSession.summary.id, content });
   };
 
-  const handleSteer = async (content?: string, queueItemId?: string) => {
+  const handleSteer = async (content?: string, queueItemId?: string, quoteArg?: string) => {
     if (!activeSession) return;
     if (!queueItemId) {
       latestDraftRef.current = { sessionId: activeSession.summary.id, text: "" };
@@ -546,6 +817,7 @@ export const App: React.FC = () => {
       sessionId: activeSession.summary.id,
       ...(content !== undefined ? { content } : {}),
       ...(queueItemId !== undefined ? { queueItemId } : {}),
+      ...(quoteArg ? { quotedText: quoteArg } : {}),
     });
   };
 
@@ -613,6 +885,32 @@ export const App: React.FC = () => {
     });
   };
 
+  const handleRespondApproval = async (approvalId: string, decision: ApprovalDecision) => {
+    if (!activeSession) return;
+    await callRpc("tools.respondApproval", {
+      sessionId: activeSession.summary.id,
+      approvalId,
+      decision,
+    });
+  };
+
+  const handlePreviewCheckpoint = async (checkpointId: string) => {
+    const detail = await callRpc("checkpoints.preview", { checkpointId });
+    setDiffDetail(detail);
+  };
+
+  const handleRestoreCheckpoint = async (checkpointId: string) => {
+    const res = await callRpc("checkpoints.restore", { checkpointId });
+    setActiveSession((prev) =>
+      prev
+        ? {
+            ...prev,
+            checkpoints: upsertCheckpoint(prev.checkpoints, res.checkpoint),
+          }
+        : null,
+    );
+  };
+
   const handleRefreshStatus = async (connectionId: string) => {
     const next = await callRpc("models.probeStatus", { connectionId });
     setModelStatuses((prev) => ({ ...prev, ...next }));
@@ -651,6 +949,10 @@ export const App: React.FC = () => {
     [activeSession?.allMessages, activeSession?.summary.activeLeafId],
   );
 
+  const effectivePermissionMode = activeSession?.summary.permissionMode ?? draftPermissionMode;
+  const effectiveWorkspaceDir = activeSession?.summary.effectiveWorkspaceDir ?? null;
+  const inSandbox = Boolean(activeSession?.summary.sandboxPath);
+
   if (!ready) {
     return <div className="v-app" />;
   }
@@ -674,6 +976,7 @@ export const App: React.FC = () => {
           onUpdateProject={handleUpdateProject}
           onDeleteProject={handleDeleteProject}
           onReorderProjects={handleReorderProjects}
+          onOpenProjectSettings={(proj) => setEditingProject(proj)}
           onPickDirectory={pickProjectDirectory}
           onOpenSettings={() => setSettingsOpen(true)}
         />
@@ -685,43 +988,196 @@ export const App: React.FC = () => {
           data-sidebar-collapsed={settings.sidebarCollapsed ? "true" : "false"}
           data-has-title={activeSession && branchView.visibleMessages.length > 0 ? "true" : "false"}
         >
-          {settings.sidebarCollapsed ? (
-            <div className="v-no-drag" style={{ display: "flex", alignItems: "center", gap: 4 }}>
-              <button
-                type="button"
-                className="v-ghost-btn v-icon-btn"
-                title="展开侧栏"
-                aria-label="展开侧栏"
-                onClick={() => void handleToggleSidebar()}
-              >
-                <SidebarToggleIcon size={16} />
-              </button>
-              <button
-                type="button"
-                className="v-ghost-btn v-icon-btn"
-                title="新建对话 (⌘N)"
-                aria-label="新建对话"
-                onClick={() => void handleNewSession(null)}
-              >
-                <PlusIcon size={16} />
-              </button>
-            </div>
-          ) : null}
+          <div className="v-topbar-left">
+            {settings.sidebarCollapsed ? (
+              <div className="v-no-drag" style={{ display: "flex", alignItems: "center", gap: 4 }}>
+                <button
+                  type="button"
+                  className="v-ghost-btn v-icon-btn"
+                  title="展开侧栏"
+                  aria-label="展开侧栏"
+                  onClick={() => void handleToggleSidebar()}
+                >
+                  <SidebarToggleIcon size={16} />
+                </button>
+                <button
+                  type="button"
+                  className="v-ghost-btn v-icon-btn"
+                  title="新建对话 (⌘N)"
+                  aria-label="新建对话"
+                  onClick={() => void handleNewSession(null)}
+                >
+                  <PlusIcon size={16} />
+                </button>
+              </div>
+            ) : null}
 
-          {activeSession && branchView.visibleMessages.length > 0 ? (
-            <span className="v-topbar-title">{activeSession.summary.title}</span>
-          ) : null}
+            {activeSession && branchView.visibleMessages.length > 0 ? (
+              <span className="v-topbar-title">{activeSession.summary.title}</span>
+            ) : null}
+          </div>
+
+          <div ref={workspaceMenuRef} className="v-topbar-right v-no-drag">
+            <button
+              type="button"
+              className="v-ghost-btn v-workspace-pill"
+              data-sandbox={inSandbox ? "true" : undefined}
+              data-active={workspaceMenuOpen ? "true" : undefined}
+              title={
+                inSandbox
+                  ? `安全副本沙盒中（原目录：${activeSession?.summary.sandboxBaseDir ?? ""}）`
+                  : effectiveWorkspaceDir ?? "绑定工作文件夹以读写文件、使用 @ 引用与安全副本沙盒"
+              }
+              onClick={() => void handleOpenWorkspaceMenu()}
+            >
+              {inSandbox ? <GitBranchSandboxIcon size={13} /> : <FolderIcon size={13} />}
+              <span>
+                {inSandbox
+                  ? "安全副本沙盒中"
+                  : effectiveWorkspaceDir
+                    ? folderBaseName(effectiveWorkspaceDir)
+                    : "绑定目录"}
+              </span>
+            </button>
+
+            {workspaceMenuOpen && activeSession ? (
+              <div
+                className="v-popover v-workspace-popover"
+                data-origin="top-right"
+                style={{ top: 38, right: 0, width: 320 }}
+              >
+                <div className="v-workspace-head">
+                  <span style={{ fontWeight: 600, fontSize: 12.5 }}>工作目录</span>
+                  <div style={{ display: "flex", gap: 4 }}>
+                    {!inSandbox ? (
+                      <button
+                        type="button"
+                        className="v-ghost-btn"
+                        style={{ padding: "2px 7px", fontSize: 11.5, color: "var(--accent)" }}
+                        onClick={() => void handleQuickBindDirectory()}
+                      >
+                        更换
+                      </button>
+                    ) : null}
+                    {activeSession.summary.workspaceDir && !inSandbox ? (
+                      <button
+                        type="button"
+                        className="v-ghost-btn"
+                        style={{ padding: "2px 7px", fontSize: 11.5, color: "var(--danger)" }}
+                        onClick={() => void handleClearSessionDirectory()}
+                      >
+                        解除
+                      </button>
+                    ) : null}
+                  </div>
+                </div>
+
+                <div
+                  className="v-workspace-path"
+                  title={activeSession.summary.sandboxBaseDir ?? effectiveWorkspaceDir ?? ""}
+                >
+                  {activeSession.summary.sandboxBaseDir ?? effectiveWorkspaceDir}
+                </div>
+
+                <div className="v-popover-sep" />
+
+                {inSandbox ? (
+                  <div style={{ display: "flex", flexDirection: "column", gap: 8, paddingTop: 2 }}>
+                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", fontSize: 12 }}>
+                      <span className="v-sandbox-badge">安全副本隔离中</span>
+                      <span className="v-tabular" style={{ color: "var(--text-muted)" }}>
+                        {sandboxInfo ? `${sandboxInfo.changedFiles.length} 项改动` : "读取中…"}
+                      </span>
+                    </div>
+
+                    {sandboxInfo && sandboxInfo.changedFiles.length > 0 ? (
+                      <div className="v-sandbox-files v-scroll">
+                        {sandboxInfo.changedFiles.map((f) => (
+                          <div key={f.relativePath} className="v-sandbox-file-row">
+                            <span className="v-diff-action" data-action={f.status === "added" ? "created" : f.status}>
+                              {f.status === "added" ? "新增" : f.status === "deleted" ? "删除" : "修改"}
+                            </span>
+                            <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                              {f.relativePath}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <div style={{ fontSize: 12, color: "var(--text-muted)" }}>副本中暂未产生文件改动</div>
+                    )}
+
+                    <div style={{ display: "flex", justifyContent: "flex-end", gap: 6, paddingTop: 2 }}>
+                      <button
+                        type="button"
+                        className="v-ghost-btn"
+                        style={{ padding: "5px 10px", fontSize: 12, color: "var(--danger)" }}
+                        disabled={sandboxBusy || activeSession.summary.isRunning}
+                        onClick={() => void handleResolveSandbox("discard")}
+                      >
+                        丢弃副本
+                      </button>
+                      <button
+                        type="button"
+                        className="v-primary-btn"
+                        style={{ padding: "5px 11px", fontSize: 12 }}
+                        disabled={sandboxBusy || activeSession.summary.isRunning}
+                        onClick={() => void handleResolveSandbox("apply")}
+                      >
+                        {sandboxBusy ? "同步中…" : "同步回原文件夹"}
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <div style={{ display: "flex", flexDirection: "column", gap: 8, paddingTop: 2 }}>
+                    <div style={{ fontSize: 12, color: "var(--text-muted)", lineHeight: 1.5 }}>
+                      在安全副本中读写文件与测试，原文件夹完全不受影响；确认无误后一键同步回原目录。
+                    </div>
+                    <button
+                      type="button"
+                      className="v-ghost-btn"
+                      style={{
+                        justifyContent: "center",
+                        padding: "6px 10px",
+                        fontSize: 12.5,
+                        color: "var(--accent)",
+                        background: "var(--accent-soft)",
+                      }}
+                      disabled={sandboxBusy || activeSession.summary.isRunning}
+                      onClick={() => void handleEnableSandbox()}
+                    >
+                      <GitBranchSandboxIcon size={13} />
+                      <span>{sandboxBusy ? "正在创建副本…" : "开启安全副本沙盒"}</span>
+                    </button>
+                  </div>
+                )}
+
+                {sandboxError ? (
+                  <div style={{ fontSize: 11.5, color: "var(--danger)", marginTop: 6 }}>{sandboxError}</div>
+                ) : null}
+              </div>
+            ) : null}
+          </div>
         </header>
 
         <MessageList
           messages={branchView.visibleMessages}
           branchByMessageId={branchView.branchByMessageId}
+          checkpoints={activeSession?.checkpoints ?? []}
+          pendingApproval={activeSession?.pendingApproval ?? null}
           modelLabel={currentModel?.label ?? currentModel?.id}
           isRunning={Boolean(activeSession?.summary.isRunning)}
           onRegenerate={handleRegenerate}
           onEditAndResend={handleEditAndResend}
           onSwitchBranch={handleSwitchBranch}
           onResumeInterrupted={handleResumeInterrupted}
+          onRespondApproval={handleRespondApproval}
+          onPreviewCheckpoint={handlePreviewCheckpoint}
+          onRestoreCheckpoint={handleRestoreCheckpoint}
+          onQuoteSelection={(text) => {
+            setQuotedText(text);
+            setComposerFocusKey((k) => k + 1);
+          }}
         />
 
         <Composer
@@ -730,14 +1186,22 @@ export const App: React.FC = () => {
           selectedConnectionId={draftSelection.connectionId}
           selectedModelId={draftSelection.modelId}
           selectedEffort={draftSelection.reasoningEffort}
+          permissionMode={effectivePermissionMode}
+          hasWorkspace={Boolean(effectiveWorkspaceDir)}
           draftText={draftText}
+          quotedText={quotedText}
           queuedMessages={activeSession?.queuedMessages ?? []}
           branchMessages={branchView.visibleMessages}
           currentModelMeta={currentModel}
           isRunning={Boolean(activeSession?.summary.isRunning)}
+          focusRequestKey={composerFocusKey}
           onDraftChange={handleDraftChange}
+          onClearQuotedText={() => setQuotedText(null)}
           onSelectModel={(cid, mid, eff) => void handleSelectModel(cid, mid, eff)}
           onSelectEffort={(eff) => void handleSelectEffort(eff)}
+          onChangePermissionMode={handleChangePermissionMode}
+          onSearchWorkspaceFiles={handleSearchWorkspaceFiles}
+          onBindDirectoryQuick={handleQuickBindDirectory}
           onSend={handleSend}
           onEnqueue={handleEnqueue}
           onSteer={handleSteer}
@@ -755,9 +1219,23 @@ export const App: React.FC = () => {
         connections={connections}
         onClose={() => setSettingsOpen(false)}
         onUpdateTheme={handleUpdateTheme}
+        onUpdateDefaultPermission={handleUpdateDefaultPermission}
         onSaveConnection={handleSaveConnection}
         onDeleteConnection={handleDeleteConnection}
         onTestConnection={(params) => callRpc("connections.test", params)}
+      />
+
+      <ProjectSettingsModal
+        project={editingProject}
+        onClose={() => setEditingProject(null)}
+        onPickDirectory={pickProjectDirectory}
+        onSave={handleUpdateProject}
+      />
+
+      <CheckpointDiffModal
+        detail={diffDetail}
+        onClose={() => setDiffDetail(null)}
+        onRestore={handleRestoreCheckpoint}
       />
     </div>
   );

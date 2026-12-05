@@ -1,10 +1,23 @@
 import type { ReasoningEffort } from "../../shared/model-presets";
-import type { ChatMessage, ConnectionConfig, ConnectionTestResult, TurnUsage } from "../../shared/protocol";
+import type {
+  ChatMessage,
+  ConnectionConfig,
+  ConnectionTestResult,
+  TurnUsage,
+  WorkspaceToolName,
+} from "../../shared/protocol";
 import type { ResolvedLocalPolicy } from "../local-qwen-probe";
+
+export interface ToolSchemaDef {
+  name: WorkspaceToolName;
+  description: string;
+  inputSchema: Record<string, unknown>;
+}
 
 export type ProviderDeltaEvent =
   | { type: "reasoning-delta"; text: string }
   | { type: "text-delta"; text: string }
+  | { type: "tool-call"; id: string; name: WorkspaceToolName; argsJson: string }
   | { type: "usage"; usage: TurnUsage };
 
 export interface ProviderStreamOptions {
@@ -13,6 +26,8 @@ export interface ProviderStreamOptions {
   modelId: string;
   reasoningEffort: ReasoningEffort;
   messages: ChatMessage[];
+  tools?: ToolSchemaDef[];
+  extraSystemPrompt?: string;
   localPolicy?: ResolvedLocalPolicy;
   signal: AbortSignal;
 }
@@ -27,6 +42,18 @@ export const VATRE_BASE_SYSTEM_PROMPT =
 
 export function trimBaseUrl(url: string): string {
   return url.trim().replace(/\/+$/u, "");
+}
+
+export function formatUserMessageTextForProvider(msg: ChatMessage): string {
+  if (msg.quotedText?.trim()) {
+    const quotedLines = msg.quotedText
+      .trim()
+      .split(/\r?\n/u)
+      .map((line) => `> ${line}`)
+      .join("\n");
+    return `[针对以下局部内容的追问]\n${quotedLines}\n\n${msg.content}`;
+  }
+  return msg.content;
 }
 
 export async function readHttpErrorText(res: Response): Promise<string> {

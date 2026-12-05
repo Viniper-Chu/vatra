@@ -163,6 +163,56 @@ export const UndoIcon: React.FC<IconProps> = ({ size = 13 }) => (
   </svg>
 );
 
+export const ShieldIcon: React.FC<IconProps> = ({ size = 13 }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.7} strokeLinecap="round" strokeLinejoin="round">
+    <path d="M12 3l7 3v5.5c0 4.5-2.9 8.1-7 9.5-4.1-1.4-7-5-7-9.5V6l7-3Z" />
+  </svg>
+);
+
+export const AlertTriangleIcon: React.FC<IconProps> = ({ size = 14 }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round">
+    <path d="M10.3 4.3L2.6 17.5A1.8 1.8 0 0 0 4.2 20h15.6a1.8 1.8 0 0 0 1.6-2.5L13.7 4.3a2 2 0 0 0-3.4 0Z" />
+    <path d="M12 9.5v4.5M12 17h.01" />
+  </svg>
+);
+
+export const GitBranchSandboxIcon: React.FC<IconProps> = ({ size = 13 }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.7} strokeLinecap="round" strokeLinejoin="round">
+    <circle cx="6.5" cy="6" r="2.2" />
+    <circle cx="6.5" cy="18" r="2.2" />
+    <circle cx="17.5" cy="8.5" r="2.2" />
+    <path d="M6.5 8.2v7.6M8.7 16c4 0 8.8-1 8.8-5.3" />
+  </svg>
+);
+
+export const HistoryUndoIcon: React.FC<IconProps> = ({ size = 13 }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.7} strokeLinecap="round" strokeLinejoin="round">
+    <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
+    <path d="M3 3v5h5" />
+    <path d="M12 7v5l3 2" />
+  </svg>
+);
+
+export const QuoteAskIcon: React.FC<IconProps> = ({ size = 13 }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.7} strokeLinecap="round" strokeLinejoin="round">
+    <path d="M10 11H6a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h2v6a4 4 0 0 1-4 4" />
+    <path d="M20 11h-4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h2v6a4 4 0 0 1-4 4" />
+  </svg>
+);
+
+export const TerminalIcon: React.FC<IconProps> = ({ size = 13 }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.7} strokeLinecap="round" strokeLinejoin="round">
+    <path d="M4 17l6-5-6-5M12 19h8" />
+  </svg>
+);
+
+export const FileTextIcon: React.FC<IconProps> = ({ size = 13 }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.65} strokeLinecap="round" strokeLinejoin="round">
+    <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8l-5-5Z" />
+    <path d="M14 3v5h5M9 13h6M9 17h4" />
+  </svg>
+);
+
 export const CloseIcon: React.FC<IconProps> = ({ size = 16 }) => (
   <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.7} strokeLinecap="round">
     <path d="M6 6l12 12M18 6L6 18" />

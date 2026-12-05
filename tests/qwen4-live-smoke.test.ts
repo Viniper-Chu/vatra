@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { rmSync } from "node:fs";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import type { ChatStreamEvent } from "../src/shared/protocol";
@@ -74,6 +74,74 @@ test(
           turn1Usage: done1.message.usage,
           turn1ThinkingMs: done1.message.thinkingSegments[0]?.durationMs,
           turn2Usage: done2.message.usage,
+        }),
+      );
+    } finally {
+      await backend.close();
+      rmSync(tmpDir, { recursive: true, force: true });
+    }
+  },
+);
+
+test(
+  "真机本地 Qwen4 工作区 read_file 原生工具调用实测",
+  { skip: !liveEnabled ? "仅在显式开启 VATRE_LIVE_QWEN_TEST=1 时执行真机模型冒烟" : false },
+  async () => {
+    const tmpDir = join(process.cwd(), "开发维护", "运行残留", `test-qwen4-tool-${Date.now()}`);
+    const workDir = join(tmpDir, "work");
+    mkdirSync(workDir, { recursive: true });
+    writeFileSync(
+      join(workDir, "quiz.txt"),
+      "内部验证题目：求函数 h(x) = 3x^2 - 12x + 17 的极小值（写出唯一整数结果）。\n",
+      "utf8",
+    );
+
+    const secrets = createMemorySecretStore();
+    const backend = await startVatreBackend({ dataDir: join(tmpDir, "data"), secrets });
+
+    try {
+      const boot = await dispatchRpc({ db: backend.db, secrets, runs: backend.runs }, "bootstrap.load", {});
+      const localConn = boot.connections.find((c) => c.isLocal)!;
+      const session = await dispatchRpc({ db: backend.db, secrets, runs: backend.runs }, "sessions.create", {
+        connectionId: localConn.id,
+        modelId: localConn.defaultModelId,
+        reasoningEffort: "low",
+        permissionMode: "ask",
+        workspaceDir: workDir,
+      });
+      const sid = session.summary.id;
+
+      const evs = await new Promise<ChatStreamEvent[]>((resolve, reject) => {
+        const list: ChatStreamEvent[] = [];
+        const unsub = backend.runs.subscribe(sid, (ev) => {
+          list.push(ev);
+          if (ev.type === "run.completed" || ev.type === "run.error" || ev.type === "run.stopped") {
+            unsub();
+            resolve(list);
+          }
+        });
+        dispatchRpc({ db: backend.db, secrets, runs: backend.runs }, "chat.send", {
+          sessionId: sid,
+          content: "请调用 read_file 工具读取当前工作目录里的 quiz.txt 文件，然后计算并只回答最终整数值。",
+        }).catch((err) => {
+          unsub();
+          reject(err);
+        });
+      });
+
+      const completed = evs.find((e) => e.type === "run.completed");
+      assert.ok(completed && completed.type === "run.completed", "应正常完成工具调用多轮");
+      assert.ok(
+        completed.message.toolCalls.some((tc) => tc.name === "read_file" && tc.status === "completed"),
+        `Qwen4 应实际调用 read_file，实得: ${JSON.stringify(completed.message.toolCalls)}`,
+      );
+      assert.ok(completed.message.content.includes("5"), `极小值应为 5，实得: ${completed.message.content}`);
+      console.log(
+        "QWEN4_LIVE_TOOL_METRICS",
+        JSON.stringify({
+          toolCount: completed.message.toolCalls.length,
+          tools: completed.message.toolCalls.map((t) => `${t.name}:${t.status}`),
+          answerSnippet: completed.message.content.slice(0, 80),
         }),
       );
     } finally {

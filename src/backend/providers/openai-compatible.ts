@@ -1,8 +1,15 @@
 import type { ReasoningEffort } from "../../shared/model-presets";
-import type { ChatMessage, ConnectionConfig, ConnectionTestResult, TurnUsage } from "../../shared/protocol";
+import type {
+  ChatMessage,
+  ConnectionConfig,
+  ConnectionTestResult,
+  TurnUsage,
+  WorkspaceToolName,
+} from "../../shared/protocol";
 import { isLoopbackUrl, resolveLocalPolicy, type ResolvedLocalPolicy } from "../local-qwen-probe";
 import { readSseFrames } from "./sse-reader";
 import {
+  formatUserMessageTextForProvider,
   readHttpErrorText,
   trimBaseUrl,
   VATRE_BASE_SYSTEM_PROMPT,
@@ -17,6 +24,15 @@ interface OpenAIChunk {
       content?: string | null;
       reasoning?: string | null;
       reasoning_content?: string | null;
+      tool_calls?: Array<{
+        index?: number;
+        id?: string;
+        type?: string;
+        function?: {
+          name?: string;
+          arguments?: string;
+        };
+      }>;
     };
     finish_reason?: string | null;
   }>;
@@ -36,22 +52,61 @@ interface OpenAIChunk {
   };
 }
 
-function buildSystemPrompt(localPolicy?: ResolvedLocalPolicy): string {
-  const extra = localPolicy?.mathOutputGuidance?.trim();
-  return extra ? `${VATRE_BASE_SYSTEM_PROMPT}\n${extra}` : VATRE_BASE_SYSTEM_PROMPT;
+function buildSystemPrompt(localPolicy?: ResolvedLocalPolicy, extraSystemPrompt?: string): string {
+  const parts = [VATRE_BASE_SYSTEM_PROMPT];
+  const mathExtra = localPolicy?.mathOutputGuidance?.trim();
+  if (mathExtra) parts.push(mathExtra);
+  if (extraSystemPrompt?.trim()) parts.push(extraSystemPrompt.trim());
+  return parts.join("\n\n");
 }
 
 function buildOpenAIMessages(
   history: ChatMessage[],
   systemPrompt: string,
   preserveReasoning: boolean,
+  isDeepSeek: boolean,
+  includeTools: boolean,
 ): Array<Record<string, unknown>> {
   const out: Array<Record<string, unknown>> = [{ role: "system", content: systemPrompt }];
   for (const msg of history) {
     if (msg.role === "user") {
-      out.push({ role: "user", content: msg.content });
+      out.push({ role: "user", content: formatUserMessageTextForProvider(msg) });
       continue;
     }
+
+    if (includeTools && msg.agentSteps && msg.agentSteps.length > 0) {
+      for (const step of msg.agentSteps) {
+        const stepContent = step.content ?? "";
+        const stepReasoning = step.reasoning?.trim();
+        out.push({
+          role: "assistant",
+          content: stepContent,
+          ...(preserveReasoning && stepReasoning ? { reasoning_content: stepReasoning } : {}),
+          ...(step.toolCalls.length > 0
+            ? {
+                tool_calls: step.toolCalls.map((tc) => ({
+                  id: tc.id,
+                  type: "function",
+                  function: {
+                    name: tc.name,
+                    arguments: tc.argsJson || "{}",
+                  },
+                })),
+              }
+            : {}),
+        });
+        for (const tc of step.toolCalls) {
+          out.push({
+            role: "tool",
+            tool_call_id: tc.id,
+            ...(isDeepSeek ? {} : { name: tc.name }),
+            content: tc.output,
+          });
+        }
+      }
+      continue;
+    }
+
     const content = msg.content ?? "";
     const reasoning = msg.reasoningRaw?.trim();
     if (!content && !reasoning) continue;
@@ -74,13 +129,14 @@ function applyReasoningParams(
   const isLocal = connection.isLocal || isLoopbackUrl(connection.baseUrl);
   if (isLocal && localPolicy) {
     const validEffort = localPolicy.supportedEfforts.includes(effort) ? effort : localPolicy.defaultEffort;
+    const wireEffort = validEffort === "off" ? "none" : validEffort;
     if (localPolicy.effortWireInTemplate) {
       body.chat_template_kwargs = {
         ...(localPolicy.templateKwargs ?? {}),
-        reasoning_effort: validEffort,
+        reasoning_effort: wireEffort,
       };
     } else {
-      body.reasoning_effort = validEffort;
+      body.reasoning_effort = wireEffort;
     }
     if (validEffort !== "off" && localPolicy.thinkingSampling) {
       Object.assign(body, localPolicy.thinkingSampling);
@@ -148,18 +204,43 @@ function toTurnUsage(usage?: OpenAIChunk["usage"], timings?: OpenAIChunk["timing
 
 export const openAICompatibleAdapter: ProtocolAdapter = {
   async *stream(options: ProviderStreamOptions): AsyncIterable<ProviderDeltaEvent> {
-    const { connection, apiKey, modelId, reasoningEffort, messages, localPolicy, signal } = options;
+    const {
+      connection,
+      apiKey,
+      modelId,
+      reasoningEffort,
+      messages,
+      tools,
+      extraSystemPrompt,
+      localPolicy,
+      signal,
+    } = options;
     const isLocal = connection.isLocal || isLoopbackUrl(connection.baseUrl);
-    const preserveReasoning = isLocal ? (localPolicy?.preserveReasoningHistory ?? true) : connection.presetId === "deepseek";
-    const systemPrompt = buildSystemPrompt(localPolicy);
+    const isDeepSeek = connection.presetId === "deepseek" || connection.baseUrl.includes("api.deepseek.com");
+    const preserveReasoning = isLocal ? (localPolicy?.preserveReasoningHistory ?? true) : isDeepSeek;
+    const systemPrompt = buildSystemPrompt(localPolicy, extraSystemPrompt);
     const selectedModel = connection.models.find((m) => m.id === modelId);
+    const hasTools = Boolean(tools && tools.length > 0);
 
     const body: Record<string, unknown> = {
       model: modelId,
-      messages: buildOpenAIMessages(messages, systemPrompt, preserveReasoning),
+      messages: buildOpenAIMessages(messages, systemPrompt, preserveReasoning, isDeepSeek, hasTools),
       stream: true,
       stream_options: { include_usage: true },
       ...(isLocal ? { cache_prompt: true } : {}),
+      ...(hasTools
+        ? {
+            tools: tools!.map((t) => ({
+              type: "function",
+              function: {
+                name: t.name,
+                description: t.description,
+                parameters: t.inputSchema,
+              },
+            })),
+            ...(isLocal && localPolicy ? { parallel_tool_calls: localPolicy.parallelToolCalls } : {}),
+          }
+        : {}),
       ...(localPolicy?.outputLimit || selectedModel?.maxOutputTokens
         ? { max_tokens: localPolicy?.outputLimit ?? selectedModel?.maxOutputTokens }
         : {}),
@@ -191,6 +272,7 @@ export const openAICompatibleAdapter: ProtocolAdapter = {
 
     let lastUsage: OpenAIChunk["usage"];
     let lastTimings: OpenAIChunk["timings"];
+    const toolAcc = new Map<number, { id: string; name: string; argsJson: string }>();
 
     for await (const frame of readSseFrames(res.body, signal)) {
       const data = frame.data.trim();
@@ -214,7 +296,29 @@ export const openAICompatibleAdapter: ProtocolAdapter = {
         if (delta.content) {
           yield { type: "text-delta", text: delta.content };
         }
+        for (const tcDelta of delta.tool_calls ?? []) {
+          const idx = tcDelta.index ?? 0;
+          const cur = toolAcc.get(idx) ?? {
+            id: tcDelta.id || `call_${idx}`,
+            name: tcDelta.function?.name || "",
+            argsJson: "",
+          };
+          if (tcDelta.id) cur.id = tcDelta.id;
+          if (tcDelta.function?.name) cur.name = tcDelta.function.name;
+          if (tcDelta.function?.arguments) cur.argsJson += tcDelta.function.arguments;
+          toolAcc.set(idx, cur);
+        }
       }
+    }
+
+    for (const [, call] of [...toolAcc.entries()].sort(([a], [b]) => a - b)) {
+      if (!call.name) continue;
+      yield {
+        type: "tool-call",
+        id: call.id,
+        name: call.name as WorkspaceToolName,
+        argsJson: call.argsJson || "{}",
+      };
     }
 
     const finalUsage = toTurnUsage(lastUsage, lastTimings);

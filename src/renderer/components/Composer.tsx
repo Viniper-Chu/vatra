@@ -5,14 +5,30 @@ import {
   type ModelDescriptor,
   type ReasoningEffort,
 } from "../../shared/model-presets";
-import type { ChatMessage, ConnectionConfig, LocalModelStatus, QueuedMessage } from "../../shared/protocol";
-import { ContextTelemetry } from "./ContextTelemetry";
 import {
+  PERMISSION_MODES,
+  PERMISSION_MODE_DESCRIPTIONS,
+  PERMISSION_MODE_LABELS,
+  type ChatMessage,
+  type ConnectionConfig,
+  type LocalModelStatus,
+  type PermissionMode,
+  type QueuedMessage,
+  type WorkspaceFileItem,
+} from "../../shared/protocol";
+import { ContextTelemetry } from "./ContextTelemetry";
+import { FullAccessConfirmModal } from "./FullAccessConfirmModal";
+import {
+  AlertTriangleIcon,
   CheckIcon,
   ChevronDownIcon,
   CloseIcon,
+  FileTextIcon,
+  FolderIcon,
+  QuoteAskIcon,
   RefreshIcon,
   SendArrowIcon,
+  ShieldIcon,
   SteerIcon,
   StopSquareIcon,
   UndoIcon,
@@ -24,17 +40,25 @@ interface ComposerProps {
   selectedConnectionId: string;
   selectedModelId: string;
   selectedEffort: ReasoningEffort;
+  permissionMode: PermissionMode;
+  hasWorkspace: boolean;
   draftText: string;
+  quotedText: string | null;
   queuedMessages: QueuedMessage[];
   branchMessages: ChatMessage[];
   currentModelMeta?: ModelDescriptor;
   isRunning: boolean;
+  focusRequestKey?: number;
   onDraftChange: (next: string) => void;
+  onClearQuotedText: () => void;
   onSelectModel: (connectionId: string, modelId: string, effort: ReasoningEffort) => void;
   onSelectEffort: (effort: ReasoningEffort) => void;
-  onSend: (content: string) => Promise<void>;
+  onChangePermissionMode: (mode: PermissionMode) => Promise<void>;
+  onSearchWorkspaceFiles: (query: string) => Promise<{ workspaceRoot: string | null; files: WorkspaceFileItem[] }>;
+  onBindDirectoryQuick: () => Promise<void>;
+  onSend: (content: string, quotedText?: string) => Promise<void>;
   onEnqueue: (content: string) => Promise<void>;
-  onSteer: (content?: string, queueItemId?: string) => Promise<void>;
+  onSteer: (content?: string, queueItemId?: string, quotedText?: string) => Promise<void>;
   onRemoveQueued: (queueItemId: string, restoreToInput: boolean) => Promise<void>;
   onClearQueue: () => Promise<void>;
   onStop: () => Promise<void>;
@@ -48,14 +72,22 @@ export const Composer: React.FC<ComposerProps> = ({
   selectedConnectionId,
   selectedModelId,
   selectedEffort,
+  permissionMode,
+  hasWorkspace,
   draftText,
+  quotedText,
   queuedMessages,
   branchMessages,
   currentModelMeta,
   isRunning,
+  focusRequestKey,
   onDraftChange,
+  onClearQuotedText,
   onSelectModel,
   onSelectEffort,
+  onChangePermissionMode,
+  onSearchWorkspaceFiles,
+  onBindDirectoryQuick,
   onSend,
   onEnqueue,
   onSteer,
@@ -66,9 +98,19 @@ export const Composer: React.FC<ComposerProps> = ({
   onOpenSettings,
 }) => {
   const [modelMenuOpen, setModelMenuOpen] = useState(false);
+  const [permMenuOpen, setPermMenuOpen] = useState(false);
+  const [confirmingFullAccess, setConfirmingFullAccess] = useState(false);
   const [probing, setProbing] = useState(false);
+
+  const [mentionMatch, setMentionMatch] = useState<{ startIdx: number; query: string } | null>(null);
+  const [mentionFiles, setMentionFiles] = useState<WorkspaceFileItem[]>([]);
+  const [mentionHasRoot, setMentionHasRoot] = useState(hasWorkspace);
+  const [mentionIndex, setMentionIndex] = useState(0);
+
   const textareaRef = useRef<HTMLTextAreaElement>(null);
-  const menuRef = useRef<HTMLDivElement>(null);
+  const modelMenuRef = useRef<HTMLDivElement>(null);
+  const permMenuRef = useRef<HTMLDivElement>(null);
+  const mentionTimerRef = useRef<number | null>(null);
 
   const currentConnection =
     connections.find((c) => c.id === selectedConnectionId) ?? connections[0];
@@ -87,22 +129,85 @@ export const Composer: React.FC<ComposerProps> = ({
   }, [draftText]);
 
   useEffect(() => {
-    if (!modelMenuOpen) return;
-    const close = (e: MouseEvent) => {
-      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+    if (focusRequestKey && textareaRef.current) {
+      textareaRef.current.focus();
+    }
+  }, [focusRequestKey]);
+
+  useEffect(() => {
+    const closeMenus = (e: MouseEvent) => {
+      if (modelMenuRef.current && !modelMenuRef.current.contains(e.target as Node)) {
         setModelMenuOpen(false);
       }
+      if (permMenuRef.current && !permMenuRef.current.contains(e.target as Node)) {
+        setPermMenuOpen(false);
+      }
     };
-    window.addEventListener("mousedown", close);
-    return () => window.removeEventListener("mousedown", close);
-  }, [modelMenuOpen]);
+    window.addEventListener("mousedown", closeMenus);
+    return () => window.removeEventListener("mousedown", closeMenus);
+  }, []);
+
+  const detectMention = (text: string, cursor: number) => {
+    const before = text.slice(0, cursor);
+    const match = /(?:^|\s)@([^\s@]*)$/u.exec(before);
+    if (!match) {
+      setMentionMatch(null);
+      return;
+    }
+    const query = match[1];
+    const startIdx = before.length - query.length - 1;
+    setMentionMatch({ startIdx, query });
+  };
+
+  useEffect(() => {
+    if (!mentionMatch) {
+      setMentionFiles([]);
+      return;
+    }
+    if (mentionTimerRef.current !== null) {
+      window.clearTimeout(mentionTimerRef.current);
+    }
+    mentionTimerRef.current = window.setTimeout(() => {
+      mentionTimerRef.current = null;
+      void onSearchWorkspaceFiles(mentionMatch.query).then((res) => {
+        setMentionHasRoot(Boolean(res.workspaceRoot));
+        setMentionFiles(res.files);
+        setMentionIndex(0);
+      });
+    }, 100);
+    return () => {
+      if (mentionTimerRef.current !== null) {
+        window.clearTimeout(mentionTimerRef.current);
+      }
+    };
+  }, [mentionMatch?.query, onSearchWorkspaceFiles]);
+
+  const applyMentionSelection = (relativePath: string) => {
+    if (!mentionMatch || !textareaRef.current) return;
+    const el = textareaRef.current;
+    const cursor = el.selectionStart ?? draftText.length;
+    const before = draftText.slice(0, mentionMatch.startIdx);
+    const after = draftText.slice(cursor);
+    const insertion = `@${relativePath} `;
+    const nextText = `${before}${insertion}${after}`;
+    onDraftChange(nextText);
+    setMentionMatch(null);
+    const nextPos = before.length + insertion.length;
+    window.requestAnimationFrame(() => {
+      el.focus();
+      el.setSelectionRange(nextPos, nextPos);
+    });
+  };
 
   const submitSend = async () => {
     const trimmed = draftText.trim();
     if (!trimmed) return;
+    const activeQuote = quotedText ?? undefined;
     onDraftChange("");
+    onClearQuotedText();
+    setMentionMatch(null);
     try {
-      await onSend(trimmed);
+      await onSend(trimmed, activeQuote);
     } catch {
       onDraftChange(trimmed);
     }
@@ -112,6 +217,7 @@ export const Composer: React.FC<ComposerProps> = ({
     const trimmed = draftText.trim();
     if (!trimmed) return;
     onDraftChange("");
+    setMentionMatch(null);
     try {
       await onEnqueue(trimmed);
     } catch {
@@ -122,9 +228,12 @@ export const Composer: React.FC<ComposerProps> = ({
   const submitSteer = async () => {
     const trimmed = draftText.trim();
     if (!trimmed) return;
+    const activeQuote = quotedText ?? undefined;
     onDraftChange("");
+    onClearQuotedText();
+    setMentionMatch(null);
     try {
-      await onSteer(trimmed);
+      await onSteer(trimmed, undefined, activeQuote);
     } catch {
       onDraftChange(trimmed);
     }
@@ -145,6 +254,71 @@ export const Composer: React.FC<ComposerProps> = ({
   return (
     <div className="v-composer-dock">
       <div className="v-composer-shell">
+        {mentionMatch ? (
+          <div className="v-popover v-mention-popover v-scroll" data-origin="bottom-left">
+            {!mentionHasRoot ? (
+              <button
+                type="button"
+                className="v-popover-item"
+                style={{ color: "var(--accent)" }}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => {
+                  setMentionMatch(null);
+                  void onBindDirectoryQuick();
+                }}
+              >
+                <span>绑定本地工作目录后可使用 @ 引用文件</span>
+                <FolderIcon size={13} />
+              </button>
+            ) : mentionFiles.length === 0 ? (
+              <div style={{ padding: "8px 10px", fontSize: 12, color: "var(--text-muted)" }}>
+                工作区内没有匹配的文件
+              </div>
+            ) : (
+              mentionFiles.map((file, idx) => (
+                <button
+                  key={file.relativePath}
+                  type="button"
+                  className="v-popover-item v-mention-item"
+                  data-active={idx === mentionIndex ? "true" : "false"}
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    applyMentionSelection(file.relativePath);
+                  }}
+                >
+                  <span style={{ display: "inline-flex", alignItems: "center", gap: 7, minWidth: 0 }}>
+                    <FileTextIcon size={13} />
+                    <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                      {file.relativePath}
+                    </span>
+                  </span>
+                </button>
+              ))
+            )}
+          </div>
+        ) : null}
+
+        {quotedText ? (
+          <div className="v-quote-banner">
+            <span className="v-quote-icon">
+              <QuoteAskIcon size={12} />
+            </span>
+            <span className="v-quote-preview" title={quotedText}>
+              {quotedText.replace(/\s+/gu, " ")}
+            </span>
+            <button
+              type="button"
+              className="v-ghost-btn v-icon-btn"
+              style={{ width: 22, height: 22 }}
+              title="取消局部引用"
+              aria-label="取消引用"
+              onClick={onClearQuotedText}
+            >
+              <CloseIcon size={12} />
+            </button>
+          </div>
+        ) : null}
+
         {queuedMessages.length > 0 ? (
           <div className="v-queue-strip">
             <div className="v-queue-head">
@@ -227,11 +401,45 @@ export const Composer: React.FC<ComposerProps> = ({
           placeholder={
             isRunning
               ? "生成中：按 Enter 加入待发队列，按 ⌘+Enter 立即引导回答…"
-              : "输入消息或数学问题…"
+              : hasWorkspace
+                ? "输入消息，或输入 @ 引用工作区文件…"
+                : "输入消息或数学问题…"
           }
-          onChange={(e) => onDraftChange(e.target.value)}
+          onChange={(e) => {
+            const val = e.target.value;
+            onDraftChange(val);
+            detectMention(val, e.target.selectionStart ?? val.length);
+          }}
+          onClick={(e) => {
+            const target = e.target as HTMLTextAreaElement;
+            detectMention(target.value, target.selectionStart ?? target.value.length);
+          }}
           onKeyDown={(e) => {
             if (e.nativeEvent.isComposing) return;
+
+            if (mentionMatch && mentionHasRoot && mentionFiles.length > 0) {
+              if (e.key === "ArrowDown") {
+                e.preventDefault();
+                setMentionIndex((i) => (i + 1) % mentionFiles.length);
+                return;
+              }
+              if (e.key === "ArrowUp") {
+                e.preventDefault();
+                setMentionIndex((i) => (i - 1 + mentionFiles.length) % mentionFiles.length);
+                return;
+              }
+              if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey && !e.metaKey && !e.ctrlKey)) {
+                e.preventDefault();
+                applyMentionSelection(mentionFiles[mentionIndex]?.relativePath ?? mentionFiles[0].relativePath);
+                return;
+              }
+              if (e.key === "Escape") {
+                e.preventDefault();
+                setMentionMatch(null);
+                return;
+              }
+            }
+
             if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
               e.preventDefault();
               if (!draftText.trim()) return;
@@ -249,13 +457,16 @@ export const Composer: React.FC<ComposerProps> = ({
         <div className="v-composer-bar">
           <div className="v-composer-left">
             {/* 模型下拉触发器（无框悬停） */}
-            <div ref={menuRef} style={{ position: "relative" }}>
+            <div ref={modelMenuRef} style={{ position: "relative" }}>
               <button
                 type="button"
                 className="v-ghost-btn v-model-trigger"
                 data-active={modelMenuOpen ? "true" : "false"}
                 title="选择模型"
-                onClick={() => setModelMenuOpen((o) => !o)}
+                onClick={() => {
+                  setPermMenuOpen(false);
+                  setModelMenuOpen((o) => !o);
+                }}
               >
                 {currentConnection?.isLocal ? (
                   <span
@@ -370,6 +581,70 @@ export const Composer: React.FC<ComposerProps> = ({
                 );
               })}
             </div>
+
+            {/* 四档访问模式触发器（去掉“权限”前缀，完全访问常驻标红） */}
+            <div ref={permMenuRef} style={{ position: "relative" }}>
+              <button
+                type="button"
+                className="v-ghost-btn v-perm-trigger"
+                data-active={permMenuOpen ? "true" : "false"}
+                data-danger={permissionMode === "full" ? "true" : undefined}
+                title={PERMISSION_MODE_DESCRIPTIONS[permissionMode]}
+                aria-label={`当前模式：${PERMISSION_MODE_LABELS[permissionMode]}`}
+                onClick={() => {
+                  setModelMenuOpen(false);
+                  setPermMenuOpen((o) => !o);
+                }}
+              >
+                {permissionMode === "full" ? <AlertTriangleIcon size={12} /> : <ShieldIcon size={12} />}
+                <span>{PERMISSION_MODE_LABELS[permissionMode]}</span>
+                <ChevronDownIcon size={11} />
+              </button>
+
+              {permMenuOpen ? (
+                <div
+                  className="v-popover"
+                  data-origin="bottom-left"
+                  style={{ bottom: 36, left: 0, width: 266 }}
+                >
+                  {PERMISSION_MODES.map((mode) => {
+                    const isCurrent = permissionMode === mode;
+                    const isDanger = mode === "full";
+                    return (
+                      <button
+                        key={mode}
+                        type="button"
+                        className="v-popover-item"
+                        data-danger={isDanger ? "true" : undefined}
+                        style={{ alignItems: "flex-start", padding: "8px 10px" }}
+                        onClick={() => {
+                          setPermMenuOpen(false);
+                          if (mode === "full" && permissionMode !== "full") {
+                            setConfirmingFullAccess(true);
+                            return;
+                          }
+                          void onChangePermissionMode(mode);
+                        }}
+                      >
+                        <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+                          <span style={{ fontWeight: isCurrent ? 600 : 500 }}>
+                            {PERMISSION_MODE_LABELS[mode]}
+                          </span>
+                          <span style={{ fontSize: 11.5, color: "var(--text-muted)", lineHeight: 1.4 }}>
+                            {PERMISSION_MODE_DESCRIPTIONS[mode]}
+                          </span>
+                        </div>
+                        {isCurrent ? (
+                          <span style={{ color: isDanger ? "var(--danger)" : "var(--accent)", marginTop: 2 }}>
+                            <CheckIcon size={14} />
+                          </span>
+                        ) : null}
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : null}
+            </div>
           </div>
 
           <div className="v-composer-right">
@@ -426,6 +701,16 @@ export const Composer: React.FC<ComposerProps> = ({
           </div>
         </div>
       </div>
+
+      <FullAccessConfirmModal
+        open={confirmingFullAccess}
+        scopeLabel="当前对话"
+        onCancel={() => setConfirmingFullAccess(false)}
+        onConfirm={() => {
+          setConfirmingFullAccess(false);
+          void onChangePermissionMode("full");
+        }}
+      />
     </div>
   );
 };

@@ -10,13 +10,18 @@ import {
   type ReasoningEffort,
   type VendorPresetId,
 } from "../../shared/model-presets";
-import type {
-  AppSettings,
-  ConnectionConfig,
-  ConnectionSaveInput,
-  ConnectionTestResult,
-  ThemeMode,
+import {
+  PERMISSION_MODES,
+  PERMISSION_MODE_DESCRIPTIONS,
+  PERMISSION_MODE_LABELS,
+  type AppSettings,
+  type ConnectionConfig,
+  type ConnectionSaveInput,
+  type ConnectionTestResult,
+  type PermissionMode,
+  type ThemeMode,
 } from "../../shared/protocol";
+import { FullAccessConfirmModal } from "./FullAccessConfirmModal";
 import { CloseIcon, PlusIcon } from "./Icons";
 
 interface SettingsModalProps {
@@ -25,6 +30,7 @@ interface SettingsModalProps {
   connections: ConnectionConfig[];
   onClose: () => void;
   onUpdateTheme: (mode: ThemeMode) => Promise<void>;
+  onUpdateDefaultPermission: (mode: PermissionMode) => Promise<void>;
   onSaveConnection: (input: ConnectionSaveInput) => Promise<void>;
   onDeleteConnection: (id: string) => Promise<void>;
   onTestConnection: (params: { id?: string; draft?: ConnectionSaveInput }) => Promise<ConnectionTestResult>;
@@ -42,6 +48,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   connections,
   onClose,
   onUpdateTheme,
+  onUpdateDefaultPermission,
   onSaveConnection,
   onDeleteConnection,
   onTestConnection,
@@ -59,6 +66,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<ConnectionTestResult | null>(null);
   const [errorText, setErrorText] = useState<string | null>(null);
+  const [confirmingFullAccess, setConfirmingFullAccess] = useState(false);
 
   const loadFromConnection = (conn: ConnectionConfig) => {
     setSelectedId(conn.id);
@@ -233,6 +241,40 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   {opt.label}
                 </button>
               ))}
+            </div>
+          </section>
+
+          <div style={{ borderTop: "1px solid var(--border-hairline)" }} />
+
+          {/* 新建会话默认访问档位（无“权限”前缀） */}
+          <section style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
+              <div>
+                <div style={{ fontWeight: 500 }}>新对话默认模式</div>
+                <div style={{ fontSize: 12.5, color: settings.defaultPermissionMode === "full" ? "var(--danger)" : "var(--text-muted)" }}>
+                  {PERMISSION_MODE_DESCRIPTIONS[settings.defaultPermissionMode]}
+                </div>
+              </div>
+              <div className="v-segmented" role="group" aria-label="新对话默认模式">
+                {PERMISSION_MODES.map((mode) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    className="v-segmented-item"
+                    data-active={settings.defaultPermissionMode === mode ? "true" : "false"}
+                    data-danger={mode === "full" && settings.defaultPermissionMode === "full" ? "true" : undefined}
+                    onClick={() => {
+                      if (mode === "full" && settings.defaultPermissionMode !== "full") {
+                        setConfirmingFullAccess(true);
+                        return;
+                      }
+                      void onUpdateDefaultPermission(mode);
+                    }}
+                  >
+                    {PERMISSION_MODE_LABELS[mode]}
+                  </button>
+                ))}
+              </div>
             </div>
           </section>
 
@@ -464,6 +506,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </section>
         </div>
       </div>
+
+      <FullAccessConfirmModal
+        open={confirmingFullAccess}
+        scopeLabel="所有新建对话的默认模式"
+        onCancel={() => setConfirmingFullAccess(false)}
+        onConfirm={() => {
+          setConfirmingFullAccess(false);
+          void onUpdateDefaultPermission("full");
+        }}
+      />
     </div>
   );
 };

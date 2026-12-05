@@ -37,6 +37,7 @@ interface SidebarProps {
   ) => Promise<void>;
   onDeleteProject: (projectId: string) => Promise<void>;
   onReorderProjects: (projectIds: string[]) => Promise<void>;
+  onOpenProjectSettings: (project: ProjectSummary) => void;
   onPickDirectory: () => Promise<string | null>;
   onOpenSettings: () => void;
 }
@@ -85,6 +86,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onUpdateProject,
   onDeleteProject,
   onReorderProjects,
+  onOpenProjectSettings,
   onPickDirectory,
   onOpenSettings,
 }) => {
@@ -294,7 +296,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
         }
 
         if (latestTarget.kind === "session") {
-          // Codex 式自由排布：如果在「按最近时间」视图里手工拖拽非置顶会话，自动转为「按手动顺序」保序
           if (sortMode === "time" && !latestTarget.pinned && !dragged.pinned) {
             onChangeSortMode("manual");
           }
@@ -663,7 +664,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </div>
         ) : (
           <>
-            {/* 置顶分区 */}
             {pinnedSessions.length > 0 ? (
               <div className="v-sidebar-section" data-drop-pinned-zone="true">
                 <div className="v-section-label">
@@ -674,7 +674,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
               </div>
             ) : null}
 
-            {/* 主体视图：按项目分组 vs 按时间 / 手动序列 */}
             {sortMode === "project" ? (
               <>
                 {orderedProjects.map((proj) => {
@@ -737,7 +736,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
                             }}
                           />
                         ) : (
-                          <span className="v-project-name" title={proj.folderPath ? `${proj.name} (${proj.folderPath})` : proj.name}>
+                          <span
+                            className="v-project-name"
+                            title={proj.folderPath ? `${proj.name} (${proj.folderPath})` : proj.name}
+                          >
                             {proj.name}
                           </span>
                         )}
@@ -776,9 +778,19 @@ export const Sidebar: React.FC<SidebarProps> = ({
                           <div
                             className="v-popover"
                             data-origin="top-right"
-                            style={{ top: 28, right: 4, minWidth: 162 }}
+                            style={{ top: 28, right: 4, minWidth: 168 }}
                             onClick={(e) => e.stopPropagation()}
                           >
+                            <button
+                              type="button"
+                              className="v-popover-item"
+                              onClick={() => {
+                                setMenuProjectId(null);
+                                onOpenProjectSettings(proj);
+                              }}
+                            >
+                              项目规范与目录设置…
+                            </button>
                             <button
                               type="button"
                               className="v-popover-item"

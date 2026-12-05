@@ -1,6 +1,13 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import type { BranchSiblingInfo } from "../../shared/branch-tree";
-import type { ChatMessage, ThinkingSegment } from "../../shared/protocol";
+import type {
+  ApprovalDecision,
+  ChatMessage,
+  PendingToolApproval,
+  ThinkingSegment,
+  ToolCallRecord,
+  WorkspaceCheckpoint,
+} from "../../shared/protocol";
 import { renderMarkdownHtml } from "../lib/markdown";
 import { DerivativeFieldCanvas } from "./DerivativeFieldCanvas";
 import {
@@ -10,19 +17,30 @@ import {
   ChevronRightIcon,
   CopyIcon,
   EditPencilIcon,
+  FileTextIcon,
+  HistoryUndoIcon,
+  QuoteAskIcon,
   RefreshIcon,
+  ShieldIcon,
+  TerminalIcon,
   VatreMark,
 } from "./Icons";
 
 interface MessageListProps {
   messages: ChatMessage[];
   branchByMessageId: Record<string, BranchSiblingInfo>;
+  checkpoints: WorkspaceCheckpoint[];
+  pendingApproval: PendingToolApproval | null;
   modelLabel?: string;
   isRunning: boolean;
   onRegenerate: (assistantMessageId: string) => Promise<void>;
   onEditAndResend: (userMessageId: string, newContent: string) => Promise<void>;
   onSwitchBranch: (targetMessageId: string) => Promise<void>;
   onResumeInterrupted: (assistantMessageId: string) => Promise<void>;
+  onRespondApproval: (approvalId: string, decision: ApprovalDecision) => Promise<void>;
+  onPreviewCheckpoint: (checkpointId: string) => Promise<void>;
+  onRestoreCheckpoint: (checkpointId: string) => Promise<void>;
+  onQuoteSelection: (quotedText: string) => void;
 }
 
 function formatDuration(ms: number): string {
@@ -39,6 +57,41 @@ function useLiveElapsedMs(startedAt: number | null): number | null {
   }, [startedAt]);
   if (startedAt === null) return null;
   return Math.max(0, now - startedAt);
+}
+
+// 从用户划选的 Range 中精准提取含 KaTeX 原始 LaTeX 的文本，避免双层 MathML 重复
+function extractSelectionWithLatex(containerRoot: HTMLElement): { text: string; rect: DOMRect } | null {
+  const sel = window.getSelection();
+  if (!sel || sel.isCollapsed || sel.rangeCount === 0) return null;
+  const range = sel.getRangeAt(0);
+  const ancestor = range.commonAncestorContainer;
+  const ancestorEl = ancestor.nodeType === Node.ELEMENT_NODE ? (ancestor as HTMLElement) : ancestor.parentElement;
+  if (!ancestorEl || !containerRoot.contains(ancestorEl)) return null;
+  const msgScope = ancestorEl.closest(".v-prose, .v-msg-user");
+  if (!msgScope) return null;
+
+  const holder = document.createElement("div");
+  holder.appendChild(range.cloneContents());
+
+  for (const displayEl of holder.querySelectorAll(".katex-display")) {
+    const tex = displayEl.querySelector('annotation[encoding="application/x-tex"]')?.textContent?.trim();
+    if (tex) {
+      displayEl.replaceWith(document.createTextNode(`\n$$\n${tex}\n$$\n`));
+    }
+  }
+  for (const inlineEl of holder.querySelectorAll(".katex")) {
+    const tex = inlineEl.querySelector('annotation[encoding="application/x-tex"]')?.textContent?.trim();
+    if (tex) {
+      inlineEl.replaceWith(document.createTextNode(`$${tex}$`));
+    }
+  }
+
+  const text = (holder.textContent ?? "").replace(/\n{3,}/gu, "\n\n").trim();
+  if (text.length < 2) return null;
+
+  const rect = range.getBoundingClientRect();
+  if (rect.width === 0 && rect.height === 0) return null;
+  return { text, rect };
 }
 
 const BranchSwitcher: React.FC<{
@@ -139,6 +192,192 @@ const ThinkingBlock: React.FC<{
   );
 };
 
+const TOOL_STATUS_LABELS: Record<ToolCallRecord["status"], string> = {
+  running: "执行中",
+  awaiting_approval: "待确认",
+  completed: "完成",
+  denied: "已拒绝",
+  error: "失败",
+};
+
+const ToolCallsBlock: React.FC<{ toolCalls: ToolCallRecord[] }> = ({ toolCalls }) => {
+  const [expanded, setExpanded] = useState(false);
+  if (toolCalls.length === 0) return null;
+
+  const activeTool = toolCalls.find((tc) => tc.status === "running" || tc.status === "awaiting_approval");
+  const summaryLabel = activeTool
+    ? activeTool.title
+    : `执行了 ${toolCalls.length} 项工作区操作`;
+
+  return (
+    <div className="v-tools-block">
+      <button
+        type="button"
+        className="v-ghost-btn v-thinking-toggle"
+        onClick={() => setExpanded((o) => !o)}
+      >
+        <ChevronIcon size={12} rotated={expanded} />
+        {activeTool ? <span className="v-dot v-dot-pulse" /> : null}
+        <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+          <span>{summaryLabel}</span>
+        </span>
+      </button>
+
+      {expanded ? (
+        <div className="v-tools-body">
+          {toolCalls.map((tc) => (
+            <div key={tc.id} className="v-tool-item">
+              <div className="v-tool-item-head">
+                <span style={{ display: "inline-flex", alignItems: "center", gap: 6, minWidth: 0 }}>
+                  {tc.name === "run_command" ? <TerminalIcon size={12} /> : <FileTextIcon size={12} />}
+                  <span style={{ fontWeight: 500, color: "var(--text-primary)" }}>{tc.title}</span>
+                </span>
+                <span
+                  className="v-tool-status"
+                  data-status={tc.status}
+                >
+                  {TOOL_STATUS_LABELS[tc.status]}
+                </span>
+              </div>
+              {tc.output ? (
+                <pre className="v-tool-output v-scroll">{tc.output.slice(0, 1200)}</pre>
+              ) : null}
+            </div>
+          ))}
+        </div>
+      ) : null}
+    </div>
+  );
+};
+
+const ApprovalCard: React.FC<{
+  approval: PendingToolApproval;
+  onRespond: (approvalId: string, decision: ApprovalDecision) => Promise<void>;
+}> = ({ approval, onRespond }) => {
+  const [submitting, setSubmitting] = useState(false);
+
+  const act = async (decision: ApprovalDecision) => {
+    setSubmitting(true);
+    try {
+      await onRespond(approval.id, decision);
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <div className="v-approval-card">
+      <div className="v-approval-head">
+        <span style={{ display: "inline-flex", alignItems: "center", gap: 7, fontWeight: 600 }}>
+          <ShieldIcon size={14} />
+          <span>{approval.title}</span>
+        </span>
+        <span className="v-approval-risk" data-risk={approval.riskLevel}>
+          {approval.riskLevel === "sensitive" ? "敏感路径/高风险" : approval.riskLevel === "command" ? "终端命令" : "文件修改"}
+        </span>
+      </div>
+      <pre className="v-approval-preview v-scroll">{approval.preview}</pre>
+      <div className="v-approval-actions">
+        <button
+          type="button"
+          className="v-ghost-btn"
+          style={{ padding: "5px 11px", fontSize: 12.5, color: "var(--danger)" }}
+          disabled={submitting}
+          onClick={() => void act("deny")}
+        >
+          拒绝
+        </button>
+        <button
+          type="button"
+          className="v-ghost-btn"
+          style={{ padding: "5px 11px", fontSize: 12.5 }}
+          disabled={submitting}
+          onClick={() => void act("approve_session")}
+        >
+          本会话允许此类
+        </button>
+        <button
+          type="button"
+          className="v-primary-btn"
+          style={{ padding: "5px 13px", fontSize: 12.5 }}
+          disabled={submitting}
+          onClick={() => void act("approve_once")}
+        >
+          允许一次
+        </button>
+      </div>
+    </div>
+  );
+};
+
+const CheckpointBar: React.FC<{
+  checkpoint: WorkspaceCheckpoint;
+  isRunning: boolean;
+  onPreview: (checkpointId: string) => Promise<void>;
+  onRestore: (checkpointId: string) => Promise<void>;
+}> = ({ checkpoint, isRunning, onPreview, onRestore }) => {
+  const [confirming, setConfirming] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  const totalAdd = checkpoint.files.reduce((s, f) => s + f.addedLines, 0);
+  const totalDel = checkpoint.files.reduce((s, f) => s + f.removedLines, 0);
+
+  const handleRestore = async () => {
+    if (!confirming) {
+      setConfirming(true);
+      return;
+    }
+    setBusy(true);
+    try {
+      await onRestore(checkpoint.id);
+      setConfirming(false);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="v-checkpoint-bar" data-reverted={checkpoint.reverted ? "true" : "false"}>
+      <div className="v-checkpoint-info">
+        <HistoryUndoIcon size={13} />
+        <span>{checkpoint.label}</span>
+        <span className="v-tabular v-checkpoint-counts">
+          <span style={{ color: "var(--success)" }}>+{totalAdd}</span>
+          <span style={{ color: "var(--danger)" }}>-{totalDel}</span>
+        </span>
+      </div>
+
+      <div className="v-checkpoint-actions">
+        <button
+          type="button"
+          className="v-ghost-btn"
+          style={{ padding: "2px 8px", fontSize: 12 }}
+          onClick={() => void onPreview(checkpoint.id)}
+        >
+          查看改动
+        </button>
+        {checkpoint.reverted ? (
+          <span style={{ fontSize: 11.5, color: "var(--text-muted)", padding: "0 6px" }}>已撤回</span>
+        ) : (
+          <button
+            type="button"
+            className="v-ghost-btn"
+            style={{
+              padding: "2px 8px",
+              fontSize: 12,
+              color: confirming ? "var(--danger)" : "var(--accent)",
+            }}
+            disabled={isRunning || busy}
+            onClick={() => void handleRestore()}
+          >
+            {confirming ? "确认恢复" : "撤回修改"}
+          </button>
+        )}
+      </div>
+    </div>
+  );
+};
+
 const UserMessageItem: React.FC<{
   message: ChatMessage;
   branchInfo?: BranchSiblingInfo;
@@ -219,6 +458,13 @@ const UserMessageItem: React.FC<{
 
   return (
     <div className="v-msg-user-group" data-turn-anchor={message.id}>
+      {message.quotedText ? (
+        <div className="v-msg-quote" title={message.quotedText}>
+          <QuoteAskIcon size={11} />
+          <span>{message.quotedText.replace(/\s+/gu, " ")}</span>
+        </div>
+      ) : null}
+
       <div className="v-msg-user-wrap">
         <div className="v-msg-user-actions">
           <button
@@ -249,6 +495,16 @@ const UserMessageItem: React.FC<{
         <div className="v-msg-user">{message.content}</div>
       </div>
 
+      {message.referencedFiles && message.referencedFiles.length > 0 ? (
+        <div className="v-msg-ref-row">
+          {message.referencedFiles.map((file) => (
+            <span key={file} className="v-msg-ref-chip">
+              @{file}
+            </span>
+          ))}
+        </div>
+      ) : null}
+
       {branchInfo ? (
         <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 4 }}>
           <BranchSwitcher
@@ -265,19 +521,29 @@ const UserMessageItem: React.FC<{
 const AssistantMessageItem: React.FC<{
   message: ChatMessage;
   branchInfo?: BranchSiblingInfo;
+  messageCheckpoints: WorkspaceCheckpoint[];
+  pendingApproval: PendingToolApproval | null;
   isLastAssistant: boolean;
   isRunning: boolean;
   onRegenerate: (assistantMessageId: string) => Promise<void>;
   onSwitchBranch: (targetMessageId: string) => Promise<void>;
   onResumeInterrupted: (assistantMessageId: string) => Promise<void>;
+  onRespondApproval: (approvalId: string, decision: ApprovalDecision) => Promise<void>;
+  onPreviewCheckpoint: (checkpointId: string) => Promise<void>;
+  onRestoreCheckpoint: (checkpointId: string) => Promise<void>;
 }> = ({
   message,
   branchInfo,
+  messageCheckpoints,
+  pendingApproval,
   isLastAssistant,
   isRunning,
   onRegenerate,
   onSwitchBranch,
   onResumeInterrupted,
+  onRespondApproval,
+  onPreviewCheckpoint,
+  onRestoreCheckpoint,
 }) => {
   const [copiedReply, setCopiedReply] = useState(false);
   const proseRef = useRef<HTMLDivElement>(null);
@@ -320,12 +586,20 @@ const AssistantMessageItem: React.FC<{
     Boolean(branchInfo) ||
     Boolean(message.steered);
 
+  const showApprovalHere = pendingApproval && pendingApproval.messageId === message.id;
+
   return (
     <div className="v-msg-assistant">
       <ThinkingBlock
         segments={message.thinkingSegments}
         isStreaming={message.status === "streaming"}
       />
+
+      <ToolCallsBlock toolCalls={message.toolCalls ?? []} />
+
+      {showApprovalHere ? (
+        <ApprovalCard approval={pendingApproval} onRespond={onRespondApproval} />
+      ) : null}
 
       {message.content ? (
         <div
@@ -334,11 +608,24 @@ const AssistantMessageItem: React.FC<{
           onClick={(e) => void handleProseClick(e)}
           dangerouslySetInnerHTML={{ __html: renderedHtml }}
         />
-      ) : message.status === "streaming" && message.thinkingSegments.length === 0 ? (
+      ) : message.status === "streaming" &&
+        message.thinkingSegments.length === 0 &&
+        (message.toolCalls?.length ?? 0) === 0 &&
+        !showApprovalHere ? (
         <div style={{ display: "flex", alignItems: "center", gap: 6, color: "var(--text-muted)", fontSize: 13 }}>
           <span className="v-dot v-dot-pulse" />
         </div>
       ) : null}
+
+      {messageCheckpoints.map((cp) => (
+        <CheckpointBar
+          key={cp.id}
+          checkpoint={cp}
+          isRunning={isRunning}
+          onPreview={onPreviewCheckpoint}
+          onRestore={onRestoreCheckpoint}
+        />
+      ))}
 
       {message.status === "error" && message.errorText ? (
         <div className="v-msg-error">{message.errorText}</div>
@@ -410,21 +697,37 @@ const AssistantMessageItem: React.FC<{
 export const MessageList: React.FC<MessageListProps> = ({
   messages,
   branchByMessageId,
+  checkpoints,
+  pendingApproval,
   modelLabel,
   isRunning,
   onRegenerate,
   onEditAndResend,
   onSwitchBranch,
   onResumeInterrupted,
+  onRespondApproval,
+  onPreviewCheckpoint,
+  onRestoreCheckpoint,
+  onQuoteSelection,
 }) => {
+  const areaRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const stickToBottomRef = useRef(true);
   const [activeTurnIdx, setActiveTurnIdx] = useState(0);
+  const [selectionBubble, setSelectionBubble] = useState<{
+    text: string;
+    x: number;
+    y: number;
+  } | null>(null);
 
   const userTurns = useMemo(() => messages.filter((m) => m.role === "user"), [messages]);
   const lastAssistantId = useMemo(
     () => messages.filter((m) => m.role === "assistant").at(-1)?.id ?? null,
     [messages],
+  );
+  const standaloneCheckpoints = useMemo(
+    () => checkpoints.filter((cp) => cp.messageId === null),
+    [checkpoints],
   );
 
   const updateActiveTurnFromScroll = () => {
@@ -442,6 +745,7 @@ export const MessageList: React.FC<MessageListProps> = ({
   };
 
   const handleScroll = () => {
+    setSelectionBubble(null);
     const el = scrollRef.current;
     if (!el) return;
     const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
@@ -454,7 +758,39 @@ export const MessageList: React.FC<MessageListProps> = ({
     if (!el || !stickToBottomRef.current) return;
     el.scrollTop = el.scrollHeight;
     updateActiveTurnFromScroll();
-  }, [messages]);
+  }, [messages, pendingApproval]);
+
+  useEffect(() => {
+    const checkSelection = () => {
+      const root = areaRef.current;
+      if (!root) return;
+      const extracted = extractSelectionWithLatex(root);
+      if (!extracted) {
+        setSelectionBubble(null);
+        return;
+      }
+      const rootRect = root.getBoundingClientRect();
+      const x = Math.max(
+        56,
+        Math.min(rootRect.width - 70, extracted.rect.left - rootRect.left + extracted.rect.width * 0.5),
+      );
+      const y = Math.max(54, extracted.rect.top - rootRect.top - 36);
+      setSelectionBubble({ text: extracted.text, x, y });
+    };
+
+    const onMouseUp = () => window.setTimeout(checkSelection, 10);
+    const onSelectionChange = () => {
+      const sel = window.getSelection();
+      if (!sel || sel.isCollapsed) setSelectionBubble(null);
+    };
+
+    window.addEventListener("mouseup", onMouseUp);
+    document.addEventListener("selectionchange", onSelectionChange);
+    return () => {
+      window.removeEventListener("mouseup", onMouseUp);
+      document.removeEventListener("selectionchange", onSelectionChange);
+    };
+  }, []);
 
   const scrollToTurn = (messageId: string, idx: number) => {
     const el = scrollRef.current;
@@ -485,7 +821,24 @@ export const MessageList: React.FC<MessageListProps> = ({
   }
 
   return (
-    <div className="v-messages-area">
+    <div ref={areaRef} className="v-messages-area">
+      {selectionBubble ? (
+        <button
+          type="button"
+          className="v-selection-pill"
+          style={{ left: selectionBubble.x, top: selectionBubble.y }}
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => {
+            onQuoteSelection(selectionBubble.text);
+            setSelectionBubble(null);
+            window.getSelection()?.removeAllRanges();
+          }}
+        >
+          <QuoteAskIcon size={12} />
+          <span>引用追问</span>
+        </button>
+      ) : null}
+
       {userTurns.length >= 3 ? (
         <nav className="v-turn-rail" aria-label="对话轮次导轨">
           {userTurns.map((turn, idx) => (
@@ -524,14 +877,29 @@ export const MessageList: React.FC<MessageListProps> = ({
                 key={msg.id}
                 message={msg}
                 branchInfo={branchByMessageId[msg.id]}
+                messageCheckpoints={checkpoints.filter((cp) => cp.messageId === msg.id)}
+                pendingApproval={pendingApproval}
                 isLastAssistant={msg.id === lastAssistantId}
                 isRunning={isRunning}
                 onRegenerate={onRegenerate}
                 onSwitchBranch={onSwitchBranch}
                 onResumeInterrupted={onResumeInterrupted}
+                onRespondApproval={onRespondApproval}
+                onPreviewCheckpoint={onPreviewCheckpoint}
+                onRestoreCheckpoint={onRestoreCheckpoint}
               />
             ),
           )}
+
+          {standaloneCheckpoints.map((cp) => (
+            <CheckpointBar
+              key={cp.id}
+              checkpoint={cp}
+              isRunning={isRunning}
+              onPreview={onPreviewCheckpoint}
+              onRestore={onRestoreCheckpoint}
+            />
+          ))}
         </div>
       </div>
     </div>

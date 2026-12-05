@@ -8,17 +8,138 @@ import type {
 export type ThemeMode = "light" | "dark" | "system";
 export type SidebarSortMode = "project" | "time" | "manual";
 
+export const PERMISSION_MODES = ["ask", "sensitive", "auto", "full"] as const;
+export type PermissionMode = (typeof PERMISSION_MODES)[number];
+
+export const PERMISSION_MODE_LABELS: Record<PermissionMode, string> = {
+  ask: "请求审查",
+  sensitive: "敏感访问",
+  auto: "自动审查",
+  full: "完全访问",
+};
+
+export const PERMISSION_MODE_DESCRIPTIONS: Record<PermissionMode, string> = {
+  ask: "允许只读查看；修改文件、终端命令与敏感路径均需确认",
+  sensitive: "放行工作区常规读写；敏感文件与终端命令需确认",
+  auto: "放行常规读写及安全检查/测试命令；高危或越界操作需确认",
+  full: "工作区内直接读写与执行命令，不再逐次弹窗确认",
+};
+
+export type WorkspaceToolName =
+  | "list_files"
+  | "search_text"
+  | "read_file"
+  | "write_file"
+  | "edit_file"
+  | "run_command";
+
+export type ApprovalDecision = "approve_once" | "approve_session" | "deny";
+
+export interface ToolCallRecord {
+  id: string;
+  name: WorkspaceToolName;
+  argsJson: string;
+  title: string;
+  target: string;
+  riskLevel: "read" | "write" | "command" | "sensitive";
+  status: "running" | "awaiting_approval" | "completed" | "denied" | "error";
+  output?: string;
+  isError?: boolean;
+  checkpointId?: string;
+  startedAt: number;
+  endedAt?: number;
+}
+
+export interface AgentStepRecord {
+  stepIndex: number;
+  reasoning?: string;
+  content?: string;
+  toolCalls: Array<{
+    id: string;
+    name: WorkspaceToolName;
+    argsJson: string;
+    output: string;
+    isError?: boolean;
+  }>;
+}
+
+export interface PendingToolApproval {
+  id: string;
+  sessionId: string;
+  messageId: string;
+  toolCallId: string;
+  toolName: WorkspaceToolName;
+  title: string;
+  target: string;
+  preview: string;
+  riskLevel: "write" | "command" | "sensitive";
+  createdAt: number;
+}
+
+export interface WorkspaceFileItem {
+  relativePath: string;
+  sizeBytes: number;
+  isDir: boolean;
+}
+
+export interface CheckpointFileSummary {
+  relativePath: string;
+  action: "created" | "modified" | "deleted";
+  addedLines: number;
+  removedLines: number;
+}
+
+export interface WorkspaceCheckpoint {
+  id: string;
+  sessionId: string;
+  messageId: string | null;
+  workspaceRoot: string;
+  label: string;
+  files: CheckpointFileSummary[];
+  reverted: boolean;
+  createdAt: number;
+}
+
+export interface CheckpointFileDiff {
+  relativePath: string;
+  action: "created" | "modified" | "deleted";
+  beforeText: string;
+  afterText: string;
+  addedLines: number;
+  removedLines: number;
+}
+
+export interface CheckpointDetail {
+  checkpoint: WorkspaceCheckpoint;
+  diffs: CheckpointFileDiff[];
+}
+
+export interface SandboxChangedFile {
+  relativePath: string;
+  status: "added" | "modified" | "deleted";
+}
+
+export interface SandboxStatusDetail {
+  active: boolean;
+  sandboxPath: string | null;
+  sandboxBranch: string | null;
+  baseDir: string | null;
+  changedFiles: SandboxChangedFile[];
+}
+
 export interface AppSettings {
   themeMode: ThemeMode;
   sidebarCollapsed: boolean;
   sidebarSortMode: SidebarSortMode;
   newSessionDraft: string;
+  defaultPermissionMode: PermissionMode;
 }
 
 export interface ProjectSummary {
   id: string;
   name: string;
   folderPath: string | null;
+  customInstructions: string;
   collapsed: boolean;
   sortOrder: number;
   createdAt: number;
@@ -100,8 +221,12 @@ export interface ChatMessage {
   parentId: string | null;
   role: "user" | "assistant";
   content: string;
+  quotedText?: string;
+  referencedFiles?: string[];
   reasoningRaw?: string;
   thinkingSegments: ThinkingSegment[];
+  toolCalls: ToolCallRecord[];
+  agentSteps?: AgentStepRecord[];
   usage?: TurnUsage;
   connectionId?: string;
   modelId?: string;
@@ -120,6 +245,12 @@ export interface SessionSummary {
   modelId: string;
   reasoningEffort: ReasoningEffort;
   projectId: string | null;
+  permissionMode: PermissionMode;
+  workspaceDir: string | null;
+  effectiveWorkspaceDir: string | null;
+  sandboxPath: string | null;
+  sandboxBranch: string | null;
+  sandboxBaseDir: string | null;
   pinned: boolean;
   sortOrder: number;
   draftText: string;
@@ -136,6 +267,8 @@ export interface SessionDetail {
   messages: ChatMessage[];
   allMessages: ChatMessage[];
   queuedMessages: QueuedMessage[];
+  checkpoints: WorkspaceCheckpoint[];
+  pendingApproval: PendingToolApproval | null;
 }
 
 export interface ConnectionTestResult {
@@ -162,8 +295,16 @@ export const RPC_METHODS = [
   "sessions.rename",
   "sessions.delete",
   "sessions.updateModel",
+  "sessions.updateAccess",
   "sessions.organize",
   "sessions.saveDraft",
+  "workspace.searchFiles",
+  "tools.respondApproval",
+  "checkpoints.preview",
+  "checkpoints.restore",
+  "sandbox.enable",
+  "sandbox.inspect",
+  "sandbox.resolve",
   "chat.send",
   "chat.stop",
   "chat.enqueue",
@@ -216,7 +357,7 @@ export interface VatreRpcMap {
     result: Record<string, LocalModelStatus>;
   };
   "projects.create": {
-    params: { name: string; folderPath?: string | null };
+    params: { name: string; folderPath?: string | null; customInstructions?: string };
     result: ProjectSummary;
   };
   "projects.update": {
@@ -225,6 +366,7 @@ export interface VatreRpcMap {
       name?: string;
       folderPath?: string | null;
       collapsed?: boolean;
+      customInstructions?: string;
     };
     result: ProjectSummary;
   };
@@ -245,6 +387,8 @@ export interface VatreRpcMap {
       modelId?: string;
       reasoningEffort?: ReasoningEffort;
       projectId?: string | null;
+      permissionMode?: PermissionMode;
+      workspaceDir?: string | null;
     };
     result: SessionDetail;
   };
@@ -269,6 +413,14 @@ export interface VatreRpcMap {
     };
     result: SessionSummary;
   };
+  "sessions.updateAccess": {
+    params: {
+      sessionId: string;
+      permissionMode?: PermissionMode;
+      workspaceDir?: string | null;
+    };
+    result: SessionSummary;
+  };
   "sessions.organize": {
     params: {
       sessionId?: string;
@@ -282,8 +434,58 @@ export interface VatreRpcMap {
     params: { sessionId: string | null; draftText: string };
     result: { ok: true };
   };
+  "workspace.searchFiles": {
+    params: {
+      sessionId?: string | null;
+      projectId?: string | null;
+      query: string;
+      limit?: number;
+    };
+    result: {
+      workspaceRoot: string | null;
+      files: WorkspaceFileItem[];
+    };
+  };
+  "tools.respondApproval": {
+    params: {
+      sessionId: string;
+      approvalId: string;
+      decision: ApprovalDecision;
+    };
+    result: { ok: true };
+  };
+  "checkpoints.preview": {
+    params: { checkpointId: string };
+    result: CheckpointDetail;
+  };
+  "checkpoints.restore": {
+    params: { checkpointId: string };
+    result: {
+      checkpoint: WorkspaceCheckpoint;
+      restoredFiles: string[];
+    };
+  };
+  "sandbox.enable": {
+    params: { sessionId: string };
+    result: {
+      summary: SessionSummary;
+      sandbox: SandboxStatusDetail;
+    };
+  };
+  "sandbox.inspect": {
+    params: { sessionId: string };
+    result: SandboxStatusDetail;
+  };
+  "sandbox.resolve": {
+    params: { sessionId: string; action: "apply" | "discard" };
+    result: {
+      summary: SessionSummary;
+      appliedCheckpoint?: WorkspaceCheckpoint;
+      appliedCount: number;
+    };
+  };
   "chat.send": {
-    params: { sessionId: string; content: string };
+    params: { sessionId: string; content: string; quotedText?: string };
     result: {
       runId: string;
       sessionId: string;
@@ -307,7 +509,12 @@ export interface VatreRpcMap {
     result: QueuedMessage[];
   };
   "chat.steer": {
-    params: { sessionId: string; content?: string; queueItemId?: string };
+    params: {
+      sessionId: string;
+      content?: string;
+      queueItemId?: string;
+      quotedText?: string;
+    };
     result: {
       runId: string;
       sessionId: string;
@@ -392,6 +599,43 @@ export type ChatStreamEvent =
       sessionId: string;
       messageId: string;
       delta: string;
+    }
+  | {
+      type: "tool.started";
+      sessionId: string;
+      messageId: string;
+      toolCall: ToolCallRecord;
+    }
+  | {
+      type: "tool.approval.requested";
+      sessionId: string;
+      messageId: string;
+      approval: PendingToolApproval;
+    }
+  | {
+      type: "tool.approval.resolved";
+      sessionId: string;
+      messageId: string;
+      approvalId: string;
+      decision: ApprovalDecision;
+    }
+  | {
+      type: "tool.completed";
+      sessionId: string;
+      messageId: string;
+      toolCall: ToolCallRecord;
+    }
+  | {
+      type: "checkpoint.created";
+      sessionId: string;
+      messageId: string;
+      checkpoint: WorkspaceCheckpoint;
+    }
+  | {
+      type: "checkpoint.updated";
+      sessionId: string;
+      messageId: string | null;
+      checkpoint: WorkspaceCheckpoint;
     }
   | {
       type: "turn.usage";

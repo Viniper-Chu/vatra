@@ -1,6 +1,13 @@
-import type { ChatMessage, ConnectionConfig, ConnectionTestResult, TurnUsage } from "../../shared/protocol";
+import type {
+  ChatMessage,
+  ConnectionConfig,
+  ConnectionTestResult,
+  TurnUsage,
+  WorkspaceToolName,
+} from "../../shared/protocol";
 import { readSseFrames } from "./sse-reader";
 import {
+  formatUserMessageTextForProvider,
   readHttpErrorText,
   trimBaseUrl,
   VATRE_BASE_SYSTEM_PROMPT,
@@ -9,8 +16,20 @@ import {
   type ProviderStreamOptions,
 } from "./types";
 
+type AnthropicContentBlock =
+  | { type: "text"; text: string }
+  | { type: "tool_use"; id: string; name: string; input: Record<string, unknown> }
+  | { type: "tool_result"; tool_use_id: string; content: string; is_error?: boolean };
+
 interface AnthropicEvent {
   type?: string;
+  index?: number;
+  content_block?: {
+    type?: string;
+    id?: string;
+    name?: string;
+    input?: Record<string, unknown>;
+  };
   message?: {
     usage?: {
       input_tokens?: number;
@@ -22,6 +41,7 @@ interface AnthropicEvent {
     type?: string;
     text?: string;
     thinking?: string;
+    partial_json?: string;
   };
   usage?: {
     input_tokens?: number;
@@ -30,35 +50,112 @@ interface AnthropicEvent {
   };
 }
 
-function toAnthropicMessages(history: ChatMessage[]): Array<{ role: "user" | "assistant"; content: string }> {
-  const out: Array<{ role: "user" | "assistant"; content: string }> = [];
-  for (const msg of history) {
-    const text = msg.content.trim();
-    if (!text) continue;
-    const role = msg.role;
+function safeJsonObject(raw: string): Record<string, unknown> {
+  try {
+    const parsed = JSON.parse(raw || "{}");
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : {};
+  } catch {
+    return {};
+  }
+}
+
+function toAnthropicMessages(
+  history: ChatMessage[],
+  includeTools: boolean,
+): Array<{ role: "user" | "assistant"; content: string | AnthropicContentBlock[] }> {
+  const out: Array<{ role: "user" | "assistant"; content: AnthropicContentBlock[] }> = [];
+
+  const pushBlocks = (role: "user" | "assistant", blocks: AnthropicContentBlock[]) => {
+    if (blocks.length === 0) return;
     const last = out[out.length - 1];
     if (last && last.role === role) {
-      last.content += `\n\n${text}`;
+      last.content.push(...blocks);
     } else {
-      out.push({ role, content: text });
+      out.push({ role, content: [...blocks] });
+    }
+  };
+
+  for (const msg of history) {
+    if (msg.role === "user") {
+      const text = formatUserMessageTextForProvider(msg).trim();
+      if (text) pushBlocks("user", [{ type: "text", text }]);
+      continue;
+    }
+
+    if (includeTools && msg.agentSteps && msg.agentSteps.length > 0) {
+      for (const step of msg.agentSteps) {
+        const assistantBlocks: AnthropicContentBlock[] = [];
+        if (step.content?.trim()) {
+          assistantBlocks.push({ type: "text", text: step.content });
+        }
+        for (const tc of step.toolCalls) {
+          assistantBlocks.push({
+            type: "tool_use",
+            id: tc.id,
+            name: tc.name,
+            input: safeJsonObject(tc.argsJson),
+          });
+        }
+        pushBlocks("assistant", assistantBlocks);
+
+        const toolResultBlocks: AnthropicContentBlock[] = step.toolCalls.map((tc) => ({
+          type: "tool_result",
+          tool_use_id: tc.id,
+          content: tc.output,
+          ...(tc.isError ? { is_error: true } : {}),
+        }));
+        pushBlocks("user", toolResultBlocks);
+      }
+      continue;
+    }
+
+    const text = msg.content.trim();
+    if (text) {
+      pushBlocks("assistant", [{ type: "text", text }]);
     }
   }
+
   return out;
 }
 
 export const anthropicAdapter: ProtocolAdapter = {
   async *stream(options: ProviderStreamOptions): AsyncIterable<ProviderDeltaEvent> {
-    const { connection, apiKey, modelId, reasoningEffort, messages, signal } = options;
+    const {
+      connection,
+      apiKey,
+      modelId,
+      reasoningEffort,
+      messages,
+      tools,
+      extraSystemPrompt,
+      signal,
+    } = options;
     if (!apiKey) {
       throw new Error("请先在设置中填写 Anthropic (Claude) API Key。");
     }
+
+    const systemText = extraSystemPrompt?.trim()
+      ? `${VATRE_BASE_SYSTEM_PROMPT}\n\n${extraSystemPrompt.trim()}`
+      : VATRE_BASE_SYSTEM_PROMPT;
+    const hasTools = Boolean(tools && tools.length > 0);
 
     const body: Record<string, unknown> = {
       model: modelId,
       max_tokens: 8192,
       stream: true,
-      system: [{ type: "text", text: VATRE_BASE_SYSTEM_PROMPT }],
-      messages: toAnthropicMessages(messages),
+      system: [{ type: "text", text: systemText }],
+      messages: toAnthropicMessages(messages, hasTools),
+      ...(hasTools
+        ? {
+            tools: tools!.map((t) => ({
+              name: t.name,
+              description: t.description,
+              input_schema: t.inputSchema,
+            })),
+          }
+        : {}),
     };
 
     if (reasoningEffort !== "off") {
@@ -88,6 +185,7 @@ export const anthropicAdapter: ProtocolAdapter = {
     let inputTokens = 0;
     let outputTokens = 0;
     let cacheReadTokens = 0;
+    const toolAcc = new Map<number, { id: string; name: string; partialJson: string; initialInput?: Record<string, unknown> }>();
 
     for await (const frame of readSseFrames(res.body, signal)) {
       const data = frame.data.trim();
@@ -107,13 +205,40 @@ export const anthropicAdapter: ProtocolAdapter = {
         inputTokens = payload.usage.input_tokens ?? inputTokens;
         cacheReadTokens = payload.usage.cache_read_input_tokens ?? cacheReadTokens;
         outputTokens = payload.usage.output_tokens ?? outputTokens;
+      } else if (evType === "content_block_start" && payload.content_block?.type === "tool_use") {
+        const idx = payload.index ?? toolAcc.size;
+        toolAcc.set(idx, {
+          id: payload.content_block.id || `toolu_${idx}`,
+          name: payload.content_block.name || "",
+          partialJson: "",
+          initialInput: payload.content_block.input,
+        });
       } else if (evType === "content_block_delta" && payload.delta) {
         if (payload.delta.type === "thinking_delta" && payload.delta.thinking) {
           yield { type: "reasoning-delta", text: payload.delta.thinking };
         } else if (payload.delta.type === "text_delta" && payload.delta.text) {
           yield { type: "text-delta", text: payload.delta.text };
+        } else if (payload.delta.type === "input_json_delta" && payload.delta.partial_json) {
+          const idx = payload.index ?? 0;
+          const cur = toolAcc.get(idx);
+          if (cur) {
+            cur.partialJson += payload.delta.partial_json;
+          }
         }
       }
+    }
+
+    for (const [, call] of [...toolAcc.entries()].sort(([a], [b]) => a - b)) {
+      if (!call.name) continue;
+      const argsJson =
+        call.partialJson.trim() ||
+        (call.initialInput ? JSON.stringify(call.initialInput) : "{}");
+      yield {
+        type: "tool-call",
+        id: call.id,
+        name: call.name as WorkspaceToolName,
+        argsJson,
+      };
     }
 
     const totalInput = inputTokens + cacheReadTokens;

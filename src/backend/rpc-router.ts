@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
 import { resolveLatestDescendantLeafId } from "../shared/branch-tree";
 import { VENDOR_PRESETS, type ReasoningEffort } from "../shared/model-presets";
 import type {
@@ -7,11 +8,14 @@ import type {
   RpcMethod,
   VatreRpcMap,
 } from "../shared/protocol";
+import { previewCheckpoint, restoreCheckpoint } from "./checkpoint-store";
 import type { VatreDatabase } from "./db";
 import type { SecretStore } from "./keychain";
 import { isLoopbackUrl, probeConnectionStatus, resolveLocalPolicy } from "./local-qwen-probe";
 import { getProtocolAdapter } from "./providers";
 import type { RunManager } from "./run-manager";
+import { searchWorkspaceFiles } from "./workspace-tools";
+import { cleanupSandboxWorktree, enableSandbox, inspectSandbox, resolveSandbox } from "./worktree-sandbox";
 
 export interface RpcContext {
   db: VatreDatabase;
@@ -97,6 +101,9 @@ export async function dispatchRpc<M extends RpcMethod>(
       const activeSession = targetSessionId
         ? (ctx.db.getSessionDetail(targetSessionId, runningIds) ?? null)
         : null;
+      if (activeSession) {
+        activeSession.pendingApproval = ctx.runs.getPendingApproval(activeSession.summary.id);
+      }
       return { settings, connections, projects, sessions, activeSession, modelStatuses } as VatreRpcMap[M]["result"];
     }
 
@@ -222,12 +229,18 @@ export async function dispatchRpc<M extends RpcMethod>(
         id: `proj_${randomUUID().slice(0, 8)}`,
         name,
         folderPath,
+        customInstructions: p.customInstructions ?? "",
       }) as VatreRpcMap[M]["result"];
     }
 
     case "projects.update": {
       const p = params as VatreRpcMap["projects.update"]["params"];
-      const patch: { name?: string; folderPath?: string | null; collapsed?: boolean } = {};
+      const patch: {
+        name?: string;
+        folderPath?: string | null;
+        collapsed?: boolean;
+        customInstructions?: string;
+      } = {};
       if (p.name !== undefined) {
         const trimmed = p.name.trim();
         if (!trimmed) throw new Error("项目名称不能为空。");
@@ -238,6 +251,9 @@ export async function dispatchRpc<M extends RpcMethod>(
       }
       if (p.collapsed !== undefined) {
         patch.collapsed = p.collapsed;
+      }
+      if (p.customInstructions !== undefined) {
+        patch.customInstructions = p.customInstructions;
       }
       const updated = ctx.db.updateProject(p.projectId, patch);
       if (!updated) throw new Error("项目不存在。");
@@ -284,12 +300,16 @@ export async function dispatchRpc<M extends RpcMethod>(
         modelId,
         reasoningEffort,
         projectId: validProjectId,
+        permissionMode: p.permissionMode,
+        workspaceDir: p.workspaceDir ?? null,
       });
       return {
         summary,
         messages: [],
         allMessages: [],
         queuedMessages: [],
+        checkpoints: [],
+        pendingApproval: null,
       } as VatreRpcMap[M]["result"];
     }
 
@@ -297,6 +317,7 @@ export async function dispatchRpc<M extends RpcMethod>(
       const p = params as VatreRpcMap["sessions.get"]["params"];
       const detail = ctx.db.getSessionDetail(p.sessionId, runningIds);
       if (!detail) throw new Error("会话不存在或已被删除。");
+      detail.pendingApproval = ctx.runs.getPendingApproval(p.sessionId);
       return detail as VatreRpcMap[M]["result"];
     }
 
@@ -313,6 +334,16 @@ export async function dispatchRpc<M extends RpcMethod>(
       const p = params as VatreRpcMap["sessions.delete"]["params"];
       if (ctx.runs.isRunning(p.sessionId)) {
         throw new Error("当前会话仍在运行，请先停止生成后再删除。");
+      }
+      const existing = ctx.db.getSessionSummary(p.sessionId, runningIds);
+      if (existing?.sandboxPath) {
+        await cleanupSandboxWorktree({
+          sandboxPath: existing.sandboxPath,
+          sandboxBaseDir: existing.sandboxBaseDir,
+          sandboxBranch: existing.sandboxBranch,
+          dataDir: ctx.db.dataDir,
+          sessionId: existing.id,
+        }).catch(() => undefined);
       }
       ctx.db.deleteSession(p.sessionId);
       return { deletedId: p.sessionId } as VatreRpcMap[M]["result"];
@@ -333,6 +364,25 @@ export async function dispatchRpc<M extends RpcMethod>(
       return summary as VatreRpcMap[M]["result"];
     }
 
+    case "sessions.updateAccess": {
+      const p = params as VatreRpcMap["sessions.updateAccess"]["params"];
+      const current = ctx.db.getSessionSummary(p.sessionId, runningIds);
+      if (!current) throw new Error("会话不存在。");
+      if (p.workspaceDir !== undefined && current.sandboxPath) {
+        throw new Error("当前会话正处于安全副本沙盒中，请先同步或丢弃副本后再更换目录。");
+      }
+      if (p.workspaceDir && !existsSync(p.workspaceDir)) {
+        throw new Error("指定的本地目录不存在，请重新选择。");
+      }
+      const updated = ctx.db.updateSessionAccess(
+        p.sessionId,
+        { permissionMode: p.permissionMode, workspaceDir: p.workspaceDir },
+        runningIds,
+      );
+      if (!updated) throw new Error("会话不存在。");
+      return updated as VatreRpcMap[M]["result"];
+    }
+
     case "sessions.organize": {
       const p = params as VatreRpcMap["sessions.organize"]["params"];
       return ctx.db.organizeSessions(p, runningIds) as VatreRpcMap[M]["result"];
@@ -344,9 +394,95 @@ export async function dispatchRpc<M extends RpcMethod>(
       return { ok: true } as VatreRpcMap[M]["result"];
     }
 
+    case "workspace.searchFiles": {
+      const p = params as VatreRpcMap["workspace.searchFiles"]["params"];
+      let workspaceRoot: string | null = null;
+      if (p.sessionId) {
+        workspaceRoot = ctx.db.getSessionSummary(p.sessionId, runningIds)?.effectiveWorkspaceDir ?? null;
+      } else if (p.projectId) {
+        workspaceRoot = ctx.db.getProject(p.projectId)?.folderPath ?? null;
+      }
+      const files = workspaceRoot
+        ? searchWorkspaceFiles(workspaceRoot, p.query ?? "", p.limit ?? 24)
+        : [];
+      return { workspaceRoot, files } as VatreRpcMap[M]["result"];
+    }
+
+    case "tools.respondApproval": {
+      const p = params as VatreRpcMap["tools.respondApproval"]["params"];
+      ctx.runs.respondApproval(p.sessionId, p.approvalId, p.decision);
+      return { ok: true } as VatreRpcMap[M]["result"];
+    }
+
+    case "checkpoints.preview": {
+      const p = params as VatreRpcMap["checkpoints.preview"]["params"];
+      return previewCheckpoint(ctx.db, p.checkpointId) as VatreRpcMap[M]["result"];
+    }
+
+    case "checkpoints.restore": {
+      const p = params as VatreRpcMap["checkpoints.restore"]["params"];
+      return restoreCheckpoint(ctx.db, p.checkpointId) as VatreRpcMap[M]["result"];
+    }
+
+    case "sandbox.enable": {
+      const p = params as VatreRpcMap["sandbox.enable"]["params"];
+      if (ctx.runs.isRunning(p.sessionId)) {
+        throw new Error("当前会话正在生成中，请先停止后再开启安全副本沙盒。");
+      }
+      const session = ctx.db.getSessionSummary(p.sessionId, runningIds);
+      if (!session) throw new Error("会话不存在。");
+      if (session.sandboxPath) {
+        throw new Error("当前会话已处于安全副本沙盒中。");
+      }
+      if (!session.effectiveWorkspaceDir) {
+        throw new Error("请先为当前对话绑定本地文件夹，再开启安全副本沙盒。");
+      }
+      const created = await enableSandbox({
+        baseDir: session.effectiveWorkspaceDir,
+        dataDir: ctx.db.dataDir,
+        sessionId: session.id,
+      });
+      const updated = ctx.db.updateSessionSandbox(p.sessionId, created, runningIds)!;
+      const sandbox = await inspectSandbox({
+        sandboxPath: updated.sandboxPath,
+        baseDir: updated.sandboxBaseDir,
+        branch: updated.sandboxBranch,
+      });
+      return { summary: updated, sandbox } as VatreRpcMap[M]["result"];
+    }
+
+    case "sandbox.inspect": {
+      const p = params as VatreRpcMap["sandbox.inspect"]["params"];
+      const session = ctx.db.getSessionSummary(p.sessionId, runningIds);
+      if (!session) throw new Error("会话不存在。");
+      return (await inspectSandbox({
+        sandboxPath: session.sandboxPath,
+        baseDir: session.sandboxBaseDir,
+        branch: session.sandboxBranch,
+      })) as VatreRpcMap[M]["result"];
+    }
+
+    case "sandbox.resolve": {
+      const p = params as VatreRpcMap["sandbox.resolve"]["params"];
+      if (ctx.runs.isRunning(p.sessionId)) {
+        throw new Error("当前会话正在生成中，请先停止后再同步或丢弃副本。");
+      }
+      const session = ctx.db.getSessionSummary(p.sessionId, runningIds);
+      if (!session) throw new Error("会话不存在。");
+      return (await resolveSandbox({
+        action: p.action,
+        session,
+        dataDir: ctx.db.dataDir,
+        db: ctx.db,
+        runningIds,
+      })) as VatreRpcMap[M]["result"];
+    }
+
     case "chat.send": {
       const p = params as VatreRpcMap["chat.send"]["params"];
-      return (await ctx.runs.startRun(p.sessionId, p.content)) as VatreRpcMap[M]["result"];
+      return (await ctx.runs.startRun(p.sessionId, p.content, {
+        quotedText: p.quotedText,
+      })) as VatreRpcMap[M]["result"];
     }
 
     case "chat.stop": {
@@ -369,6 +505,7 @@ export async function dispatchRpc<M extends RpcMethod>(
       return (await ctx.runs.steer(p.sessionId, {
         content: p.content,
         queueItemId: p.queueItemId,
+        quotedText: p.quotedText,
       })) as VatreRpcMap[M]["result"];
     }
 
@@ -389,6 +526,7 @@ export async function dispatchRpc<M extends RpcMethod>(
       ctx.db.setActiveLeaf(p.sessionId, leafId);
       const detail = ctx.db.getSessionDetail(p.sessionId, runningIds);
       if (!detail) throw new Error("会话不存在。");
+      detail.pendingApproval = ctx.runs.getPendingApproval(p.sessionId);
       return detail as VatreRpcMap[M]["result"];
     }
 

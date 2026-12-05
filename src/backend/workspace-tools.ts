@@ -1,0 +1,728 @@
+import { spawn } from "node:child_process";
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
+import type {
+  PermissionMode,
+  WorkspaceCheckpoint,
+  WorkspaceFileItem,
+  WorkspaceToolName,
+} from "../shared/protocol";
+import type { TurnCheckpointCollector } from "./checkpoint-store";
+import type { ToolSchemaDef } from "./providers/types";
+
+const IGNORED_DIRS = new Set([".git", "node_modules", "dist", ".next", "__pycache__", ".venv"]);
+
+export const WORKSPACE_TOOL_DEFS: ToolSchemaDef[] = [
+  {
+    name: "list_files",
+    description: "列出当前绑定工作目录或指定子目录下的文件与文件夹（最多 200 项）。",
+    inputSchema: {
+      type: "object",
+      properties: {
+        path: { type: "string", description: "相对工作目录的子路径，留空表示根目录" },
+        maxDepth: { type: "integer", description: "最大遍历深度，默认 3，最大 6" },
+      },
+    },
+  },
+  {
+    name: "search_text",
+    description: "在工作目录的文本文件中搜索关键词或正则表达式。",
+    inputSchema: {
+      type: "object",
+      properties: {
+        pattern: { type: "string", description: "要搜索的关键词或正则" },
+        path: { type: "string", description: "限定搜索的子目录或文件路径（可选）" },
+        maxResults: { type: "integer", description: "最大匹配条数，默认 40" },
+      },
+      required: ["pattern"],
+    },
+  },
+  {
+    name: "read_file",
+    description: "按行号范围读取工作目录内的文件内容。",
+    inputSchema: {
+      type: "object",
+      properties: {
+        path: { type: "string", description: "目标文件路径（相对工作目录或工作区内绝对路径）" },
+        startLine: { type: "integer", description: "起始行号（从 1 开始，默认 1）" },
+        endLine: { type: "integer", description: "结束行号（默认起始后 300 行）" },
+      },
+      required: ["path"],
+    },
+  },
+  {
+    name: "write_file",
+    description: "在工作目录内新建或完整覆写文件（自动记录可撤回检查点）。",
+    inputSchema: {
+      type: "object",
+      properties: {
+        path: { type: "string", description: "目标文件路径" },
+        content: { type: "string", description: "完整文件内容" },
+      },
+      required: ["path", "content"],
+    },
+  },
+  {
+    name: "edit_file",
+    description: "局部精确替换工作目录内现有文件中的指定文本片段（自动记录可撤回检查点）。",
+    inputSchema: {
+      type: "object",
+      properties: {
+        path: { type: "string", description: "目标文件路径" },
+        target: { type: "string", description: "原文精确匹配片段" },
+        replacement: { type: "string", description: "替换后的新片段" },
+        replaceAll: { type: "boolean", description: "是否替换所有出现位置，默认 false" },
+      },
+      required: ["path", "target", "replacement"],
+    },
+  },
+  {
+    name: "run_command",
+    description: "在当前绑定工作目录内执行非交互终端命令并获取输出与退出码。",
+    inputSchema: {
+      type: "object",
+      properties: {
+        command: { type: "string", description: "要执行的 zsh 命令" },
+        timeoutMs: { type: "integer", description: "超时毫秒数（默认 15000，上限 60000）" },
+      },
+      required: ["command"],
+    },
+  },
+];
+
+function realpathOfClosestExisting(targetAbs: string): string {
+  let cursor = targetAbs;
+  const missingTail: string[] = [];
+  while (!existsSync(cursor)) {
+    const parent = dirname(cursor);
+    if (parent === cursor) break;
+    missingTail.unshift(basename(cursor));
+    cursor = parent;
+  }
+  const realBase = existsSync(cursor) ? realpathSync(cursor) : cursor;
+  return missingTail.length ? join(realBase, ...missingTail) : realBase;
+}
+
+export function resolveWorkspaceTarget(
+  workspaceRoot: string,
+  rawPath: string,
+): { absPath: string; relativePath: string; insideWorkspace: boolean } {
+  const realRoot = realpathSync(workspaceRoot);
+  const candidate = isAbsolute(rawPath) ? resolve(rawPath) : resolve(realRoot, rawPath);
+  const realTarget = realpathOfClosestExisting(candidate);
+  const rel = relative(realRoot, realTarget);
+  const insideWorkspace = rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
+  return {
+    absPath: realTarget,
+    relativePath: rel || ".",
+    insideWorkspace,
+  };
+}
+
+export function isSensitivePath(rawOrRelPath: string, insideWorkspace: boolean): boolean {
+  if (!insideWorkspace) return true;
+  const normalized = rawOrRelPath.replace(/\\/gu, "/").toLowerCase();
+  const base = basename(normalized);
+  if (
+    base === ".env" ||
+    base.startsWith(".env.") ||
+    base === ".npmrc" ||
+    base === ".pypirc" ||
+    base.startsWith("id_rsa") ||
+    base.startsWith("id_ed25519") ||
+    base.endsWith(".pem") ||
+    base.endsWith(".key") ||
+    base.endsWith(".p12") ||
+    normalized.includes(".git/config") ||
+    normalized === ".git" ||
+    normalized.startsWith(".git/") ||
+    normalized.includes("/.git/") ||
+    normalized.includes(".ssh/") ||
+    normalized.includes("secret") ||
+    normalized.includes("credential")
+  ) {
+    return true;
+  }
+  return false;
+}
+
+export function isHardBlockedDestructiveCommand(cmd: string): boolean {
+  const trimmed = cmd.trim();
+  return (
+    /\brm\s+-[a-zA-Z]*r[a-zA-Z]*f?\s+(\/|~\/?|\/System|\/Applications|\/Library|\$HOME)\s*($|[;&|])/u.test(trimmed) ||
+    /\bmkfs\b|\bdd\s+if=/u.test(trimmed) ||
+    /:\(\)\s*\{\s*:\|:\s*&\s*\}\s*;:/u.test(trimmed)
+  );
+}
+
+export function isSafeAutoCommand(cmd: string): boolean {
+  const trimmed = cmd.trim();
+  if (!trimmed || isHardBlockedDestructiveCommand(trimmed)) return false;
+  // 禁止输出重定向写文件、管道执行、反引号替换、高危修改命令
+  if (/[><`]|;\s*(rm|mv|cp|chmod|chown|sudo|curl|wget|kill)|&&\s*(rm|mv|sudo)|\$\(/u.test(trimmed)) {
+    return false;
+  }
+  if (/\bfind\b.*\s-(delete|exec|execdir|ok)\b/u.test(trimmed)) {
+    return false;
+  }
+  const allowedLeading = [
+    /^pwd$/u,
+    /^ls(\s|$)/u,
+    /^wc(\s|$)/u,
+    /^head(\s|$)/u,
+    /^tail(\s|$)/u,
+    /^cat(\s|$)/u,
+    /^rg(\s|$)/u,
+    /^grep(\s|$)/u,
+    /^find(\s|$)/u,
+    /^git\s+(status|diff|log|branch|show|rev-parse)(\s|$)/u,
+    /^npm\s+(test|run\s+(typecheck|build|lint|test))(\s|$)/u,
+    /^node\s+(--test|--version|-v)(\s|$)/u,
+    /^python3\s+(-m\s+pytest|--version|-c\s)/u,
+    /^pytest(\s|$)/u,
+  ];
+  return allowedLeading.some((re) => re.test(trimmed));
+}
+
+export function describeToolCall(
+  workspaceRoot: string,
+  name: WorkspaceToolName,
+  argsJson: string,
+): {
+  title: string;
+  target: string;
+  riskLevel: "read" | "write" | "command" | "sensitive";
+  preview: string;
+  args: Record<string, unknown>;
+} {
+  let args: Record<string, unknown> = {};
+  try {
+    const parsed = JSON.parse(argsJson || "{}");
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      args = parsed as Record<string, unknown>;
+    }
+  } catch {
+    args = {};
+  }
+
+  if (name === "list_files") {
+    const rawPath = String(args.path ?? ".");
+    const res = resolveWorkspaceTarget(workspaceRoot, rawPath);
+    const sensitive = isSensitivePath(res.relativePath, res.insideWorkspace);
+    return {
+      title: `查看目录 ${res.relativePath === "." ? "根目录" : res.relativePath}`,
+      target: res.relativePath,
+      riskLevel: sensitive ? "sensitive" : "read",
+      preview: res.relativePath,
+      args,
+    };
+  }
+
+  if (name === "search_text") {
+    const pattern = String(args.pattern ?? "");
+    const rawPath = String(args.path ?? ".");
+    const res = resolveWorkspaceTarget(workspaceRoot, rawPath);
+    const sensitive = !res.insideWorkspace;
+    return {
+      title: `搜索文本「${pattern.slice(0, 28)}」`,
+      target: res.relativePath,
+      riskLevel: sensitive ? "sensitive" : "read",
+      preview: `搜索模式：${pattern}\n目录：${res.relativePath}`,
+      args,
+    };
+  }
+
+  if (name === "read_file") {
+    const rawPath = String(args.path ?? "");
+    const res = resolveWorkspaceTarget(workspaceRoot, rawPath);
+    const sensitive = isSensitivePath(res.relativePath, res.insideWorkspace);
+    return {
+      title: `${sensitive ? "读取敏感文件" : "读取文件"} ${res.relativePath}`,
+      target: res.relativePath,
+      riskLevel: sensitive ? "sensitive" : "read",
+      preview: res.relativePath,
+      args,
+    };
+  }
+
+  if (name === "write_file") {
+    const rawPath = String(args.path ?? "");
+    const content = String(args.content ?? "");
+    const res = resolveWorkspaceTarget(workspaceRoot, rawPath);
+    const sensitive = isSensitivePath(res.relativePath, res.insideWorkspace);
+    return {
+      title: `写入文件 ${res.relativePath}`,
+      target: res.relativePath,
+      riskLevel: sensitive ? "sensitive" : "write",
+      preview: `文件路径：${res.relativePath}\n内容预览（${content.length} 字符）：\n${content.slice(0, 400)}`,
+      args,
+    };
+  }
+
+  if (name === "edit_file") {
+    const rawPath = String(args.path ?? "");
+    const target = String(args.target ?? "");
+    const replacement = String(args.replacement ?? "");
+    const res = resolveWorkspaceTarget(workspaceRoot, rawPath);
+    const sensitive = isSensitivePath(res.relativePath, res.insideWorkspace);
+    return {
+      title: `修改文件 ${res.relativePath}`,
+      target: res.relativePath,
+      riskLevel: sensitive ? "sensitive" : "write",
+      preview: `文件：${res.relativePath}\n替换前：\n${target.slice(0, 220)}\n替换为：\n${replacement.slice(0, 220)}`,
+      args,
+    };
+  }
+
+  const command = String(args.command ?? "").trim();
+  const blocked = isHardBlockedDestructiveCommand(command);
+  return {
+    title: `运行命令 ${command.slice(0, 42)}`,
+    target: command,
+    riskLevel: blocked ? "sensitive" : "command",
+    preview: command,
+    args,
+  };
+}
+
+export function needsUserApproval(
+  mode: PermissionMode,
+  riskLevel: "read" | "write" | "command" | "sensitive",
+  command?: string,
+  approvedCategories?: ReadonlySet<string>,
+): boolean {
+  if (command && isHardBlockedDestructiveCommand(command)) {
+    return true;
+  }
+  if (mode === "full") {
+    return false;
+  }
+  if (approvedCategories?.has(riskLevel)) {
+    return false;
+  }
+  if (mode === "ask") {
+    return riskLevel !== "read";
+  }
+  if (mode === "sensitive") {
+    return riskLevel === "command" || riskLevel === "sensitive";
+  }
+  // mode === "auto"
+  if (riskLevel === "read" || riskLevel === "write") return false;
+  if (riskLevel === "command" && command && isSafeAutoCommand(command)) return false;
+  return true;
+}
+
+export async function executeWorkspaceTool(args: {
+  workspaceRoot: string;
+  name: WorkspaceToolName;
+  parsedArgs: Record<string, unknown>;
+  collector?: TurnCheckpointCollector;
+  signal: AbortSignal;
+}): Promise<{
+  output: string;
+  isError?: boolean;
+  checkpointUpdate?: { checkpoint: WorkspaceCheckpoint; isNew: boolean };
+}> {
+  const { workspaceRoot, name, parsedArgs, collector, signal } = args;
+
+  try {
+    if (name === "list_files") {
+      const rawPath = String(parsedArgs.path ?? ".");
+      const maxDepth = Math.min(6, Math.max(1, Number(parsedArgs.maxDepth ?? 3) || 3));
+      const target = resolveWorkspaceTarget(workspaceRoot, rawPath);
+      if (!target.insideWorkspace) {
+        return { output: "列出目录失败：路径超出当前绑定工作目录。", isError: true };
+      }
+      if (!existsSync(target.absPath)) {
+        return { output: `目录不存在：${target.relativePath}`, isError: true };
+      }
+      const items: string[] = [];
+      const walk = (dir: string, depth: number) => {
+        if (items.length >= 200 || depth > maxDepth) return;
+        const entries = readdirSync(dir, { withFileTypes: true }).sort((a, b) =>
+          a.name.localeCompare(b.name),
+        );
+        for (const ent of entries) {
+          if (items.length >= 200) break;
+          if (IGNORED_DIRS.has(ent.name) || ent.name === ".DS_Store") continue;
+          const abs = join(dir, ent.name);
+          const rel = relative(realpathSync(workspaceRoot), abs);
+          items.push(ent.isDirectory() ? `${rel}/` : rel);
+          if (ent.isDirectory() && depth < maxDepth) {
+            walk(abs, depth + 1);
+          }
+        }
+      };
+      walk(target.absPath, 1);
+      return { output: items.length ? items.join("\n") : "（空目录）" };
+    }
+
+    if (name === "search_text") {
+      const pattern = String(parsedArgs.pattern ?? "");
+      if (!pattern) return { output: "请提供搜索关键词 pattern。", isError: true };
+      const maxResults = Math.min(80, Math.max(1, Number(parsedArgs.maxResults ?? 40) || 40));
+      const rawPath = String(parsedArgs.path ?? ".");
+      const target = resolveWorkspaceTarget(workspaceRoot, rawPath);
+      if (!target.insideWorkspace) {
+        return { output: "搜索路径超出当前绑定工作目录。", isError: true };
+      }
+      if (!existsSync(target.absPath)) {
+        return { output: `路径不存在：${target.relativePath}`, isError: true };
+      }
+      let matcher: RegExp;
+      try {
+        matcher = new RegExp(pattern, "iu");
+      } catch {
+        matcher = new RegExp(pattern.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&"), "iu");
+      }
+      const hits: string[] = [];
+      const realRoot = realpathSync(workspaceRoot);
+      const scanFile = (abs: string) => {
+        if (hits.length >= maxResults) return;
+        let st;
+        try {
+          st = statSync(abs);
+        } catch {
+          return;
+        }
+        if (!st.isFile() || st.size > 512 * 1024) return;
+        let text = "";
+        try {
+          text = readFileSync(abs, "utf8");
+        } catch {
+          return;
+        }
+        if (text.includes("\u0000")) return;
+        const rel = relative(realRoot, abs);
+        const lines = text.split(/\r?\n/u);
+        for (let i = 0; i < lines.length; i++) {
+          if (matcher.test(lines[i])) {
+            hits.push(`${rel}:${i + 1}: ${lines[i].slice(0, 220)}`);
+            if (hits.length >= maxResults) break;
+          }
+        }
+      };
+      const walkSearch = (abs: string) => {
+        if (hits.length >= maxResults) return;
+        const st = statSync(abs);
+        if (st.isFile()) {
+          scanFile(abs);
+          return;
+        }
+        if (!st.isDirectory()) return;
+        for (const ent of readdirSync(abs, { withFileTypes: true })) {
+          if (hits.length >= maxResults) break;
+          if (IGNORED_DIRS.has(ent.name)) continue;
+          const child = join(abs, ent.name);
+          if (ent.isDirectory()) walkSearch(child);
+          else if (ent.isFile()) scanFile(child);
+        }
+      };
+      walkSearch(target.absPath);
+      return { output: hits.length ? hits.join("\n") : "未找到匹配结果。" };
+    }
+
+    if (name === "read_file") {
+      const rawPath = String(parsedArgs.path ?? "");
+      if (!rawPath) return { output: "缺少文件路径参数 path。", isError: true };
+      const target = resolveWorkspaceTarget(workspaceRoot, rawPath);
+      if (!target.insideWorkspace) {
+        return { output: "读取失败：文件路径超出当前绑定工作目录。", isError: true };
+      }
+      if (!existsSync(target.absPath)) {
+        return { output: `文件不存在：${target.relativePath}`, isError: true };
+      }
+      const st = statSync(target.absPath);
+      if (!st.isFile()) {
+        return { output: `${target.relativePath} 不是普通文件。`, isError: true };
+      }
+      const lines = readFileSync(target.absPath, "utf8").split(/\r?\n/u);
+      const start = Math.max(1, Number(parsedArgs.startLine ?? 1) || 1);
+      const end = Math.min(lines.length, Number(parsedArgs.endLine ?? start + 299) || start + 299);
+      const body = lines
+        .slice(start - 1, end)
+        .map((line, i) => `${start + i}: ${line}`)
+        .join("\n");
+      const tailNote = end < lines.length ? `\n...(文件共 ${lines.length} 行，以上为 ${start}-${end} 行)` : "";
+      return { output: body + tailNote };
+    }
+
+    if (name === "write_file") {
+      const rawPath = String(parsedArgs.path ?? "");
+      const content = String(parsedArgs.content ?? "");
+      if (!rawPath) return { output: "缺少文件路径参数 path。", isError: true };
+      const target = resolveWorkspaceTarget(workspaceRoot, rawPath);
+      if (!target.insideWorkspace) {
+        return { output: "拒绝写入：目标路径超出当前绑定工作目录。", isError: true };
+      }
+      collector?.captureBefore(target.absPath, target.relativePath);
+      mkdirSync(dirname(target.absPath), { recursive: true });
+      writeFileSync(target.absPath, content, "utf8");
+      const checkpointUpdate = collector?.recordAfter(target.absPath, target.relativePath, false);
+      return {
+        output: `已写入 ${target.relativePath}（${content.split(/\r?\n/u).length} 行）`,
+        checkpointUpdate,
+      };
+    }
+
+    if (name === "edit_file") {
+      const rawPath = String(parsedArgs.path ?? "");
+      const targetText = String(parsedArgs.target ?? "");
+      const replacement = String(parsedArgs.replacement ?? "");
+      const replaceAll = Boolean(parsedArgs.replaceAll);
+      if (!rawPath || !targetText) {
+        return { output: "edit_file 需要 path 与 target 参数。", isError: true };
+      }
+      const target = resolveWorkspaceTarget(workspaceRoot, rawPath);
+      if (!target.insideWorkspace) {
+        return { output: "拒绝修改：目标路径超出当前绑定工作目录。", isError: true };
+      }
+      if (!existsSync(target.absPath)) {
+        return { output: `文件不存在：${target.relativePath}`, isError: true };
+      }
+      const current = readFileSync(target.absPath, "utf8");
+      const count = current.split(targetText).length - 1;
+      if (count === 0) {
+        return { output: `在 ${target.relativePath} 中未找到完全匹配的 target 片段。`, isError: true };
+      }
+      if (!replaceAll && count > 1) {
+        return {
+          output: `${target.relativePath} 中存在 ${count} 处匹配片段，请扩大 target 上下文或传入 replaceAll: true。`,
+          isError: true,
+        };
+      }
+      collector?.captureBefore(target.absPath, target.relativePath);
+      const updated = replaceAll
+        ? current.split(targetText).join(replacement)
+        : current.replace(targetText, replacement);
+      writeFileSync(target.absPath, updated, "utf8");
+      const checkpointUpdate = collector?.recordAfter(target.absPath, target.relativePath, false);
+      return {
+        output: `已修改 ${target.relativePath}（替换 ${replaceAll ? count : 1} 处）`,
+        checkpointUpdate,
+      };
+    }
+
+    if (name === "run_command") {
+      const command = String(parsedArgs.command ?? "").trim();
+      if (!command) return { output: "命令不能为空。", isError: true };
+      if (isHardBlockedDestructiveCommand(command)) {
+        return { output: "系统安全策略拦截：禁止执行高危系统级破坏命令。", isError: true };
+      }
+      const timeoutMs = Math.min(60000, Math.max(1000, Number(parsedArgs.timeoutMs ?? 15000) || 15000));
+      return await runCommandInWorkspace(workspaceRoot, command, timeoutMs, signal);
+    }
+
+    return { output: `未知工具：${String(name)}`, isError: true };
+  } catch (err) {
+    return {
+      output: err instanceof Error ? err.message : String(err),
+      isError: true,
+    };
+  }
+}
+
+function runCommandInWorkspace(
+  cwd: string,
+  command: string,
+  timeoutMs: number,
+  signal: AbortSignal,
+): Promise<{ output: string; isError?: boolean }> {
+  return new Promise((resolveDone) => {
+    const shellBin = process.platform === "darwin" ? "/bin/zsh" : "/bin/sh";
+    const child = spawn(shellBin, ["-lc", command], {
+      cwd,
+      stdio: ["ignore", "pipe", "pipe"],
+      env: process.env,
+    });
+
+    const chunks: string[] = [];
+    let totalLen = 0;
+    let settled = false;
+
+    const appendChunk = (text: string) => {
+      if (totalLen >= 16384) return;
+      const slice = text.slice(0, 16384 - totalLen);
+      chunks.push(slice);
+      totalLen += slice.length;
+    };
+
+    child.stdout?.on("data", (buf: Buffer) => appendChunk(buf.toString("utf8")));
+    child.stderr?.on("data", (buf: Buffer) => appendChunk(buf.toString("utf8")));
+
+    const onAbort = () => {
+      if (!settled) {
+        settled = true;
+        child.kill("SIGTERM");
+        resolveDone({ output: "命令已被用户中断。", isError: true });
+      }
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+
+    const timer = setTimeout(() => {
+      if (!settled) {
+        settled = true;
+        child.kill("SIGTERM");
+        resolveDone({
+          output: `命令超时（>${timeoutMs}ms）：\n${chunks.join("")}`,
+          isError: true,
+        });
+      }
+    }, timeoutMs);
+
+    child.on("close", (code) => {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", onAbort);
+      if (settled) return;
+      settled = true;
+      const body = chunks.join("").trim() || "（无标准输出）";
+      if (code === 0) {
+        resolveDone({ output: body });
+      } else {
+        resolveDone({ output: `退出码 ${code ?? "null"}：\n${body}`, isError: true });
+      }
+    });
+
+    child.on("error", (err) => {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", onAbort);
+      if (settled) return;
+      settled = true;
+      resolveDone({ output: err.message, isError: true });
+    });
+  });
+}
+
+export function searchWorkspaceFiles(
+  workspaceRoot: string,
+  query: string,
+  limit = 24,
+): WorkspaceFileItem[] {
+  if (!workspaceRoot || !existsSync(workspaceRoot)) return [];
+  const realRoot = realpathSync(workspaceRoot);
+  const all: WorkspaceFileItem[] = [];
+  const lowerQuery = query.trim().toLowerCase();
+
+  const walk = (dir: string) => {
+    if (all.length >= 1200) return;
+    let entries;
+    try {
+      entries = readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const ent of entries) {
+      if (all.length >= 1200) break;
+      if (IGNORED_DIRS.has(ent.name) || ent.name === ".DS_Store") continue;
+      const abs = join(dir, ent.name);
+      const rel = relative(realRoot, abs);
+      if (ent.isDirectory()) {
+        walk(abs);
+      } else if (ent.isFile()) {
+        if (!lowerQuery || rel.toLowerCase().includes(lowerQuery)) {
+          let sizeBytes = 0;
+          try {
+            sizeBytes = statSync(abs).size;
+          } catch {
+            sizeBytes = 0;
+          }
+          all.push({ relativePath: rel, sizeBytes, isDir: false });
+        }
+      }
+    }
+  };
+
+  walk(realRoot);
+
+  all.sort((a, b) => {
+    if (lowerQuery) {
+      const aBase = basename(a.relativePath).toLowerCase().startsWith(lowerQuery) ? 0 : 1;
+      const bBase = basename(b.relativePath).toLowerCase().startsWith(lowerQuery) ? 0 : 1;
+      if (aBase !== bBase) return aBase - bBase;
+    }
+    return a.relativePath.length - b.relativePath.length || a.relativePath.localeCompare(b.relativePath);
+  });
+
+  return all.slice(0, limit);
+}
+
+export function extractReferencedFiles(
+  workspaceRoot: string | null,
+  content: string,
+): { referencedFiles: string[]; contextBlock: string } {
+  if (!workspaceRoot || !existsSync(workspaceRoot)) {
+    return { referencedFiles: [], contextBlock: "" };
+  }
+
+  const matches = [...content.matchAll(/(?:^|\s)@([^\s@"'`<>]+)/gu)].map((m) => m[1]);
+  const uniquePaths = [...new Set(matches)];
+  const referencedFiles: string[] = [];
+  const sections: string[] = [];
+  let budgetLeft = 64 * 1024;
+
+  for (const rawPath of uniquePaths) {
+    if (budgetLeft <= 0) break;
+    const cleanPath = rawPath.replace(/[，。！？、；：)]+$/u, "");
+    if (!cleanPath) continue;
+    const target = resolveWorkspaceTarget(workspaceRoot, cleanPath);
+    if (!target.insideWorkspace || isSensitivePath(target.relativePath, true)) continue;
+    if (!existsSync(target.absPath)) continue;
+    let st;
+    try {
+      st = statSync(target.absPath);
+    } catch {
+      continue;
+    }
+    if (!st.isFile()) continue;
+
+    let text = "";
+    try {
+      text = readFileSync(target.absPath, "utf8");
+    } catch {
+      continue;
+    }
+    if (text.includes("\u0000")) continue;
+    const cap = Math.min(24 * 1024, budgetLeft);
+    const snippet = text.length > cap ? `${text.slice(0, cap)}\n...(已截断)` : text;
+    budgetLeft -= snippet.length;
+    referencedFiles.push(target.relativePath);
+    sections.push(`### @${target.relativePath}\n\`\`\`\n${snippet}\n\`\`\``);
+  }
+
+  return {
+    referencedFiles,
+    contextBlock: sections.length
+      ? `[用户通过 @ 引用的工作区文件内容]\n${sections.join("\n\n")}`
+      : "",
+  };
+}
+
+export function loadWorkspaceInstructions(
+  workspaceRoot: string | null,
+  projectCustomInstructions?: string,
+): string {
+  const blocks: string[] = [];
+  if (projectCustomInstructions?.trim()) {
+    blocks.push(`[当前项目专属指令]\n${projectCustomInstructions.trim().slice(0, 4000)}`);
+  }
+
+  if (workspaceRoot && existsSync(workspaceRoot)) {
+    blocks.push(
+      `[工作区环境]\n当前绑定的工作目录：${workspaceRoot}\n你可以使用 list_files / search_text / read_file / write_file / edit_file / run_command 在该工作区内按需查阅与编辑文件；禁止臆造未实际读取过的文件内容或未运行验证过的结果。`,
+    );
+    for (const relName of ["AGENTS.md", join(".vatre", "rules.md")]) {
+      const candidate = join(workspaceRoot, relName);
+      if (!existsSync(candidate)) continue;
+      try {
+        const text = readFileSync(candidate, "utf8").trim();
+        if (text) {
+          blocks.push(`[目录规范 ${relName}]\n${text.slice(0, 6000)}`);
+        }
+      } catch {
+        // 忽略不可读规范文件
+      }
+    }
+  }
+
+  return blocks.join("\n\n");
+}

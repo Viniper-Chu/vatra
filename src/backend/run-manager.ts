@@ -1,16 +1,31 @@
 import { randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
 import { collectAncestorChain, resolveBranchView } from "../shared/branch-tree";
 import type {
+  AgentStepRecord,
+  ApprovalDecision,
   ChatMessage,
   ChatStreamEvent,
+  PendingToolApproval,
   QueuedMessage,
   ThinkingSegment,
+  ToolCallRecord,
   TurnUsage,
 } from "../shared/protocol";
+import { TurnCheckpointCollector } from "./checkpoint-store";
 import type { VatreDatabase } from "./db";
 import type { SecretStore } from "./keychain";
 import { probeConnectionStatus, resolveLocalPolicy } from "./local-qwen-probe";
 import { getProtocolAdapter } from "./providers";
+import {
+  describeToolCall,
+  executeWorkspaceTool,
+  extractReferencedFiles,
+  isHardBlockedDestructiveCommand,
+  loadWorkspaceInstructions,
+  needsUserApproval,
+  WORKSPACE_TOOL_DEFS,
+} from "./workspace-tools";
 
 export function estimateTokens(text: string): number {
   if (!text) return 0;
@@ -38,12 +53,21 @@ interface ActiveRun {
   donePromise: Promise<void>;
 }
 
+interface PendingApprovalEntry {
+  approval: PendingToolApproval;
+  resolve: (decision: ApprovalDecision) => void;
+}
+
 const INTERRUPTED_CONTINUE_PROMPT =
   "上一条回答在生成中途中断，请紧接上文末尾直接续写剩余部分，不要重复已经输出的内容。";
+
+const MAX_AGENT_STEPS = 12;
 
 export class RunManager {
   private readonly activeRuns = new Map<string, ActiveRun>();
   private readonly listeners = new Map<string, Set<(event: ChatStreamEvent) => void>>();
+  private readonly pendingApprovals = new Map<string, PendingApprovalEntry>();
+  private readonly sessionApprovedCategories = new Map<string, Set<string>>();
   private disposed = false;
 
   constructor(
@@ -59,8 +83,25 @@ export class RunManager {
     return this.activeRuns.has(sessionId);
   }
 
+  getPendingApproval(sessionId: string): PendingToolApproval | null {
+    return this.pendingApprovals.get(sessionId)?.approval ?? null;
+  }
+
+  respondApproval(sessionId: string, approvalId: string, decision: ApprovalDecision): void {
+    const entry = this.pendingApprovals.get(sessionId);
+    if (!entry || entry.approval.id !== approvalId) {
+      throw new Error("未找到对应的审批请求，可能已超时或被停止。");
+    }
+    this.pendingApprovals.delete(sessionId);
+    entry.resolve(decision);
+  }
+
   dispose(): void {
     this.disposed = true;
+    for (const [sid, pending] of this.pendingApprovals.entries()) {
+      this.pendingApprovals.delete(sid);
+      pending.resolve("deny");
+    }
     for (const active of this.activeRuns.values()) {
       active.steerRequested = false;
       active.controller.abort();
@@ -75,7 +116,6 @@ export class RunManager {
     }
     bucket.add(listener);
 
-    // 若订阅接入时已有活跃运行（支持单会话或全局 "*" 通道），立即补推一次状态快照
     const activeList =
       sessionId === "*"
         ? [...this.activeRuns.values()]
@@ -104,6 +144,19 @@ export class RunManager {
           // 忽略回调异常
         }
       }
+      const pending = this.pendingApprovals.get(active.sessionId)?.approval;
+      if (pending) {
+        try {
+          listener({
+            type: "tool.approval.requested",
+            sessionId: active.sessionId,
+            messageId: pending.messageId,
+            approval: pending,
+          });
+        } catch {
+          // 忽略回调异常
+        }
+      }
     }
 
     return () => {
@@ -122,7 +175,7 @@ export class RunManager {
         try {
           cb(event);
         } catch {
-          // 忽略单个监听回调异常，保障流式主链
+          // 忽略单个监听回调异常
         }
       }
     }
@@ -203,6 +256,7 @@ export class RunManager {
 
     void this.executeRun({
       activeRun,
+      session,
       assistantMessage,
       historyForProvider,
       connection,
@@ -223,7 +277,7 @@ export class RunManager {
   async startRun(
     sessionId: string,
     rawContent: string,
-    opts?: { parentLeafId?: string | null; clearDraft?: boolean },
+    opts?: { parentLeafId?: string | null; clearDraft?: boolean; quotedText?: string },
   ): Promise<{ runId: string; sessionId: string; assistantMessageId: string }> {
     const content = rawContent.trim();
     if (!content) {
@@ -243,6 +297,8 @@ export class RunManager {
       ? collectAncestorChain(allMessages, parentLeafId)
       : [];
 
+    const { referencedFiles } = extractReferencedFiles(session.effectiveWorkspaceDir, content);
+
     const now = Date.now();
     const userMessage: ChatMessage = {
       id: `msg_${randomUUID()}`,
@@ -250,7 +306,10 @@ export class RunManager {
       parentId: parentLeafId,
       role: "user",
       content,
+      ...(opts?.quotedText?.trim() ? { quotedText: opts.quotedText.trim() } : {}),
+      referencedFiles,
       thinkingSegments: [],
+      toolCalls: [],
       status: "completed",
       createdAt: now,
       updatedAt: now,
@@ -264,6 +323,8 @@ export class RunManager {
       content: "",
       reasoningRaw: "",
       thinkingSegments: [],
+      toolCalls: [],
+      agentSteps: [],
       connectionId: connection.id,
       modelId: session.modelId,
       reasoningEffort: session.reasoningEffort,
@@ -294,6 +355,11 @@ export class RunManager {
     const active = this.activeRuns.get(sessionId);
     if (!active) return { stopped: false };
     active.steerRequested = false;
+    const pending = this.pendingApprovals.get(sessionId);
+    if (pending) {
+      this.pendingApprovals.delete(sessionId);
+      pending.resolve("deny");
+    }
     active.controller.abort();
     return { stopped: true };
   }
@@ -307,7 +373,6 @@ export class RunManager {
     if (!session) {
       throw new Error("找不到指定会话。");
     }
-    // 若刚好收尾结束运行，直接发送无需多等一拍
     if (!this.activeRuns.has(sessionId)) {
       await this.startRun(sessionId, content);
       return this.db.listQueuedMessages(sessionId);
@@ -335,7 +400,7 @@ export class RunManager {
 
   async steer(
     sessionId: string,
-    params: { content?: string; queueItemId?: string },
+    params: { content?: string; queueItemId?: string; quotedText?: string },
   ): Promise<{ runId: string; sessionId: string; assistantMessageId: string }> {
     let text = "";
     if (params.queueItemId) {
@@ -358,6 +423,11 @@ export class RunManager {
     let parentLeafId: string | null | undefined;
     if (active) {
       active.steerRequested = true;
+      const pending = this.pendingApprovals.get(sessionId);
+      if (pending) {
+        this.pendingApprovals.delete(sessionId);
+        pending.resolve("deny");
+      }
       active.controller.abort();
       await active.donePromise;
       parentLeafId = active.assistantMessageId;
@@ -366,6 +436,7 @@ export class RunManager {
     return this.startRun(sessionId, text, {
       ...(parentLeafId !== undefined ? { parentLeafId } : {}),
       clearDraft: false,
+      ...(params.quotedText ? { quotedText: params.quotedText } : {}),
     });
   }
 
@@ -399,6 +470,8 @@ export class RunManager {
       content: "",
       reasoningRaw: "",
       thinkingSegments: [],
+      toolCalls: [],
+      agentSteps: [],
       connectionId: connection.id,
       modelId: session.modelId,
       reasoningEffort: session.reasoningEffort,
@@ -443,6 +516,8 @@ export class RunManager {
       ? collectAncestorChain(allMessages, originalUser.parentId)
       : [];
 
+    const { referencedFiles } = extractReferencedFiles(session.effectiveWorkspaceDir, content);
+
     const now = Date.now();
     const newUser: ChatMessage = {
       id: `msg_${randomUUID()}`,
@@ -450,7 +525,10 @@ export class RunManager {
       parentId: originalUser.parentId,
       role: "user",
       content,
+      ...(originalUser.quotedText ? { quotedText: originalUser.quotedText } : {}),
+      referencedFiles,
       thinkingSegments: [],
+      toolCalls: [],
       status: "completed",
       createdAt: now,
       updatedAt: now,
@@ -464,6 +542,8 @@ export class RunManager {
       content: "",
       reasoningRaw: "",
       thinkingSegments: [],
+      toolCalls: [],
+      agentSteps: [],
       connectionId: connection.id,
       modelId: session.modelId,
       reasoningEffort: session.reasoningEffort,
@@ -515,7 +595,6 @@ export class RunManager {
     }
 
     const now = Date.now();
-    // 把旧进程中止前尚未闭合的思考分段先定格，防止恢复后计时跨进程跳表
     const sealedSegments = targetAssistant.thinkingSegments.map((seg) =>
       seg.endedAt == null
         ? {
@@ -530,6 +609,8 @@ export class RunManager {
     const resumedMessage: ChatMessage = {
       ...targetAssistant,
       thinkingSegments: sealedSegments,
+      toolCalls: targetAssistant.toolCalls ?? [],
+      agentSteps: targetAssistant.agentSteps ?? [],
       status: "streaming",
       errorText: undefined,
       updatedAt: now,
@@ -548,6 +629,7 @@ export class RunManager {
         role: "user",
         content: INTERRUPTED_CONTINUE_PROMPT,
         thinkingSegments: [],
+        toolCalls: [],
         status: "completed",
         createdAt: now,
         updatedAt: now,
@@ -591,8 +673,71 @@ export class RunManager {
     }
   }
 
+  private waitForUserApproval(
+    sessionId: string,
+    messageId: string,
+    toolCall: ToolCallRecord,
+    preview: string,
+    signal: AbortSignal,
+  ): Promise<ApprovalDecision> {
+    const approval: PendingToolApproval = {
+      id: `apr_${randomUUID().slice(0, 8)}`,
+      sessionId,
+      messageId,
+      toolCallId: toolCall.id,
+      toolName: toolCall.name,
+      title: toolCall.title,
+      target: toolCall.target,
+      preview,
+      riskLevel: toolCall.riskLevel === "read" ? "write" : toolCall.riskLevel,
+      createdAt: Date.now(),
+    };
+
+    return new Promise<ApprovalDecision>((resolve) => {
+      const cleanup = () => {
+        signal.removeEventListener("abort", onAbort);
+        this.pendingApprovals.delete(sessionId);
+      };
+      const onAbort = () => {
+        cleanup();
+        this.emit({
+          type: "tool.approval.resolved",
+          sessionId,
+          messageId,
+          approvalId: approval.id,
+          decision: "deny",
+        });
+        resolve("deny");
+      };
+
+      this.pendingApprovals.set(sessionId, {
+        approval,
+        resolve: (decision) => {
+          cleanup();
+          this.emit({
+            type: "tool.approval.resolved",
+            sessionId,
+            messageId,
+            approvalId: approval.id,
+            decision,
+          });
+          resolve(decision);
+        },
+      });
+      signal.addEventListener("abort", onAbort, { once: true });
+
+      this.emit({
+        type: "tool.approval.requested",
+        sessionId,
+        messageId,
+        approval,
+      });
+    });
+  }
+
   private async executeRun(args: {
     activeRun: ActiveRun;
+    session: NonNullable<ReturnType<VatreDatabase["getSessionSummary"]>>;
     assistantMessage: ChatMessage;
     historyForProvider: ChatMessage[];
     connection: NonNullable<ReturnType<VatreDatabase["getConnection"]>>;
@@ -604,6 +749,7 @@ export class RunManager {
   }): Promise<void> {
     const {
       activeRun,
+      session,
       assistantMessage,
       historyForProvider,
       connection,
@@ -619,6 +765,34 @@ export class RunManager {
     let currentSegment: ThinkingSegment | null = null;
     let lastFlushAt = Date.now();
     let completedNormally = false;
+
+    const workspaceRoot =
+      session.effectiveWorkspaceDir && existsSync(session.effectiveWorkspaceDir)
+        ? session.effectiveWorkspaceDir
+        : null;
+    const project = session.projectId ? this.db.getProject(session.projectId) : undefined;
+    const extraSystemPrompt =
+      workspaceRoot || project?.customInstructions
+        ? loadWorkspaceInstructions(workspaceRoot, project?.customInstructions)
+        : undefined;
+    const baseTools = workspaceRoot ? WORKSPACE_TOOL_DEFS : undefined;
+    const collector = workspaceRoot
+      ? new TurnCheckpointCollector(this.db, sessionId, assistantMessage.id, workspaceRoot)
+      : undefined;
+
+    // 在多步循环开始前一次性解析尾条用户消息的 @文件 引用，确保同轮多步前缀缓存稳定命中
+    const frozenHistory = historyForProvider.map((msg, idx) => {
+      if (idx === historyForProvider.length - 1 && msg.role === "user" && workspaceRoot) {
+        const extracted = extractReferencedFiles(workspaceRoot, msg.content);
+        if (extracted.contextBlock) {
+          return {
+            ...msg,
+            content: `${msg.content}\n\n${extracted.contextBlock}`,
+          };
+        }
+      }
+      return msg;
+    });
 
     const closeThinkingSegment = () => {
       if (!currentSegment) return;
@@ -646,83 +820,319 @@ export class RunManager {
       this.db.updateMessage(assistantMessage);
     };
 
-    try {
-      const stream = adapter.stream({
-        connection,
-        apiKey,
-        modelId,
-        reasoningEffort: reasoningEffort ?? "low",
-        messages: historyForProvider,
-        localPolicy,
-        signal: controller.signal,
-      });
+    let cumInputTokens = 0;
+    let cumOutputTokens = 0;
+    let cumReasoningTokens = 0;
+    let cumCacheRead = 0;
+    let lastUsageSnapshot: TurnUsage | undefined;
 
-      for await (const ev of stream) {
+    try {
+      for (let stepIdx = 0; stepIdx <= MAX_AGENT_STEPS; stepIdx++) {
         if (controller.signal.aborted) {
           throw new DOMException("Aborted", "AbortError");
         }
-        if (ev.type === "reasoning-delta") {
-          if (!currentSegment) {
-            const startedAt = Date.now();
-            currentSegment = {
-              index: assistantMessage.thinkingSegments.length,
-              text: "",
-              startedAt,
-              durationMs: 0,
-              tokens: 0,
-            };
-            assistantMessage.thinkingSegments.push(currentSegment);
-            this.emit({
-              type: "thinking.segment.started",
-              sessionId,
-              messageId: assistantMessage.id,
-              segmentIndex: currentSegment.index,
-              startedAt,
-            });
-          }
-          currentSegment.text += ev.text;
-          assistantMessage.reasoningRaw = (assistantMessage.reasoningRaw ?? "") + ev.text;
-          const elapsedMs = Date.now() - currentSegment.startedAt;
-          const estimated = estimateTokens(currentSegment.text);
-          currentSegment.durationMs = elapsedMs;
-          currentSegment.tokens = estimated;
-          this.emit({
-            type: "thinking.delta",
-            sessionId,
-            messageId: assistantMessage.id,
-            segmentIndex: currentSegment.index,
-            delta: ev.text,
-            elapsedMs,
-            estimatedTokens: estimated,
-          });
-          maybeFlush();
-        } else if (ev.type === "text-delta") {
-          closeThinkingSegment();
-          assistantMessage.content += ev.text;
+
+        const isForcedSummary = stepIdx === MAX_AGENT_STEPS;
+        const stepTools = isForcedSummary ? undefined : baseTools;
+        const stepsSoFar = assistantMessage.agentSteps ?? [];
+
+        const stepMessages: ChatMessage[] =
+          stepsSoFar.length > 0
+            ? [
+                ...frozenHistory,
+                {
+                  ...assistantMessage,
+                  content: "",
+                  reasoningRaw: "",
+                  agentSteps: stepsSoFar,
+                },
+              ]
+            : frozenHistory;
+
+        if (stepsSoFar.length > 0 && assistantMessage.content.trim()) {
+          assistantMessage.content += "\n\n";
           this.emit({
             type: "text.delta",
             sessionId,
             messageId: assistantMessage.id,
-            delta: ev.text,
-          });
-          maybeFlush();
-        } else if (ev.type === "usage") {
-          const finalUsage: TurnUsage = {
-            ...ev.usage,
-            outputTokens: ev.usage.outputTokens || estimateTokens(assistantMessage.content),
-            reasoningTokens: ev.usage.reasoningTokens || estimateTokens(assistantMessage.reasoningRaw ?? ""),
-          };
-          assistantMessage.usage = finalUsage;
-          this.emit({
-            type: "turn.usage",
-            sessionId,
-            messageId: assistantMessage.id,
-            usage: finalUsage,
+            delta: "\n\n",
           });
         }
+
+        let stepReasoning = "";
+        let stepText = "";
+        const incomingToolCalls: Array<{ id: string; name: ToolCallRecord["name"]; argsJson: string }> = [];
+
+        const stream = adapter.stream({
+          connection,
+          apiKey,
+          modelId,
+          reasoningEffort: reasoningEffort ?? "low",
+          messages: stepMessages,
+          tools: stepTools,
+          extraSystemPrompt,
+          localPolicy,
+          signal: controller.signal,
+        });
+
+        for await (const ev of stream) {
+          if (controller.signal.aborted) {
+            throw new DOMException("Aborted", "AbortError");
+          }
+          if (ev.type === "reasoning-delta") {
+            if (!currentSegment) {
+              const startedAt = Date.now();
+              currentSegment = {
+                index: assistantMessage.thinkingSegments.length,
+                text: "",
+                startedAt,
+                durationMs: 0,
+                tokens: 0,
+              };
+              assistantMessage.thinkingSegments.push(currentSegment);
+              this.emit({
+                type: "thinking.segment.started",
+                sessionId,
+                messageId: assistantMessage.id,
+                segmentIndex: currentSegment.index,
+                startedAt,
+              });
+            }
+            stepReasoning += ev.text;
+            currentSegment.text += ev.text;
+            assistantMessage.reasoningRaw = (assistantMessage.reasoningRaw ?? "") + ev.text;
+            const elapsedMs = Date.now() - currentSegment.startedAt;
+            const estimated = estimateTokens(currentSegment.text);
+            currentSegment.durationMs = elapsedMs;
+            currentSegment.tokens = estimated;
+            this.emit({
+              type: "thinking.delta",
+              sessionId,
+              messageId: assistantMessage.id,
+              segmentIndex: currentSegment.index,
+              delta: ev.text,
+              elapsedMs,
+              estimatedTokens: estimated,
+            });
+            maybeFlush();
+          } else if (ev.type === "text-delta") {
+            closeThinkingSegment();
+            stepText += ev.text;
+            assistantMessage.content += ev.text;
+            this.emit({
+              type: "text.delta",
+              sessionId,
+              messageId: assistantMessage.id,
+              delta: ev.text,
+            });
+            maybeFlush();
+          } else if (ev.type === "tool-call") {
+            closeThinkingSegment();
+            incomingToolCalls.push({ id: ev.id, name: ev.name, argsJson: ev.argsJson });
+          } else if (ev.type === "usage") {
+            cumInputTokens = ev.usage.inputTokens || cumInputTokens;
+            cumOutputTokens += ev.usage.outputTokens;
+            cumReasoningTokens += ev.usage.reasoningTokens;
+            cumCacheRead = ev.usage.cacheReadTokens;
+            lastUsageSnapshot = {
+              inputTokens: cumInputTokens,
+              outputTokens: cumOutputTokens || estimateTokens(assistantMessage.content),
+              reasoningTokens: cumReasoningTokens || estimateTokens(assistantMessage.reasoningRaw ?? ""),
+              cacheReadTokens: cumCacheRead,
+              cacheHitRate: ev.usage.cacheHitRate,
+              promptMs: ev.usage.promptMs,
+              tokensPerSecond: ev.usage.tokensPerSecond,
+            };
+          }
+        }
+
+        closeThinkingSegment();
+
+        if (incomingToolCalls.length === 0 || !workspaceRoot) {
+          if (stepsSoFar.length > 0) {
+            stepsSoFar.push({
+              stepIndex: stepIdx,
+              ...(stepReasoning ? { reasoning: stepReasoning } : {}),
+              content: stepText,
+              toolCalls: [],
+            });
+            assistantMessage.agentSteps = stepsSoFar;
+          }
+          break;
+        }
+
+        // 执行本步模型申请的工作区工具（实时经过四档权限网关与检查点快照）
+        const stepToolResults: AgentStepRecord["toolCalls"] = [];
+        const latestSession = this.db.getSessionSummary(sessionId, this.runningSessionIds()) ?? session;
+        const permMode = latestSession.permissionMode;
+        const approvedCats = this.sessionApprovedCategories.get(sessionId);
+
+        for (const call of incomingToolCalls) {
+          if (controller.signal.aborted) {
+            throw new DOMException("Aborted", "AbortError");
+          }
+
+          const meta = describeToolCall(workspaceRoot, call.name, call.argsJson);
+          const record: ToolCallRecord = {
+            id: call.id,
+            name: call.name,
+            argsJson: call.argsJson,
+            title: meta.title,
+            target: meta.target,
+            riskLevel: meta.riskLevel,
+            status: "running",
+            startedAt: Date.now(),
+          };
+          assistantMessage.toolCalls.push(record);
+          this.emit({
+            type: "tool.started",
+            sessionId,
+            messageId: assistantMessage.id,
+            toolCall: { ...record },
+          });
+
+          const cmdStr = call.name === "run_command" ? String(meta.args.command ?? "") : undefined;
+
+          if (cmdStr && isHardBlockedDestructiveCommand(cmdStr)) {
+            record.status = "denied";
+            record.isError = true;
+            record.output = "系统安全策略拦截：禁止执行高危系统级破坏命令。";
+            record.endedAt = Date.now();
+            this.emit({
+              type: "tool.completed",
+              sessionId,
+              messageId: assistantMessage.id,
+              toolCall: { ...record },
+            });
+            stepToolResults.push({
+              id: call.id,
+              name: call.name,
+              argsJson: call.argsJson,
+              output: record.output,
+              isError: true,
+            });
+            continue;
+          }
+
+          if (needsUserApproval(permMode, meta.riskLevel, cmdStr, approvedCats)) {
+            record.status = "awaiting_approval";
+            this.emit({
+              type: "tool.started",
+              sessionId,
+              messageId: assistantMessage.id,
+              toolCall: { ...record },
+            });
+            maybeFlush(true);
+
+            const decision = await this.waitForUserApproval(
+              sessionId,
+              assistantMessage.id,
+              record,
+              meta.preview,
+              controller.signal,
+            );
+
+            if (controller.signal.aborted) {
+              throw new DOMException("Aborted", "AbortError");
+            }
+
+            if (decision === "deny") {
+              record.status = "denied";
+              record.isError = true;
+              record.output = "用户拒绝执行此工作区操作。";
+              record.endedAt = Date.now();
+              this.emit({
+                type: "tool.completed",
+                sessionId,
+                messageId: assistantMessage.id,
+                toolCall: { ...record },
+              });
+              stepToolResults.push({
+                id: call.id,
+                name: call.name,
+                argsJson: call.argsJson,
+                output: record.output,
+                isError: true,
+              });
+              continue;
+            }
+
+            if (decision === "approve_session") {
+              let set = this.sessionApprovedCategories.get(sessionId);
+              if (!set) {
+                set = new Set<string>();
+                this.sessionApprovedCategories.set(sessionId, set);
+              }
+              set.add(meta.riskLevel);
+            }
+
+            record.status = "running";
+            this.emit({
+              type: "tool.started",
+              sessionId,
+              messageId: assistantMessage.id,
+              toolCall: { ...record },
+            });
+          }
+
+          const execRes = await executeWorkspaceTool({
+            workspaceRoot,
+            name: call.name,
+            parsedArgs: meta.args,
+            collector,
+            signal: controller.signal,
+          });
+
+          record.status = execRes.isError ? "error" : "completed";
+          record.isError = execRes.isError;
+          record.output = execRes.output;
+          record.endedAt = Date.now();
+          if (execRes.checkpointUpdate) {
+            record.checkpointId = execRes.checkpointUpdate.checkpoint.id;
+            this.emit({
+              type: execRes.checkpointUpdate.isNew ? "checkpoint.created" : "checkpoint.updated",
+              sessionId,
+              messageId: assistantMessage.id,
+              checkpoint: execRes.checkpointUpdate.checkpoint,
+            });
+          }
+
+          this.emit({
+            type: "tool.completed",
+            sessionId,
+            messageId: assistantMessage.id,
+            toolCall: { ...record },
+          });
+
+          stepToolResults.push({
+            id: call.id,
+            name: call.name,
+            argsJson: call.argsJson,
+            output: execRes.output,
+            ...(execRes.isError ? { isError: true } : {}),
+          });
+        }
+
+        stepsSoFar.push({
+          stepIndex: stepIdx,
+          ...(stepReasoning ? { reasoning: stepReasoning } : {}),
+          content: stepText,
+          toolCalls: stepToolResults,
+        });
+        assistantMessage.agentSteps = stepsSoFar;
+        maybeFlush(true);
       }
 
-      closeThinkingSegment();
+      if (lastUsageSnapshot) {
+        assistantMessage.usage = lastUsageSnapshot;
+        this.emit({
+          type: "turn.usage",
+          sessionId,
+          messageId: assistantMessage.id,
+          usage: lastUsageSnapshot,
+        });
+      }
+
       assistantMessage.status = "completed";
       assistantMessage.updatedAt = Date.now();
       this.db.updateMessage(assistantMessage);
@@ -768,7 +1178,6 @@ export class RunManager {
       resolveDone();
     }
 
-    // 仅在正常完成且非引导中断时自动出队执行下一条排队消息
     if (completedNormally && !activeRun.steerRequested && !this.disposed) {
       const { popped, remaining } = this.db.popNextQueuedMessage(sessionId);
       if (popped) {

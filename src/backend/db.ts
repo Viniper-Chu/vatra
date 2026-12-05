@@ -3,19 +3,25 @@ import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { resolveBranchView } from "../shared/branch-tree";
 import { VENDOR_PRESETS, type ModelDescriptor, type ProviderProtocol, type ReasoningEffort, type VendorPresetId } from "../shared/model-presets";
-import type {
-  AppSettings,
-  ChatMessage,
-  ConnectionConfig,
-  ConnectionSaveInput,
-  ProjectSummary,
-  QueuedMessage,
-  SessionDetail,
-  SessionSummary,
-  SidebarSortMode,
-  ThemeMode,
-  ThinkingSegment,
-  TurnUsage,
+import {
+  PERMISSION_MODES,
+  type AgentStepRecord,
+  type AppSettings,
+  type ChatMessage,
+  type CheckpointFileSummary,
+  type ConnectionConfig,
+  type ConnectionSaveInput,
+  type PermissionMode,
+  type ProjectSummary,
+  type QueuedMessage,
+  type SessionDetail,
+  type SessionSummary,
+  type SidebarSortMode,
+  type ThemeMode,
+  type ThinkingSegment,
+  type ToolCallRecord,
+  type TurnUsage,
+  type WorkspaceCheckpoint,
 } from "../shared/protocol";
 
 export interface VatreDatabaseOptions {
@@ -27,6 +33,16 @@ export interface InterruptedBootRecord {
   assistantMessageId: string;
 }
 
+export interface StoredFileSnapshot {
+  relativePath: string;
+  action: "created" | "modified" | "deleted";
+  existedBefore: boolean;
+  beforeText: string;
+  afterText: string;
+  addedLines: number;
+  removedLines: number;
+}
+
 export function defaultDataDir(appName = "Vatre"): string {
   if (process.platform === "darwin") {
     return join(process.env.HOME || "", "Library", "Application Support", appName);
@@ -36,10 +52,12 @@ export function defaultDataDir(appName = "Vatre"): string {
 
 export class VatreDatabase {
   readonly db: DatabaseSync;
+  readonly dataDir: string;
   readonly interruptedOnBoot: InterruptedBootRecord[] = [];
 
   constructor(options: VatreDatabaseOptions) {
-    mkdirSync(dirname(options.dbPath), { recursive: true });
+    this.dataDir = dirname(options.dbPath);
+    mkdirSync(this.dataDir, { recursive: true });
     this.db = new DatabaseSync(options.dbPath);
     this.db.exec("PRAGMA journal_mode = WAL;");
     this.db.exec("PRAGMA foreign_keys = ON;");
@@ -66,7 +84,8 @@ export class VatreDatabase {
         theme_mode TEXT NOT NULL DEFAULT 'system',
         sidebar_collapsed INTEGER NOT NULL DEFAULT 0,
         sidebar_sort_mode TEXT NOT NULL DEFAULT 'project',
-        new_session_draft TEXT NOT NULL DEFAULT ''
+        new_session_draft TEXT NOT NULL DEFAULT '',
+        default_permission_mode TEXT NOT NULL DEFAULT 'ask'
       );
 
       CREATE TABLE IF NOT EXISTS connections (
@@ -89,6 +108,7 @@ export class VatreDatabase {
         id TEXT PRIMARY KEY,
         name TEXT NOT NULL,
         folder_path TEXT,
+        custom_instructions TEXT NOT NULL DEFAULT '',
         collapsed INTEGER NOT NULL DEFAULT 0,
         sort_order INTEGER NOT NULL DEFAULT 0,
         created_at INTEGER NOT NULL,
@@ -102,6 +122,11 @@ export class VatreDatabase {
         model_id TEXT NOT NULL,
         reasoning_effort TEXT NOT NULL,
         project_id TEXT,
+        permission_mode TEXT NOT NULL DEFAULT 'ask',
+        workspace_dir TEXT,
+        sandbox_path TEXT,
+        sandbox_branch TEXT,
+        sandbox_base_dir TEXT,
         pinned INTEGER NOT NULL DEFAULT 0,
         sort_order INTEGER NOT NULL DEFAULT 0,
         draft_text TEXT NOT NULL DEFAULT '',
@@ -116,8 +141,12 @@ export class VatreDatabase {
         parent_id TEXT,
         role TEXT NOT NULL CHECK (role IN ('user', 'assistant')),
         content TEXT NOT NULL,
+        quoted_text TEXT,
+        referenced_files_json TEXT NOT NULL DEFAULT '[]',
         reasoning_raw TEXT,
         thinking_segments_json TEXT NOT NULL DEFAULT '[]',
+        tool_calls_json TEXT NOT NULL DEFAULT '[]',
+        agent_steps_json TEXT,
         usage_json TEXT,
         connection_id TEXT,
         model_id TEXT,
@@ -136,17 +165,42 @@ export class VatreDatabase {
         sort_order INTEGER NOT NULL DEFAULT 0,
         created_at INTEGER NOT NULL
       );
+
+      CREATE TABLE IF NOT EXISTS checkpoints (
+        id TEXT PRIMARY KEY,
+        session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+        message_id TEXT,
+        workspace_root TEXT NOT NULL,
+        label TEXT NOT NULL,
+        snapshots_json TEXT NOT NULL,
+        reverted INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL
+      );
     `);
 
-    // 幂等补齐阶段 1A 升级至 1B 所需的列
+    // 幂等补齐阶段 1A / 1B / 2 新增列
     this.ensureColumn("settings", "sidebar_sort_mode", "TEXT NOT NULL DEFAULT 'project'");
     this.ensureColumn("settings", "new_session_draft", "TEXT NOT NULL DEFAULT ''");
+    this.ensureColumn("settings", "default_permission_mode", "TEXT NOT NULL DEFAULT 'ask'");
+
+    this.ensureColumn("projects", "custom_instructions", "TEXT NOT NULL DEFAULT ''");
+
     this.ensureColumn("sessions", "project_id", "TEXT");
+    this.ensureColumn("sessions", "permission_mode", "TEXT NOT NULL DEFAULT 'ask'");
+    this.ensureColumn("sessions", "workspace_dir", "TEXT");
+    this.ensureColumn("sessions", "sandbox_path", "TEXT");
+    this.ensureColumn("sessions", "sandbox_branch", "TEXT");
+    this.ensureColumn("sessions", "sandbox_base_dir", "TEXT");
     this.ensureColumn("sessions", "pinned", "INTEGER NOT NULL DEFAULT 0");
     this.ensureColumn("sessions", "sort_order", "INTEGER NOT NULL DEFAULT 0");
     this.ensureColumn("sessions", "draft_text", "TEXT NOT NULL DEFAULT ''");
     this.ensureColumn("sessions", "active_leaf_id", "TEXT");
+
     this.ensureColumn("messages", "parent_id", "TEXT");
+    this.ensureColumn("messages", "quoted_text", "TEXT");
+    this.ensureColumn("messages", "referenced_files_json", "TEXT NOT NULL DEFAULT '[]'");
+    this.ensureColumn("messages", "tool_calls_json", "TEXT NOT NULL DEFAULT '[]'");
+    this.ensureColumn("messages", "agent_steps_json", "TEXT");
     this.ensureColumn("messages", "steered", "INTEGER NOT NULL DEFAULT 0");
 
     this.db.exec(`
@@ -162,6 +216,8 @@ export class VatreDatabase {
         ON queued_messages(session_id, sort_order ASC, created_at ASC);
       CREATE INDEX IF NOT EXISTS idx_projects_order
         ON projects(sort_order ASC, created_at ASC);
+      CREATE INDEX IF NOT EXISTS idx_checkpoints_session
+        ON checkpoints(session_id, created_at ASC);
     `);
 
     this.reconcileInterruptedStreaming();
@@ -225,7 +281,7 @@ export class VatreDatabase {
     if (!existingSettings) {
       this.db
         .prepare(
-          "INSERT INTO settings (id, theme_mode, sidebar_collapsed, sidebar_sort_mode, new_session_draft) VALUES (1, 'system', 0, 'project', '')",
+          "INSERT INTO settings (id, theme_mode, sidebar_collapsed, sidebar_sort_mode, new_session_draft, default_permission_mode) VALUES (1, 'system', 0, 'project', '', 'ask')",
         )
         .run();
     }
@@ -261,18 +317,22 @@ export class VatreDatabase {
 
   getSettings(): AppSettings {
     const row = this.db
-      .prepare("SELECT theme_mode, sidebar_collapsed, sidebar_sort_mode, new_session_draft FROM settings WHERE id = 1")
+      .prepare(
+        "SELECT theme_mode, sidebar_collapsed, sidebar_sort_mode, new_session_draft, default_permission_mode FROM settings WHERE id = 1",
+      )
       .get() as {
       theme_mode: string;
       sidebar_collapsed: number;
       sidebar_sort_mode: string;
       new_session_draft: string;
+      default_permission_mode: string;
     };
     return {
       themeMode: (row?.theme_mode as ThemeMode) || "system",
       sidebarCollapsed: Boolean(row?.sidebar_collapsed),
       sidebarSortMode: normalizeSortMode(row?.sidebar_sort_mode),
       newSessionDraft: row?.new_session_draft ?? "",
+      defaultPermissionMode: normalizePermissionMode(row?.default_permission_mode),
     };
   }
 
@@ -283,12 +343,21 @@ export class VatreDatabase {
       sidebarCollapsed: patch.sidebarCollapsed ?? current.sidebarCollapsed,
       sidebarSortMode: patch.sidebarSortMode ? normalizeSortMode(patch.sidebarSortMode) : current.sidebarSortMode,
       newSessionDraft: patch.newSessionDraft ?? current.newSessionDraft,
+      defaultPermissionMode: patch.defaultPermissionMode
+        ? normalizePermissionMode(patch.defaultPermissionMode)
+        : current.defaultPermissionMode,
     };
     this.db
       .prepare(
-        "UPDATE settings SET theme_mode = ?, sidebar_collapsed = ?, sidebar_sort_mode = ?, new_session_draft = ? WHERE id = 1",
+        "UPDATE settings SET theme_mode = ?, sidebar_collapsed = ?, sidebar_sort_mode = ?, new_session_draft = ?, default_permission_mode = ? WHERE id = 1",
       )
-      .run(next.themeMode, next.sidebarCollapsed ? 1 : 0, next.sidebarSortMode, next.newSessionDraft);
+      .run(
+        next.themeMode,
+        next.sidebarCollapsed ? 1 : 0,
+        next.sidebarSortMode,
+        next.newSessionDraft,
+        next.defaultPermissionMode,
+      );
     return next;
   }
 
@@ -362,7 +431,7 @@ export class VatreDatabase {
     this.db.prepare("DELETE FROM connections WHERE id = ?").run(id);
   }
 
-  // ---- 项目分组管理 ----
+  // ---- 项目分组与专属规范管理 ----
 
   listProjects(): ProjectSummary[] {
     const rows = this.db
@@ -378,7 +447,12 @@ export class VatreDatabase {
     return row ? rowToProject(row) : undefined;
   }
 
-  createProject(params: { id: string; name: string; folderPath?: string | null }): ProjectSummary {
+  createProject(params: {
+    id: string;
+    name: string;
+    folderPath?: string | null;
+    customInstructions?: string;
+  }): ProjectSummary {
     const now = Date.now();
     const maxRow = this.db.prepare("SELECT MAX(sort_order) AS maxOrder FROM projects").get() as {
       maxOrder: number | null;
@@ -386,28 +460,42 @@ export class VatreDatabase {
     const nextOrder = typeof maxRow?.maxOrder === "number" ? maxRow.maxOrder + 10 : 0;
     this.db
       .prepare(`
-        INSERT INTO projects (id, name, folder_path, collapsed, sort_order, created_at, updated_at)
-        VALUES (?, ?, ?, 0, ?, ?, ?)
+        INSERT INTO projects (id, name, folder_path, custom_instructions, collapsed, sort_order, created_at, updated_at)
+        VALUES (?, ?, ?, ?, 0, ?, ?, ?)
       `)
-      .run(params.id, params.name, params.folderPath ?? null, nextOrder, now, now);
+      .run(
+        params.id,
+        params.name,
+        params.folderPath ?? null,
+        params.customInstructions ?? "",
+        nextOrder,
+        now,
+        now,
+      );
     return this.getProject(params.id)!;
   }
 
   updateProject(
     projectId: string,
-    patch: { name?: string; folderPath?: string | null; collapsed?: boolean },
+    patch: {
+      name?: string;
+      folderPath?: string | null;
+      collapsed?: boolean;
+      customInstructions?: string;
+    },
   ): ProjectSummary | undefined {
     const existing = this.getProject(projectId);
     if (!existing) return undefined;
     const now = Date.now();
     this.db
       .prepare(`
-        UPDATE projects SET name = ?, folder_path = ?, collapsed = ?, updated_at = ?
+        UPDATE projects SET name = ?, folder_path = ?, custom_instructions = ?, collapsed = ?, updated_at = ?
         WHERE id = ?
       `)
       .run(
         patch.name !== undefined ? patch.name : existing.name,
         patch.folderPath !== undefined ? patch.folderPath : existing.folderPath,
+        patch.customInstructions !== undefined ? patch.customInstructions : existing.customInstructions,
         patch.collapsed !== undefined ? (patch.collapsed ? 1 : 0) : existing.collapsed ? 1 : 0,
         now,
         projectId,
@@ -442,11 +530,20 @@ export class VatreDatabase {
     return this.listProjects();
   }
 
-  // ---- 会话组织、草稿与查询 ----
+  // ---- 会话组织、权限/目录、草稿与查询 ----
+
+  private getProjectFolderMap(): Map<string, string | null> {
+    const rows = this.db.prepare("SELECT id, folder_path FROM projects").all() as Array<{
+      id: string;
+      folder_path: string | null;
+    }>;
+    return new Map(rows.map((r) => [r.id, r.folder_path ?? null]));
+  }
 
   private getSessionMetaMaps(): {
     queuedCountBySession: Map<string, number>;
     interruptedBySession: Map<string, boolean>;
+    projectFolders: Map<string, string | null>;
   } {
     const queueRows = this.db
       .prepare("SELECT session_id, COUNT(*) AS cnt FROM queued_messages GROUP BY session_id")
@@ -463,21 +560,28 @@ export class VatreDatabase {
     for (const r of intRows) {
       interruptedBySession.set(r.session_id, true);
     }
-    return { queuedCountBySession, interruptedBySession };
+
+    return {
+      queuedCountBySession,
+      interruptedBySession,
+      projectFolders: this.getProjectFolderMap(),
+    };
   }
 
   listSessions(runningSessionIds: ReadonlySet<string>): SessionSummary[] {
     const rows = this.db
       .prepare("SELECT * FROM sessions ORDER BY pinned DESC, sort_order ASC, updated_at DESC, created_at DESC")
       .all() as Array<Record<string, unknown>>;
-    const { queuedCountBySession, interruptedBySession } = this.getSessionMetaMaps();
+    const { queuedCountBySession, interruptedBySession, projectFolders } = this.getSessionMetaMaps();
     return rows.map((row) => {
       const id = String(row.id);
+      const pid = row.project_id == null ? null : String(row.project_id);
       return rowToSessionSummary(
         row,
         runningSessionIds,
         queuedCountBySession.get(id) ?? 0,
         interruptedBySession.get(id) ?? false,
+        pid ? (projectFolders.get(pid) ?? null) : null,
       );
     });
   }
@@ -493,7 +597,15 @@ export class VatreDatabase {
     const iRow = this.db
       .prepare("SELECT 1 AS hit FROM messages WHERE session_id = ? AND status = 'interrupted' LIMIT 1")
       .get(sessionId) as { hit?: number } | undefined;
-    return rowToSessionSummary(row, runningSessionIds, Number(qRow?.cnt ?? 0), Boolean(iRow?.hit));
+    const pid = row.project_id == null ? null : String(row.project_id);
+    const projectFolder = pid ? (this.getProject(pid)?.folderPath ?? null) : null;
+    return rowToSessionSummary(
+      row,
+      runningSessionIds,
+      Number(qRow?.cnt ?? 0),
+      Boolean(iRow?.hit),
+      projectFolder,
+    );
   }
 
   createSession(params: {
@@ -503,21 +615,25 @@ export class VatreDatabase {
     modelId: string;
     reasoningEffort: ReasoningEffort;
     projectId?: string | null;
+    permissionMode?: PermissionMode;
+    workspaceDir?: string | null;
   }): SessionSummary {
     const now = Date.now();
     const minRow = this.db.prepare("SELECT MIN(sort_order) AS minOrder FROM sessions").get() as {
       minOrder: number | null;
     };
-    // 新建对话排在手排列表最上方
     const nextSortOrder = typeof minRow?.minOrder === "number" ? minRow.minOrder - 10 : 0;
+    const perm = params.permissionMode ?? this.getSettings().defaultPermissionMode;
     this.db
       .prepare(`
         INSERT INTO sessions (
           id, title, connection_id, model_id, reasoning_effort,
-          project_id, pinned, sort_order, draft_text, active_leaf_id,
+          project_id, permission_mode, workspace_dir,
+          sandbox_path, sandbox_branch, sandbox_base_dir,
+          pinned, sort_order, draft_text, active_leaf_id,
           created_at, updated_at
         )
-        VALUES (?, ?, ?, ?, ?, ?, 0, ?, '', NULL, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, 0, ?, '', NULL, ?, ?)
       `)
       .run(
         params.id,
@@ -526,6 +642,8 @@ export class VatreDatabase {
         params.modelId,
         params.reasoningEffort,
         params.projectId ?? null,
+        perm,
+        params.workspaceDir ?? null,
         nextSortOrder,
         now,
         now,
@@ -550,6 +668,38 @@ export class VatreDatabase {
     this.db
       .prepare("UPDATE sessions SET connection_id = ?, model_id = ?, reasoning_effort = ?, updated_at = ? WHERE id = ?")
       .run(connectionId, modelId, reasoningEffort, now, sessionId);
+    return this.getSessionSummary(sessionId, runningSessionIds);
+  }
+
+  updateSessionAccess(
+    sessionId: string,
+    patch: { permissionMode?: PermissionMode; workspaceDir?: string | null },
+    runningSessionIds: ReadonlySet<string>,
+  ): SessionSummary | undefined {
+    const existing = this.getSessionSummary(sessionId, runningSessionIds);
+    if (!existing) return undefined;
+    const nextPerm = patch.permissionMode
+      ? normalizePermissionMode(patch.permissionMode)
+      : existing.permissionMode;
+    const nextDir = patch.workspaceDir !== undefined ? patch.workspaceDir : existing.workspaceDir;
+    this.db
+      .prepare("UPDATE sessions SET permission_mode = ?, workspace_dir = ? WHERE id = ?")
+      .run(nextPerm, nextDir ?? null, sessionId);
+    return this.getSessionSummary(sessionId, runningSessionIds);
+  }
+
+  updateSessionSandbox(
+    sessionId: string,
+    sandbox: {
+      sandboxPath: string | null;
+      sandboxBranch: string | null;
+      sandboxBaseDir: string | null;
+    },
+    runningSessionIds: ReadonlySet<string>,
+  ): SessionSummary | undefined {
+    this.db
+      .prepare("UPDATE sessions SET sandbox_path = ?, sandbox_branch = ?, sandbox_base_dir = ? WHERE id = ?")
+      .run(sandbox.sandboxPath, sandbox.sandboxBranch, sandbox.sandboxBaseDir, sessionId);
     return this.getSessionSummary(sessionId, runningSessionIds);
   }
 
@@ -588,7 +738,6 @@ export class VatreDatabase {
 
   saveDraft(sessionId: string | null, draftText: string): void {
     if (sessionId) {
-      // 保存草稿不改动 updated_at，避免影响按时间排序
       this.db.prepare("UPDATE sessions SET draft_text = ? WHERE id = ?").run(draftText, sessionId);
     } else {
       this.db.prepare("UPDATE settings SET new_session_draft = ? WHERE id = 1").run(draftText);
@@ -629,6 +778,7 @@ export class VatreDatabase {
     const allMessages = this.listMessages(sessionId);
     const branchView = resolveBranchView(allMessages, summary.activeLeafId);
     const queuedMessages = this.listQueuedMessages(sessionId);
+    const checkpoints = this.listCheckpoints(sessionId);
     const hasInterrupted = branchView.visibleMessages.some((m) => m.status === "interrupted") || summary.hasInterrupted;
     return {
       summary: {
@@ -640,6 +790,8 @@ export class VatreDatabase {
       messages: branchView.visibleMessages,
       allMessages,
       queuedMessages,
+      checkpoints,
+      pendingApproval: null,
     };
   }
 
@@ -647,10 +799,11 @@ export class VatreDatabase {
     this.db
       .prepare(`
         INSERT INTO messages (
-          id, session_id, parent_id, role, content, reasoning_raw, thinking_segments_json,
+          id, session_id, parent_id, role, content, quoted_text, referenced_files_json,
+          reasoning_raw, thinking_segments_json, tool_calls_json, agent_steps_json,
           usage_json, connection_id, model_id, reasoning_effort, status, steered, error_text,
           created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `)
       .run(
         msg.id,
@@ -658,8 +811,12 @@ export class VatreDatabase {
         msg.parentId ?? null,
         msg.role,
         msg.content,
+        msg.quotedText ?? null,
+        JSON.stringify(msg.referencedFiles ?? []),
         msg.reasoningRaw ?? null,
         JSON.stringify(msg.thinkingSegments),
+        JSON.stringify(msg.toolCalls ?? []),
+        msg.agentSteps ? JSON.stringify(msg.agentSteps) : null,
         msg.usage ? JSON.stringify(msg.usage) : null,
         msg.connectionId ?? null,
         msg.modelId ?? null,
@@ -678,6 +835,7 @@ export class VatreDatabase {
       .prepare(`
         UPDATE messages SET
           content = ?, reasoning_raw = ?, thinking_segments_json = ?,
+          tool_calls_json = ?, agent_steps_json = ?,
           usage_json = ?, status = ?, steered = ?, error_text = ?, updated_at = ?
         WHERE id = ?
       `)
@@ -685,6 +843,8 @@ export class VatreDatabase {
         msg.content,
         msg.reasoningRaw ?? null,
         JSON.stringify(msg.thinkingSegments),
+        JSON.stringify(msg.toolCalls ?? []),
+        msg.agentSteps ? JSON.stringify(msg.agentSteps) : null,
         msg.usage ? JSON.stringify(msg.usage) : null,
         msg.status,
         msg.steered ? 1 : 0,
@@ -693,6 +853,66 @@ export class VatreDatabase {
         msg.id,
       );
     this.touchSession(msg.sessionId, msg.updatedAt);
+  }
+
+  // ---- 检查点持久化 ----
+
+  upsertCheckpoint(record: {
+    id: string;
+    sessionId: string;
+    messageId: string | null;
+    workspaceRoot: string;
+    label: string;
+    snapshots: StoredFileSnapshot[];
+    reverted: boolean;
+    createdAt: number;
+  }): WorkspaceCheckpoint {
+    const existing = this.db.prepare("SELECT id FROM checkpoints WHERE id = ?").get(record.id);
+    const json = JSON.stringify(record.snapshots);
+    if (existing) {
+      this.db
+        .prepare("UPDATE checkpoints SET label = ?, snapshots_json = ?, reverted = ? WHERE id = ?")
+        .run(record.label, json, record.reverted ? 1 : 0, record.id);
+    } else {
+      this.db
+        .prepare(`
+          INSERT INTO checkpoints (id, session_id, message_id, workspace_root, label, snapshots_json, reverted, created_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        `)
+        .run(
+          record.id,
+          record.sessionId,
+          record.messageId,
+          record.workspaceRoot,
+          record.label,
+          json,
+          record.reverted ? 1 : 0,
+          record.createdAt,
+        );
+    }
+    return this.getCheckpointDetail(record.id)!.checkpoint;
+  }
+
+  listCheckpoints(sessionId: string): WorkspaceCheckpoint[] {
+    const rows = this.db
+      .prepare("SELECT * FROM checkpoints WHERE session_id = ? ORDER BY created_at ASC")
+      .all(sessionId) as Array<Record<string, unknown>>;
+    return rows.map((row) => rowToCheckpoint(row).checkpoint);
+  }
+
+  getCheckpointDetail(checkpointId: string): {
+    checkpoint: WorkspaceCheckpoint;
+    snapshots: StoredFileSnapshot[];
+  } | undefined {
+    const row = this.db.prepare("SELECT * FROM checkpoints WHERE id = ?").get(checkpointId) as
+      | Record<string, unknown>
+      | undefined;
+    return row ? rowToCheckpoint(row) : undefined;
+  }
+
+  markCheckpointReverted(checkpointId: string): WorkspaceCheckpoint | undefined {
+    this.db.prepare("UPDATE checkpoints SET reverted = 1 WHERE id = ?").run(checkpointId);
+    return this.getCheckpointDetail(checkpointId)?.checkpoint;
   }
 
   // ---- 待发队列 ----
@@ -757,6 +977,13 @@ function normalizeSortMode(raw: unknown): SidebarSortMode {
   return "project";
 }
 
+function normalizePermissionMode(raw: unknown): PermissionMode {
+  if (typeof raw === "string" && (PERMISSION_MODES as readonly string[]).includes(raw)) {
+    return raw as PermissionMode;
+  }
+  return "ask";
+}
+
 function rowToConnection(row: Record<string, unknown>): ConnectionConfig {
   return {
     id: String(row.id),
@@ -780,6 +1007,7 @@ function rowToProject(row: Record<string, unknown>): ProjectSummary {
     id: String(row.id),
     name: String(row.name),
     folderPath: row.folder_path == null ? null : String(row.folder_path),
+    customInstructions: row.custom_instructions == null ? "" : String(row.custom_instructions),
     collapsed: Boolean(row.collapsed),
     sortOrder: Number(row.sort_order ?? 0),
     createdAt: Number(row.created_at),
@@ -792,8 +1020,15 @@ function rowToSessionSummary(
   runningSessionIds: ReadonlySet<string>,
   queuedCount: number,
   hasInterrupted: boolean,
+  projectFolderPath: string | null,
 ): SessionSummary {
   const id = String(row.id);
+  const workspaceDir = row.workspace_dir == null ? null : String(row.workspace_dir);
+  const sandboxPath = row.sandbox_path == null ? null : String(row.sandbox_path);
+  const sandboxBranch = row.sandbox_branch == null ? null : String(row.sandbox_branch);
+  const sandboxBaseDir = row.sandbox_base_dir == null ? null : String(row.sandbox_base_dir);
+  const effectiveWorkspaceDir = sandboxPath ?? workspaceDir ?? projectFolderPath ?? null;
+
   return {
     id,
     title: String(row.title),
@@ -801,6 +1036,12 @@ function rowToSessionSummary(
     modelId: String(row.model_id),
     reasoningEffort: String(row.reasoning_effort) as ReasoningEffort,
     projectId: row.project_id == null ? null : String(row.project_id),
+    permissionMode: normalizePermissionMode(row.permission_mode),
+    workspaceDir,
+    effectiveWorkspaceDir,
+    sandboxPath,
+    sandboxBranch,
+    sandboxBaseDir,
     pinned: Boolean(row.pinned),
     sortOrder: Number(row.sort_order ?? 0),
     draftText: row.draft_text == null ? "" : String(row.draft_text),
@@ -814,14 +1055,21 @@ function rowToSessionSummary(
 }
 
 function rowToMessage(row: Record<string, unknown>): ChatMessage {
+  const stepsParsed = row.agent_steps_json
+    ? safeJsonParse<AgentStepRecord[] | undefined>(row.agent_steps_json, undefined)
+    : undefined;
   return {
     id: String(row.id),
     sessionId: String(row.session_id),
     parentId: row.parent_id == null ? null : String(row.parent_id),
     role: row.role === "user" ? "user" : "assistant",
     content: String(row.content),
+    quotedText: row.quoted_text == null ? undefined : String(row.quoted_text),
+    referencedFiles: safeJsonParse<string[]>(row.referenced_files_json, []),
     reasoningRaw: row.reasoning_raw == null ? undefined : String(row.reasoning_raw),
     thinkingSegments: safeJsonParse<ThinkingSegment[]>(row.thinking_segments_json, []),
+    toolCalls: safeJsonParse<ToolCallRecord[]>(row.tool_calls_json, []),
+    agentSteps: stepsParsed,
     usage: row.usage_json ? safeJsonParse<TurnUsage | undefined>(row.usage_json, undefined) : undefined,
     connectionId: row.connection_id == null ? undefined : String(row.connection_id),
     modelId: row.model_id == null ? undefined : String(row.model_id),
@@ -831,6 +1079,32 @@ function rowToMessage(row: Record<string, unknown>): ChatMessage {
     errorText: row.error_text == null ? undefined : String(row.error_text),
     createdAt: Number(row.created_at),
     updatedAt: Number(row.updated_at),
+  };
+}
+
+function rowToCheckpoint(row: Record<string, unknown>): {
+  checkpoint: WorkspaceCheckpoint;
+  snapshots: StoredFileSnapshot[];
+} {
+  const snapshots = safeJsonParse<StoredFileSnapshot[]>(row.snapshots_json, []);
+  const files: CheckpointFileSummary[] = snapshots.map((s) => ({
+    relativePath: s.relativePath,
+    action: s.action,
+    addedLines: s.addedLines,
+    removedLines: s.removedLines,
+  }));
+  return {
+    checkpoint: {
+      id: String(row.id),
+      sessionId: String(row.session_id),
+      messageId: row.message_id == null ? null : String(row.message_id),
+      workspaceRoot: String(row.workspace_root),
+      label: String(row.label),
+      files,
+      reverted: Boolean(row.reverted),
+      createdAt: Number(row.created_at),
+    },
+    snapshots,
   };
 }
 
