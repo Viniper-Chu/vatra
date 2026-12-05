@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -8,11 +9,13 @@ import {
   type AgentPhase,
   type AgentStepRecord,
   type AppSettings,
+  type ArtifactKind,
   type AutomationFrequency,
   type AutomationItem,
   type ChatFontScale,
   type ChatMessage,
   type CheckpointFileSummary,
+  type CompletedQuestionRecord,
   type ConnectionConfig,
   type ConnectionSaveInput,
   type ModelCombo,
@@ -22,6 +25,7 @@ import {
   type ProjectSummary,
   type QueuedMessage,
   type SessionDetail,
+  type SessionGoalState,
   type SessionSummary,
   type SidebarSortMode,
   type ThemeMode,
@@ -33,6 +37,9 @@ import {
   type UsageModelRow,
   type UsagePhaseBreakdown,
   type UsageRangeKey,
+  type WorkbenchArtifact,
+  type WorkbenchArtifactMeta,
+  type WorkflowMode,
   type WorkspaceCheckpoint,
 } from "../shared/protocol";
 import { REASONING_EFFORTS } from "../shared/model-presets";
@@ -183,6 +190,8 @@ export class VatreDatabase {
         sandbox_path TEXT,
         sandbox_branch TEXT,
         sandbox_base_dir TEXT,
+        workflow_mode TEXT NOT NULL DEFAULT 'default',
+        goal_state_json TEXT,
         pinned INTEGER NOT NULL DEFAULT 0,
         sort_order INTEGER NOT NULL DEFAULT 0,
         draft_text TEXT NOT NULL DEFAULT '',
@@ -204,6 +213,9 @@ export class VatreDatabase {
         tool_calls_json TEXT NOT NULL DEFAULT '[]',
         plan_handoffs_json TEXT,
         agent_steps_json TEXT,
+        workflow_mode TEXT,
+        question_records_json TEXT NOT NULL DEFAULT '[]',
+        artifact_ids_json TEXT NOT NULL DEFAULT '[]',
         usage_json TEXT,
         connection_id TEXT,
         model_id TEXT,
@@ -232,6 +244,18 @@ export class VatreDatabase {
         snapshots_json TEXT NOT NULL,
         reverted INTEGER NOT NULL DEFAULT 0,
         created_at INTEGER NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS session_artifacts (
+        id TEXT PRIMARY KEY,
+        session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+        message_id TEXT,
+        kind TEXT NOT NULL,
+        title TEXT NOT NULL,
+        content TEXT NOT NULL,
+        meta_json TEXT NOT NULL DEFAULT '{}',
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
       );
 
       CREATE TABLE IF NOT EXISTS usage_events (
@@ -284,6 +308,8 @@ export class VatreDatabase {
     this.ensureColumn("sessions", "sandbox_branch", "TEXT");
     this.ensureColumn("sessions", "sandbox_base_dir", "TEXT");
     this.ensureColumn("sessions", "pinned", "INTEGER NOT NULL DEFAULT 0");
+    this.ensureColumn("sessions", "workflow_mode", "TEXT NOT NULL DEFAULT 'default'");
+    this.ensureColumn("sessions", "goal_state_json", "TEXT");
     this.ensureColumn("sessions", "sort_order", "INTEGER NOT NULL DEFAULT 0");
     this.ensureColumn("sessions", "draft_text", "TEXT NOT NULL DEFAULT ''");
     this.ensureColumn("sessions", "active_leaf_id", "TEXT");
@@ -294,6 +320,9 @@ export class VatreDatabase {
     this.ensureColumn("messages", "tool_calls_json", "TEXT NOT NULL DEFAULT '[]'");
     this.ensureColumn("messages", "plan_handoffs_json", "TEXT");
     this.ensureColumn("messages", "agent_steps_json", "TEXT");
+    this.ensureColumn("messages", "workflow_mode", "TEXT");
+    this.ensureColumn("messages", "question_records_json", "TEXT NOT NULL DEFAULT '[]'");
+    this.ensureColumn("messages", "artifact_ids_json", "TEXT NOT NULL DEFAULT '[]'");
     this.ensureColumn("messages", "steered", "INTEGER NOT NULL DEFAULT 0");
 
     this.db.exec(`
@@ -311,6 +340,8 @@ export class VatreDatabase {
         ON projects(sort_order ASC, created_at ASC);
       CREATE INDEX IF NOT EXISTS idx_checkpoints_session
         ON checkpoints(session_id, created_at ASC);
+      CREATE INDEX IF NOT EXISTS idx_artifacts_session
+        ON session_artifacts(session_id, updated_at DESC);
       CREATE INDEX IF NOT EXISTS idx_usage_events_created
         ON usage_events(created_at ASC);
     `);
@@ -980,6 +1011,7 @@ export class VatreDatabase {
   private getSessionMetaMaps(): {
     queuedCountBySession: Map<string, number>;
     interruptedBySession: Map<string, boolean>;
+    artifactCountBySession: Map<string, number>;
     projectFolders: Map<string, string | null>;
   } {
     const queueRows = this.db
@@ -998,9 +1030,18 @@ export class VatreDatabase {
       interruptedBySession.set(r.session_id, true);
     }
 
+    const artRows = this.db
+      .prepare("SELECT session_id, COUNT(*) AS cnt FROM session_artifacts GROUP BY session_id")
+      .all() as Array<{ session_id: string; cnt: number }>;
+    const artifactCountBySession = new Map<string, number>();
+    for (const r of artRows) {
+      artifactCountBySession.set(r.session_id, Number(r.cnt));
+    }
+
     return {
       queuedCountBySession,
       interruptedBySession,
+      artifactCountBySession,
       projectFolders: this.getProjectFolderMap(),
     };
   }
@@ -1009,7 +1050,8 @@ export class VatreDatabase {
     const rows = this.db
       .prepare("SELECT * FROM sessions ORDER BY pinned DESC, sort_order ASC, updated_at DESC, created_at DESC")
       .all() as Array<Record<string, unknown>>;
-    const { queuedCountBySession, interruptedBySession, projectFolders } = this.getSessionMetaMaps();
+    const { queuedCountBySession, interruptedBySession, artifactCountBySession, projectFolders } =
+      this.getSessionMetaMaps();
     return rows.map((row) => {
       const id = String(row.id);
       const pid = row.project_id == null ? null : String(row.project_id);
@@ -1018,6 +1060,7 @@ export class VatreDatabase {
         runningSessionIds,
         queuedCountBySession.get(id) ?? 0,
         interruptedBySession.get(id) ?? false,
+        artifactCountBySession.get(id) ?? 0,
         pid ? (projectFolders.get(pid) ?? null) : null,
       );
     });
@@ -1034,6 +1077,9 @@ export class VatreDatabase {
     const iRow = this.db
       .prepare("SELECT 1 AS hit FROM messages WHERE session_id = ? AND status = 'interrupted' LIMIT 1")
       .get(sessionId) as { hit?: number } | undefined;
+    const aRow = this.db
+      .prepare("SELECT COUNT(*) AS cnt FROM session_artifacts WHERE session_id = ?")
+      .get(sessionId) as { cnt: number };
     const pid = row.project_id == null ? null : String(row.project_id);
     const projectFolder = pid ? (this.getProject(pid)?.folderPath ?? null) : null;
     return rowToSessionSummary(
@@ -1041,6 +1087,7 @@ export class VatreDatabase {
       runningSessionIds,
       Number(qRow?.cnt ?? 0),
       Boolean(iRow?.hit),
+      Number(aRow?.cnt ?? 0),
       projectFolder,
     );
   }
@@ -1212,6 +1259,94 @@ export class VatreDatabase {
     return this.getSessionSummary(sessionId, runningSessionIds);
   }
 
+  updateSessionWorkflow(
+    sessionId: string,
+    patch: { workflowMode: WorkflowMode; clearGoal?: boolean },
+    runningSessionIds: ReadonlySet<string>,
+  ): SessionSummary | undefined {
+    const mode = normalizeWorkflowMode(patch.workflowMode);
+    if (patch.clearGoal) {
+      this.db
+        .prepare("UPDATE sessions SET workflow_mode = ?, goal_state_json = NULL WHERE id = ?")
+        .run(mode, sessionId);
+    } else {
+      this.db.prepare("UPDATE sessions SET workflow_mode = ? WHERE id = ?").run(mode, sessionId);
+    }
+    return this.getSessionSummary(sessionId, runningSessionIds);
+  }
+
+  updateSessionGoalState(
+    sessionId: string,
+    goalState: SessionGoalState | null,
+    runningSessionIds: ReadonlySet<string>,
+  ): SessionSummary | undefined {
+    this.db
+      .prepare("UPDATE sessions SET goal_state_json = ? WHERE id = ?")
+      .run(goalState ? JSON.stringify(goalState) : null, sessionId);
+    return this.getSessionSummary(sessionId, runningSessionIds);
+  }
+
+  // ---- 右侧工作台辅助产物 ----
+
+  listArtifacts(sessionId: string): WorkbenchArtifact[] {
+    const rows = this.db
+      .prepare("SELECT * FROM session_artifacts WHERE session_id = ? ORDER BY updated_at DESC, created_at DESC")
+      .all(sessionId) as Array<Record<string, unknown>>;
+    return rows.map(rowToArtifact);
+  }
+
+  getArtifact(artifactId: string): WorkbenchArtifact | undefined {
+    const row = this.db.prepare("SELECT * FROM session_artifacts WHERE id = ?").get(artifactId) as
+      | Record<string, unknown>
+      | undefined;
+    return row ? rowToArtifact(row) : undefined;
+  }
+
+  upsertArtifact(input: {
+    id?: string;
+    sessionId: string;
+    messageId?: string | null;
+    kind: ArtifactKind;
+    title: string;
+    content: string;
+    meta?: WorkbenchArtifactMeta;
+  }): WorkbenchArtifact {
+    const now = Date.now();
+    const existing = input.id ? this.getArtifact(input.id) : undefined;
+    const id = existing ? existing.id : (input.id?.trim() || `art_${randomUUID().slice(0, 10)}`);
+    const kind = normalizeArtifactKind(input.kind);
+    const title = input.title.trim() || "工作台内容";
+    const meta: WorkbenchArtifactMeta = input.meta
+      ? { ...(existing?.meta ?? {}), ...input.meta }
+      : (existing?.meta ?? {});
+    const messageId =
+      input.messageId !== undefined ? input.messageId : (existing?.messageId ?? null);
+
+    if (existing) {
+      this.db
+        .prepare(
+          "UPDATE session_artifacts SET message_id = ?, kind = ?, title = ?, content = ?, meta_json = ?, updated_at = ? WHERE id = ?",
+        )
+        .run(messageId, kind, title, input.content, JSON.stringify(meta), now, id);
+    } else {
+      this.db
+        .prepare(
+          `INSERT INTO session_artifacts (id, session_id, message_id, kind, title, content, meta_json, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(id, input.sessionId, messageId, kind, title, input.content, JSON.stringify(meta), now, now);
+    }
+    this.touchSession(input.sessionId, now);
+    return this.getArtifact(id)!;
+  }
+
+  deleteArtifact(sessionId: string, artifactId: string): boolean {
+    const res = this.db
+      .prepare("DELETE FROM session_artifacts WHERE id = ? AND session_id = ?")
+      .run(artifactId, sessionId);
+    return res.changes > 0;
+  }
+
   organizeSessions(
     params: {
       sessionId?: string;
@@ -1288,19 +1423,23 @@ export class VatreDatabase {
     const branchView = resolveBranchView(allMessages, summary.activeLeafId);
     const queuedMessages = this.listQueuedMessages(sessionId);
     const checkpoints = this.listCheckpoints(sessionId);
+    const artifacts = this.listArtifacts(sessionId);
     const hasInterrupted = branchView.visibleMessages.some((m) => m.status === "interrupted") || summary.hasInterrupted;
     return {
       summary: {
         ...summary,
         activeLeafId: branchView.effectiveLeafId,
         queuedCount: queuedMessages.length,
+        artifactCount: artifacts.length,
         hasInterrupted,
       },
       messages: branchView.visibleMessages,
       allMessages,
       queuedMessages,
       checkpoints,
+      artifacts,
       pendingApproval: null,
+      pendingQuestion: null,
     };
   }
 
@@ -1310,9 +1449,10 @@ export class VatreDatabase {
         INSERT INTO messages (
           id, session_id, parent_id, role, content, quoted_text, referenced_files_json,
           reasoning_raw, thinking_segments_json, tool_calls_json, plan_handoffs_json, agent_steps_json,
+          workflow_mode, question_records_json, artifact_ids_json,
           usage_json, connection_id, model_id, reasoning_effort, status, steered, error_text,
           created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `)
       .run(
         msg.id,
@@ -1327,6 +1467,9 @@ export class VatreDatabase {
         JSON.stringify(msg.toolCalls ?? []),
         msg.planHandoffs ? JSON.stringify(msg.planHandoffs) : null,
         msg.agentSteps ? JSON.stringify(msg.agentSteps) : null,
+        msg.workflowMode ?? null,
+        JSON.stringify(msg.questionRecords ?? []),
+        JSON.stringify(msg.artifactIds ?? []),
         msg.usage ? JSON.stringify(msg.usage) : null,
         msg.connectionId ?? null,
         msg.modelId ?? null,
@@ -1346,6 +1489,7 @@ export class VatreDatabase {
         UPDATE messages SET
           content = ?, reasoning_raw = ?, thinking_segments_json = ?,
           tool_calls_json = ?, plan_handoffs_json = ?, agent_steps_json = ?,
+          workflow_mode = ?, question_records_json = ?, artifact_ids_json = ?,
           usage_json = ?, status = ?, steered = ?, error_text = ?, updated_at = ?
         WHERE id = ?
       `)
@@ -1356,6 +1500,9 @@ export class VatreDatabase {
         JSON.stringify(msg.toolCalls ?? []),
         msg.planHandoffs ? JSON.stringify(msg.planHandoffs) : null,
         msg.agentSteps ? JSON.stringify(msg.agentSteps) : null,
+        msg.workflowMode ?? null,
+        JSON.stringify(msg.questionRecords ?? []),
+        JSON.stringify(msg.artifactIds ?? []),
         msg.usage ? JSON.stringify(msg.usage) : null,
         msg.status,
         msg.steered ? 1 : 0,
@@ -1716,6 +1863,18 @@ function normalizeFontScale(raw: unknown): ChatFontScale {
   return "default";
 }
 
+function normalizeWorkflowMode(raw: unknown): WorkflowMode {
+  if (raw === "plan" || raw === "goal" || raw === "grill" || raw === "default") return raw;
+  return "default";
+}
+
+function normalizeArtifactKind(raw: unknown): ArtifactKind {
+  if (raw === "markdown" || raw === "latex" || raw === "math-canvas" || raw === "svg" || raw === "plan") {
+    return raw;
+  }
+  return "markdown";
+}
+
 function normalizeProjectIconKind(raw: unknown): ProjectIconKind {
   if (raw === "math" || raw === "code" || raw === "book" || raw === "folder") return raw;
   return "folder";
@@ -1883,6 +2042,7 @@ function rowToSessionSummary(
   runningSessionIds: ReadonlySet<string>,
   queuedCount: number,
   hasInterrupted: boolean,
+  artifactCount: number,
   projectFolderPath: string | null,
 ): SessionSummary {
   const id = String(row.id);
@@ -1904,6 +2064,9 @@ function rowToSessionSummary(
   const sandboxBranch = row.sandbox_branch == null ? null : String(row.sandbox_branch);
   const sandboxBaseDir = row.sandbox_base_dir == null ? null : String(row.sandbox_base_dir);
   const effectiveWorkspaceDir = sandboxPath ?? workspaceDir ?? projectFolderPath ?? null;
+  const goalState = row.goal_state_json
+    ? safeJsonParse<SessionGoalState | null>(row.goal_state_json, null)
+    : null;
 
   return {
     id,
@@ -1921,6 +2084,9 @@ function rowToSessionSummary(
     executorReasoningEffort,
     projectId: row.project_id == null ? null : String(row.project_id),
     permissionMode: normalizePermissionMode(row.permission_mode),
+    workflowMode: normalizeWorkflowMode(row.workflow_mode),
+    goalState,
+    artifactCount,
     workspaceDir,
     effectiveWorkspaceDir,
     sandboxPath,
@@ -1938,6 +2104,20 @@ function rowToSessionSummary(
   };
 }
 
+function rowToArtifact(row: Record<string, unknown>): WorkbenchArtifact {
+  return {
+    id: String(row.id),
+    sessionId: String(row.session_id),
+    messageId: row.message_id == null ? null : String(row.message_id),
+    kind: normalizeArtifactKind(row.kind),
+    title: String(row.title),
+    content: String(row.content),
+    meta: safeJsonParse<WorkbenchArtifactMeta>(row.meta_json, {}),
+    createdAt: Number(row.created_at),
+    updatedAt: Number(row.updated_at),
+  };
+}
+
 function rowToMessage(row: Record<string, unknown>): ChatMessage {
   const stepsParsed = row.agent_steps_json
     ? safeJsonParse<AgentStepRecord[] | undefined>(row.agent_steps_json, undefined)
@@ -1945,6 +2125,8 @@ function rowToMessage(row: Record<string, unknown>): ChatMessage {
   const handoffsParsed = row.plan_handoffs_json
     ? safeJsonParse<PlanHandoffRecord[] | undefined>(row.plan_handoffs_json, undefined)
     : undefined;
+  const questionRecords = safeJsonParse<CompletedQuestionRecord[]>(row.question_records_json, []);
+  const artifactIds = safeJsonParse<string[]>(row.artifact_ids_json, []);
   return {
     id: String(row.id),
     sessionId: String(row.session_id),
@@ -1958,6 +2140,9 @@ function rowToMessage(row: Record<string, unknown>): ChatMessage {
     toolCalls: safeJsonParse<ToolCallRecord[]>(row.tool_calls_json, []),
     planHandoffs: handoffsParsed,
     agentSteps: stepsParsed,
+    ...(row.workflow_mode ? { workflowMode: normalizeWorkflowMode(row.workflow_mode) } : {}),
+    ...(questionRecords.length > 0 ? { questionRecords } : {}),
+    ...(artifactIds.length > 0 ? { artifactIds } : {}),
     usage: row.usage_json ? safeJsonParse<TurnUsage | undefined>(row.usage_json, undefined) : undefined,
     connectionId: row.connection_id == null ? undefined : String(row.connection_id),
     modelId: row.model_id == null ? undefined : String(row.model_id),

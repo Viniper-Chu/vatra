@@ -14,6 +14,7 @@ import {
   type ModelCombo,
   type PermissionMode,
   type QueuedMessage,
+  type WorkflowMode,
   type WorkspaceFileItem,
 } from "../../shared/protocol";
 import { ContextTelemetry } from "./ContextTelemetry";
@@ -25,8 +26,10 @@ import {
   CheckIcon,
   ChevronDownIcon,
   CloseIcon,
+  CompassPlanIcon,
   FileTextIcon,
   FolderIcon,
+  GrillChatIcon,
   QuoteAskIcon,
   RefreshIcon,
   SendArrowIcon,
@@ -34,8 +37,41 @@ import {
   SplitModelIcon,
   SteerIcon,
   StopSquareIcon,
+  TargetGoalIcon,
   UndoIcon,
 } from "./Icons";
+
+const SLASH_WORKFLOWS: Array<{
+  command: string;
+  mode: WorkflowMode;
+  title: string;
+  description: string;
+}> = [
+  {
+    command: "/plan",
+    mode: "plan",
+    title: "规划与审批 (/plan)",
+    description: "只读调研后生成分步方案卡片，经你确认后再开始执行",
+  },
+  {
+    command: "/goal",
+    mode: "goal",
+    title: "目标持续核验 (/goal)",
+    description: "拆解验收标准并自动多轮核验，直到全部达成目标",
+  },
+  {
+    command: "/grill-me",
+    mode: "grill",
+    title: "苏格拉底对齐 (/grill-me)",
+    description: "用 Claude 式极简问询卡逐项对齐约束与方案取舍",
+  },
+];
+
+const WORKFLOW_BANNER_META: Record<Exclude<WorkflowMode, "default">, { label: string; hint: string }> = {
+  plan: { label: "规划模式 /plan", hint: "只读探索后于右侧工作台确认再执行" },
+  goal: { label: "目标模式 /goal", hint: "设定标准并自动复核直至全部达标" },
+  grill: { label: "对齐访谈 /grill-me", hint: "发送后由智能体先提问澄清边界与偏好" },
+};
 
 const EFFORT_HINTS: Record<ReasoningEffort, string> = {
   off: "直接回答",
@@ -67,6 +103,7 @@ interface ComposerProps {
   modelStatuses: Record<string, LocalModelStatus>;
   modelConfig: DraftModelConfig;
   permissionMode: PermissionMode;
+  workflowMode: WorkflowMode;
   hasWorkspace: boolean;
   draftText: string;
   quotedText: string | null;
@@ -79,6 +116,7 @@ interface ComposerProps {
   onClearQuotedText: () => void;
   onUpdateModelConfig: (patch: Partial<DraftModelConfig>) => void;
   onChangePermissionMode: (mode: PermissionMode) => Promise<void>;
+  onChangeWorkflowMode: (mode: WorkflowMode) => void;
   onSearchWorkspaceFiles: (query: string) => Promise<{ workspaceRoot: string | null; files: WorkspaceFileItem[] }>;
   onBindDirectoryQuick: () => Promise<void>;
   onSend: (content: string, quotedText?: string) => Promise<void>;
@@ -97,6 +135,7 @@ export const Composer: React.FC<ComposerProps> = ({
   modelStatuses,
   modelConfig,
   permissionMode,
+  workflowMode,
   hasWorkspace,
   draftText,
   quotedText,
@@ -109,6 +148,7 @@ export const Composer: React.FC<ComposerProps> = ({
   onClearQuotedText,
   onUpdateModelConfig,
   onChangePermissionMode,
+  onChangeWorkflowMode,
   onSearchWorkspaceFiles,
   onBindDirectoryQuick,
   onSend,
@@ -122,6 +162,8 @@ export const Composer: React.FC<ComposerProps> = ({
 }) => {
   const [modelMenuOpen, setModelMenuOpen] = useState(false);
   const [permMenuOpen, setPermMenuOpen] = useState(false);
+  const [slashMenuOpen, setSlashMenuOpen] = useState(false);
+  const [slashIndex, setSlashIndex] = useState(0);
   const [confirmingFullAccess, setConfirmingFullAccess] = useState(false);
   const [probing, setProbing] = useState(false);
 
@@ -133,6 +175,7 @@ export const Composer: React.FC<ComposerProps> = ({
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const modelMenuRef = useRef<HTMLDivElement>(null);
   const permMenuRef = useRef<HTMLDivElement>(null);
+  const slashMenuRef = useRef<HTMLDivElement>(null);
   const mentionTimerRef = useRef<number | null>(null);
 
   const resolveConnAndModel = (connId: string, mId: string) => {
@@ -183,6 +226,9 @@ export const Composer: React.FC<ComposerProps> = ({
       if (permMenuRef.current && !permMenuRef.current.contains(e.target as Node)) {
         setPermMenuOpen(false);
       }
+      if (slashMenuRef.current && !slashMenuRef.current.contains(e.target as Node)) {
+        setSlashMenuOpen(false);
+      }
     };
     window.addEventListener("mousedown", closeMenus);
     return () => window.removeEventListener("mousedown", closeMenus);
@@ -198,6 +244,25 @@ export const Composer: React.FC<ComposerProps> = ({
     const query = match[1];
     const startIdx = before.length - query.length - 1;
     setMentionMatch({ startIdx, query });
+  };
+
+  const slashTypedMatch = /^\s*\/([a-z-]*)$/iu.exec(draftText);
+  const slashQuery = slashTypedMatch ? slashTypedMatch[1].toLowerCase() : "";
+  const filteredSlashCommands = slashTypedMatch
+    ? SLASH_WORKFLOWS.filter(
+        (c) => c.command.slice(1).startsWith(slashQuery) || c.mode.startsWith(slashQuery),
+      )
+    : SLASH_WORKFLOWS;
+  const showSlashFromTyping = Boolean(slashTypedMatch && filteredSlashCommands.length > 0);
+  const showSlashPopover = slashMenuOpen || showSlashFromTyping;
+
+  const applySlashCommand = (item: (typeof SLASH_WORKFLOWS)[number]) => {
+    onChangeWorkflowMode(item.mode);
+    setSlashMenuOpen(false);
+    if (/^\s*\/[a-z-]*$/iu.test(draftText)) {
+      onDraftChange("");
+    }
+    window.requestAnimationFrame(() => textareaRef.current?.focus());
   };
 
   useEffect(() => {
@@ -339,6 +404,32 @@ export const Composer: React.FC<ComposerProps> = ({
           </div>
         ) : null}
 
+        {workflowMode !== "default" ? (
+          <div className="v-workflow-banner" data-mode={workflowMode}>
+            <span style={{ display: "inline-flex", alignItems: "center", gap: 6, fontWeight: 500, color: "var(--accent)" }}>
+              {workflowMode === "plan" ? (
+                <CompassPlanIcon size={13} />
+              ) : workflowMode === "goal" ? (
+                <TargetGoalIcon size={13} />
+              ) : (
+                <GrillChatIcon size={13} />
+              )}
+              <span>{WORKFLOW_BANNER_META[workflowMode].label}</span>
+            </span>
+            <span className="v-workflow-banner-hint">{WORKFLOW_BANNER_META[workflowMode].hint}</span>
+            <button
+              type="button"
+              className="v-ghost-btn v-icon-btn"
+              style={{ width: 20, height: 20, marginLeft: "auto" }}
+              title="退出当前工作流模式"
+              aria-label="退出模式"
+              onClick={() => onChangeWorkflowMode("default")}
+            >
+              <CloseIcon size={11} />
+            </button>
+          </div>
+        ) : null}
+
         {quotedText ? (
           <div className="v-quote-banner">
             <span className="v-quote-icon">
@@ -457,6 +548,30 @@ export const Composer: React.FC<ComposerProps> = ({
           }}
           onKeyDown={(e) => {
             if (e.nativeEvent.isComposing) return;
+
+            if (showSlashFromTyping && filteredSlashCommands.length > 0) {
+              if (e.key === "ArrowDown") {
+                e.preventDefault();
+                setSlashIndex((i) => (i + 1) % filteredSlashCommands.length);
+                return;
+              }
+              if (e.key === "ArrowUp") {
+                e.preventDefault();
+                setSlashIndex((i) => (i - 1 + filteredSlashCommands.length) % filteredSlashCommands.length);
+                return;
+              }
+              if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey && !e.metaKey && !e.ctrlKey)) {
+                e.preventDefault();
+                applySlashCommand(filteredSlashCommands[slashIndex] ?? filteredSlashCommands[0]);
+                return;
+              }
+              if (e.key === "Escape") {
+                e.preventDefault();
+                setSlashMenuOpen(false);
+                onDraftChange("");
+                return;
+              }
+            }
 
             if (mentionMatch && mentionHasRoot && mentionFiles.length > 0) {
               if (e.key === "ArrowDown") {
@@ -823,6 +938,69 @@ export const Composer: React.FC<ComposerProps> = ({
                         </div>
                         {isCurrent ? (
                           <span style={{ color: isDanger ? "var(--danger)" : "var(--accent)", marginTop: 2 }}>
+                            <CheckIcon size={14} />
+                          </span>
+                        ) : null}
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : null}
+            </div>
+
+            {/* 原生斜杠工作流选择器（/plan / /goal / /grill-me） */}
+            <div ref={slashMenuRef} style={{ position: "relative" }}>
+              <button
+                type="button"
+                className="v-ghost-btn v-perm-trigger"
+                data-active={showSlashPopover || workflowMode !== "default" ? "true" : "false"}
+                title="工作流命令（/plan、/goal、/grill-me）"
+                aria-label="选择斜杠工作流模式"
+                onClick={() => {
+                  setModelMenuOpen(false);
+                  setPermMenuOpen(false);
+                  setSlashIndex(0);
+                  setSlashMenuOpen((o) => !o);
+                }}
+              >
+                {workflowMode === "goal" ? (
+                  <TargetGoalIcon size={12} />
+                ) : workflowMode === "grill" ? (
+                  <GrillChatIcon size={12} />
+                ) : (
+                  <CompassPlanIcon size={12} />
+                )}
+                <span>{workflowMode === "default" ? "工作流" : `/${workflowMode === "grill" ? "grill-me" : workflowMode}`}</span>
+              </button>
+
+              {showSlashPopover ? (
+                <div
+                  className="v-popover v-slash-popover"
+                  data-origin="bottom-left"
+                  style={{ bottom: 36, left: 0, width: 344 }}
+                >
+                  {filteredSlashCommands.map((cmd, idx) => {
+                    const isSelected = workflowMode === cmd.mode;
+                    return (
+                      <button
+                        key={cmd.command}
+                        type="button"
+                        className="v-popover-item"
+                        data-active={idx === slashIndex ? "true" : undefined}
+                        style={{ alignItems: "flex-start", padding: "8px 12px" }}
+                        onMouseDown={(e) => {
+                          e.preventDefault();
+                          applySlashCommand(cmd);
+                        }}
+                      >
+                        <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+                          <span style={{ fontWeight: isSelected ? 600 : 500 }}>{cmd.title}</span>
+                          <span style={{ fontSize: 11.5, color: "var(--text-secondary)", lineHeight: 1.45 }}>
+                            {cmd.description}
+                          </span>
+                        </div>
+                        {isSelected ? (
+                          <span style={{ color: "var(--accent)", marginTop: 2 }}>
                             <CheckIcon size={14} />
                           </span>
                         ) : null}

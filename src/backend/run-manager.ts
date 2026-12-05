@@ -6,15 +6,25 @@ import type {
   AgentStepRecord,
   AgentToolName,
   ApprovalDecision,
+  ArtifactKind,
   ChatMessage,
   ChatStreamEvent,
+  CompletedQuestionRecord,
   ConnectionConfig,
+  GoalCriterionItem,
+  MathCanvasSpec,
   PendingToolApproval,
+  PendingUserQuestion,
   PlanHandoffRecord,
   QueuedMessage,
+  SessionGoalState,
   ThinkingSegment,
   ToolCallRecord,
   TurnUsage,
+  UserQuestionAnswer,
+  UserQuestionItem,
+  WorkbenchArtifact,
+  WorkflowMode,
   WorkspaceToolName,
 } from "../shared/protocol";
 import { TurnCheckpointCollector } from "./checkpoint-store";
@@ -24,6 +34,7 @@ import { probeConnectionStatus, resolveLocalPolicy, type ResolvedLocalPolicy } f
 import { getProtocolAdapter } from "./providers";
 import type { ToolSchemaDef } from "./providers/types";
 import {
+  ASK_USER_QUESTION_TOOL_DEF,
   describeToolCall,
   ENTER_PLAN_MODE_TOOL_DEF,
   executeWorkspaceTool,
@@ -32,7 +43,9 @@ import {
   isHardBlockedDestructiveCommand,
   loadWorkspaceInstructions,
   needsUserApproval,
+  PUBLISH_ARTIFACT_TOOL_DEF,
   READ_ONLY_WORKSPACE_TOOL_DEFS,
+  UPDATE_GOAL_STATE_TOOL_DEF,
   WORKSPACE_TOOL_DEFS,
 } from "./workspace-tools";
 
@@ -72,9 +85,106 @@ export function estimateTokens(text: string): number {
 }
 
 export function deriveAutoTitle(text: string): string {
-  const firstLine = text.replace(/\s+/gu, " ").trim();
+  const cleaned = text.replace(/^\/(plan|goal|grill-me|grill)\b\s*/iu, "").replace(/\s+/gu, " ").trim();
+  const firstLine = cleaned || text.replace(/\s+/gu, " ").trim();
   if (!firstLine) return "新对话";
   return firstLine.length > 24 ? `${firstLine.slice(0, 24)}…` : firstLine;
+}
+
+function parseSlashPrefix(raw: string): { modeOverride?: WorkflowMode; cleanedContent: string } {
+  const trimmed = raw.trim();
+  const match = /^\/(plan|goal|grill-me|grill)(?=\s|$)([\s\S]*)$/iu.exec(trimmed);
+  if (!match) {
+    return { cleanedContent: trimmed };
+  }
+  const cmd = match[1].toLowerCase();
+  const body = match[2].trim();
+  if (cmd === "plan") {
+    return {
+      modeOverride: "plan",
+      cleanedContent: body || "请先对当前问题或工作区只读勘察并产出分步执行方案，交给我确认后再落地。",
+    };
+  }
+  if (cmd === "goal") {
+    return {
+      modeOverride: "goal",
+      cleanedContent: body || "请明确验收清单并在工作区内持续推进和验证，直到达成目标。",
+    };
+  }
+  return {
+    modeOverride: "grill",
+    cleanedContent: body || "请通过结构化提问帮我澄清当前任务的核心需求、约束与边界取舍。",
+  };
+}
+
+function normalizeIncomingQuestions(rawArgs: Record<string, unknown>): {
+  title?: string;
+  questions: UserQuestionItem[];
+} {
+  const title = typeof rawArgs.title === "string" && rawArgs.title.trim() ? rawArgs.title.trim() : undefined;
+  const rawList = Array.isArray(rawArgs.questions) ? rawArgs.questions : [];
+  const questions: UserQuestionItem[] = rawList.slice(0, 4).map((item, qIdx) => {
+    const rec = item && typeof item === "object" ? (item as Record<string, unknown>) : {};
+    const qId = typeof rec.id === "string" && rec.id.trim() ? rec.id.trim() : `q_${qIdx + 1}`;
+    const header = typeof rec.header === "string" && rec.header.trim() ? rec.header.trim() : undefined;
+    const questionText =
+      typeof rec.question === "string" && rec.question.trim()
+        ? rec.question.trim()
+        : `请确认第 ${qIdx + 1} 项选择`;
+    const rawOpts = Array.isArray(rec.options) ? rec.options : [];
+    const options = rawOpts.slice(0, 5).map((opt, oIdx) => {
+      const o = opt && typeof opt === "object" ? (opt as Record<string, unknown>) : {};
+      return {
+        id: typeof o.id === "string" && o.id.trim() ? o.id.trim() : `opt_${oIdx + 1}`,
+        label: typeof o.label === "string" && o.label.trim() ? o.label.trim() : `选项 ${oIdx + 1}`,
+        ...(typeof o.description === "string" && o.description.trim()
+          ? { description: o.description.trim() }
+          : {}),
+        ...(o.recommended ? { recommended: true } : {}),
+      };
+    });
+    while (options.length < 2) {
+      options.push({
+        id: `opt_${options.length + 1}`,
+        label: options.length === 0 ? "采用推荐方案" : "由我补充说明",
+      });
+    }
+    return {
+      id: qId,
+      ...(header ? { header } : {}),
+      question: questionText,
+      multiSelect: Boolean(rec.multiSelect),
+      allowCustom: rec.allowCustom === undefined ? true : Boolean(rec.allowCustom),
+      options,
+    };
+  });
+
+  if (questions.length === 0) {
+    questions.push({
+      id: "q_1",
+      header: "方向确认",
+      question: "请确认接下来希望优先推进的处理方式：",
+      multiSelect: false,
+      allowCustom: true,
+      options: [
+        { id: "opt_1", label: "按推荐默认路径推进", recommended: true },
+        { id: "opt_2", label: "我补充更具体的约束说明" },
+      ],
+    });
+  }
+  return { title, questions };
+}
+
+interface PendingApprovalEntry {
+  approval: PendingToolApproval;
+  resolve: (decision: ApprovalDecision) => void;
+}
+
+interface PendingQuestionEntry {
+  question: PendingUserQuestion;
+  assistantMessage: ChatMessage;
+  resolve: (record: CompletedQuestionRecord) => void;
+  abortResolve: () => void;
 }
 
 interface ActiveRun {
@@ -86,21 +196,18 @@ interface ActiveRun {
   donePromise: Promise<void>;
 }
 
-interface PendingApprovalEntry {
-  approval: PendingToolApproval;
-  resolve: (decision: ApprovalDecision) => void;
-}
-
 const INTERRUPTED_CONTINUE_PROMPT =
   "上一条回答在生成中途中断，请紧接上文末尾直接续写剩余部分，不要重复已经输出的内容。";
 
 const MAX_AGENT_STEPS = 12;
 const MAX_PLAN_STEPS = 6;
+const MAX_GOAL_ITERATIONS = 3;
 
 export class RunManager {
   private readonly activeRuns = new Map<string, ActiveRun>();
   private readonly listeners = new Map<string, Set<(event: ChatStreamEvent) => void>>();
   private readonly pendingApprovals = new Map<string, PendingApprovalEntry>();
+  private readonly pendingQuestions = new Map<string, PendingQuestionEntry>();
   private readonly sessionApprovedCategories = new Map<string, Set<string>>();
   private disposed = false;
 
@@ -121,6 +228,10 @@ export class RunManager {
     return this.pendingApprovals.get(sessionId)?.approval ?? null;
   }
 
+  getPendingQuestion(sessionId: string): PendingUserQuestion | null {
+    return this.pendingQuestions.get(sessionId)?.question ?? null;
+  }
+
   respondApproval(sessionId: string, approvalId: string, decision: ApprovalDecision): void {
     const entry = this.pendingApprovals.get(sessionId);
     if (!entry || entry.approval.id !== approvalId) {
@@ -130,11 +241,51 @@ export class RunManager {
     entry.resolve(decision);
   }
 
+  respondQuestion(
+    sessionId: string,
+    questionRequestId: string,
+    answers: UserQuestionAnswer[],
+    skipped = false,
+  ): CompletedQuestionRecord {
+    const entry = this.pendingQuestions.get(sessionId);
+    if (!entry || entry.question.id !== questionRequestId) {
+      throw new Error("未找到对应的问询请求，可能已过期或生成已结束。");
+    }
+    this.pendingQuestions.delete(sessionId);
+    const now = Date.now();
+    const record: CompletedQuestionRecord = {
+      id: entry.question.id,
+      toolCallId: entry.question.toolCallId,
+      ...(entry.question.title ? { title: entry.question.title } : {}),
+      questions: entry.question.questions,
+      answers: skipped ? [] : answers,
+      ...(skipped ? { skipped: true } : {}),
+      createdAt: entry.question.createdAt,
+      answeredAt: now,
+    };
+    const existing = entry.assistantMessage.questionRecords ?? [];
+    entry.assistantMessage.questionRecords = [...existing, record];
+    entry.assistantMessage.updatedAt = now;
+    this.db.updateMessage(entry.assistantMessage);
+    this.emit({
+      type: "question.resolved",
+      sessionId,
+      messageId: entry.question.messageId,
+      record,
+    });
+    entry.resolve(record);
+    return record;
+  }
+
   dispose(): void {
     this.disposed = true;
     for (const [sid, pending] of this.pendingApprovals.entries()) {
       this.pendingApprovals.delete(sid);
       pending.resolve("deny");
+    }
+    for (const [sid, qPending] of this.pendingQuestions.entries()) {
+      this.pendingQuestions.delete(sid);
+      qPending.abortResolve();
     }
     for (const active of this.activeRuns.values()) {
       active.steerRequested = false;
@@ -191,6 +342,19 @@ export class RunManager {
           // 忽略回调异常
         }
       }
+      const pendingQ = this.pendingQuestions.get(active.sessionId)?.question;
+      if (pendingQ) {
+        try {
+          listener({
+            type: "question.requested",
+            sessionId: active.sessionId,
+            messageId: pendingQ.messageId,
+            question: pendingQ,
+          });
+        } catch {
+          // 忽略回调异常
+        }
+      }
     }
 
     return () => {
@@ -201,7 +365,7 @@ export class RunManager {
     };
   }
 
-  private emit(event: ChatStreamEvent): void {
+  emit(event: ChatStreamEvent): void {
     const targets = [this.listeners.get(event.sessionId), this.listeners.get("*")];
     for (const bucket of targets) {
       if (!bucket) continue;
@@ -272,6 +436,8 @@ export class RunManager {
     userMessageForStartEvent: ChatMessage | null;
     historyForProvider: ChatMessage[];
     shouldAutoRenameFrom?: string;
+    workflowMode?: WorkflowMode;
+    approvedPlanArtifact?: WorkbenchArtifact;
   }): { runId: string; sessionId: string; assistantMessageId: string } {
     const {
       session,
@@ -285,6 +451,8 @@ export class RunManager {
       userMessageForStartEvent,
       historyForProvider,
       shouldAutoRenameFrom,
+      workflowMode,
+      approvedPlanArtifact,
     } = args;
 
     const sessionId = session.id;
@@ -345,6 +513,8 @@ export class RunManager {
       executorConnection: executorConn,
       executorApiKey: executorApiKey ?? apiKey,
       executorLocalPolicy,
+      workflowMode: workflowMode ?? assistantMessage.workflowMode ?? session.workflowMode ?? "default",
+      approvedPlanArtifact,
       resolveDone,
     });
 
@@ -355,17 +525,105 @@ export class RunManager {
     };
   }
 
+  async approvePlan(
+    sessionId: string,
+    artifactId: string,
+    note?: string,
+  ): Promise<{
+    runId: string;
+    sessionId: string;
+    assistantMessageId: string;
+    artifact: WorkbenchArtifact;
+  }> {
+    if (this.activeRuns.has(sessionId)) {
+      throw new Error("当前对话仍在生成中，请稍候再批准执行。");
+    }
+    const existing = this.db.getArtifact(artifactId);
+    if (!existing || existing.sessionId !== sessionId) {
+      throw new Error("未找到对应的规划方案。");
+    }
+    const updatedArtifact = this.db.upsertArtifact({
+      id: existing.id,
+      sessionId,
+      messageId: existing.messageId,
+      kind: existing.kind,
+      title: existing.title,
+      content: existing.content,
+      meta: {
+        ...existing.meta,
+        approvalStatus: "approved",
+        approvedAt: Date.now(),
+      },
+    });
+    this.emit({
+      type: "artifact.upserted",
+      sessionId,
+      messageId: updatedArtifact.messageId,
+      artifact: updatedArtifact,
+    });
+
+    const summary = this.db.updateSessionWorkflow(
+      sessionId,
+      { workflowMode: "default" },
+      this.runningSessionIds(),
+    );
+    if (summary) {
+      this.emit({
+        type: "goal.updated",
+        sessionId,
+        goalState: summary.goalState,
+        workflowMode: "default",
+      });
+    }
+
+    const promptText = note?.trim()
+      ? `已批准方案「${updatedArtifact.title}」，请按方案落地执行并注意补充说明：${note.trim()}`
+      : `已批准方案「${updatedArtifact.title}」，请按方案开始落地执行与验证。`;
+    const started = await this.startRun(sessionId, promptText, {
+      workflowMode: "default",
+      clearDraft: false,
+      approvedPlanArtifact: updatedArtifact,
+    });
+    return {
+      ...started,
+      artifact: updatedArtifact,
+    };
+  }
+
   async startRun(
     sessionId: string,
     rawContent: string,
-    opts?: { parentLeafId?: string | null; clearDraft?: boolean; quotedText?: string },
+    opts?: {
+      parentLeafId?: string | null;
+      clearDraft?: boolean;
+      quotedText?: string;
+      workflowMode?: WorkflowMode;
+      approvedPlanArtifact?: WorkbenchArtifact;
+    },
   ): Promise<{ runId: string; sessionId: string; assistantMessageId: string }> {
-    const content = rawContent.trim();
-    if (!content) {
+    const trimmed = rawContent.trim();
+    if (!trimmed) {
       throw new Error("请输入消息内容后再发送。");
     }
     if (this.activeRuns.has(sessionId)) {
       throw new Error("当前对话正在生成中，可按 Enter 加入队列或按 ⌘+Enter 引导回答。");
+    }
+
+    const parsedSlash = parseSlashPrefix(trimmed);
+    if (parsedSlash.modeOverride) {
+      const updated = this.db.updateSessionWorkflow(
+        sessionId,
+        { workflowMode: parsedSlash.modeOverride },
+        this.runningSessionIds(),
+      );
+      if (updated) {
+        this.emit({
+          type: "goal.updated",
+          sessionId,
+          goalState: updated.goalState,
+          workflowMode: updated.workflowMode,
+        });
+      }
     }
 
     const {
@@ -377,6 +635,9 @@ export class RunManager {
       executorConnection,
       executorApiKey,
     } = await this.resolveSessionExecutionTarget(sessionId);
+    const effectiveWorkflow: WorkflowMode = opts?.approvedPlanArtifact
+      ? "default"
+      : (parsedSlash.modeOverride ?? opts?.workflowMode ?? session.workflowMode ?? "default");
     const allMessages = this.db.listMessages(sessionId);
     const branchView = resolveBranchView(allMessages, session.activeLeafId);
     const parentLeafId =
@@ -386,7 +647,7 @@ export class RunManager {
       ? collectAncestorChain(allMessages, parentLeafId)
       : [];
 
-    const { referencedFiles } = extractReferencedFiles(session.effectiveWorkspaceDir, content);
+    const { referencedFiles } = extractReferencedFiles(session.effectiveWorkspaceDir, parsedSlash.cleanedContent);
 
     const now = Date.now();
     const userMessage: ChatMessage = {
@@ -394,15 +655,32 @@ export class RunManager {
       sessionId,
       parentId: parentLeafId,
       role: "user",
-      content,
+      content: trimmed,
       ...(opts?.quotedText?.trim() ? { quotedText: opts.quotedText.trim() } : {}),
       referencedFiles,
       thinkingSegments: [],
       toolCalls: [],
+      workflowMode: effectiveWorkflow,
       status: "completed",
       createdAt: now,
       updatedAt: now,
     };
+
+    const usePlannerIdentity =
+      !opts?.approvedPlanArtifact &&
+      session.dualModelEnabled &&
+      (effectiveWorkflow === "plan" || effectiveWorkflow === "grill");
+    const assistantConnId = usePlannerIdentity ? plannerConnection.id : connection.id;
+    const assistantModelId = usePlannerIdentity
+      ? session.plannerModelId
+      : session.dualModelEnabled
+        ? session.executorModelId
+        : session.modelId;
+    const assistantEffort = usePlannerIdentity
+      ? session.plannerReasoningEffort
+      : session.dualModelEnabled
+        ? session.executorReasoningEffort
+        : session.reasoningEffort;
 
     const assistantMessage: ChatMessage = {
       id: `msg_${randomUUID()}`,
@@ -415,9 +693,12 @@ export class RunManager {
       toolCalls: [],
       planHandoffs: [],
       agentSteps: [],
-      connectionId: connection.id,
-      modelId: session.dualModelEnabled ? session.executorModelId : session.modelId,
-      reasoningEffort: session.dualModelEnabled ? session.executorReasoningEffort : session.reasoningEffort,
+      workflowMode: effectiveWorkflow,
+      questionRecords: [],
+      artifactIds: [],
+      connectionId: assistantConnId,
+      modelId: assistantModelId,
+      reasoningEffort: assistantEffort,
       status: "streaming",
       steered: false,
       createdAt: now + 1,
@@ -430,6 +711,11 @@ export class RunManager {
       this.db.saveDraft(sessionId, "");
     }
 
+    const userForProvider: ChatMessage =
+      parsedSlash.cleanedContent !== trimmed
+        ? { ...userMessage, content: parsedSlash.cleanedContent }
+        : userMessage;
+
     return this.launchAssistantStream({
       session,
       connection,
@@ -440,8 +726,10 @@ export class RunManager {
       executorApiKey,
       assistantMessage,
       userMessageForStartEvent: userMessage,
-      historyForProvider: [...historyBeforeNewUser, userMessage],
-      shouldAutoRenameFrom: allMessages.length === 0 ? content : undefined,
+      historyForProvider: [...historyBeforeNewUser, userForProvider],
+      shouldAutoRenameFrom: allMessages.length === 0 ? parsedSlash.cleanedContent : undefined,
+      workflowMode: effectiveWorkflow,
+      approvedPlanArtifact: opts?.approvedPlanArtifact,
     });
   }
 
@@ -453,6 +741,11 @@ export class RunManager {
     if (pending) {
       this.pendingApprovals.delete(sessionId);
       pending.resolve("deny");
+    }
+    const qPending = this.pendingQuestions.get(sessionId);
+    if (qPending) {
+      this.pendingQuestions.delete(sessionId);
+      qPending.abortResolve();
     }
     active.controller.abort();
     return { stopped: true };
@@ -494,7 +787,7 @@ export class RunManager {
 
   async steer(
     sessionId: string,
-    params: { content?: string; queueItemId?: string; quotedText?: string },
+    params: { content?: string; queueItemId?: string; quotedText?: string; workflowMode?: WorkflowMode },
   ): Promise<{ runId: string; sessionId: string; assistantMessageId: string }> {
     let text = "";
     if (params.queueItemId) {
@@ -522,6 +815,11 @@ export class RunManager {
         this.pendingApprovals.delete(sessionId);
         pending.resolve("deny");
       }
+      const qPending = this.pendingQuestions.get(sessionId);
+      if (qPending) {
+        this.pendingQuestions.delete(sessionId);
+        qPending.abortResolve();
+      }
       active.controller.abort();
       await active.donePromise;
       parentLeafId = active.assistantMessageId;
@@ -531,6 +829,7 @@ export class RunManager {
       ...(parentLeafId !== undefined ? { parentLeafId } : {}),
       clearDraft: false,
       ...(params.quotedText ? { quotedText: params.quotedText } : {}),
+      ...(params.workflowMode ? { workflowMode: params.workflowMode } : {}),
     });
   }
 
@@ -882,6 +1181,303 @@ export class RunManager {
     });
   }
 
+  private waitForUserQuestion(opts: {
+    sessionId: string;
+    assistantMessage: ChatMessage;
+    call: { id: string; argsJson: string };
+    signal: AbortSignal;
+  }): Promise<AgentStepRecord["toolCalls"][number]> {
+    const { sessionId, assistantMessage, call, signal } = opts;
+    const rawArgs = safeParseToolJson(call.argsJson);
+    const { title, questions } = normalizeIncomingQuestions(rawArgs);
+    const now = Date.now();
+    const pending: PendingUserQuestion = {
+      id: `qst_${randomUUID().slice(0, 8)}`,
+      sessionId,
+      messageId: assistantMessage.id,
+      toolCallId: call.id,
+      ...(title ? { title } : {}),
+      questions,
+      createdAt: now,
+    };
+
+    return new Promise((resolve) => {
+      let settled = false;
+      const cleanup = () => {
+        signal.removeEventListener("abort", onAbort);
+        this.pendingQuestions.delete(sessionId);
+      };
+      const finishWith = (record: CompletedQuestionRecord) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        const answerSummary = record.questions.map((q) => {
+          const ans = record.answers.find((a) => a.questionId === q.id);
+          const labels = (ans?.selectedOptionIds ?? [])
+            .map((oid) => q.options.find((o) => o.id === oid)?.label ?? oid)
+            .filter(Boolean);
+          return {
+            question: q.question,
+            selected: labels,
+            ...(ans?.customText ? { customText: ans.customText } : {}),
+          };
+        });
+        resolve({
+          id: call.id,
+          name: "ask_user_question",
+          argsJson: call.argsJson,
+          output: JSON.stringify({
+            skipped: Boolean(record.skipped),
+            ...(record.title ? { title: record.title } : {}),
+            answers: answerSummary,
+          }),
+        });
+      };
+      const onAbort = () => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        resolve({
+          id: call.id,
+          name: "ask_user_question",
+          argsJson: call.argsJson,
+          output: "问询已中断",
+          isError: true,
+        });
+      };
+
+      this.pendingQuestions.set(sessionId, {
+        question: pending,
+        assistantMessage,
+        resolve: finishWith,
+        abortResolve: onAbort,
+      });
+      signal.addEventListener("abort", onAbort, { once: true });
+
+      this.emit({
+        type: "question.requested",
+        sessionId,
+        messageId: assistantMessage.id,
+        question: pending,
+      });
+    });
+  }
+
+  private executePublishArtifactCall(opts: {
+    sessionId: string;
+    assistantMessage: ChatMessage;
+    workflowMode: WorkflowMode;
+    call: { id: string; argsJson: string };
+    maybeFlush: (force?: boolean) => void;
+    onPublished?: (artifact: WorkbenchArtifact) => void;
+  }): AgentStepRecord["toolCalls"][number] {
+    const { sessionId, assistantMessage, workflowMode, call, maybeFlush, onPublished } = opts;
+    const raw = safeParseToolJson(call.argsJson);
+    const kindRaw = String(raw.kind ?? "markdown");
+    const kind: ArtifactKind =
+      kindRaw === "latex" || kindRaw === "math-canvas" || kindRaw === "svg" || kindRaw === "plan"
+        ? kindRaw
+        : "markdown";
+    const title = typeof raw.title === "string" && raw.title.trim() ? raw.title.trim() : "工作台内容";
+    const content = typeof raw.content === "string" ? raw.content : "";
+    const awaitApproval =
+      kind === "plan" ? raw.awaitApproval === true || workflowMode === "plan" : false;
+    const mathSpec =
+      kind === "math-canvas" && raw.mathSpec && typeof raw.mathSpec === "object"
+        ? (raw.mathSpec as MathCanvasSpec)
+        : undefined;
+
+    const artifact = this.db.upsertArtifact({
+      ...(typeof raw.id === "string" && raw.id.trim() ? { id: raw.id.trim() } : {}),
+      sessionId,
+      messageId: assistantMessage.id,
+      kind,
+      title,
+      content,
+      meta: {
+        ...(awaitApproval ? { approvalStatus: "awaiting_approval" } : {}),
+        ...(mathSpec ? { mathSpec } : {}),
+      },
+    });
+    const prevIds = assistantMessage.artifactIds ?? [];
+    if (!prevIds.includes(artifact.id)) {
+      assistantMessage.artifactIds = [...prevIds, artifact.id];
+      maybeFlush(true);
+    }
+    this.emit({
+      type: "artifact.upserted",
+      sessionId,
+      messageId: assistantMessage.id,
+      artifact,
+    });
+    onPublished?.(artifact);
+    return {
+      id: call.id,
+      name: "publish_artifact",
+      argsJson: call.argsJson,
+      output: JSON.stringify({
+        ok: true,
+        artifactId: artifact.id,
+        kind: artifact.kind,
+        title: artifact.title,
+        approvalStatus: artifact.meta.approvalStatus,
+      }),
+    };
+  }
+
+  private executeUpdateGoalCall(opts: {
+    sessionId: string;
+    currentGoal: SessionGoalState;
+    call: { id: string; argsJson: string };
+    onGoalChange: (next: SessionGoalState) => void;
+  }): AgentStepRecord["toolCalls"][number] {
+    const { sessionId, currentGoal, call, onGoalChange } = opts;
+    const raw = safeParseToolJson(call.argsJson);
+    const statusRaw = String(raw.status ?? currentGoal.status);
+    const status: SessionGoalState["status"] =
+      statusRaw === "verifying" ||
+      statusRaw === "achieved" ||
+      statusRaw === "paused" ||
+      statusRaw === "failed" ||
+      statusRaw === "active"
+        ? statusRaw
+        : currentGoal.status;
+    const criteriaList: GoalCriterionItem[] = Array.isArray(raw.criteria)
+      ? raw.criteria.map((c, idx) => {
+          const item = c && typeof c === "object" ? (c as Record<string, unknown>) : {};
+          const stRaw = String(item.status ?? "pending");
+          const st: GoalCriterionItem["status"] =
+            stRaw === "in_progress" || stRaw === "passed" || stRaw === "failed" || stRaw === "pending"
+              ? stRaw
+              : "pending";
+          return {
+            id: typeof item.id === "string" && item.id.trim() ? item.id.trim() : `c_${idx + 1}`,
+            title:
+              typeof item.title === "string" && item.title.trim()
+                ? item.title.trim()
+                : `验收项 ${idx + 1}`,
+            status: st,
+            ...(typeof item.evidence === "string" && item.evidence.trim()
+              ? { evidence: item.evidence.trim() }
+              : {}),
+          };
+        })
+      : currentGoal.criteria;
+
+    const nextGoal: SessionGoalState = {
+      ...currentGoal,
+      objective:
+        typeof raw.objective === "string" && raw.objective.trim()
+          ? raw.objective.trim()
+          : currentGoal.objective,
+      status,
+      criteria: criteriaList,
+      ...(typeof raw.summary === "string" ? { summary: raw.summary.trim() } : {}),
+      updatedAt: Date.now(),
+    };
+    const updated = this.db.updateSessionGoalState(sessionId, nextGoal, this.runningSessionIds());
+    onGoalChange(nextGoal);
+    this.emit({
+      type: "goal.updated",
+      sessionId,
+      goalState: nextGoal,
+      workflowMode: updated?.workflowMode ?? "goal",
+    });
+    return {
+      id: call.id,
+      name: "update_goal_state",
+      argsJson: call.argsJson,
+      output: JSON.stringify(nextGoal),
+    };
+  }
+
+  private async executeStage3OrWorkspaceCall(opts: {
+    sessionId: string;
+    assistantMessage: ChatMessage;
+    workspaceRoot: string | null;
+    readOnlyWorkspace?: boolean;
+    workflowMode: WorkflowMode;
+    collector?: TurnCheckpointCollector;
+    call: { id: string; name: AgentToolName; argsJson: string };
+    controller: AbortController;
+    maybeFlush: (force?: boolean) => void;
+    currentGoal?: SessionGoalState;
+    onGoalChange?: (next: SessionGoalState) => void;
+    onPublished?: (artifact: WorkbenchArtifact) => void;
+  }): Promise<AgentStepRecord["toolCalls"][number]> {
+    const {
+      sessionId,
+      assistantMessage,
+      workspaceRoot,
+      readOnlyWorkspace,
+      workflowMode,
+      collector,
+      call,
+      controller,
+      maybeFlush,
+      currentGoal,
+      onGoalChange,
+      onPublished,
+    } = opts;
+
+    if (call.name === "ask_user_question") {
+      return this.waitForUserQuestion({
+        sessionId,
+        assistantMessage,
+        call,
+        signal: controller.signal,
+      });
+    }
+    if (call.name === "publish_artifact") {
+      return this.executePublishArtifactCall({
+        sessionId,
+        assistantMessage,
+        workflowMode,
+        call,
+        maybeFlush,
+        onPublished,
+      });
+    }
+    if (call.name === "update_goal_state" && currentGoal && onGoalChange) {
+      return this.executeUpdateGoalCall({
+        sessionId,
+        currentGoal,
+        call,
+        onGoalChange,
+      });
+    }
+    if (
+      readOnlyWorkspace &&
+      (call.name === "write_file" || call.name === "edit_file" || call.name === "run_command")
+    ) {
+      return {
+        id: call.id,
+        name: call.name,
+        argsJson: call.argsJson,
+        output: `当前处于只读规划/访谈阶段，禁止直接执行修改或命令工具（${call.name}）。`,
+        isError: true,
+      };
+    }
+    if (!workspaceRoot) {
+      return {
+        id: call.id,
+        name: call.name,
+        argsJson: call.argsJson,
+        output: `当前对话尚未绑定本地工作目录，无法执行工作区工具 ${call.name}。`,
+        isError: true,
+      };
+    }
+    return this.executeWorkspaceToolCall({
+      sessionId,
+      assistantMessage,
+      workspaceRoot,
+      collector,
+      call,
+      controller,
+      maybeFlush,
+    });
+  }
+
   private async executeWorkspaceToolCall(opts: {
     sessionId: string;
     assistantMessage: ChatMessage;
@@ -1062,6 +1658,8 @@ export class RunManager {
     executorConnection: ConnectionConfig;
     executorApiKey?: string;
     executorLocalPolicy?: ResolvedLocalPolicy;
+    workflowMode: WorkflowMode;
+    approvedPlanArtifact?: WorkbenchArtifact;
     resolveDone: () => void;
   }): Promise<void> {
     const {
@@ -1080,6 +1678,8 @@ export class RunManager {
       executorConnection,
       executorApiKey,
       executorLocalPolicy,
+      workflowMode,
+      approvedPlanArtifact,
       resolveDone,
     } = args;
     const { sessionId, controller } = activeRun;
@@ -1295,8 +1895,438 @@ export class RunManager {
     };
 
     try {
-      if (!session.dualModelEnabled) {
-        const baseTools = workspaceRoot ? WORKSPACE_TOOL_DEFS : undefined;
+      const lastUserContent = [...frozenHistory].reverse().find((m) => m.role === "user")?.content ?? "";
+      const resetSessionWorkflowToDefault = () => {
+        const updated = this.db.updateSessionWorkflow(
+          sessionId,
+          { workflowMode: "default" },
+          this.runningSessionIds(),
+        );
+        if (updated) {
+          this.emit({
+            type: "goal.updated",
+            sessionId,
+            goalState: updated.goalState,
+            workflowMode: "default",
+          });
+        }
+      };
+
+      if (workflowMode === "plan" && !approvedPlanArtifact) {
+        const useConn = session.dualModelEnabled ? plannerConnection : connection;
+        const useKey = session.dualModelEnabled ? plannerApiKey : apiKey;
+        const useModel = session.dualModelEnabled ? session.plannerModelId : modelId;
+        const useEffort = session.dualModelEnabled ? session.plannerReasoningEffort : reasoningEffort;
+        const useLocal = session.dualModelEnabled ? plannerLocalPolicy : localPolicy;
+
+        const planTools: ToolSchemaDef[] = [
+          ...(workspaceRoot ? READ_ONLY_WORKSPACE_TOOL_DEFS : []),
+          ASK_USER_QUESTION_TOOL_DEF,
+          PUBLISH_ARTIFACT_TOOL_DEF,
+          EXIT_PLAN_MODE_TOOL_DEF,
+        ];
+        const planPrompt = [
+          extraSystemPrompt,
+          `[原生规划模式 /plan]\n当前处于只读调研与方案制定阶段，严禁修改文件或执行写入命令。${workspaceRoot ? "请使用 list_files / search_text / read_file 只读查探现场；" : ""}如有关键需求或设计取舍需对齐，可调用 ask_user_question 向用户展示单选/多选问询卡；最后请调用 publish_artifact（kind: "plan", awaitApproval: true）产出清晰可执行的分步方案，供用户在右侧「计划」面板确认后再执行。`,
+        ]
+          .filter(Boolean)
+          .join("\n\n");
+
+        let publishedPlan: WorkbenchArtifact | null = null;
+        let exitPlanText = "";
+        let lastPlanText = "";
+        const stepsSoFar = assistantMessage.agentSteps ?? [];
+
+        for (let stepIdx = 0; stepIdx <= MAX_AGENT_STEPS; stepIdx++) {
+          if (controller.signal.aborted) {
+            throw new DOMException("Aborted", "AbortError");
+          }
+          const isForcedEnd = stepIdx === MAX_AGENT_STEPS;
+          const stepMessages: ChatMessage[] =
+            stepsSoFar.length > 0
+              ? [
+                  ...frozenHistory,
+                  { ...assistantMessage, content: "", reasoningRaw: "", agentSteps: stepsSoFar },
+                ]
+              : frozenHistory;
+
+          const { stepReasoning, stepText, incomingToolCalls } = await streamOneStep({
+            phase: session.dualModelEnabled ? "plan" : "single",
+            stepConnection: useConn,
+            stepApiKey: useKey,
+            stepModelId: useModel,
+            stepEffort: useEffort,
+            stepLocalPolicy: useLocal,
+            stepMessages,
+            stepTools: isForcedEnd ? undefined : planTools,
+            stepSystemPrompt: planPrompt,
+          });
+          if (stepText.trim()) lastPlanText = stepText;
+
+          const exitCall = incomingToolCalls.find((c) => c.name === "exit_plan_mode");
+          const nonExitCalls = incomingToolCalls.filter((c) => c.name !== "exit_plan_mode");
+
+          if (nonExitCalls.length === 0 && !exitCall) {
+            if (stepsSoFar.length > 0) {
+              stepsSoFar.push({
+                stepIndex: stepIdx,
+                ...(stepReasoning ? { reasoning: stepReasoning } : {}),
+                content: stepText,
+                toolCalls: [],
+              });
+              assistantMessage.agentSteps = stepsSoFar;
+            }
+            break;
+          }
+
+          const stepToolResults: AgentStepRecord["toolCalls"] = [];
+          for (const call of nonExitCalls) {
+            if (controller.signal.aborted) {
+              throw new DOMException("Aborted", "AbortError");
+            }
+            stepToolResults.push(
+              await this.executeStage3OrWorkspaceCall({
+                sessionId,
+                assistantMessage,
+                workspaceRoot,
+                readOnlyWorkspace: true,
+                workflowMode: "plan",
+                collector,
+                call,
+                controller,
+                maybeFlush,
+                onPublished: (art) => {
+                  if (art.kind === "plan") publishedPlan = art;
+                },
+              }),
+            );
+          }
+
+          if (exitCall) {
+            const parsed = safeParseToolJson(exitCall.argsJson);
+            exitPlanText = String(parsed.plan ?? "").trim() || stepText.trim();
+            stepToolResults.push({
+              id: exitCall.id,
+              name: "exit_plan_mode",
+              argsJson: exitCall.argsJson,
+              output: "方案已生成，正在推送至工作台等待用户批准执行。",
+            });
+          }
+
+          stepsSoFar.push({
+            stepIndex: stepIdx,
+            ...(stepReasoning ? { reasoning: stepReasoning } : {}),
+            content: stepText,
+            toolCalls: stepToolResults,
+          });
+          assistantMessage.agentSteps = stepsSoFar;
+          maybeFlush(true);
+
+          if (exitCall || publishedPlan) {
+            break;
+          }
+        }
+
+        if (!publishedPlan) {
+          const fallbackPlanBody = (exitPlanText || lastPlanText || assistantMessage.content).trim();
+          if (fallbackPlanBody) {
+            const createdPlan = this.db.upsertArtifact({
+              sessionId,
+              messageId: assistantMessage.id,
+              kind: "plan",
+              title: `${deriveAutoTitle(lastUserContent)} — 执行方案`,
+              content: fallbackPlanBody,
+              meta: { approvalStatus: "awaiting_approval" },
+            });
+            const prevIds = assistantMessage.artifactIds ?? [];
+            if (!prevIds.includes(createdPlan.id)) {
+              assistantMessage.artifactIds = [...prevIds, createdPlan.id];
+            }
+            this.emit({
+              type: "artifact.upserted",
+              sessionId,
+              messageId: assistantMessage.id,
+              artifact: createdPlan,
+            });
+            if (!assistantMessage.content.trim()) {
+              const summaryText = `已为你整理方案「${createdPlan.title}」，并固定到右侧工作台「计划」标签页等待你审阅与批准执行。`;
+              assistantMessage.content = summaryText;
+              this.emit({ type: "text.delta", sessionId, messageId: assistantMessage.id, delta: summaryText });
+            }
+          }
+        } else if (!assistantMessage.content.trim()) {
+          const doneText = `规划方案「${(publishedPlan as WorkbenchArtifact).title}」已生成并送达右侧工作台，请点击「批准并开始执行」。`;
+          assistantMessage.content = doneText;
+          this.emit({ type: "text.delta", sessionId, messageId: assistantMessage.id, delta: doneText });
+        }
+        resetSessionWorkflowToDefault();
+      } else if (workflowMode === "grill" && !approvedPlanArtifact) {
+        const useConn = session.dualModelEnabled ? plannerConnection : connection;
+        const useKey = session.dualModelEnabled ? plannerApiKey : apiKey;
+        const useModel = session.dualModelEnabled ? session.plannerModelId : modelId;
+        const useEffort = session.dualModelEnabled ? session.plannerReasoningEffort : reasoningEffort;
+        const useLocal = session.dualModelEnabled ? plannerLocalPolicy : localPolicy;
+
+        const grillTools: ToolSchemaDef[] = [
+          ...(workspaceRoot ? READ_ONLY_WORKSPACE_TOOL_DEFS : []),
+          ASK_USER_QUESTION_TOOL_DEF,
+          PUBLISH_ARTIFACT_TOOL_DEF,
+        ];
+        const grillPrompt = [
+          extraSystemPrompt,
+          `[苏格拉底式对齐访谈 /grill-me]\n在动手前，通过多轮结构化提问逐项厘清用户的真实意图、约束条件、范围取舍与验收标准。\n- 请调用 ask_user_question 每轮提出 1 至 3 个高质量选择题（每题 2 至 4 个有区分度的选项，优先推荐项标 recommended: true，不要发无意义的是/否）；\n- 根据用户回答${workspaceRoot ? "必要时只读核查代码与文档，" : ""}继续追问或收敛结论；\n- 完全对齐后调用 publish_artifact（kind: "markdown"）保存清晰的需求与决策纪要至工作台，并给出简洁总结。`,
+        ]
+          .filter(Boolean)
+          .join("\n\n");
+
+        const stepsSoFar = assistantMessage.agentSteps ?? [];
+        for (let stepIdx = 0; stepIdx <= MAX_AGENT_STEPS; stepIdx++) {
+          if (controller.signal.aborted) {
+            throw new DOMException("Aborted", "AbortError");
+          }
+          const isForcedEnd = stepIdx === MAX_AGENT_STEPS;
+          const stepMessages: ChatMessage[] =
+            stepsSoFar.length > 0
+              ? [
+                  ...frozenHistory,
+                  { ...assistantMessage, content: "", reasoningRaw: "", agentSteps: stepsSoFar },
+                ]
+              : frozenHistory;
+
+          if (stepsSoFar.length > 0 && assistantMessage.content.trim()) {
+            assistantMessage.content += "\n\n";
+            this.emit({ type: "text.delta", sessionId, messageId: assistantMessage.id, delta: "\n\n" });
+          }
+
+          const { stepReasoning, stepText, incomingToolCalls } = await streamOneStep({
+            phase: session.dualModelEnabled ? "plan" : "single",
+            stepConnection: useConn,
+            stepApiKey: useKey,
+            stepModelId: useModel,
+            stepEffort: useEffort,
+            stepLocalPolicy: useLocal,
+            stepMessages,
+            stepTools: isForcedEnd ? undefined : grillTools,
+            stepSystemPrompt: grillPrompt,
+          });
+
+          if (incomingToolCalls.length === 0) {
+            if (stepsSoFar.length > 0) {
+              stepsSoFar.push({
+                stepIndex: stepIdx,
+                ...(stepReasoning ? { reasoning: stepReasoning } : {}),
+                content: stepText,
+                toolCalls: [],
+              });
+              assistantMessage.agentSteps = stepsSoFar;
+            }
+            break;
+          }
+
+          const stepToolResults: AgentStepRecord["toolCalls"] = [];
+          for (const call of incomingToolCalls) {
+            if (controller.signal.aborted) {
+              throw new DOMException("Aborted", "AbortError");
+            }
+            stepToolResults.push(
+              await this.executeStage3OrWorkspaceCall({
+                sessionId,
+                assistantMessage,
+                workspaceRoot,
+                readOnlyWorkspace: true,
+                workflowMode: "grill",
+                collector,
+                call,
+                controller,
+                maybeFlush,
+              }),
+            );
+          }
+          stepsSoFar.push({
+            stepIndex: stepIdx,
+            ...(stepReasoning ? { reasoning: stepReasoning } : {}),
+            content: stepText,
+            toolCalls: stepToolResults,
+          });
+          assistantMessage.agentSteps = stepsSoFar;
+          maybeFlush(true);
+        }
+        resetSessionWorkflowToDefault();
+      } else if (workflowMode === "goal" && !approvedPlanArtifact) {
+        let currentGoal: SessionGoalState = session.goalState && session.goalState.status !== "achieved"
+          ? {
+              ...session.goalState,
+              status: "active",
+              updatedAt: Date.now(),
+            }
+          : {
+              id: `goal_${randomUUID().slice(0, 8)}`,
+              objective: deriveAutoTitle(lastUserContent),
+              status: "active",
+              criteria: [],
+              currentIteration: 1,
+              maxIterations: MAX_GOAL_ITERATIONS,
+              updatedAt: Date.now(),
+            };
+        this.db.updateSessionGoalState(sessionId, currentGoal, this.runningSessionIds());
+        this.emit({
+          type: "goal.updated",
+          sessionId,
+          goalState: currentGoal,
+          workflowMode: "goal",
+        });
+
+        const goalTools: ToolSchemaDef[] = [
+          ...(workspaceRoot ? WORKSPACE_TOOL_DEFS : []),
+          UPDATE_GOAL_STATE_TOOL_DEF,
+          ASK_USER_QUESTION_TOOL_DEF,
+          PUBLISH_ARTIFACT_TOOL_DEF,
+        ];
+        const stepsSoFar = assistantMessage.agentSteps ?? [];
+
+        for (let iter = currentGoal.currentIteration; iter <= currentGoal.maxIterations; iter++) {
+          if (controller.signal.aborted) {
+            throw new DOMException("Aborted", "AbortError");
+          }
+          const goalPrompt = [
+            extraSystemPrompt,
+            `[目标持续验证模式 /goal · 第 ${iter}/${currentGoal.maxIterations} 轮]\n总目标：${currentGoal.objective}\n- 请先通过 update_goal_state 建立清晰可验证的标准清单；\n- 每完成关键实现与核验后更新 criteria 状态与依据；\n- 全部验收标准均已实测通过时，务必调用 update_goal_state 将 status 设为 "achieved" 后再做最终答复。`,
+          ]
+            .filter(Boolean)
+            .join("\n\n");
+
+          for (let stepIdx = 0; stepIdx <= MAX_AGENT_STEPS; stepIdx++) {
+            if (controller.signal.aborted) {
+              throw new DOMException("Aborted", "AbortError");
+            }
+            const isForcedEnd = stepIdx === MAX_AGENT_STEPS;
+            const stepMessages: ChatMessage[] =
+              stepsSoFar.length > 0
+                ? [
+                    ...frozenHistory,
+                    { ...assistantMessage, content: "", reasoningRaw: "", agentSteps: stepsSoFar },
+                  ]
+                : frozenHistory;
+
+            if (stepsSoFar.length > 0 && assistantMessage.content.trim()) {
+              assistantMessage.content += "\n\n";
+              this.emit({ type: "text.delta", sessionId, messageId: assistantMessage.id, delta: "\n\n" });
+            }
+
+            const { stepReasoning, stepText, incomingToolCalls } = await streamOneStep({
+              phase: "single",
+              stepConnection: connection,
+              stepApiKey: apiKey,
+              stepModelId: modelId,
+              stepEffort: reasoningEffort,
+              stepLocalPolicy: localPolicy,
+              stepMessages,
+              stepTools: isForcedEnd ? undefined : goalTools,
+              stepSystemPrompt: goalPrompt,
+            });
+
+            if (incomingToolCalls.length === 0) {
+              if (stepsSoFar.length > 0 || iter < currentGoal.maxIterations) {
+                stepsSoFar.push({
+                  stepIndex: stepsSoFar.length,
+                  ...(stepReasoning ? { reasoning: stepReasoning } : {}),
+                  content: stepText,
+                  toolCalls: [],
+                });
+                assistantMessage.agentSteps = stepsSoFar;
+              }
+              break;
+            }
+
+            const stepToolResults: AgentStepRecord["toolCalls"] = [];
+            for (const call of incomingToolCalls) {
+              if (controller.signal.aborted) {
+                throw new DOMException("Aborted", "AbortError");
+              }
+              stepToolResults.push(
+                await this.executeStage3OrWorkspaceCall({
+                  sessionId,
+                  assistantMessage,
+                  workspaceRoot,
+                  workflowMode: "goal",
+                  collector,
+                  call,
+                  controller,
+                  maybeFlush,
+                  currentGoal,
+                  onGoalChange: (next) => {
+                    currentGoal = next;
+                  },
+                }),
+              );
+            }
+            stepsSoFar.push({
+              stepIndex: stepsSoFar.length,
+              ...(stepReasoning ? { reasoning: stepReasoning } : {}),
+              content: stepText,
+              toolCalls: stepToolResults,
+            });
+            assistantMessage.agentSteps = stepsSoFar;
+            maybeFlush(true);
+          }
+
+          if (
+            currentGoal.status === "achieved" ||
+            currentGoal.status === "failed" ||
+            currentGoal.status === "paused"
+          ) {
+            break;
+          }
+          if (iter < currentGoal.maxIterations) {
+            currentGoal = {
+              ...currentGoal,
+              status: "verifying",
+              currentIteration: iter + 1,
+              updatedAt: Date.now(),
+            };
+            this.db.updateSessionGoalState(sessionId, currentGoal, this.runningSessionIds());
+            this.emit({
+              type: "goal.updated",
+              sessionId,
+              goalState: currentGoal,
+              workflowMode: "goal",
+            });
+            stepsSoFar.push({
+              stepIndex: stepsSoFar.length,
+              content: `自动续核验：当前目标尚未标记 achieved，进入第 ${iter + 1} 轮复核与推进。`,
+              toolCalls: [],
+            });
+            assistantMessage.agentSteps = stepsSoFar;
+          }
+        }
+
+        if (currentGoal.status === "achieved") {
+          resetSessionWorkflowToDefault();
+        }
+      } else if (!session.dualModelEnabled || approvedPlanArtifact) {
+        const shouldIncludeStage3Tools =
+          Boolean(approvedPlanArtifact) ||
+          Boolean(workspaceRoot) ||
+          !connection.isLocal ||
+          /画板|图像|配图|工作台|讲义|问询|规划|artifact|ask_user_question|publish_artifact/iu.test(
+            lastUserContent,
+          );
+        const baseTools: ToolSchemaDef[] | undefined = shouldIncludeStage3Tools
+          ? [
+              ...(workspaceRoot ? WORKSPACE_TOOL_DEFS : []),
+              ASK_USER_QUESTION_TOOL_DEF,
+              PUBLISH_ARTIFACT_TOOL_DEF,
+            ]
+          : undefined;
+        const stepSystem = [
+          extraSystemPrompt,
+          approvedPlanArtifact
+            ? `[按已批准方案执行]\n请严格按照下方用户已批准的执行方案落实操作、核验结果并作总结：\n\n<approved_plan>\n${approvedPlanArtifact.content}\n</approved_plan>`
+            : undefined,
+        ]
+          .filter(Boolean)
+          .join("\n\n") || undefined;
+
         for (let stepIdx = 0; stepIdx <= MAX_AGENT_STEPS; stepIdx++) {
           if (controller.signal.aborted) {
             throw new DOMException("Aborted", "AbortError");
@@ -1330,7 +2360,7 @@ export class RunManager {
           }
 
           const { stepReasoning, stepText, incomingToolCalls } = await streamOneStep({
-            phase: "single",
+            phase: approvedPlanArtifact ? "execute" : "single",
             stepConnection: connection,
             stepApiKey: apiKey,
             stepModelId: modelId,
@@ -1338,10 +2368,10 @@ export class RunManager {
             stepLocalPolicy: localPolicy,
             stepMessages,
             stepTools,
-            stepSystemPrompt: extraSystemPrompt,
+            stepSystemPrompt: stepSystem,
           });
 
-          if (incomingToolCalls.length === 0 || !workspaceRoot) {
+          if (incomingToolCalls.length === 0) {
             if (stepsSoFar.length > 0) {
               stepsSoFar.push({
                 stepIndex: stepIdx,
@@ -1360,10 +2390,11 @@ export class RunManager {
               throw new DOMException("Aborted", "AbortError");
             }
             stepToolResults.push(
-              await this.executeWorkspaceToolCall({
+              await this.executeStage3OrWorkspaceCall({
                 sessionId,
                 assistantMessage,
                 workspaceRoot,
+                workflowMode: "default",
                 collector,
                 call,
                 controller,
@@ -1431,6 +2462,8 @@ export class RunManager {
 
           const planTools: ToolSchemaDef[] = [
             ...(workspaceRoot ? READ_ONLY_WORKSPACE_TOOL_DEFS : []),
+            ASK_USER_QUESTION_TOOL_DEF,
+            PUBLISH_ARTIFACT_TOOL_DEF,
             EXIT_PLAN_MODE_TOOL_DEF,
           ];
           const planStepsSoFar: AgentStepRecord[] = [];
@@ -1468,18 +2501,18 @@ export class RunManager {
             });
 
             const exitCall = incomingToolCalls.find((c) => c.name === "exit_plan_mode");
-            const workspaceReadCalls = incomingToolCalls.filter(
-              (c) => c.name !== "exit_plan_mode" && WORKSPACE_TOOL_NAMES.has(c.name) && workspaceRoot,
-            );
+            const otherPlanCalls = incomingToolCalls.filter((c) => c.name !== "exit_plan_mode");
 
-            if (workspaceReadCalls.length > 0 && workspaceRoot) {
+            if (otherPlanCalls.length > 0) {
               const stepToolResults: AgentStepRecord["toolCalls"] = [];
-              for (const call of workspaceReadCalls) {
+              for (const call of otherPlanCalls) {
                 stepToolResults.push(
-                  await this.executeWorkspaceToolCall({
+                  await this.executeStage3OrWorkspaceCall({
                     sessionId,
                     assistantMessage,
                     workspaceRoot,
+                    readOnlyWorkspace: true,
+                    workflowMode: "default",
                     collector,
                     call,
                     controller,
@@ -1524,7 +2557,7 @@ export class RunManager {
               break;
             }
 
-            if (workspaceReadCalls.length === 0) {
+            if (otherPlanCalls.length === 0) {
               // 规划模型选择直接解答（如简单寒暄），无需二次调度执行模型
               handoff.plan = "简单提问，已由规划模型直接完成回答";
               handoff.status = "completed";
@@ -1548,6 +2581,8 @@ export class RunManager {
           // 进入阶段二：执行模型按方案落实执行
           const execBaseTools: ToolSchemaDef[] = [
             ...(workspaceRoot ? WORKSPACE_TOOL_DEFS : []),
+            ASK_USER_QUESTION_TOOL_DEF,
+            PUBLISH_ARTIFACT_TOOL_DEF,
             ...(replanCount < 1 ? [ENTER_PLAN_MODE_TOOL_DEF] : []),
           ];
           const execPrompt = [
@@ -1626,7 +2661,7 @@ export class RunManager {
               break;
             }
 
-            if (incomingToolCalls.length === 0 || !workspaceRoot) {
+            if (incomingToolCalls.length === 0) {
               if (execStepsSoFar.length > 0) {
                 execStepsSoFar.push({
                   stepIndex: eStep,
@@ -1645,10 +2680,11 @@ export class RunManager {
                 throw new DOMException("Aborted", "AbortError");
               }
               stepToolResults.push(
-                await this.executeWorkspaceToolCall({
+                await this.executeStage3OrWorkspaceCall({
                   sessionId,
                   assistantMessage,
                   workspaceRoot,
+                  workflowMode: "default",
                   collector,
                   call,
                   controller,
@@ -1707,6 +2743,26 @@ export class RunManager {
       assistantMessage.updatedAt = Date.now();
       this.db.updateMessage(assistantMessage);
       completedNormally = true;
+      if (approvedPlanArtifact) {
+        const doneArtifact = this.db.upsertArtifact({
+          id: approvedPlanArtifact.id,
+          sessionId,
+          messageId: approvedPlanArtifact.messageId,
+          kind: approvedPlanArtifact.kind,
+          title: approvedPlanArtifact.title,
+          content: approvedPlanArtifact.content,
+          meta: {
+            ...approvedPlanArtifact.meta,
+            approvalStatus: "completed",
+          },
+        });
+        this.emit({
+          type: "artifact.upserted",
+          sessionId,
+          messageId: doneArtifact.messageId,
+          artifact: doneArtifact,
+        });
+      }
       this.emit({
         type: "run.completed",
         sessionId,

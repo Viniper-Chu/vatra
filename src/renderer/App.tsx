@@ -4,6 +4,7 @@ import type { ReasoningEffort } from "../shared/model-presets";
 import type {
   AppSettings,
   ApprovalDecision,
+  ArtifactKind,
   AutomationItem,
   AutomationSaveInput,
   ChatMessage,
@@ -25,17 +26,28 @@ import type {
   SidebarSortMode,
   ThemeMode,
   ToolCallRecord,
+  UserQuestionAnswer,
+  WorkbenchArtifact,
+  WorkbenchArtifactMeta,
+  WorkflowMode,
   WorkspaceCheckpoint,
 } from "../shared/protocol";
 import { AutomationsView } from "./components/AutomationsView";
-import { CheckpointDiffModal } from "./components/CheckpointDiffModal";
 import { Composer, type DraftModelConfig } from "./components/Composer";
 import { ExtensionsView } from "./components/ExtensionsView";
-import { FolderIcon, GitBranchSandboxIcon, PlusIcon, SidebarToggleIcon } from "./components/Icons";
+import { GoalBanner } from "./components/GoalBanner";
+import {
+  FolderIcon,
+  GitBranchSandboxIcon,
+  PlusIcon,
+  SidebarToggleIcon,
+  WorkbenchToggleIcon,
+} from "./components/Icons";
 import { MessageList } from "./components/MessageList";
 import { ProjectSettingsModal } from "./components/ProjectSettingsModal";
 import { SettingsModal, type SettingsTab } from "./components/SettingsModal";
 import { Sidebar, type MainSurface } from "./components/Sidebar";
+import { WorkbenchPanel, type WorkbenchTab } from "./components/WorkbenchPanel";
 import {
   callRpc,
   pickProjectDirectory,
@@ -86,6 +98,17 @@ function upsertPlanHandoff(
     return list.map((h, i) => (i === idx ? incoming : h));
   }
   return [...list, incoming];
+}
+
+function upsertArtifact(
+  list: WorkbenchArtifact[],
+  incoming: WorkbenchArtifact,
+): WorkbenchArtifact[] {
+  const idx = list.findIndex((a) => a.id === incoming.id);
+  if (idx >= 0) {
+    return list.map((a, i) => (i === idx ? incoming : a));
+  }
+  return [incoming, ...list];
 }
 
 function folderBaseName(folderPath: string | null | undefined): string {
@@ -202,6 +225,26 @@ function applyStreamEventToAllMessages(
       };
     }
 
+    if (event.type === "question.resolved") {
+      const existing = m.questionRecords ?? [];
+      const exists = existing.some((r) => r.id === event.record.id);
+      return {
+        ...m,
+        questionRecords: exists
+          ? existing.map((r) => (r.id === event.record.id ? event.record : r))
+          : [...existing, event.record],
+      };
+    }
+
+    if (event.type === "artifact.upserted") {
+      const existing = m.artifactIds ?? [];
+      if (existing.includes(event.artifact.id)) return m;
+      return {
+        ...m,
+        artifactIds: [...existing, event.artifact.id],
+      };
+    }
+
     if (event.type === "turn.usage") {
       return { ...m, usage: event.usage };
     }
@@ -259,11 +302,17 @@ export const App: React.FC = () => {
     executorReasoningEffort: "low",
   });
   const [draftPermissionMode, setDraftPermissionMode] = useState<PermissionMode>("ask");
+  const [draftWorkflowMode, setDraftWorkflowMode] = useState<WorkflowMode>("default");
 
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("general");
   const [editingProject, setEditingProject] = useState<ProjectSummary | null>(null);
   const [diffDetail, setDiffDetail] = useState<CheckpointDetail | null>(null);
+
+  const [workbenchOpen, setWorkbenchOpen] = useState(false);
+  const [workbenchTab, setWorkbenchTab] = useState<WorkbenchTab>("preview");
+  const [workbenchWidth, setWorkbenchWidth] = useState(430);
+  const [selectedArtifactId, setSelectedArtifactId] = useState<string | null>(null);
 
   const [workspaceMenuOpen, setWorkspaceMenuOpen] = useState(false);
   const [sandboxInfo, setSandboxInfo] = useState<SandboxStatusDetail | null>(null);
@@ -442,6 +491,79 @@ export const App: React.FC = () => {
         return;
       }
 
+      if (event.type === "question.requested") {
+        setActiveSession((prev) =>
+          prev && prev.summary.id === event.sessionId
+            ? { ...prev, pendingQuestion: event.question }
+            : prev,
+        );
+        return;
+      }
+
+      if (event.type === "question.resolved") {
+        setActiveSession((prev) => {
+          if (!prev || prev.summary.id !== event.sessionId) return prev;
+          const nextAll = applyStreamEventToAllMessages(prev.allMessages, event);
+          const view = resolveBranchView(nextAll, prev.summary.activeLeafId);
+          return {
+            ...prev,
+            pendingQuestion:
+              prev.pendingQuestion?.id === event.record.id ? null : prev.pendingQuestion,
+            allMessages: nextAll,
+            messages: view.visibleMessages,
+          };
+        });
+        return;
+      }
+
+      if (event.type === "artifact.upserted") {
+        setActiveSession((prev) => {
+          if (!prev || prev.summary.id !== event.sessionId) return prev;
+          const nextArts = upsertArtifact(prev.artifacts, event.artifact);
+          const nextAll = event.messageId ? applyStreamEventToAllMessages(prev.allMessages, event) : prev.allMessages;
+          const view = resolveBranchView(nextAll, prev.summary.activeLeafId);
+          return {
+            ...prev,
+            summary: { ...prev.summary, artifactCount: nextArts.length },
+            artifacts: nextArts,
+            allMessages: nextAll,
+            messages: view.visibleMessages,
+          };
+        });
+        setSelectedArtifactId(event.artifact.id);
+        if (event.artifact.kind === "plan" && event.artifact.meta?.approvalStatus === "awaiting_approval") {
+          setWorkbenchTab("plan");
+          setWorkbenchOpen(true);
+        } else if (event.artifact.kind === "math-canvas") {
+          setWorkbenchTab("canvas");
+          setWorkbenchOpen(true);
+        }
+        return;
+      }
+
+      if (event.type === "goal.updated") {
+        setSessions((prev) =>
+          prev.map((s) =>
+            s.id === event.sessionId
+              ? { ...s, goalState: event.goalState, workflowMode: event.workflowMode }
+              : s,
+          ),
+        );
+        setActiveSession((prev) =>
+          prev && prev.summary.id === event.sessionId
+            ? {
+                ...prev,
+                summary: {
+                  ...prev.summary,
+                  goalState: event.goalState,
+                  workflowMode: event.workflowMode,
+                },
+              }
+            : prev,
+        );
+        return;
+      }
+
       if (event.type === "run.started") {
         setSessions((prev) =>
           prev.map((s) =>
@@ -499,6 +621,10 @@ export const App: React.FC = () => {
             event.type === "run.completed" || event.type === "run.stopped" || event.type === "run.error"
               ? null
               : prev.pendingApproval,
+          pendingQuestion:
+            event.type === "run.completed" || event.type === "run.stopped" || event.type === "run.error"
+              ? null
+              : prev.pendingQuestion,
           allMessages: nextAll,
           messages: view.visibleMessages,
         };
@@ -551,6 +677,9 @@ export const App: React.FC = () => {
       setWorkspaceMenuOpen(false);
       setSandboxInfo(null);
       setSandboxError(null);
+      setDiffDetail(null);
+      setSelectedArtifactId(null);
+      setDraftWorkflowMode("default");
       const created = await callRpc("sessions.create", {
         ...draftSelection,
         projectId,
@@ -570,19 +699,21 @@ export const App: React.FC = () => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "n") {
         e.preventDefault();
         void handleNewSession(null);
+      } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "b") {
+        e.preventDefault();
+        setWorkbenchOpen((o) => !o);
       } else if ((e.metaKey || e.ctrlKey) && e.key === ",") {
         e.preventDefault();
         setSettingsOpen((o) => !o);
       } else if (e.key === "Escape") {
-        if (diffDetail) setDiffDetail(null);
-        else if (editingProject) setEditingProject(null);
+        if (editingProject) setEditingProject(null);
         else if (settingsOpen) setSettingsOpen(false);
         else if (workspaceMenuOpen) setWorkspaceMenuOpen(false);
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [diffDetail, editingProject, handleNewSession, settingsOpen, workspaceMenuOpen]);
+  }, [editingProject, handleNewSession, settingsOpen, workspaceMenuOpen]);
 
   const handleSelectSession = async (sessionId: string) => {
     setMainSurface("chat");
@@ -592,6 +723,8 @@ export const App: React.FC = () => {
     setWorkspaceMenuOpen(false);
     setSandboxInfo(null);
     setSandboxError(null);
+    setDiffDetail(null);
+    setSelectedArtifactId(null);
     const detail = await callRpc("sessions.get", { sessionId });
     setActiveSession(detail);
     const loadedDraft = detail.summary.draftText ?? "";
@@ -957,6 +1090,7 @@ export const App: React.FC = () => {
       draftTimerRef.current = null;
     }
     let targetId = activeSession?.summary.id;
+    let activeWorkflow = activeSession?.summary.workflowMode ?? draftWorkflowMode;
     if (!targetId) {
       await callRpc("sessions.saveDraft", { sessionId: null, draftText: "" });
       setSettings((prev) => ({ ...prev, newSessionDraft: "" }));
@@ -967,12 +1101,15 @@ export const App: React.FC = () => {
       targetId = created.summary.id;
       setSessions((prev) => [created.summary, ...prev]);
       setActiveSession(created);
+      activeWorkflow = draftWorkflowMode;
+      setDraftWorkflowMode("default");
     }
     latestDraftRef.current = { sessionId: targetId, text: "" };
     await callRpc("chat.send", {
       sessionId: targetId,
       content,
       ...(quoteArg ? { quotedText: quoteArg } : {}),
+      ...(activeWorkflow !== "default" ? { workflowMode: activeWorkflow } : {}),
     });
   };
 
@@ -1071,6 +1208,112 @@ export const App: React.FC = () => {
   const handlePreviewCheckpoint = async (checkpointId: string) => {
     const detail = await callRpc("checkpoints.preview", { checkpointId });
     setDiffDetail(detail);
+    setWorkbenchTab("diff");
+    setWorkbenchOpen(true);
+  };
+
+  const handleChangeWorkflowMode = async (mode: WorkflowMode, clearGoal = false) => {
+    if (!activeSession) {
+      setDraftWorkflowMode(mode);
+      return;
+    }
+    const updated = await callRpc("sessions.updateWorkflow", {
+      sessionId: activeSession.summary.id,
+      workflowMode: mode,
+      ...(clearGoal ? { clearGoal: true } : {}),
+    });
+    setSessions((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
+    setActiveSession((prev) => (prev ? { ...prev, summary: updated } : null));
+  };
+
+  const handleRespondQuestion = async (
+    questionRequestId: string,
+    answers: UserQuestionAnswer[],
+    skipped?: boolean,
+  ) => {
+    if (!activeSession) return;
+    await callRpc("questions.respond", {
+      sessionId: activeSession.summary.id,
+      questionRequestId,
+      answers,
+      ...(skipped ? { skipped: true } : {}),
+    });
+  };
+
+  const handleSaveArtifact = async (input: {
+    id?: string;
+    messageId?: string | null;
+    kind: ArtifactKind;
+    title: string;
+    content: string;
+    meta?: WorkbenchArtifactMeta;
+  }) => {
+    if (!activeSession) return;
+    const res = await callRpc("artifacts.save", {
+      sessionId: activeSession.summary.id,
+      ...input,
+    });
+    setActiveSession((prev) =>
+      prev ? { ...prev, artifacts: res.artifacts, summary: res.summary } : null,
+    );
+    setSessions((prev) => prev.map((s) => (s.id === res.summary.id ? res.summary : s)));
+    setSelectedArtifactId(res.artifact.id);
+    if (res.artifact.kind === "plan") setWorkbenchTab("plan");
+    else if (res.artifact.kind === "math-canvas") setWorkbenchTab("canvas");
+    else setWorkbenchTab("preview");
+    setWorkbenchOpen(true);
+  };
+
+  const handleDeleteArtifact = async (artifactId: string) => {
+    if (!activeSession) return;
+    const res = await callRpc("artifacts.delete", {
+      sessionId: activeSession.summary.id,
+      artifactId,
+    });
+    setActiveSession((prev) =>
+      prev ? { ...prev, artifacts: res.artifacts, summary: res.summary } : null,
+    );
+    setSessions((prev) => prev.map((s) => (s.id === res.summary.id ? res.summary : s)));
+    if (selectedArtifactId === artifactId) {
+      setSelectedArtifactId(res.artifacts[0]?.id ?? null);
+    }
+  };
+
+  const handleApprovePlan = async (artifactId: string, note?: string) => {
+    if (!activeSession) return;
+    const res = await callRpc("plans.approve", {
+      sessionId: activeSession.summary.id,
+      artifactId,
+      ...(note ? { note } : {}),
+    });
+    setActiveSession((prev) =>
+      prev ? { ...prev, artifacts: upsertArtifact(prev.artifacts, res.artifact) } : null,
+    );
+  };
+
+  const handleOpenArtifact = (artifact: WorkbenchArtifact) => {
+    setSelectedArtifactId(artifact.id);
+    if (artifact.kind === "plan") setWorkbenchTab("plan");
+    else if (artifact.kind === "math-canvas") setWorkbenchTab("canvas");
+    else setWorkbenchTab("preview");
+    setWorkbenchOpen(true);
+  };
+
+  const handleSaveCodeToWorkbench = async (code: string, lang: string, messageId: string) => {
+    const lower = lang.toLowerCase();
+    const isSvg = lower === "svg" || /<svg[\s>]/iu.test(code);
+    const isLatex = lower === "tex" || lower === "latex" || lower === "math";
+    const kind: ArtifactKind = isSvg ? "svg" : isLatex ? "latex" : "markdown";
+    const content = kind === "svg" || kind === "latex" || lower === "markdown" || lower === "md"
+      ? code
+      : `\`\`\`${lang}\n${code}\n\`\`\``;
+    await handleSaveArtifact({
+      messageId,
+      kind,
+      title: isSvg ? "矢量图形预览" : isLatex ? "LaTeX 公式预览" : `${lang || "代码"} 片段`,
+      content,
+      meta: { language: lang },
+    });
   };
 
   const handleRestoreCheckpoint = async (checkpointId: string) => {
@@ -1190,8 +1433,12 @@ export const App: React.FC = () => {
   };
 
   const effectivePermissionMode = activeSession?.summary.permissionMode ?? draftPermissionMode;
+  const effectiveWorkflowMode = activeSession?.summary.workflowMode ?? draftWorkflowMode;
+  const effectiveGoalState = activeSession?.summary.goalState ?? null;
   const effectiveWorkspaceDir = activeSession?.summary.effectiveWorkspaceDir ?? null;
   const inSandbox = Boolean(activeSession?.summary.sandboxPath);
+  const workbenchBadgeCount =
+    (activeSession?.artifacts.length ?? 0) + (activeSession?.checkpoints.length ?? 0);
 
   const refreshExtensions = useCallback(async (dir?: string | null) => {
     setSkillsLoading(true);
@@ -1254,7 +1501,10 @@ export const App: React.FC = () => {
         />
       ) : null}
 
-      <main className="v-main">
+      <main
+        className="v-main"
+        data-has-goal={mainSurface === "chat" && effectiveGoalState ? "true" : "false"}
+      >
         <header
           className="v-topbar v-drag"
           data-sidebar-collapsed={settings.sidebarCollapsed ? "true" : "false"}
@@ -1435,8 +1685,30 @@ export const App: React.FC = () => {
             ) : null}
               </>
             ) : null}
+
+            <button
+              type="button"
+              className="v-ghost-btn v-icon-btn"
+              data-active={workbenchOpen ? "true" : "false"}
+              style={{ width: 30, height: 30, position: "relative" }}
+              title="切换右侧辅助工作台 (⌘B)"
+              aria-label="切换右侧辅助工作台"
+              onClick={() => setWorkbenchOpen((o) => !o)}
+            >
+              <WorkbenchToggleIcon size={16} />
+              {workbenchBadgeCount > 0 ? (
+                <span className="v-workbench-badge-dot" aria-hidden="true" />
+              ) : null}
+            </button>
           </div>
         </header>
+
+        {mainSurface === "chat" && effectiveGoalState ? (
+          <GoalBanner
+            goalState={effectiveGoalState}
+            onDismiss={() => handleChangeWorkflowMode("default", true)}
+          />
+        ) : null}
 
         {mainSurface === "automations" ? (
           <AutomationsView
@@ -1460,7 +1732,9 @@ export const App: React.FC = () => {
               messages={branchView.visibleMessages}
               branchByMessageId={branchView.branchByMessageId}
               checkpoints={activeSession?.checkpoints ?? []}
+              artifacts={activeSession?.artifacts ?? []}
               pendingApproval={activeSession?.pendingApproval ?? null}
+              pendingQuestion={activeSession?.pendingQuestion ?? null}
               modelLabel={currentModel?.label ?? currentModel?.id}
               isRunning={Boolean(activeSession?.summary.isRunning)}
               onRegenerate={handleRegenerate}
@@ -1468,6 +1742,10 @@ export const App: React.FC = () => {
               onSwitchBranch={handleSwitchBranch}
               onResumeInterrupted={handleResumeInterrupted}
               onRespondApproval={handleRespondApproval}
+              onRespondQuestion={handleRespondQuestion}
+              onOpenArtifact={handleOpenArtifact}
+              onApprovePlan={handleApprovePlan}
+              onSaveCodeToWorkbench={handleSaveCodeToWorkbench}
               onPreviewCheckpoint={handlePreviewCheckpoint}
               onRestoreCheckpoint={handleRestoreCheckpoint}
               onQuoteSelection={(text) => {
@@ -1486,6 +1764,7 @@ export const App: React.FC = () => {
               modelStatuses={modelStatuses}
               modelConfig={draftSelection}
               permissionMode={effectivePermissionMode}
+              workflowMode={effectiveWorkflowMode}
               hasWorkspace={Boolean(effectiveWorkspaceDir)}
               draftText={draftText}
               quotedText={quotedText}
@@ -1498,6 +1777,7 @@ export const App: React.FC = () => {
               onClearQuotedText={() => setQuotedText(null)}
               onUpdateModelConfig={(patch) => void handleUpdateModelConfig(patch)}
               onChangePermissionMode={handleChangePermissionMode}
+              onChangeWorkflowMode={(mode) => void handleChangeWorkflowMode(mode)}
               onSearchWorkspaceFiles={handleSearchWorkspaceFiles}
               onBindDirectoryQuick={handleQuickBindDirectory}
               onSend={handleSend}
@@ -1538,11 +1818,38 @@ export const App: React.FC = () => {
         onSave={handleUpdateProject}
       />
 
-      <CheckpointDiffModal
-        detail={diffDetail}
-        onClose={() => setDiffDetail(null)}
-        onRestore={handleRestoreCheckpoint}
-      />
+      {mainSurface === "chat" ? (
+        <WorkbenchPanel
+          open={workbenchOpen}
+          width={workbenchWidth}
+          activeTab={workbenchTab}
+          hasSession={Boolean(activeSession)}
+          isRunning={Boolean(activeSession?.summary.isRunning)}
+          artifacts={activeSession?.artifacts ?? []}
+          selectedArtifactId={selectedArtifactId}
+          checkpoints={activeSession?.checkpoints ?? []}
+          diffDetail={diffDetail}
+          sandboxInfo={sandboxInfo}
+          planHandoffs={
+            [...(activeSession?.messages ?? [])]
+              .reverse()
+              .find((m) => (m.planHandoffs?.length ?? 0) > 0)?.planHandoffs ?? []
+          }
+          onResizeWidth={setWorkbenchWidth}
+          onChangeTab={setWorkbenchTab}
+          onSelectArtifact={setSelectedArtifactId}
+          onClose={() => setWorkbenchOpen(false)}
+          onSaveArtifact={handleSaveArtifact}
+          onDeleteArtifact={handleDeleteArtifact}
+          onPreviewCheckpoint={handlePreviewCheckpoint}
+          onRestoreCheckpoint={handleRestoreCheckpoint}
+          onApprovePlan={handleApprovePlan}
+          onQuotePlanToComposer={(text) => {
+            handleDraftChange(text);
+            setComposerFocusKey((k) => k + 1);
+          }}
+        />
+      ) : null}
     </div>
   );
 };

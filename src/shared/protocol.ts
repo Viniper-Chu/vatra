@@ -9,6 +9,7 @@ export type ThemeMode = "light" | "dark" | "system";
 export type ChatFontScale = "compact" | "default" | "comfortable";
 export type SidebarSortMode = "project" | "time" | "manual";
 export type ProjectIconKind = "folder" | "math" | "code" | "book";
+export type WorkflowMode = "default" | "plan" | "goal" | "grill";
 
 export const PERMISSION_MODES = ["ask", "sensitive", "auto", "full"] as const;
 export type PermissionMode = (typeof PERMISSION_MODES)[number];
@@ -35,8 +36,118 @@ export type WorkspaceToolName =
   | "edit_file"
   | "run_command";
 
-export type AgentCoordinationToolName = "exit_plan_mode" | "enter_plan_mode";
+export type AgentCoordinationToolName =
+  | "exit_plan_mode"
+  | "enter_plan_mode"
+  | "ask_user_question"
+  | "publish_artifact"
+  | "update_goal_state";
 export type AgentToolName = WorkspaceToolName | AgentCoordinationToolName;
+
+export interface UserQuestionOption {
+  id: string;
+  label: string;
+  description?: string;
+  recommended?: boolean;
+}
+
+export interface UserQuestionItem {
+  id: string;
+  header?: string;
+  question: string;
+  multiSelect?: boolean;
+  allowCustom?: boolean;
+  options: UserQuestionOption[];
+}
+
+export interface PendingUserQuestion {
+  id: string;
+  sessionId: string;
+  messageId: string;
+  toolCallId: string;
+  title?: string;
+  questions: UserQuestionItem[];
+  createdAt: number;
+}
+
+export interface UserQuestionAnswer {
+  questionId: string;
+  selectedOptionIds: string[];
+  customText?: string;
+}
+
+export interface CompletedQuestionRecord {
+  id: string;
+  toolCallId: string;
+  title?: string;
+  questions: UserQuestionItem[];
+  answers: UserQuestionAnswer[];
+  skipped?: boolean;
+  createdAt: number;
+  answeredAt: number;
+}
+
+export type GoalCriterionStatus = "pending" | "in_progress" | "passed" | "failed";
+
+export interface GoalCriterionItem {
+  id: string;
+  title: string;
+  status: GoalCriterionStatus;
+  evidence?: string;
+}
+
+export interface SessionGoalState {
+  id: string;
+  objective: string;
+  status: "active" | "verifying" | "achieved" | "paused" | "failed";
+  criteria: GoalCriterionItem[];
+  currentIteration: number;
+  maxIterations: number;
+  summary?: string;
+  updatedAt: number;
+}
+
+export type ArtifactKind = "markdown" | "latex" | "math-canvas" | "svg" | "plan";
+
+export interface MathCanvasExpression {
+  expr: string;
+  label?: string;
+  color?: string;
+}
+
+export interface MathCanvasSpec {
+  expressions: MathCanvasExpression[];
+  domain?: [number, number];
+  parameter?: {
+    name: string;
+    min: number;
+    max: number;
+    step: number;
+    initial: number;
+  };
+  showDerivative?: boolean;
+  tangentX?: number | null;
+  notes?: string;
+}
+
+export interface WorkbenchArtifactMeta {
+  approvalStatus?: "draft" | "awaiting_approval" | "approved" | "completed";
+  approvedAt?: number;
+  language?: string;
+  mathSpec?: MathCanvasSpec;
+}
+
+export interface WorkbenchArtifact {
+  id: string;
+  sessionId: string;
+  messageId: string | null;
+  kind: ArtifactKind;
+  title: string;
+  content: string;
+  meta: WorkbenchArtifactMeta;
+  createdAt: number;
+  updatedAt: number;
+}
 
 export type AgentPhase = "single" | "plan" | "execute";
 
@@ -380,6 +491,9 @@ export interface ChatMessage {
   toolCalls: ToolCallRecord[];
   planHandoffs?: PlanHandoffRecord[];
   agentSteps?: AgentStepRecord[];
+  workflowMode?: WorkflowMode;
+  questionRecords?: CompletedQuestionRecord[];
+  artifactIds?: string[];
   usage?: TurnUsage;
   connectionId?: string;
   modelId?: string;
@@ -407,6 +521,9 @@ export interface SessionSummary {
   executorReasoningEffort: ReasoningEffort;
   projectId: string | null;
   permissionMode: PermissionMode;
+  workflowMode: WorkflowMode;
+  goalState: SessionGoalState | null;
+  artifactCount: number;
   workspaceDir: string | null;
   effectiveWorkspaceDir: string | null;
   sandboxPath: string | null;
@@ -429,7 +546,9 @@ export interface SessionDetail {
   allMessages: ChatMessage[];
   queuedMessages: QueuedMessage[];
   checkpoints: WorkspaceCheckpoint[];
+  artifacts: WorkbenchArtifact[];
   pendingApproval: PendingToolApproval | null;
+  pendingQuestion: PendingUserQuestion | null;
 }
 
 export interface ConnectionTestResult {
@@ -463,12 +582,17 @@ export const RPC_METHODS = [
   "sessions.delete",
   "sessions.updateModel",
   "sessions.updateAccess",
+  "sessions.updateWorkflow",
   "sessions.organize",
   "sessions.saveDraft",
   "workspace.searchFiles",
   "tools.respondApproval",
+  "questions.respond",
   "checkpoints.preview",
   "checkpoints.restore",
+  "artifacts.save",
+  "artifacts.delete",
+  "plans.approve",
   "sandbox.enable",
   "sandbox.inspect",
   "sandbox.resolve",
@@ -654,6 +778,14 @@ export interface VatreRpcMap {
     };
     result: SessionSummary;
   };
+  "sessions.updateWorkflow": {
+    params: {
+      sessionId: string;
+      workflowMode: WorkflowMode;
+      clearGoal?: boolean;
+    };
+    result: SessionSummary;
+  };
   "sessions.organize": {
     params: {
       sessionId?: string;
@@ -687,6 +819,18 @@ export interface VatreRpcMap {
     };
     result: { ok: true };
   };
+  "questions.respond": {
+    params: {
+      sessionId: string;
+      questionRequestId: string;
+      answers: UserQuestionAnswer[];
+      skipped?: boolean;
+    };
+    result: {
+      ok: true;
+      record: CompletedQuestionRecord;
+    };
+  };
   "checkpoints.preview": {
     params: { checkpointId: string };
     result: CheckpointDetail;
@@ -696,6 +840,46 @@ export interface VatreRpcMap {
     result: {
       checkpoint: WorkspaceCheckpoint;
       restoredFiles: string[];
+    };
+  };
+  "artifacts.save": {
+    params: {
+      sessionId: string;
+      id?: string;
+      messageId?: string | null;
+      kind: ArtifactKind;
+      title: string;
+      content: string;
+      meta?: WorkbenchArtifactMeta;
+    };
+    result: {
+      artifact: WorkbenchArtifact;
+      artifacts: WorkbenchArtifact[];
+      summary: SessionSummary;
+    };
+  };
+  "artifacts.delete": {
+    params: {
+      sessionId: string;
+      artifactId: string;
+    };
+    result: {
+      deletedId: string;
+      artifacts: WorkbenchArtifact[];
+      summary: SessionSummary;
+    };
+  };
+  "plans.approve": {
+    params: {
+      sessionId: string;
+      artifactId: string;
+      note?: string;
+    };
+    result: {
+      runId: string;
+      sessionId: string;
+      assistantMessageId: string;
+      artifact: WorkbenchArtifact;
     };
   };
   "sandbox.enable": {
@@ -718,7 +902,7 @@ export interface VatreRpcMap {
     };
   };
   "chat.send": {
-    params: { sessionId: string; content: string; quotedText?: string };
+    params: { sessionId: string; content: string; quotedText?: string; workflowMode?: WorkflowMode };
     result: {
       runId: string;
       sessionId: string;
@@ -747,6 +931,7 @@ export interface VatreRpcMap {
       content?: string;
       queueItemId?: string;
       quotedText?: string;
+      workflowMode?: WorkflowMode;
     };
     result: {
       runId: string;
@@ -879,6 +1064,30 @@ export type ChatStreamEvent =
       sessionId: string;
       messageId: string;
       toolCall: ToolCallRecord;
+    }
+  | {
+      type: "question.requested";
+      sessionId: string;
+      messageId: string;
+      question: PendingUserQuestion;
+    }
+  | {
+      type: "question.resolved";
+      sessionId: string;
+      messageId: string;
+      record: CompletedQuestionRecord;
+    }
+  | {
+      type: "artifact.upserted";
+      sessionId: string;
+      messageId: string | null;
+      artifact: WorkbenchArtifact;
+    }
+  | {
+      type: "goal.updated";
+      sessionId: string;
+      goalState: SessionGoalState | null;
+      workflowMode: WorkflowMode;
     }
   | {
       type: "checkpoint.created";

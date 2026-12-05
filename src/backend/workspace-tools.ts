@@ -126,6 +126,137 @@ export const ENTER_PLAN_MODE_TOOL_DEF: ToolSchemaDef = {
   },
 };
 
+export const ASK_USER_QUESTION_TOOL_DEF: ToolSchemaDef = {
+  name: "ask_user_question",
+  description:
+    "向用户呈现 Claude 式极简结构化单选/多选问询卡（1 至 4 题）以澄清需求、偏好或方案取舍，并等待用户作答后再继续。避免无意义的是/否二选一，每题提供 2 至 4 个清晰选项。",
+  inputSchema: {
+    type: "object",
+    properties: {
+      title: { type: "string", description: "问询卡简短标题（可选）" },
+      questions: {
+        type: "array",
+        description: "1 至 4 个需要用户确认的问题",
+        items: {
+          type: "object",
+          properties: {
+            id: { type: "string" },
+            header: { type: "string", description: "2 至 6 字简短维度标签" },
+            question: { type: "string", description: "清晰明确的问题文本" },
+            multiSelect: { type: "boolean", description: "是否允许多选，默认 false" },
+            allowCustom: { type: "boolean", description: "是否允许补充自定义文字，默认 true" },
+            options: {
+              type: "array",
+              items: {
+                type: "object",
+                properties: {
+                  id: { type: "string" },
+                  label: { type: "string" },
+                  description: { type: "string" },
+                  recommended: { type: "boolean" },
+                },
+                required: ["label"],
+              },
+            },
+          },
+          required: ["question", "options"],
+        },
+      },
+    },
+    required: ["questions"],
+  },
+};
+
+export const PUBLISH_ARTIFACT_TOOL_DEF: ToolSchemaDef = {
+  name: "publish_artifact",
+  description:
+    "向右侧辅助工作台发布或更新持久化交付物（Markdown 文档、LaTeX 讲义、可交互导数画板 math-canvas、SVG 图形或可审批执行计划 plan）。",
+  inputSchema: {
+    type: "object",
+    properties: {
+      id: { type: "string", description: "若需更新已有产物可传原 id" },
+      kind: {
+        type: "string",
+        enum: ["markdown", "latex", "math-canvas", "svg", "plan"],
+        description: "交付物类型",
+      },
+      title: { type: "string", description: "工作台标签页标题" },
+      content: { type: "string", description: "完整正文内容、LaTeX/SVG 源码或方案文本" },
+      awaitApproval: {
+        type: "boolean",
+        description: "当 kind 为 plan 时是否设为等待用户批准执行",
+      },
+      mathSpec: {
+        type: "object",
+        description: "当 kind 为 math-canvas 时的函数画板规格",
+        properties: {
+          expressions: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: {
+                expr: { type: "string", description: "数学表达式，如 2*ln(x)+exp(x)-7*x+4" },
+                label: { type: "string" },
+                color: { type: "string" },
+              },
+              required: ["expr"],
+            },
+          },
+          domain: {
+            type: "array",
+            items: { type: "number" },
+            description: "定义域 [xMin, xMax]",
+          },
+          parameter: {
+            type: "object",
+            properties: {
+              name: { type: "string" },
+              min: { type: "number" },
+              max: { type: "number" },
+              step: { type: "number" },
+              initial: { type: "number" },
+            },
+          },
+          showDerivative: { type: "boolean" },
+          notes: { type: "string" },
+        },
+      },
+    },
+    required: ["kind", "title", "content"],
+  },
+};
+
+export const UPDATE_GOAL_STATE_TOOL_DEF: ToolSchemaDef = {
+  name: "update_goal_state",
+  description:
+    "在 /goal 目标模式下登记或更新当前目标验收清单、每条标准状态与验证依据；全部达标且自检通过后将 status 设为 achieved。",
+  inputSchema: {
+    type: "object",
+    properties: {
+      objective: { type: "string", description: "总目标简述（首次建议填写）" },
+      status: {
+        type: "string",
+        enum: ["active", "verifying", "achieved", "paused", "failed"],
+      },
+      criteria: {
+        type: "array",
+        items: {
+          type: "object",
+          properties: {
+            id: { type: "string" },
+            title: { type: "string" },
+            status: { type: "string", enum: ["pending", "in_progress", "passed", "failed"] },
+            evidence: { type: "string" },
+          },
+          required: ["title", "status"],
+        },
+      },
+      summary: { type: "string" },
+    },
+    required: ["status", "criteria"],
+  },
+};
+
 function realpathOfClosestExisting(targetAbs: string): string {
   let cursor = targetAbs;
   const missingTail: string[] = [];

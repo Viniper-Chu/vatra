@@ -4,12 +4,16 @@ import type {
   ApprovalDecision,
   ChatMessage,
   PendingToolApproval,
+  PendingUserQuestion,
   PlanHandoffRecord,
   ThinkingSegment,
   ToolCallRecord,
+  UserQuestionAnswer,
+  WorkbenchArtifact,
   WorkspaceCheckpoint,
 } from "../../shared/protocol";
 import { renderMarkdownHtml } from "../lib/markdown";
+import { AskUserQuestionCard, CompletedQuestionStrip } from "./AskUserQuestionCard";
 import { DerivativeFieldCanvas, STARTER_DERIVATIVE_PROMPT } from "./DerivativeFieldCanvas";
 import {
   ArrowRightMiniIcon,
@@ -18,10 +22,13 @@ import {
   ChevronIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
+  CompassPlanIcon,
   CopyIcon,
   EditPencilIcon,
   FileTextIcon,
   HistoryUndoIcon,
+  MathCurveIcon,
+  OpenInPanelIcon,
   QuoteAskIcon,
   RefreshIcon,
   ShieldIcon,
@@ -34,7 +41,9 @@ interface MessageListProps {
   messages: ChatMessage[];
   branchByMessageId: Record<string, BranchSiblingInfo>;
   checkpoints: WorkspaceCheckpoint[];
+  artifacts: WorkbenchArtifact[];
   pendingApproval: PendingToolApproval | null;
+  pendingQuestion: PendingUserQuestion | null;
   modelLabel?: string;
   isRunning: boolean;
   onRegenerate: (assistantMessageId: string) => Promise<void>;
@@ -42,6 +51,14 @@ interface MessageListProps {
   onSwitchBranch: (targetMessageId: string) => Promise<void>;
   onResumeInterrupted: (assistantMessageId: string) => Promise<void>;
   onRespondApproval: (approvalId: string, decision: ApprovalDecision) => Promise<void>;
+  onRespondQuestion: (
+    questionRequestId: string,
+    answers: UserQuestionAnswer[],
+    skipped?: boolean,
+  ) => Promise<void>;
+  onOpenArtifact: (artifact: WorkbenchArtifact) => void;
+  onApprovePlan: (artifactId: string) => Promise<void>;
+  onSaveCodeToWorkbench: (code: string, lang: string, messageId: string) => Promise<void>;
   onPreviewCheckpoint: (checkpointId: string) => Promise<void>;
   onRestoreCheckpoint: (checkpointId: string) => Promise<void>;
   onQuoteSelection: (quotedText: string) => void;
@@ -662,26 +679,42 @@ const AssistantMessageItem: React.FC<{
   message: ChatMessage;
   branchInfo?: BranchSiblingInfo;
   messageCheckpoints: WorkspaceCheckpoint[];
+  messageArtifacts: WorkbenchArtifact[];
   pendingApproval: PendingToolApproval | null;
+  pendingQuestion: PendingUserQuestion | null;
   isLastAssistant: boolean;
   isRunning: boolean;
   onRegenerate: (assistantMessageId: string) => Promise<void>;
   onSwitchBranch: (targetMessageId: string) => Promise<void>;
   onResumeInterrupted: (assistantMessageId: string) => Promise<void>;
   onRespondApproval: (approvalId: string, decision: ApprovalDecision) => Promise<void>;
+  onRespondQuestion: (
+    questionRequestId: string,
+    answers: UserQuestionAnswer[],
+    skipped?: boolean,
+  ) => Promise<void>;
+  onOpenArtifact: (artifact: WorkbenchArtifact) => void;
+  onApprovePlan: (artifactId: string) => Promise<void>;
+  onSaveCodeToWorkbench: (code: string, lang: string, messageId: string) => Promise<void>;
   onPreviewCheckpoint: (checkpointId: string) => Promise<void>;
   onRestoreCheckpoint: (checkpointId: string) => Promise<void>;
 }> = ({
   message,
   branchInfo,
   messageCheckpoints,
+  messageArtifacts,
   pendingApproval,
+  pendingQuestion,
   isLastAssistant,
   isRunning,
   onRegenerate,
   onSwitchBranch,
   onResumeInterrupted,
   onRespondApproval,
+  onRespondQuestion,
+  onOpenArtifact,
+  onApprovePlan,
+  onSaveCodeToWorkbench,
   onPreviewCheckpoint,
   onRestoreCheckpoint,
 }) => {
@@ -697,6 +730,13 @@ const AssistantMessageItem: React.FC<{
   };
 
   const handleProseClick = async (e: React.MouseEvent<HTMLDivElement>) => {
+    const wbTarget = (e.target as HTMLElement | null)?.closest<HTMLButtonElement>("[data-open-workbench]");
+    if (wbTarget) {
+      const code = wbTarget.getAttribute("data-open-workbench") ?? "";
+      const lang = wbTarget.getAttribute("data-code-lang") ?? "markdown";
+      await onSaveCodeToWorkbench(code, lang, message.id);
+      return;
+    }
     const target = (e.target as HTMLElement | null)?.closest<HTMLButtonElement>("[data-copy-code]");
     if (!target) return;
     const code = target.getAttribute("data-copy-code") ?? "";
@@ -727,6 +767,7 @@ const AssistantMessageItem: React.FC<{
     Boolean(message.steered);
 
   const showApprovalHere = pendingApproval && pendingApproval.messageId === message.id;
+  const showQuestionHere = pendingQuestion && pendingQuestion.messageId === message.id;
 
   return (
     <div className="v-msg-assistant">
@@ -742,8 +783,14 @@ const AssistantMessageItem: React.FC<{
 
       <ToolCallsBlock toolCalls={message.toolCalls ?? []} />
 
+      <CompletedQuestionStrip records={message.questionRecords ?? []} />
+
       {showApprovalHere ? (
         <ApprovalCard approval={pendingApproval} onRespond={onRespondApproval} />
+      ) : null}
+
+      {showQuestionHere ? (
+        <AskUserQuestionCard question={pendingQuestion} onRespond={onRespondQuestion} />
       ) : null}
 
       {message.content ? (
@@ -773,13 +820,65 @@ const AssistantMessageItem: React.FC<{
         (message.planHandoffs?.length ?? 0) === 0 &&
         message.thinkingSegments.length === 0 &&
         (message.toolCalls?.length ?? 0) === 0 &&
-        !showApprovalHere ? (
+        !showApprovalHere &&
+        !showQuestionHere ? (
         <div className="v-streaming-output-frame is-waiting">
           <span className="v-streaming-shimmer-bar" aria-hidden="true" />
           <div style={{ display: "flex", alignItems: "center", gap: 8, color: "var(--text-muted)", fontSize: 13 }}>
             <AsymmetricInfinityMark size={17} active />
             <span className="v-shimmer-text">正在组织回答</span>
           </div>
+        </div>
+      ) : null}
+
+      {messageArtifacts.length > 0 ? (
+        <div className="v-artifact-cards">
+          {messageArtifacts.map((art) => (
+            <div key={art.id} className="v-artifact-card">
+              <button
+                type="button"
+                className="v-ghost-btn v-artifact-open-btn"
+                onClick={() => onOpenArtifact(art)}
+              >
+                {art.kind === "plan" ? (
+                  <CompassPlanIcon size={13} />
+                ) : art.kind === "math-canvas" ? (
+                  <MathCurveIcon size={13} />
+                ) : (
+                  <FileTextIcon size={13} />
+                )}
+                <span className="v-artifact-title">{art.title}</span>
+                <span className="v-artifact-kind-tag">
+                  {art.kind === "plan"
+                    ? art.meta?.approvalStatus === "awaiting_approval"
+                      ? "待批准执行"
+                      : art.meta?.approvalStatus === "completed"
+                        ? "已完成"
+                        : "计划"
+                    : art.kind === "math-canvas"
+                      ? "导数画板"
+                      : art.kind === "svg"
+                        ? "矢量图形"
+                        : art.kind === "latex"
+                          ? "LaTeX"
+                          : "工作台"}
+                </span>
+                <OpenInPanelIcon size={12} />
+              </button>
+
+              {art.kind === "plan" && art.meta?.approvalStatus === "awaiting_approval" ? (
+                <button
+                  type="button"
+                  className="v-primary-btn"
+                  style={{ padding: "4px 11px", fontSize: 12 }}
+                  disabled={isRunning}
+                  onClick={() => void onApprovePlan(art.id)}
+                >
+                  批准执行
+                </button>
+              ) : null}
+            </div>
+          ))}
         </div>
       ) : null}
 
@@ -864,7 +963,9 @@ export const MessageList: React.FC<MessageListProps> = ({
   messages,
   branchByMessageId,
   checkpoints,
+  artifacts,
   pendingApproval,
+  pendingQuestion,
   modelLabel,
   isRunning,
   onRegenerate,
@@ -872,6 +973,10 @@ export const MessageList: React.FC<MessageListProps> = ({
   onSwitchBranch,
   onResumeInterrupted,
   onRespondApproval,
+  onRespondQuestion,
+  onOpenArtifact,
+  onApprovePlan,
+  onSaveCodeToWorkbench,
   onPreviewCheckpoint,
   onRestoreCheckpoint,
   onQuoteSelection,
@@ -926,7 +1031,19 @@ export const MessageList: React.FC<MessageListProps> = ({
     if (!el || !stickToBottomRef.current) return;
     el.scrollTop = el.scrollHeight;
     updateActiveTurnFromScroll();
-  }, [messages, pendingApproval]);
+  }, [messages, pendingApproval, pendingQuestion]);
+
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => {
+      if (!stickToBottomRef.current) return;
+      el.scrollTop = el.scrollHeight;
+      updateActiveTurnFromScroll();
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [messages.length]);
 
   useEffect(() => {
     const checkSelection = () => {
@@ -1064,18 +1181,26 @@ export const MessageList: React.FC<MessageListProps> = ({
                 onSwitchBranch={onSwitchBranch}
               />
             ) : (
-              <AssistantMessageItem
+                <AssistantMessageItem
                 key={msg.id}
                 message={msg}
                 branchInfo={branchByMessageId[msg.id]}
                 messageCheckpoints={checkpoints.filter((cp) => cp.messageId === msg.id)}
+                messageArtifacts={artifacts.filter(
+                  (a) => a.messageId === msg.id || (msg.artifactIds?.includes(a.id) ?? false),
+                )}
                 pendingApproval={pendingApproval}
+                pendingQuestion={pendingQuestion}
                 isLastAssistant={msg.id === lastAssistantId}
                 isRunning={isRunning}
                 onRegenerate={onRegenerate}
                 onSwitchBranch={onSwitchBranch}
                 onResumeInterrupted={onResumeInterrupted}
                 onRespondApproval={onRespondApproval}
+                onRespondQuestion={onRespondQuestion}
+                onOpenArtifact={onOpenArtifact}
+                onApprovePlan={onApprovePlan}
+                onSaveCodeToWorkbench={onSaveCodeToWorkbench}
                 onPreviewCheckpoint={onPreviewCheckpoint}
                 onRestoreCheckpoint={onRestoreCheckpoint}
               />

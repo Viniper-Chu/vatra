@@ -363,7 +363,7 @@ textarea {
   align-items: center;
   justify-content: flex-end;
   gap: 12px;
-  padding: 54px 24px 44px;
+  padding: 54px 24px 68px;
   text-align: center;
   user-select: none;
 }
@@ -522,6 +522,11 @@ textarea {
   padding: 6px 10px 4px 12px;
   font-size: 11.5px;
   color: var(--text-muted);
+}
+.v-code-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
 }
 .v-code-copy-btn {
   display: inline-flex;
@@ -1007,7 +1012,9 @@ textarea {
   .v-turn-line,
   .v-turn-tooltip,
   .v-telemetry-bar-fill,
-  .v-theme-card {
+  .v-theme-card,
+  .v-goal-progress-line,
+  .v-question-option {
     transition: opacity 120ms ease, background-color 120ms ease !important;
     transform: none !important;
   }
@@ -1024,11 +1031,14 @@ textarea {
   .v-turn-tooltip,
   .v-selection-pill,
   .v-codex-live-preview,
-  .v-streaming-output-frame {
+  .v-streaming-output-frame,
+  .v-goal-banner,
+  .v-goal-popover {
     backdrop-filter: none !important;
     -webkit-backdrop-filter: none !important;
   }
-  .v-topbar {
+  .v-topbar,
+  .v-goal-banner {
     background: var(--bg-canvas);
   }
   .v-popover,
@@ -1036,7 +1046,8 @@ textarea {
   .v-turn-tooltip,
   .v-selection-pill,
   .v-codex-live-preview,
-  .v-streaming-output-frame {
+  .v-streaming-output-frame,
+  .v-goal-popover {
     background: var(--bg-elevated);
   }
 }
@@ -1071,32 +1082,33 @@ textarea {
 }
 .v-field-caption {
   position: absolute;
-  top: 56px;
+  top: 54px;
   right: 26px;
   display: flex;
   flex-wrap: wrap;
   justify-content: flex-end;
   align-items: baseline;
-  gap: 14px;
+  gap: 16px;
   pointer-events: none;
   font: normal 15px/1.35 "Times New Roman", Times, Georgia, serif;
   color: var(--text-secondary);
-  opacity: 0.72;
+  opacity: 0.90;
 }
-.v-field-caption var {
-  font-family: inherit;
-  font-style: italic;
-}
-.v-field-caption sup {
-  font-size: 0.72em;
-  line-height: 0;
-  vertical-align: 0.54em;
+.v-field-caption .katex {
+  font-size: 1em;
+  line-height: 1.25;
 }
 .v-field-eq-sub {
-  font-size: 13.5px;
-  color: var(--text-muted);
+  font-size: 14px;
+  color: var(--text-secondary);
+}
+.v-field-eq-sub .katex .mfrac {
+  font-size: 0.9em;
 }
 .v-field-param {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
   color: var(--gold);
   font-size: 14px;
 }
@@ -1116,9 +1128,12 @@ textarea {
   cursor: ew-resize;
 }
 .v-level-slider::-webkit-slider-runnable-track {
-  height: 2px;
-  border-radius: 2px;
+  height: 3px;
+  border-radius: 999px;
   background: var(--border-composer);
+}
+html[data-resolved-theme="dark"] .v-level-slider::-webkit-slider-runnable-track {
+  background: rgba(255, 255, 255, 0.24);
 }
 .v-level-slider::-webkit-slider-thumb {
   -webkit-appearance: none;
@@ -2816,3 +2831,674 @@ html[data-font-scale="comfortable"] .v-textarea {
   0%, 49% { opacity: 1; }
   50%, 100% { opacity: 0.15; }
 }
+
+/* ---- 阶段 3：右侧辅助工作台、Claude 式问询卡、目标横幅与斜杠工作流 ---- */
+
+.v-main[data-has-goal="true"] .v-messages-scroll {
+  padding-top: 10px;
+}
+.v-main[data-has-goal="true"] .v-field-caption {
+  top: 12px;
+}
+
+.v-workbench-badge-dot {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+/* Codex 式纤细目标进度条 */
+.v-goal-banner-wrap {
+  position: relative;
+  z-index: 18;
+  flex-shrink: 0;
+  margin-top: 48px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 6px 24px 2px;
+}
+.v-goal-banner {
+  position: relative;
+  pointer-events: auto;
+  width: 100%;
+  max-width: 740px;
+  height: 34px;
+  padding: 0 6px 0 8px;
+  border-radius: 10px;
+  background: var(--bg-topbar);
+  backdrop-filter: saturate(180%) blur(16px);
+  -webkit-backdrop-filter: saturate(180%) blur(16px);
+  border: 1px solid var(--border-hairline);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  overflow: hidden;
+}
+.v-goal-progress-line {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  height: 2px;
+  background: var(--accent);
+  transition: width 260ms var(--ease-out-quart);
+}
+.v-goal-banner[data-status="achieved"] .v-goal-progress-line {
+  background: var(--success);
+}
+.v-goal-main-btn {
+  flex: 1;
+  min-width: 0;
+  padding: 3px 6px;
+  justify-content: flex-start;
+  font-size: 12px;
+  gap: 8px;
+}
+.v-goal-objective {
+  font-weight: 500;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.v-goal-status-pill {
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 500;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.v-goal-status-pill[data-status="achieved"] {
+  background: var(--success-soft);
+  color: var(--success);
+}
+.v-goal-status-pill[data-status="failed"] {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+.v-goal-metrics {
+  flex-shrink: 0;
+  margin-left: auto;
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+.v-goal-chevron {
+  display: inline-flex;
+  align-items: center;
+  transition: transform 160ms var(--ease-out-quart);
+}
+.v-goal-chevron[data-expanded="true"] {
+  transform: rotate(180deg);
+}
+.v-goal-popover {
+  margin-top: 6px;
+  width: 100%;
+  max-width: 740px;
+  max-height: 220px;
+  border-radius: 12px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-hairline);
+  box-shadow: var(--shadow-segment);
+  padding: 10px 12px;
+}
+.v-goal-summary {
+  font-size: 12px;
+  color: var(--text-secondary);
+  padding-bottom: 8px;
+  margin-bottom: 8px;
+  border-bottom: 1px solid var(--border-hairline);
+}
+.v-goal-empty {
+  font-size: 12px;
+  color: var(--text-muted);
+  padding: 4px 0;
+}
+.v-goal-criteria-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.v-goal-criterion {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 12.5px;
+}
+.v-goal-criterion-dot {
+  width: 7px;
+  height: 7px;
+  margin-top: 6px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: var(--text-muted);
+}
+.v-goal-criterion[data-status="passed"] .v-goal-criterion-dot {
+  background: var(--success);
+}
+.v-goal-criterion[data-status="in_progress"] .v-goal-criterion-dot {
+  background: var(--accent);
+}
+.v-goal-criterion[data-status="failed"] .v-goal-criterion-dot {
+  background: var(--danger);
+}
+.v-goal-criterion-title {
+  color: var(--text-primary);
+}
+.v-goal-criterion-evidence {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  margin-top: 1px;
+}
+
+/* 输入框斜杠模式横条 */
+.v-workflow-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 8px 5px 10px;
+  margin-bottom: 4px;
+  border-radius: 10px;
+  background: var(--accent-soft);
+  font-size: 12px;
+}
+.v-workflow-banner-hint {
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Claude 式无框极简问询卡 */
+.v-question-card {
+  border-radius: 14px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-composer);
+  box-shadow: var(--shadow-composer);
+  padding: 13px 15px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.v-question-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.v-question-head-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.v-question-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--accent);
+}
+.v-question-steps {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.v-question-step-pill {
+  border: none;
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  font-size: 11px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+.v-question-step-pill[data-done="true"] {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+.v-question-step-pill[data-active="true"] {
+  background: var(--accent);
+  color: var(--accent-fg);
+  font-weight: 600;
+}
+.v-question-step-count {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  margin-left: 2px;
+}
+.v-question-prompt {
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--text-primary);
+}
+.v-question-prompt p {
+  margin: 0;
+}
+.v-question-options {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.v-question-option {
+  width: 100%;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  padding: 8px 10px;
+  background: transparent;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 120ms var(--ease-out-quart), border-color 120ms var(--ease-out-quart);
+}
+.v-question-option:hover {
+  background: var(--bg-hover);
+}
+.v-question-option[data-selected="true"] {
+  background: var(--accent-soft);
+  border-color: rgba(37, 75, 133, 0.22);
+}
+html[data-resolved-theme="dark"] .v-question-option[data-selected="true"] {
+  border-color: rgba(99, 149, 245, 0.30);
+}
+.v-question-indicator {
+  width: 16px;
+  height: 16px;
+  margin-top: 2px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  border: 1.5px solid var(--border-composer);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--accent-fg);
+  background: transparent;
+}
+.v-question-option[data-multi="true"] .v-question-indicator {
+  border-radius: 5px;
+}
+.v-question-option[data-selected="true"] .v-question-indicator {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+.v-question-opt-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.v-question-opt-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--text-primary);
+}
+.v-question-opt-desc {
+  font-size: 12px;
+  color: var(--text-secondary);
+  line-height: 1.45;
+}
+.v-question-rec-pill {
+  padding: 0 5px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 500;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.v-question-keycap {
+  font-size: 11px;
+  color: var(--text-muted);
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: var(--bg-segment);
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+.v-question-custom-input {
+  width: 100%;
+  border: 1px solid var(--border-hairline);
+  border-radius: 8px;
+  padding: 7px 10px;
+  font-size: 12.5px;
+  background: var(--bg-canvas);
+  color: var(--text-primary);
+  outline: none;
+}
+.v-question-custom-input:focus {
+  border-color: var(--accent);
+}
+.v-question-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-top: 2px;
+}
+.v-question-foot-hint {
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+.v-question-done-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.v-question-done-list {
+  padding-left: 12px;
+  margin-left: 6px;
+  border-left: 2px solid var(--border-hairline);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.v-question-done-row {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  font-size: 12.5px;
+}
+.v-question-done-q {
+  color: var(--text-muted);
+}
+.v-question-done-a {
+  color: var(--text-secondary);
+  font-weight: 500;
+}
+
+/* 对话流内工作台产物芯片 */
+.v-artifact-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+}
+.v-artifact-card {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 8px 5px 6px;
+  border-radius: 10px;
+  background: var(--bg-hover);
+  border: 1px solid var(--border-hairline);
+}
+.v-artifact-open-btn {
+  flex: 1;
+  min-width: 0;
+  justify-content: flex-start;
+  padding: 3px 6px;
+  font-size: 12.5px;
+}
+.v-artifact-title {
+  font-weight: 500;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.v-artifact-kind-tag {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+/* 右侧辅助工作台分栏 */
+.v-workbench {
+  position: relative;
+  height: 100%;
+  background: var(--bg-sidebar);
+  border-left: 1px solid var(--border-hairline);
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  min-width: 340px;
+  max-width: 620px;
+}
+.v-workbench-resizer {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -3px;
+  width: 6px;
+  cursor: col-resize;
+  z-index: 25;
+}
+.v-workbench-resizer:hover {
+  background: var(--accent-soft);
+}
+.v-workbench-head {
+  height: 48px;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--border-hairline);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-shrink: 0;
+}
+.v-workbench-tabs {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  flex: 1;
+}
+.v-workbench-tabs .v-segmented-item {
+  padding: 3px 6px;
+  font-size: 12px;
+  text-align: center;
+}
+.v-workbench-body {
+  flex: 1;
+  min-height: 0;
+  padding: 12px 14px 16px;
+}
+.v-workbench-sec {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.v-workbench-empty {
+  padding: 48px 18px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 8px;
+  color: var(--text-muted);
+}
+.v-workbench-empty-title {
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+.v-workbench-empty-sub {
+  font-size: 12px;
+  line-height: 1.55;
+  max-width: 260px;
+}
+.v-workbench-chip-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  padding-bottom: 2px;
+}
+.v-workbench-chip {
+  padding: 3px 9px;
+  font-size: 12px;
+  border-radius: 8px;
+  flex-shrink: 0;
+}
+.v-workbench-chip[data-active="true"] {
+  background: var(--bg-active);
+  color: var(--accent);
+  font-weight: 500;
+}
+.v-workbench-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.v-workbench-art-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.v-workbench-prose {
+  font-size: 13.5px;
+  line-height: 1.72;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--bg-canvas);
+  border: 1px solid var(--border-hairline);
+}
+.v-workbench-source {
+  margin: 0;
+  padding: 12px;
+  border-radius: 12px;
+  background: var(--bg-canvas);
+  border: 1px solid var(--border-hairline);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.v-workbench-svg-frame {
+  padding: 14px;
+  border-radius: 12px;
+  background: var(--bg-canvas);
+  border: 1px solid var(--border-hairline);
+  display: flex;
+  justify-content: center;
+  overflow: auto;
+}
+.v-workbench-svg-frame svg {
+  max-width: 100%;
+  height: auto;
+}
+
+/* 工作台导数交互画板 */
+.v-canvas-field {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+.v-canvas-field span {
+  flex-shrink: 0;
+  font-weight: 500;
+}
+.v-canvas-input {
+  flex: 1;
+  min-width: 0;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 7px;
+  border: 1px solid var(--border-composer);
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  font-size: 12.5px;
+  text-align: left;
+  outline: none;
+  transition: border-color 140ms ease;
+}
+.v-canvas-input:focus {
+  border-color: var(--accent);
+}
+.v-canvas-input.is-num {
+  flex: 0 0 auto;
+  width: 58px;
+  text-align: center;
+  padding: 0 6px;
+}
+.v-canvas-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.v-canvas-domain {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.v-canvas-slider-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.v-canvas-stage {
+  border-radius: 12px;
+  background: var(--bg-canvas);
+  border: 1px solid var(--border-hairline);
+  height: 248px;
+  overflow: hidden;
+}
+.v-math-canvas-el {
+  width: 100%;
+  height: 100%;
+  display: block;
+  cursor: crosshair;
+}
+.v-canvas-readout {
+  font-size: 12px;
+  color: var(--text-secondary);
+  text-align: center;
+}
+
+/* 工作台计划与批准执行栏 */
+.v-workbench-plan-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.v-plan-status-badge {
+  flex-shrink: 0;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 500;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.v-plan-status-badge[data-status="completed"] {
+  background: var(--success-soft);
+  color: var(--success);
+}
+.v-plan-approve-bar {
+  padding: 10px;
+  border-radius: 12px;
+  background: var(--bg-canvas);
+  border: 1px solid var(--border-composer);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+

@@ -148,6 +148,8 @@ function blockMathRule(state: StateBlock, startLine: number, endLine: number, si
 
 const COPY_SVG =
   '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>';
+const WORKBENCH_SVG =
+  '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="4.5" width="17" height="15" rx="2.6"/><path d="M14 4.7v14.6M7.5 12h4M9.8 9.7 12.1 12l-2.3 2.3"/></svg>';
 
 const md = new MarkdownIt({
   html: false,
@@ -179,13 +181,26 @@ md.renderer.rules.fence = (tokens, idx) => {
     highlighted = escapeHtml(rawCode);
   }
   const encoded = escapeAttr(rawCode);
+  const lang = escapeAttr(info || "code");
   return (
     `<div class="v-code-wrap">` +
     `<div class="v-code-head"><span>${escapeHtml(info || "code")}</span>` +
-    `<button type="button" class="v-code-copy-btn" data-copy-code="${encoded}" title="复制代码">${COPY_SVG}</button></div>` +
+    `<div class="v-code-head-actions">` +
+    `<button type="button" class="v-code-copy-btn" data-open-workbench="${encoded}" data-code-lang="${lang}" title="发送到右侧工作台">${WORKBENCH_SVG}</button>` +
+    `<button type="button" class="v-code-copy-btn" data-copy-code="${encoded}" title="复制代码">${COPY_SVG}</button>` +
+    `</div></div>` +
     `<pre><code class="hljs">${highlighted}</code></pre></div>`
   );
 };
+
+export function sanitizeSvgHtml(raw: string): string {
+  const cleaned = raw
+    .replace(/<script[\s\S]*?<\/script>/giu, "")
+    .replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/giu, "")
+    .replace(/javascript:/giu, "");
+  const match = /<svg[\s\S]*<\/svg>/iu.exec(cleaned);
+  return match ? match[0] : "";
+}
 
 export function renderMarkdownHtml(source: string): string {
   return md.render(source || "");

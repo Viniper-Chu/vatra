@@ -378,3 +378,52 @@ export const PaletteAppearanceIcon: React.FC<IconProps> = ({ size = 14 }) => (
     <path d="M12 3.5A8.5 8.5 0 0 1 20.5 12H12V3.5Z" fill="currentColor" fillOpacity="0.16" />
   </svg>
 );
+
+export const WorkbenchToggleIcon: React.FC<IconProps> = ({ size = 16 }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.65} strokeLinecap="round" strokeLinejoin="round">
+    <rect x="3" y="4" width="18" height="16" rx="3" />
+    <path d="M14.5 4.2v15.6" />
+  </svg>
+);
+
+export const CompassPlanIcon: React.FC<IconProps> = ({ size = 14 }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.65} strokeLinecap="round" strokeLinejoin="round">
+    <circle cx="12" cy="12" r="8.5" />
+    <path d="M15.4 8.6l-2.1 5.1-4.7 1.7 2.1-5.1 4.7-1.7Z" />
+  </svg>
+);
+
+export const TargetGoalIcon: React.FC<IconProps> = ({ size = 14 }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.65} strokeLinecap="round" strokeLinejoin="round">
+    <circle cx="12" cy="12" r="8.5" />
+    <circle cx="12" cy="12" r="4.5" />
+    <circle cx="12" cy="12" r="1.4" fill="currentColor" />
+  </svg>
+);
+
+export const GrillChatIcon: React.FC<IconProps> = ({ size = 14 }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.65} strokeLinecap="round" strokeLinejoin="round">
+    <path d="M5 17.5V7a3 3 0 0 1 3-3h8a3 3 0 0 1 3 3v6a3 3 0 0 1-3 3H9l-4 3Z" />
+    <path d="M10.5 8.8a1.7 1.7 0 0 1 3.1.9c0 1.1-1.6 1.4-1.6 2.3M12 14.3h.01" />
+  </svg>
+);
+
+export const MathCurveIcon: React.FC<IconProps> = ({ size = 14 }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.65} strokeLinecap="round" strokeLinejoin="round">
+    <path d="M4 18h16M5.5 4.5v15" />
+    <path d="M6.5 14.5c2.2-6 4.6-8 6.8-3.8 1.9 3.6 4.2 3.2 6.2-3.2" />
+  </svg>
+);
+
+export const DiffSplitIcon: React.FC<IconProps> = ({ size = 14 }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.65} strokeLinecap="round" strokeLinejoin="round">
+    <path d="M7 7h10M12 4.5v5M7 17h10" />
+  </svg>
+);
+
+export const OpenInPanelIcon: React.FC<IconProps> = ({ size = 13 }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.65} strokeLinecap="round" strokeLinejoin="round">
+    <rect x="3.5" y="4.5" width="17" height="15" rx="2.6" />
+    <path d="M14 4.7v14.6M7.5 12h4M9.8 9.7 12.1 12l-2.3 2.3" />
+  </svg>
+);

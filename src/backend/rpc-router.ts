@@ -135,6 +135,7 @@ export async function dispatchRpc<M extends RpcMethod>(
         : null;
       if (activeSession) {
         activeSession.pendingApproval = ctx.runs.getPendingApproval(activeSession.summary.id);
+        activeSession.pendingQuestion = ctx.runs.getPendingQuestion(activeSession.summary.id);
       }
       return {
         settings,
@@ -470,7 +471,9 @@ export async function dispatchRpc<M extends RpcMethod>(
         allMessages: [],
         queuedMessages: [],
         checkpoints: [],
+        artifacts: [],
         pendingApproval: null,
+        pendingQuestion: null,
       } as VatreRpcMap[M]["result"];
     }
 
@@ -479,6 +482,7 @@ export async function dispatchRpc<M extends RpcMethod>(
       const detail = ctx.db.getSessionDetail(p.sessionId, runningIds);
       if (!detail) throw new Error("会话不存在或已被删除。");
       detail.pendingApproval = ctx.runs.getPendingApproval(p.sessionId);
+      detail.pendingQuestion = ctx.runs.getPendingQuestion(p.sessionId);
       return detail as VatreRpcMap[M]["result"];
     }
 
@@ -620,6 +624,23 @@ export async function dispatchRpc<M extends RpcMethod>(
       return updated as VatreRpcMap[M]["result"];
     }
 
+    case "sessions.updateWorkflow": {
+      const p = params as VatreRpcMap["sessions.updateWorkflow"]["params"];
+      const updated = ctx.db.updateSessionWorkflow(
+        p.sessionId,
+        { workflowMode: p.workflowMode, clearGoal: p.clearGoal },
+        runningIds,
+      );
+      if (!updated) throw new Error("会话不存在。");
+      ctx.runs.emit({
+        type: "goal.updated",
+        sessionId: updated.id,
+        goalState: updated.goalState,
+        workflowMode: updated.workflowMode,
+      });
+      return updated as VatreRpcMap[M]["result"];
+    }
+
     case "sessions.organize": {
       const p = params as VatreRpcMap["sessions.organize"]["params"];
       return ctx.db.organizeSessions(p, runningIds) as VatreRpcMap[M]["result"];
@@ -651,6 +672,12 @@ export async function dispatchRpc<M extends RpcMethod>(
       return { ok: true } as VatreRpcMap[M]["result"];
     }
 
+    case "questions.respond": {
+      const p = params as VatreRpcMap["questions.respond"]["params"];
+      const record = ctx.runs.respondQuestion(p.sessionId, p.questionRequestId, p.answers, Boolean(p.skipped));
+      return { ok: true, record } as VatreRpcMap[M]["result"];
+    }
+
     case "checkpoints.preview": {
       const p = params as VatreRpcMap["checkpoints.preview"]["params"];
       return previewCheckpoint(ctx.db, p.checkpointId) as VatreRpcMap[M]["result"];
@@ -659,6 +686,45 @@ export async function dispatchRpc<M extends RpcMethod>(
     case "checkpoints.restore": {
       const p = params as VatreRpcMap["checkpoints.restore"]["params"];
       return restoreCheckpoint(ctx.db, p.checkpointId) as VatreRpcMap[M]["result"];
+    }
+
+    case "artifacts.save": {
+      const p = params as VatreRpcMap["artifacts.save"]["params"];
+      const existingSession = ctx.db.getSessionSummary(p.sessionId, runningIds);
+      if (!existingSession) throw new Error("会话不存在。");
+      const artifact = ctx.db.upsertArtifact({
+        id: p.id,
+        sessionId: p.sessionId,
+        messageId: p.messageId,
+        kind: p.kind,
+        title: p.title,
+        content: p.content,
+        meta: p.meta,
+      });
+      ctx.runs.emit({
+        type: "artifact.upserted",
+        sessionId: p.sessionId,
+        messageId: artifact.messageId,
+        artifact,
+      });
+      const artifacts = ctx.db.listArtifacts(p.sessionId);
+      const summary = ctx.db.getSessionSummary(p.sessionId, runningIds)!;
+      return { artifact, artifacts, summary } as VatreRpcMap[M]["result"];
+    }
+
+    case "artifacts.delete": {
+      const p = params as VatreRpcMap["artifacts.delete"]["params"];
+      const existingSession = ctx.db.getSessionSummary(p.sessionId, runningIds);
+      if (!existingSession) throw new Error("会话不存在。");
+      ctx.db.deleteArtifact(p.sessionId, p.artifactId);
+      const artifacts = ctx.db.listArtifacts(p.sessionId);
+      const summary = ctx.db.getSessionSummary(p.sessionId, runningIds)!;
+      return { deletedId: p.artifactId, artifacts, summary } as VatreRpcMap[M]["result"];
+    }
+
+    case "plans.approve": {
+      const p = params as VatreRpcMap["plans.approve"]["params"];
+      return (await ctx.runs.approvePlan(p.sessionId, p.artifactId, p.note)) as VatreRpcMap[M]["result"];
     }
 
     case "sandbox.enable": {
@@ -719,6 +785,7 @@ export async function dispatchRpc<M extends RpcMethod>(
       const p = params as VatreRpcMap["chat.send"]["params"];
       return (await ctx.runs.startRun(p.sessionId, p.content, {
         quotedText: p.quotedText,
+        workflowMode: p.workflowMode,
       })) as VatreRpcMap[M]["result"];
     }
 
@@ -743,6 +810,7 @@ export async function dispatchRpc<M extends RpcMethod>(
         content: p.content,
         queueItemId: p.queueItemId,
         quotedText: p.quotedText,
+        workflowMode: p.workflowMode,
       })) as VatreRpcMap[M]["result"];
     }
 
@@ -764,6 +832,7 @@ export async function dispatchRpc<M extends RpcMethod>(
       const detail = ctx.db.getSessionDetail(p.sessionId, runningIds);
       if (!detail) throw new Error("会话不存在。");
       detail.pendingApproval = ctx.runs.getPendingApproval(p.sessionId);
+      detail.pendingQuestion = ctx.runs.getPendingQuestion(p.sessionId);
       return detail as VatreRpcMap[M]["result"];
     }
 

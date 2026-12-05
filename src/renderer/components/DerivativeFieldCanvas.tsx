@@ -1,4 +1,5 @@
 import React, { useEffect, useRef } from "react";
+import katex from "katex";
 
 // 高中导数压轴超越复合函数：f(x) = 2 ln x + e^x − 7x + 4, x ∈ [0.05, 2.66]
 const X_MIN = 0.05;
@@ -7,8 +8,26 @@ const Y_TOP = 2.45;
 const Y_SPAN = 4.60;
 const DERIV_SCALE = 0.32;
 
+const MAIN_EQ_HTML = katex.renderToString("f(x) = 2\\ln x + \\mathrm{e}^{x} - 7x + 4", {
+  displayMode: false,
+  throwOnError: false,
+  strict: false,
+});
+
+const DERIV_EQ_HTML = katex.renderToString("f'(x) = \\dfrac{2}{x} + \\mathrm{e}^{x} - 7", {
+  displayMode: false,
+  throwOnError: false,
+  strict: false,
+});
+
+const PARAM_PREFIX_HTML = katex.renderToString("k =", {
+  displayMode: false,
+  throwOnError: false,
+  strict: false,
+});
+
 export const STARTER_DERIVATIVE_PROMPT =
-  "设 $f(x) = 2\\ln x + e^{x} - 7x + 4$，其中 $x \\in (0, 2.8]$。请利用导数 $f'(x)$ 分析函数的单调性与极值点，并讨论方程 $f(x) = k$ 的不同实根个数。";
+  "设 $f(x) = 2\\ln x + \\mathrm{e}^{x} - 7x + 4$，其中 $x \\in (0, 2.8]$。请利用导数 $f'(x) = \\frac{2}{x} + \\mathrm{e}^{x} - 7$ 分析函数的单调性与极值点，并讨论方程 $f(x) = k$ 的不同实根个数。";
 
 export const fn = (x: number): number => 2 * Math.log(x) + Math.exp(x) - 7 * x + 4;
 const dfn = (x: number): number => 2 / x + Math.exp(x) - 7;
@@ -421,14 +440,14 @@ export const DerivativeFieldCanvas: React.FC<DerivativeFieldCanvasProps> = ({ sl
     <div ref={stageRef} className="v-derivative-backdrop" aria-hidden="true">
       <canvas ref={canvasRef} className="v-derivative-canvas" />
       <div className="v-field-caption">
-        <span className="v-field-eq">
-          <var>f</var>(<var>x</var>) = 2 ln <var>x</var> + e<sup><var>x</var></sup> − 7<var>x</var> + 4
-        </span>
-        <span className="v-field-eq v-field-eq-sub">
-          <var>f</var>′(<var>x</var>) = 2/<var>x</var> + e<sup><var>x</var></sup> − 7
-        </span>
+        <span className="v-field-eq" dangerouslySetInnerHTML={{ __html: MAIN_EQ_HTML }} />
+        <span
+          className="v-field-eq v-field-eq-sub"
+          dangerouslySetInnerHTML={{ __html: DERIV_EQ_HTML }}
+        />
         <span className="v-field-param v-tabular">
-          <var>k</var> = <span ref={readoutRef}>−0.25 (3 实根)</span>
+          <span dangerouslySetInnerHTML={{ __html: PARAM_PREFIX_HTML }} />
+          <span ref={readoutRef}>−0.25 (3 实根)</span>
         </span>
       </div>
     </div>
