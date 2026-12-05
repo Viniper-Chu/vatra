@@ -6,10 +6,30 @@ import type {
 } from "./model-presets";
 
 export type ThemeMode = "light" | "dark" | "system";
+export type SidebarSortMode = "project" | "time" | "manual";
 
 export interface AppSettings {
   themeMode: ThemeMode;
   sidebarCollapsed: boolean;
+  sidebarSortMode: SidebarSortMode;
+  newSessionDraft: string;
+}
+
+export interface ProjectSummary {
+  id: string;
+  name: string;
+  folderPath: string | null;
+  collapsed: boolean;
+  sortOrder: number;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface QueuedMessage {
+  id: string;
+  sessionId: string;
+  content: string;
+  createdAt: number;
 }
 
 export interface ConnectionConfig {
@@ -77,6 +97,7 @@ export interface TurnUsage {
 export interface ChatMessage {
   id: string;
   sessionId: string;
+  parentId: string | null;
   role: "user" | "assistant";
   content: string;
   reasoningRaw?: string;
@@ -85,7 +106,8 @@ export interface ChatMessage {
   connectionId?: string;
   modelId?: string;
   reasoningEffort?: ReasoningEffort;
-  status: "streaming" | "completed" | "stopped" | "error";
+  status: "streaming" | "completed" | "stopped" | "interrupted" | "error";
+  steered?: boolean;
   errorText?: string;
   createdAt: number;
   updatedAt: number;
@@ -97,6 +119,13 @@ export interface SessionSummary {
   connectionId: string;
   modelId: string;
   reasoningEffort: ReasoningEffort;
+  projectId: string | null;
+  pinned: boolean;
+  sortOrder: number;
+  draftText: string;
+  activeLeafId: string | null;
+  queuedCount: number;
+  hasInterrupted: boolean;
   isRunning: boolean;
   createdAt: number;
   updatedAt: number;
@@ -105,6 +134,8 @@ export interface SessionSummary {
 export interface SessionDetail {
   summary: SessionSummary;
   messages: ChatMessage[];
+  allMessages: ChatMessage[];
+  queuedMessages: QueuedMessage[];
 }
 
 export interface ConnectionTestResult {
@@ -122,13 +153,26 @@ export const RPC_METHODS = [
   "connections.delete",
   "connections.test",
   "models.probeStatus",
+  "projects.create",
+  "projects.update",
+  "projects.delete",
+  "projects.reorder",
   "sessions.create",
   "sessions.get",
   "sessions.rename",
   "sessions.delete",
   "sessions.updateModel",
+  "sessions.organize",
+  "sessions.saveDraft",
   "chat.send",
   "chat.stop",
+  "chat.enqueue",
+  "chat.updateQueue",
+  "chat.steer",
+  "chat.regenerate",
+  "chat.editAndResend",
+  "chat.switchBranch",
+  "chat.resumeInterrupted",
 ] as const;
 
 export type RpcMethod = (typeof RPC_METHODS)[number];
@@ -139,6 +183,7 @@ export interface VatreRpcMap {
     result: {
       settings: AppSettings;
       connections: ConnectionConfig[];
+      projects: ProjectSummary[];
       sessions: SessionSummary[];
       activeSession: SessionDetail | null;
       modelStatuses: Record<string, LocalModelStatus>;
@@ -170,11 +215,36 @@ export interface VatreRpcMap {
     params: { connectionId?: string };
     result: Record<string, LocalModelStatus>;
   };
+  "projects.create": {
+    params: { name: string; folderPath?: string | null };
+    result: ProjectSummary;
+  };
+  "projects.update": {
+    params: {
+      projectId: string;
+      name?: string;
+      folderPath?: string | null;
+      collapsed?: boolean;
+    };
+    result: ProjectSummary;
+  };
+  "projects.delete": {
+    params: { projectId: string };
+    result: {
+      deletedId: string;
+      sessions: SessionSummary[];
+    };
+  };
+  "projects.reorder": {
+    params: { projectIds: string[] };
+    result: ProjectSummary[];
+  };
   "sessions.create": {
     params: {
       connectionId?: string;
       modelId?: string;
       reasoningEffort?: ReasoningEffort;
+      projectId?: string | null;
     };
     result: SessionDetail;
   };
@@ -199,6 +269,19 @@ export interface VatreRpcMap {
     };
     result: SessionSummary;
   };
+  "sessions.organize": {
+    params: {
+      sessionId?: string;
+      pinned?: boolean;
+      projectId?: string | null;
+      orderedSessionIds?: string[];
+    };
+    result: SessionSummary[];
+  };
+  "sessions.saveDraft": {
+    params: { sessionId: string | null; draftText: string };
+    result: { ok: true };
+  };
   "chat.send": {
     params: { sessionId: string; content: string };
     result: {
@@ -211,6 +294,54 @@ export interface VatreRpcMap {
     params: { sessionId: string };
     result: { stopped: boolean };
   };
+  "chat.enqueue": {
+    params: { sessionId: string; content: string };
+    result: QueuedMessage[];
+  };
+  "chat.updateQueue": {
+    params: {
+      sessionId: string;
+      action: "remove" | "clear";
+      queueItemId?: string;
+    };
+    result: QueuedMessage[];
+  };
+  "chat.steer": {
+    params: { sessionId: string; content?: string; queueItemId?: string };
+    result: {
+      runId: string;
+      sessionId: string;
+      assistantMessageId: string;
+    };
+  };
+  "chat.regenerate": {
+    params: { sessionId: string; assistantMessageId: string };
+    result: {
+      runId: string;
+      sessionId: string;
+      assistantMessageId: string;
+    };
+  };
+  "chat.editAndResend": {
+    params: { sessionId: string; userMessageId: string; content: string };
+    result: {
+      runId: string;
+      sessionId: string;
+      assistantMessageId: string;
+    };
+  };
+  "chat.switchBranch": {
+    params: { sessionId: string; targetMessageId: string };
+    result: SessionDetail;
+  };
+  "chat.resumeInterrupted": {
+    params: { sessionId: string; assistantMessageId?: string };
+    result: {
+      runId: string;
+      sessionId: string;
+      assistantMessageId: string;
+    };
+  };
 }
 
 export type ChatStreamEvent =
@@ -218,13 +349,19 @@ export type ChatStreamEvent =
       type: "run.started";
       sessionId: string;
       runId: string;
-      userMessage: ChatMessage;
+      userMessage: ChatMessage | null;
       assistantMessage: ChatMessage;
+      activeLeafId: string;
     }
   | {
       type: "session.renamed";
       sessionId: string;
       title: string;
+    }
+  | {
+      type: "queue.updated";
+      sessionId: string;
+      queuedMessages: QueuedMessage[];
     }
   | {
       type: "thinking.segment.started";
@@ -292,4 +429,5 @@ export interface VatreDesktopApi {
     onEvent: (event: ChatStreamEvent) => void,
   ): () => void;
   setNativeTheme(mode: ThemeMode): Promise<void>;
+  pickDirectory(): Promise<string | null>;
 }

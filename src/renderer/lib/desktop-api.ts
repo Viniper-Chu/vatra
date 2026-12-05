@@ -30,3 +30,7 @@ export function subscribeSessionStream(
 export function setDesktopTheme(mode: ThemeMode): Promise<void> {
   return getApi().setNativeTheme(mode);
 }
+
+export function pickProjectDirectory(): Promise<string | null> {
+  return getApi().pickDirectory();
+}

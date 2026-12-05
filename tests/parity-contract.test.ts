@@ -18,7 +18,7 @@ function readAllFiles(dir: string, extFilter: string[]): Array<{ path: string; c
   return out;
 }
 
-test("前后端 1:1 双向契约与安全边界", () => {
+test("前后端 1:1 双向契约与安全/视觉规范边界", () => {
   const root = process.cwd();
   const routerSource = readFileSync(join(root, "src", "backend", "rpc-router.ts"), "utf8");
   const preloadSource = readFileSync(join(root, "src", "main", "preload.ts"), "utf8");
@@ -50,14 +50,19 @@ test("前后端 1:1 双向契约与安全边界", () => {
   }
 
   // 3. Preload 暴露的桥接方法必须全部被 desktop-api.ts 消费，零闲置 IPC
-  for (const bridgeMethod of ["rpc", "subscribeStream", "setNativeTheme"]) {
+  for (const bridgeMethod of ["rpc", "subscribeStream", "setNativeTheme", "pickDirectory"]) {
     assert.ok(preloadSource.includes(bridgeMethod), `preload.ts 缺少方法 ${bridgeMethod}`);
     assert.ok(desktopApiSource.includes(bridgeMethod), `desktop-api.ts 未使用方法 ${bridgeMethod}`);
   }
 
-  // 4. 安全与通用化边界：渲染层不得触碰 sqlite/子进程，源码不得硬编码私人 /Users/ 路径
+  // 4. 安全、通用化与微标排版规范：不得触碰 sqlite/子进程，不得硬编码私人 /Users/，渲染源码禁止间隔号 ·
   for (const file of rendererFiles) {
     assert.doesNotMatch(file.content, /node:sqlite|DatabaseSync|child_process|security\s+find-generic-password/u);
+    assert.equal(
+      file.content.includes("\u00b7"),
+      false,
+      `${file.path} 禁止包含间隔号 · (U+00B7)`,
+    );
   }
   for (const file of [...rendererFiles, ...backendFiles]) {
     assert.doesNotMatch(file.content, /\/Users\/[A-Za-z0-9_.-]+/u, `${file.path} 不可硬编码个人绝对路径`);

@@ -353,7 +353,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         type="password"
                         className="v-row-input"
                         value={apiKeyInput}
-                        placeholder={existing?.hasApiKey ? "已存钥匙串 · 留空不变" : "请输入 API Key"}
+                        placeholder={existing?.hasApiKey ? "已存钥匙串（留空不变）" : "请输入 API Key"}
                         onChange={(e) => setApiKeyInput(e.target.value)}
                       />
                       {existing?.hasApiKey ? (
@@ -370,7 +370,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   ) : (
                     <div className="v-grouped-row">
                       <span className="v-grouped-label">本地服务</span>
-                      <span style={{ fontSize: 12, color: "var(--text-muted)" }}>免密钥 · 仅探测外部在线状态</span>
+                      <span style={{ fontSize: 12, color: "var(--text-muted)" }}>免密钥 / 仅探测外部在线状态</span>
                     </div>
                   )}
 
@@ -411,13 +411,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   <div
                     className="v-tabular"
                     style={{
+                      display: "flex",
+                      flexWrap: "wrap",
+                      gap: 10,
                       fontSize: 12.5,
                       color: testResult.ok ? "var(--success)" : "var(--danger)",
                     }}
                   >
-                    {testResult.message}
-                    {testResult.latencyMs > 0 ? ` · ${testResult.latencyMs}ms` : ""}
-                    {testResult.detectedWindowTokens ? ` · 上下文 ${testResult.detectedWindowTokens.toLocaleString()} tokens` : ""}
+                    <span>{testResult.message}</span>
+                    {testResult.latencyMs > 0 ? <span>{testResult.latencyMs}ms</span> : null}
+                    {testResult.detectedWindowTokens ? (
+                      <span>上下文 {testResult.detectedWindowTokens.toLocaleString()} tokens</span>
+                    ) : null}
                   </div>
                 ) : null}
 

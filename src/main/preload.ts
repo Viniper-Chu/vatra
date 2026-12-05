@@ -25,6 +25,10 @@ const api: VatreDesktopApi = {
   setNativeTheme(mode: ThemeMode) {
     return ipcRenderer.invoke("vatre:set-native-theme", mode) as Promise<void>;
   },
+
+  pickDirectory() {
+    return ipcRenderer.invoke("vatre:pick-directory") as Promise<string | null>;
+  },
 };
 
 contextBridge.exposeInMainWorld("vatreDesktop", api);

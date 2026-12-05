@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, nativeImage, nativeTheme, shell } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, nativeImage, nativeTheme, shell } from "electron";
 import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync } from "node:fs";
 import http from "node:http";
@@ -183,6 +183,16 @@ function registerIpc(): void {
   ipcMain.handle("vatre:set-native-theme", async (event, mode: ThemeMode) => {
     if (!isMainFrame(event)) return;
     applyNativeTheme(mode);
+  });
+
+  ipcMain.handle("vatre:pick-directory", async (event) => {
+    if (!isMainFrame(event) || !mainWindow || mainWindow.isDestroyed()) return null;
+    const res = await dialog.showOpenDialog(mainWindow, {
+      title: "选择项目目录",
+      properties: ["openDirectory", "createDirectory"],
+    });
+    if (res.canceled || res.filePaths.length === 0) return null;
+    return res.filePaths[0];
   });
 
   ipcMain.on("vatre:stream-open", (event, payload: { subId: string; sessionId: string }) => {

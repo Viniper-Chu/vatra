@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
+import { resolveLatestDescendantLeafId } from "../shared/branch-tree";
 import { VENDOR_PRESETS, type ReasoningEffort } from "../shared/model-presets";
 import type {
   ConnectionConfig,
-  ConnectionSaveInput,
   LocalModelStatus,
   RpcMethod,
   VatreRpcMap,
@@ -46,7 +46,10 @@ function mergeLocalPolicyIntoConnection(conn: ConnectionConfig, status?: LocalMo
   };
 }
 
-function pickDefaultSelection(connections: ConnectionConfig[], modelStatuses: Record<string, LocalModelStatus>): {
+function pickDefaultSelection(
+  connections: ConnectionConfig[],
+  modelStatuses: Record<string, LocalModelStatus>,
+): {
   connectionId: string;
   modelId: string;
   reasoningEffort: ReasoningEffort;
@@ -85,12 +88,16 @@ export async function dispatchRpc<M extends RpcMethod>(
       const rawConnections = ctx.db.listConnections();
       const modelStatuses = await resolveAllLocalStatuses(rawConnections);
       const connections = rawConnections.map((c) => mergeLocalPolicyIntoConnection(c, modelStatuses[c.id]));
+      const projects = ctx.db.listProjects();
       const sessions = ctx.db.listSessions(runningIds);
-      const targetSessionId = p.activeSessionId && sessions.some((s) => s.id === p.activeSessionId)
-        ? p.activeSessionId
-        : sessions[0]?.id;
-      const activeSession = targetSessionId ? (ctx.db.getSessionDetail(targetSessionId, runningIds) ?? null) : null;
-      return { settings, connections, sessions, activeSession, modelStatuses } as VatreRpcMap[M]["result"];
+      const targetSessionId =
+        p.activeSessionId && sessions.some((s) => s.id === p.activeSessionId)
+          ? p.activeSessionId
+          : sessions[0]?.id;
+      const activeSession = targetSessionId
+        ? (ctx.db.getSessionDetail(targetSessionId, runningIds) ?? null)
+        : null;
+      return { settings, connections, projects, sessions, activeSession, modelStatuses } as VatreRpcMap[M]["result"];
     }
 
     case "settings.update": {
@@ -206,6 +213,51 @@ export async function dispatchRpc<M extends RpcMethod>(
       return (await resolveAllLocalStatuses(ctx.db.listConnections())) as VatreRpcMap[M]["result"];
     }
 
+    case "projects.create": {
+      const p = params as VatreRpcMap["projects.create"]["params"];
+      const name = p.name?.trim();
+      if (!name) throw new Error("项目名称不能为空。");
+      const folderPath = p.folderPath?.trim() ? p.folderPath.trim() : null;
+      return ctx.db.createProject({
+        id: `proj_${randomUUID().slice(0, 8)}`,
+        name,
+        folderPath,
+      }) as VatreRpcMap[M]["result"];
+    }
+
+    case "projects.update": {
+      const p = params as VatreRpcMap["projects.update"]["params"];
+      const patch: { name?: string; folderPath?: string | null; collapsed?: boolean } = {};
+      if (p.name !== undefined) {
+        const trimmed = p.name.trim();
+        if (!trimmed) throw new Error("项目名称不能为空。");
+        patch.name = trimmed;
+      }
+      if (p.folderPath !== undefined) {
+        patch.folderPath = p.folderPath?.trim() ? p.folderPath.trim() : null;
+      }
+      if (p.collapsed !== undefined) {
+        patch.collapsed = p.collapsed;
+      }
+      const updated = ctx.db.updateProject(p.projectId, patch);
+      if (!updated) throw new Error("项目不存在。");
+      return updated as VatreRpcMap[M]["result"];
+    }
+
+    case "projects.delete": {
+      const p = params as VatreRpcMap["projects.delete"]["params"];
+      ctx.db.deleteProject(p.projectId);
+      return {
+        deletedId: p.projectId,
+        sessions: ctx.db.listSessions(runningIds),
+      } as VatreRpcMap[M]["result"];
+    }
+
+    case "projects.reorder": {
+      const p = params as VatreRpcMap["projects.reorder"]["params"];
+      return ctx.db.reorderProjects(p.projectIds ?? []) as VatreRpcMap[M]["result"];
+    }
+
     case "sessions.create": {
       const p = params as VatreRpcMap["sessions.create"]["params"];
       const connections = ctx.db.listConnections();
@@ -224,14 +276,21 @@ export async function dispatchRpc<M extends RpcMethod>(
             ? fallback.reasoningEffort
             : supported[0];
 
+      const validProjectId = p.projectId && ctx.db.getProject(p.projectId) ? p.projectId : null;
       const summary = ctx.db.createSession({
         id: `sess_${randomUUID()}`,
         title: "新对话",
         connectionId: merged?.id ?? connectionId,
         modelId,
         reasoningEffort,
+        projectId: validProjectId,
       });
-      return { summary, messages: [] } as VatreRpcMap[M]["result"];
+      return {
+        summary,
+        messages: [],
+        allMessages: [],
+        queuedMessages: [],
+      } as VatreRpcMap[M]["result"];
     }
 
     case "sessions.get": {
@@ -274,6 +333,17 @@ export async function dispatchRpc<M extends RpcMethod>(
       return summary as VatreRpcMap[M]["result"];
     }
 
+    case "sessions.organize": {
+      const p = params as VatreRpcMap["sessions.organize"]["params"];
+      return ctx.db.organizeSessions(p, runningIds) as VatreRpcMap[M]["result"];
+    }
+
+    case "sessions.saveDraft": {
+      const p = params as VatreRpcMap["sessions.saveDraft"]["params"];
+      ctx.db.saveDraft(p.sessionId ?? null, p.draftText ?? "");
+      return { ok: true } as VatreRpcMap[M]["result"];
+    }
+
     case "chat.send": {
       const p = params as VatreRpcMap["chat.send"]["params"];
       return (await ctx.runs.startRun(p.sessionId, p.content)) as VatreRpcMap[M]["result"];
@@ -282,6 +352,49 @@ export async function dispatchRpc<M extends RpcMethod>(
     case "chat.stop": {
       const p = params as VatreRpcMap["chat.stop"]["params"];
       return ctx.runs.stopRun(p.sessionId) as VatreRpcMap[M]["result"];
+    }
+
+    case "chat.enqueue": {
+      const p = params as VatreRpcMap["chat.enqueue"]["params"];
+      return (await ctx.runs.enqueue(p.sessionId, p.content)) as VatreRpcMap[M]["result"];
+    }
+
+    case "chat.updateQueue": {
+      const p = params as VatreRpcMap["chat.updateQueue"]["params"];
+      return ctx.runs.updateQueue(p.sessionId, p.action, p.queueItemId) as VatreRpcMap[M]["result"];
+    }
+
+    case "chat.steer": {
+      const p = params as VatreRpcMap["chat.steer"]["params"];
+      return (await ctx.runs.steer(p.sessionId, {
+        content: p.content,
+        queueItemId: p.queueItemId,
+      })) as VatreRpcMap[M]["result"];
+    }
+
+    case "chat.regenerate": {
+      const p = params as VatreRpcMap["chat.regenerate"]["params"];
+      return (await ctx.runs.regenerate(p.sessionId, p.assistantMessageId)) as VatreRpcMap[M]["result"];
+    }
+
+    case "chat.editAndResend": {
+      const p = params as VatreRpcMap["chat.editAndResend"]["params"];
+      return (await ctx.runs.editAndResend(p.sessionId, p.userMessageId, p.content)) as VatreRpcMap[M]["result"];
+    }
+
+    case "chat.switchBranch": {
+      const p = params as VatreRpcMap["chat.switchBranch"]["params"];
+      const allMessages = ctx.db.listMessages(p.sessionId);
+      const leafId = resolveLatestDescendantLeafId(allMessages, p.targetMessageId);
+      ctx.db.setActiveLeaf(p.sessionId, leafId);
+      const detail = ctx.db.getSessionDetail(p.sessionId, runningIds);
+      if (!detail) throw new Error("会话不存在。");
+      return detail as VatreRpcMap[M]["result"];
+    }
+
+    case "chat.resumeInterrupted": {
+      const p = params as VatreRpcMap["chat.resumeInterrupted"]["params"];
+      return (await ctx.runs.resumeInterrupted(p.sessionId, p.assistantMessageId)) as VatreRpcMap[M]["result"];
     }
 
     default: {

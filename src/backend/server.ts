@@ -47,12 +47,7 @@ export async function startVatreBackend(options: BackendServerOptions = {}): Pro
     }
 
     if (req.method === "GET" && reqUrl.pathname === "/events") {
-      const sessionId = reqUrl.searchParams.get("sessionId");
-      if (!sessionId) {
-        res.writeHead(400, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ ok: false, error: "Missing sessionId" }));
-        return;
-      }
+      const sessionId = reqUrl.searchParams.get("sessionId") || "*";
 
       res.writeHead(200, {
         "Content-Type": "text/event-stream; charset=utf-8",
@@ -114,6 +109,9 @@ export async function startVatreBackend(options: BackendServerOptions = {}): Pro
     throw new Error("无法绑定本地后端端口。");
   }
 
+  // 启动时自动拉起上次未完成的任务（若对应连接在线且密钥就绪）
+  void runs.autoResumeInterruptedSessions();
+
   return {
     port: addr.port,
     token,
@@ -121,9 +119,7 @@ export async function startVatreBackend(options: BackendServerOptions = {}): Pro
     db,
     runs,
     async close() {
-      for (const sid of runs.runningSessionIds()) {
-        runs.stopRun(sid);
-      }
+      runs.dispose();
       await new Promise<void>((resolve) => server.close(() => resolve()));
       db.close();
     },
