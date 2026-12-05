@@ -1,6 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
 import {
-  REASONING_EFFORTS,
   REASONING_EFFORT_LABELS,
   type ModelDescriptor,
   type ReasoningEffort,
@@ -22,6 +21,7 @@ import { FullAccessConfirmModal } from "./FullAccessConfirmModal";
 import type { SettingsTab } from "./SettingsModal";
 import {
   AlertTriangleIcon,
+  AsymmetricInfinityMark,
   CheckIcon,
   ChevronDownIcon,
   CloseIcon,
@@ -36,6 +36,16 @@ import {
   StopSquareIcon,
   UndoIcon,
 } from "./Icons";
+
+const EFFORT_HINTS: Record<ReasoningEffort, string> = {
+  off: "直接回答",
+  minimal: "极简推演",
+  low: "轻量思考",
+  medium: "均衡推理",
+  high: "深度推演",
+  xhigh: "严密推导",
+  max: "最大算力",
+};
 
 export interface DraftModelConfig {
   comboId: string | null;
@@ -141,8 +151,16 @@ export const Composer: React.FC<ComposerProps> = ({
       ? modelCombos.find((c) => c.id === modelConfig.comboId) ?? null
       : null;
 
-  const supportedEfforts = currentModel?.supportedEfforts ?? ["low"];
-  const activeEffortValue = modelConfig.reasoningEffort;
+  const effortTargetModel = activeCombo
+    ? resolveConnAndModel(activeCombo.plannerConnectionId, activeCombo.plannerModelId).model
+    : currentModel;
+  const supportedEfforts = effortTargetModel?.supportedEfforts ?? ["low"];
+  const rawEffortValue = activeCombo
+    ? modelConfig.plannerReasoningEffort
+    : modelConfig.reasoningEffort;
+  const activeEffortValue = supportedEfforts.includes(rawEffortValue)
+    ? rawEffortValue
+    : supportedEfforts[0];
 
   useEffect(() => {
     const el = textareaRef.current;
@@ -508,6 +526,15 @@ export const Composer: React.FC<ComposerProps> = ({
                     ? activeCombo.name
                     : currentModel?.label ?? currentModel?.id ?? "未选择模型"}
                 </span>
+                {activeCombo ? (
+                  <span className="v-model-effort-tag">
+                    {REASONING_EFFORT_LABELS[activeEffortValue]}→{REASONING_EFFORT_LABELS[modelConfig.executorReasoningEffort]}
+                  </span>
+                ) : activeEffortValue !== "off" ? (
+                  <span className="v-model-effort-tag">{REASONING_EFFORT_LABELS[activeEffortValue]}</span>
+                ) : (
+                  <span className="v-model-effort-tag is-off">直答</span>
+                )}
                 <ChevronDownIcon size={12} />
               </button>
 
@@ -515,7 +542,7 @@ export const Composer: React.FC<ComposerProps> = ({
                 <div
                   className="v-popover v-scroll"
                   data-origin="bottom-left"
-                  style={{ bottom: 36, left: 0, width: 292, maxHeight: 400 }}
+                  style={{ bottom: 36, left: 0, width: 312, maxHeight: 440 }}
                 >
                   <div style={{ padding: "4px 0 6px", borderBottom: "1px solid var(--border-hairline)", marginBottom: 4 }}>
                     <div
@@ -687,6 +714,44 @@ export const Composer: React.FC<ComposerProps> = ({
                     );
                   })}
 
+                  {/* 内置 Claude Code / Codex 式思考强度选择区 */}
+                  <div className="v-model-effort-sec">
+                    <div className="v-model-effort-head">
+                      <span className="v-model-effort-title">
+                        <AsymmetricInfinityMark size={13} active={activeEffortValue !== "off"} />
+                        <span>{activeCombo ? "规划思考强度" : "思考强度"}</span>
+                      </span>
+                      <span className="v-model-effort-hint">{EFFORT_HINTS[activeEffortValue]}</span>
+                    </div>
+                    <div
+                      className="v-segmented v-model-effort-seg"
+                      role="group"
+                      aria-label={activeCombo ? "规划思考强度" : "思考强度"}
+                    >
+                      {supportedEfforts.map((effort) => {
+                        const active = activeEffortValue === effort;
+                        return (
+                          <button
+                            key={effort}
+                            type="button"
+                            className="v-segmented-item"
+                            data-active={active ? "true" : "false"}
+                            title={`思考强度：${REASONING_EFFORT_LABELS[effort]}（${EFFORT_HINTS[effort]}）`}
+                            onClick={() => {
+                              const patch: Partial<DraftModelConfig> = { reasoningEffort: effort };
+                              if (modelConfig.dualModelEnabled) {
+                                patch.plannerReasoningEffort = effort;
+                              }
+                              onUpdateModelConfig(patch);
+                            }}
+                          >
+                            {REASONING_EFFORT_LABELS[effort]}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
                   <div style={{ borderTop: "1px solid var(--border-hairline)", marginTop: 4, paddingTop: 4 }}>
                     <button
                       type="button"
@@ -702,33 +767,6 @@ export const Composer: React.FC<ComposerProps> = ({
                   </div>
                 </div>
               ) : null}
-            </div>
-
-            {/* 完整 7 档思考强度（不支持档位置灰禁用） */}
-            <div className="v-effort-group" role="group" aria-label="思考强度">
-              {REASONING_EFFORTS.map((effort) => {
-                const supported = supportedEfforts.includes(effort);
-                const active = supported && activeEffortValue === effort;
-                return (
-                  <button
-                    key={effort}
-                    type="button"
-                    disabled={!supported}
-                    className="v-ghost-btn v-effort-btn"
-                    data-active={active ? "true" : "false"}
-                    title={supported ? `思考强度：${REASONING_EFFORT_LABELS[effort]}` : "当前所选模型不支持此思考档位"}
-                    onClick={() => {
-                      const patch: Partial<DraftModelConfig> = { reasoningEffort: effort };
-                      if (modelConfig.dualModelEnabled) {
-                        patch.plannerReasoningEffort = effort;
-                      }
-                      onUpdateModelConfig(patch);
-                    }}
-                  >
-                    {REASONING_EFFORT_LABELS[effort]}
-                  </button>
-                );
-              })}
             </div>
 
             {/* 四档访问模式触发器（去掉“权限”前缀，完全访问常驻标红） */}
