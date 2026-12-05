@@ -15,9 +15,23 @@ export const VatreMark: React.FC<IconProps> = ({ size = 28, className }) => (
     aria-hidden="true"
   >
     <path
-      d="M 16.5 17.5 C 21 27.8, 25.8 39.2, 29.3 46.8 C 30.5 49.4, 33.5 49.4, 34.7 46.8 C 38.2 39.2, 43 27.8, 47.5 17.5"
+      d="M 8.2 13.0 C 16.4 20.6, 24.6 40.4, 32.0 52.6"
       stroke="currentColor"
-      strokeWidth={7.4}
+      strokeWidth={4.7}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+    <path
+      d="M 55.8 13.0 C 49.5 18.85, 43.17 31.94, 37.22 43.22"
+      stroke="currentColor"
+      strokeWidth={4.7}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+    <path
+      d="M 21.4 14.0 C 24.6 21.8, 27.8 28.8, 30.4 33.8 C 31.4 35.8, 32.6 35.8, 33.6 33.8 C 36.2 28.8, 39.4 21.8, 42.6 14.0"
+      stroke="currentColor"
+      strokeWidth={4.25}
       strokeLinecap="round"
       strokeLinejoin="round"
     />

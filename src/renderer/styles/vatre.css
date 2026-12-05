@@ -357,9 +357,9 @@ textarea {
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
+  justify-content: flex-end;
   gap: 12px;
-  padding: 64px 24px 24px;
+  padding: 58px 24px 36px;
   text-align: center;
   user-select: none;
 }
@@ -1004,28 +1004,89 @@ textarea {
   height: 100%;
   display: block;
 }
-.v-empty-formulas {
+.v-field-caption {
   position: absolute;
-  inset: 0;
+  top: 56px;
+  right: 26px;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: baseline;
+  gap: 14px;
   pointer-events: none;
+  font: normal 15px/1.35 "Times New Roman", Times, Georgia, serif;
+  color: var(--text-secondary);
+  opacity: 0.72;
 }
-.v-formula-corner {
-  position: absolute;
-  opacity: 0.095;
-  color: var(--text-primary);
-  font-size: 13px;
-  user-select: none;
+.v-field-caption var {
+  font-family: inherit;
+  font-style: italic;
 }
-html[data-resolved-theme="dark"] .v-formula-corner {
-  opacity: 0.12;
+.v-field-caption sup {
+  font-size: 0.72em;
+  line-height: 0;
+  vertical-align: 0.54em;
 }
-.v-formula-tl { top: 66px; left: 34px; }
-.v-formula-tr { top: 66px; right: 34px; }
-.v-formula-bl { bottom: 22px; left: 34px; }
-.v-formula-br { bottom: 22px; right: 34px; }
-@media (max-width: 780px), (max-height: 580px) {
-  .v-empty-formulas {
+.v-field-eq-sub {
+  font-size: 13.5px;
+  color: var(--text-muted);
+}
+.v-field-param {
+  color: var(--gold);
+  font-size: 14px;
+}
+.v-field-tools {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 2px;
+}
+.v-level-slider {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 68px;
+  height: 22px;
+  margin: 0;
+  background: transparent;
+  cursor: ew-resize;
+}
+.v-level-slider::-webkit-slider-runnable-track {
+  height: 2px;
+  border-radius: 2px;
+  background: var(--border-composer);
+}
+.v-level-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 9px;
+  height: 9px;
+  margin-top: -3.5px;
+  border-radius: 50%;
+  background: var(--gold);
+  transition: transform 120ms ease;
+}
+.v-level-slider:hover::-webkit-slider-thumb {
+  transform: scale(1.25);
+}
+.v-starter-btn {
+  padding: 4px 10px;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+.v-starter-btn:hover:not(:disabled) {
+  color: var(--accent);
+}
+@media (max-width: 780px), (max-height: 560px) {
+  .v-field-eq-sub {
     display: none;
+  }
+}
+@media (max-width: 600px) {
+  .v-field-caption {
+    top: 52px;
+    right: 16px;
+    gap: 10px;
+    font-size: 13.5px;
   }
 }
 
@@ -1946,6 +2007,13 @@ html[data-resolved-theme="dark"] .v-popover .v-segmented-item[data-active="true"
   gap: 18px;
 }
 
+.v-orchestration-controls {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  min-width: 0;
+}
 .v-select-inline {
   border: none;
   outline: none;
@@ -1955,7 +2023,12 @@ html[data-resolved-theme="dark"] .v-popover .v-segmented-item[data-active="true"
   font-weight: 500;
   text-align: right;
   cursor: pointer;
-  max-width: 300px;
+  max-width: 240px;
+}
+.v-select-effort {
+  max-width: 78px;
+  color: var(--text-secondary);
+  font-weight: 400;
 }
 
 .v-switch {
@@ -1984,21 +2057,6 @@ html[data-resolved-theme="dark"] .v-popover .v-segmented-item[data-active="true"
 }
 .v-switch[data-checked="true"] .v-switch-thumb {
   transform: translateX(18px);
-}
-
-.v-role-mini-switch {
-  display: inline-flex;
-  align-items: center;
-  gap: 1px;
-  padding: 1.5px;
-  border-radius: 7.5px;
-  background: var(--bg-segment);
-}
-.v-role-mini-btn {
-  height: 21px;
-  padding: 0 6px;
-  border-radius: 6px;
-  font-size: 11px;
 }
 
 /* 对话流：规划移交渐进披露 */

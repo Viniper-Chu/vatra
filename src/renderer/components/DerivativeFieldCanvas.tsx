@@ -1,353 +1,435 @@
-import katex from "katex";
-import React, { useEffect, useMemo, useRef } from "react";
+import React, { useEffect, useRef } from "react";
 
-interface MathCurveSpec {
-  id: string;
-  fn: (x: number) => number;
-  dfn: (x: number) => number;
-  dotAlpha: number;
-  lineAlpha: number;
-  useGold?: boolean;
-  extremaX?: number[];
+// 高中导数压轴超越复合函数：f(x) = 2 ln x + e^x − 7x + 4, x ∈ [0.05, 2.66]
+const X_MIN = 0.05;
+const X_MAX = 2.66;
+const Y_TOP = 2.45;
+const Y_SPAN = 4.60;
+const DERIV_SCALE = 0.32;
+
+export const STARTER_DERIVATIVE_PROMPT =
+  "设 $f(x) = 2\\ln x + e^{x} - 7x + 4$，其中 $x \\in (0, 2.8]$。请利用导数 $f'(x)$ 分析函数的单调性与极值点，并讨论方程 $f(x) = k$ 的不同实根个数。";
+
+export const fn = (x: number): number => 2 * Math.log(x) + Math.exp(x) - 7 * x + 4;
+const dfn = (x: number): number => 2 / x + Math.exp(x) - 7;
+const ddfn = (x: number): number => -2 / (x * x) + Math.exp(x);
+
+function bisect(f: (x: number) => number, leftInit: number, rightInit: number): number {
+  let left = leftInit;
+  let right = rightInit;
+  const signLeft = Math.sign(f(left));
+  for (let i = 0; i < 52; i++) {
+    const mid = (left + right) * 0.5;
+    if (Math.sign(f(mid)) === signLeft) left = mid;
+    else right = mid;
+  }
+  return (left + right) * 0.5;
 }
 
-// 三组经典高中导数压轴函数族（同构放缩、对数偏移与三角零点交织）
-const CURVES: MathCurveSpec[] = [
-  {
-    id: "exp-iso",
-    fn: (x) => 0.62 * (x * Math.exp(0.38 * x) - x - 0.55),
-    dfn: (x) => 0.62 * ((1 + 0.38 * x) * Math.exp(0.38 * x) - 1),
-    dotAlpha: 0.42,
-    lineAlpha: 0.19,
-    extremaX: [0],
-  },
-  {
-    id: "log-offset",
-    fn: (x) => 0.85 * Math.log(x * x + 1) - 0.34 * x - 0.25,
-    dfn: (x) => (1.7 * x) / (x * x + 1) - 0.34,
-    dotAlpha: 0.28,
-    lineAlpha: 0.13,
-    extremaX: [0.2087, 4.7913],
-  },
-  {
-    id: "trig-mix",
-    fn: (x) => 0.44 * x * Math.sin(0.9 * x) - 0.11 * x * x + 0.45,
-    dfn: (x) => 0.44 * Math.sin(0.9 * x) + 0.396 * x * Math.cos(0.9 * x) - 0.22 * x,
-    dotAlpha: 0.25,
-    lineAlpha: 0.11,
-    useGold: true,
-  },
-];
+const INFLECTION_X = bisect(ddfn, 0.2, 2.0);
+const EXTREMA_X = [bisect(dfn, X_MIN, INFLECTION_X), bisect(dfn, INFLECTION_X, X_MAX)];
+const BRANCHES = [X_MIN, EXTREMA_X[0], EXTREMA_X[1], X_MAX];
 
-const CORNER_FORMULAS: Array<{ pos: "tl" | "tr" | "bl" | "br"; tex: string }> = [
-  { pos: "tl", tex: "e^{x} \\ge x + 1" },
-  { pos: "tr", tex: "\\ln x \\le x - 1" },
-  { pos: "bl", tex: "\\frac{f(x_1)-f(x_2)}{x_1-x_2} > f'\\!\\left(\\frac{x_1+x_2}{2}\\right)" },
-  { pos: "br", tex: "y - f(x_0) = f'(x_0)(x - x_0)" },
-];
+export function intersections(level: number): number[] {
+  const roots: number[] = [];
+  const pushUnique = (x: number) => {
+    if (!roots.some((r) => Math.abs(r - x) < 1e-6)) roots.push(x);
+  };
+  for (let i = 1; i < BRANCHES.length; i++) {
+    const left = BRANCHES[i - 1];
+    const right = BRANCHES[i];
+    const a = fn(left) - level;
+    const b = fn(right) - level;
+    if (Math.abs(a) < 1e-7) pushUnique(left);
+    if (Math.abs(b) < 1e-7) pushUnique(right);
+    if (a * b < 0) {
+      pushUnique(bisect((x) => fn(x) - level, left, right));
+    }
+  }
+  return roots.sort((a, b) => a - b);
+}
 
-export const DerivativeFieldCanvas: React.FC = () => {
+type PixelKind = "curve" | "deriv" | "grid";
+
+interface MatrixPixel {
+  x: number;
+  y: number;
+  size: number;
+  opacity: number;
+  kind: PixelKind;
+}
+
+interface DerivativeFieldCanvasProps {
+  sliderRef: React.RefObject<HTMLInputElement | null>;
+}
+
+export const DerivativeFieldCanvas: React.FC<DerivativeFieldCanvasProps> = ({ sliderRef }) => {
   const stageRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
-
-  const cornerHtml = useMemo(
-    () =>
-      CORNER_FORMULAS.map((item) => ({
-        pos: item.pos,
-        html: katex.renderToString(item.tex, { displayMode: false, throwOnError: false, strict: false }),
-      })),
-    [],
-  );
+  const readoutRef = useRef<HTMLSpanElement>(null);
 
   useEffect(() => {
     const stageEl = stageRef.current;
     const canvas = canvasRef.current;
     if (!stageEl || !canvas) return;
-    const parent = stageEl.parentElement;
-    if (!parent) return;
+    const pageEl = stageEl.parentElement;
+    if (!pageEl) return;
 
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
 
-    const reducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
-    let rafId = 0;
+    const reducedQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
     let width = 0;
     let height = 0;
-    let dpr = window.devicePixelRatio || 1;
-    let hovering = false;
-    let targetMathX = 1.05;
-    let currentMathX = 1.05;
-    let startTime = performance.now();
+    let plotHeight = 0;
+    let pixels: MatrixPixel[] = [];
+    let gap = 9;
+    let frameId = 0;
+    let lastTime = 0;
+    let lastReadoutText = "";
 
-    const xMin = -3.4;
-    const xMax = 3.4;
-    const yMin = -2.1;
-    const yMax = 2.1;
+    let level = sliderRef.current ? Number(sliderRef.current.value) : -0.25;
+    let targetLevel = level;
 
-    const toPxX = (mx: number) => ((mx - xMin) / (xMax - xMin)) * width;
-    const toPxY = (my: number) => height * (1 - (my - yMin) / (yMax - yMin));
-    const toMathX = (px: number) => xMin + (px / Math.max(1, width)) * (xMax - xMin);
-
-    // 淡出中央标题区掩模（越靠近画布中心透明度越柔，保持文字主体绝对清晰）
-    const centerCalmFactor = (px: number, py: number): number => {
-      const dx = (px - width * 0.5) / Math.max(120, width * 0.25);
-      const dy = (py - height * 0.48) / Math.max(85, height * 0.22);
-      const d2 = dx * dx + dy * dy;
-      return Math.min(1, 0.22 + 0.78 * (1 - Math.exp(-d2 * 1.45)));
+    const lens = {
+      x: 0,
+      y: 0,
+      strength: 0,
+      targetX: 0,
+      targetY: 0,
+      targetStrength: 0,
     };
 
-    const readThemePalette = () => {
+    let colors = {
+      curve: "#254B85",
+      deriv: "#526075",
+      grid: "#526075",
+      level: "#B78327",
+    };
+
+    const readPalette = () => {
+      const style = getComputedStyle(document.documentElement);
       const isDark = document.documentElement.getAttribute("data-resolved-theme") === "dark";
-      return isDark
-        ? {
-            accentRgb: "99, 149, 245",
-            goldRgb: "224, 172, 75",
-            gridRgb: "148, 163, 184",
-            textRgb: "226, 232, 240",
-          }
-        : {
-            accentRgb: "37, 75, 133",
-            goldRgb: "183, 131, 39",
-            gridRgb: "82, 96, 117",
-            textRgb: "15, 23, 42",
-          };
+      colors = {
+        curve: style.getPropertyValue("--accent").trim() || (isDark ? "#6395F5" : "#254B85"),
+        deriv: isDark ? "#7FA8C9" : "#4E6A8E",
+        grid: style.getPropertyValue("--text-secondary").trim() || (isDark ? "#94A3B8" : "#526075"),
+        level: style.getPropertyValue("--gold").trim() || (isDark ? "#E0AC4B" : "#B78327"),
+      };
     };
 
-    const drawFrame = (now: number) => {
-      if (width <= 0 || height <= 0) return;
+    const screenX = (x: number) => width * (0.065 + ((x - X_MIN) / (X_MAX - X_MIN)) * 0.87);
+    const screenY = (y: number) => height * 0.065 + ((Y_TOP - y) / Y_SPAN) * plotHeight;
 
-      if (!hovering && !reducedMotion) {
-        const t = (now - startTime) * 0.00055;
-        targetMathX = 1.05 + Math.sin(t) * 0.95;
+    const magnify = (x: number, y: number) => {
+      const dx = x - lens.x;
+      const dy = y - lens.y;
+      const radius = Math.min(152, Math.max(96, width * 0.22));
+      const d = Math.hypot(dx, dy) / radius;
+      if (d >= 1 || lens.strength <= 0.001) {
+        return { x, y, weight: 0 };
       }
-      currentMathX += (targetMathX - currentMathX) * (reducedMotion ? 1 : 0.14);
+      const weight = (1 - d * d) ** 2 * lens.strength;
+      return {
+        x: x + dx * 0.25 * weight,
+        y: y + dy * 0.25 * weight,
+        weight,
+      };
+    };
 
-      const palette = readThemePalette();
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const drawSquare = (x: number, y: number, size: number, opacity: number, color: string) => {
+      const pt = magnify(x, y);
+      const side = size * (1 + 2.35 * pt.weight);
+      ctx.globalAlpha = Math.min(1, opacity * (1 + 1.95 * pt.weight));
+      ctx.fillStyle = color;
+      ctx.fillRect(pt.x - side * 0.5, pt.y - side * 0.5, side, side);
+    };
+
+    const render = () => {
+      if (!width || !height) return;
       ctx.clearRect(0, 0, width, height);
 
-      // 1. 低对比度坐标基准线与微点阵斜率场
-      ctx.save();
-      const axisY = toPxY(0);
-      const axisX = toPxX(0);
-      ctx.strokeStyle = `rgba(${palette.gridRgb}, 0.09)`;
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.moveTo(24, axisY);
-      ctx.lineTo(width - 24, axisY);
-      ctx.moveTo(axisX, 42);
-      ctx.lineTo(axisX, height - 24);
-      ctx.stroke();
-
-      const step = 28;
-      for (let py = 36; py < height - 24; py += step) {
-        for (let px = 28; px < width - 28; px += step) {
-          const calm = centerCalmFactor(px, py);
-          const mx = toMathX(px);
-          const slope = CURVES[0].dfn(mx);
-          const angle = Math.atan(slope * 0.72);
-          const len = 4.2;
-          const dx = Math.cos(angle) * len;
-          const dy = -Math.sin(angle) * len;
-
-          ctx.fillStyle = `rgba(${palette.gridRgb}, ${(0.18 * calm).toFixed(3)})`;
-          ctx.beginPath();
-          ctx.arc(px, py, 1.05, 0, Math.PI * 2);
-          ctx.fill();
-
-          ctx.strokeStyle = `rgba(${palette.accentRgb}, ${(0.12 * calm).toFixed(3)})`;
-          ctx.lineWidth = 0.85;
-          ctx.beginPath();
-          ctx.moveTo(px - dx, py - dy);
-          ctx.lineTo(px + dx, py + dy);
-          ctx.stroke();
-        }
-      }
-      ctx.restore();
-
-      // 2. 高阶导数经典函数曲线（导引细线 + 离散高亮点阵 + 极值环）
-      for (const curve of CURVES) {
-        const rgb = curve.useGold ? palette.goldRgb : palette.accentRgb;
-
-        ctx.save();
-        ctx.strokeStyle = `rgba(${rgb}, ${curve.lineAlpha})`;
-        ctx.lineWidth = 1.25;
-        ctx.beginPath();
-        let started = false;
-        const samples = 136;
-        for (let i = 0; i <= samples; i++) {
-          const mx = xMin + (i / samples) * (xMax - xMin);
-          const my = curve.fn(mx);
-          if (!Number.isFinite(my) || my < yMin - 1.2 || my > yMax + 1.2) {
-            started = false;
-            continue;
-          }
-          const px = toPxX(mx);
-          const py = toPxY(my);
-          if (!started) {
-            ctx.moveTo(px, py);
-            started = true;
-          } else {
-            ctx.lineTo(px, py);
-          }
-        }
-        ctx.stroke();
-
-        // 沿函数轨迹采样发光点阵
-        const dotCount = 54;
-        for (let i = 0; i <= dotCount; i++) {
-          const mx = xMin + (i / dotCount) * (xMax - xMin);
-          const my = curve.fn(mx);
-          if (!Number.isFinite(my) || my < yMin - 0.5 || my > yMax + 0.5) continue;
-          const px = toPxX(mx);
-          const py = toPxY(my);
-          const calm = centerCalmFactor(px, py);
-          ctx.fillStyle = `rgba(${rgb}, ${(curve.dotAlpha * calm).toFixed(3)})`;
-          ctx.beginPath();
-          ctx.arc(px, py, i % 3 === 0 ? 1.85 : 1.25, 0, Math.PI * 2);
-          ctx.fill();
-        }
-
-        // 驻点/极值微圆环
-        for (const ex of curve.extremaX ?? []) {
-          if (ex < xMin || ex > xMax) continue;
-          const ey = curve.fn(ex);
-          const px = toPxX(ex);
-          const py = toPxY(ey);
-          ctx.strokeStyle = `rgba(${rgb}, 0.45)`;
-          ctx.lineWidth = 1.2;
-          ctx.beginPath();
-          ctx.arc(px, py, 3.6, 0, Math.PI * 2);
-          ctx.stroke();
-        }
-        ctx.restore();
+      // 1. 全画布离散方点像素矩阵（无任何连续矢量线）
+      for (let i = 0; i < pixels.length; i++) {
+        const p = pixels[i];
+        const color =
+          p.kind === "curve" ? colors.curve : p.kind === "deriv" ? colors.deriv : colors.grid;
+        drawSquare(p.x, p.y, p.size, p.opacity, color);
       }
 
-      // 3. 鼠标/锚点动态切线与斜率微标 k = f'(x0)
-      const primary = CURVES[0];
-      const clampedX = Math.max(xMin + 0.35, Math.min(xMax - 0.35, currentMathX));
-      const y0 = primary.fn(clampedX);
-      const slope = primary.dfn(clampedX);
-      if (Number.isFinite(y0) && Number.isFinite(slope)) {
-        const px0 = toPxX(clampedX);
-        const py0 = toPxY(y0);
-        const spanX = 1.35;
-        const x1 = clampedX - spanX;
-        const x2 = clampedX + spanX;
-        const y1 = y0 + slope * (x1 - clampedX);
-        const y2 = y0 + slope * (x2 - clampedX);
+      // 2. 极值与驻点竖向像素对应虚线（x_i 上下连接 f(x_i) 与 f'(x_i)=0 零点）
+      const zeroY = screenY(0);
+      for (const ex of EXTREMA_X) {
+        const exPx = screenX(ex);
+        const peakY = screenY(fn(ex));
+        const yMinEx = Math.min(zeroY, peakY);
+        const yMaxEx = Math.max(zeroY, peakY);
+        for (let py = yMinEx + gap; py < yMaxEx - gap * 0.5; py += gap * 1.4) {
+          drawSquare(exPx, py, 1.5, 0.24, colors.deriv);
+        }
+        // f'(x_i) = 0 零点锚点与极值锚点
+        drawSquare(exPx, zeroY, 3.2, 0.52, colors.deriv);
+        drawSquare(exPx, peakY, 4.2, 0.78, colors.curve);
+      }
 
-        ctx.save();
-        // 切线延长细线
-        ctx.strokeStyle = `rgba(${palette.goldRgb}, 0.52)`;
-        ctx.lineWidth = 1.35;
-        ctx.beginPath();
-        ctx.moveTo(toPxX(x1), toPxY(y1));
-        ctx.lineTo(toPxX(x2), toPxY(y2));
-        ctx.stroke();
+      // 3. 水平参数线 y = k 与二分法精确求根十字准星
+      const yy = screenY(level);
+      for (let px = gap * 0.5; px < width; px += gap) {
+        drawSquare(px, yy, 1.35, 0.36, colors.level);
+      }
 
-        // 投影虚线至横轴
-        ctx.setLineDash([3, 4]);
-        ctx.strokeStyle = `rgba(${palette.goldRgb}, 0.26)`;
-        ctx.lineWidth = 1;
-        ctx.beginPath();
-        ctx.moveTo(px0, py0);
-        ctx.lineTo(px0, axisY);
-        ctx.stroke();
-        ctx.setLineDash([]);
+      const roots = intersections(level);
+      for (const rx of roots) {
+        const xx = screenX(rx);
+        drawSquare(xx, yy, 5.2, 0.94, colors.level);
+        for (const offset of [-gap, gap]) {
+          drawSquare(xx + offset, yy, 2.1, 0.46, colors.level);
+          drawSquare(xx, yy + offset, 2.1, 0.46, colors.level);
+        }
+      }
 
-        // 切点外圈与实心内核
-        ctx.fillStyle = `rgba(${palette.goldRgb}, 0.92)`;
-        ctx.beginPath();
-        ctx.arc(px0, py0, 3.4, 0, Math.PI * 2);
-        ctx.fill();
+      ctx.globalAlpha = 1;
 
-        ctx.strokeStyle = `rgba(${palette.goldRgb}, 0.32)`;
-        ctx.lineWidth = 1.4;
-        ctx.beginPath();
-        ctx.arc(px0, py0, 7.5, 0, Math.PI * 2);
-        ctx.stroke();
-
-        // 等宽极简斜率标记（位于切点右侧且避开边缘）
-        const label = `x₀ = ${clampedX.toFixed(2)}  k = ${slope.toFixed(2)}`;
-        ctx.font = '11px ui-monospace, "SF Mono", Menlo, monospace';
-        const textWidth = ctx.measureText(label).width;
-        const labelX = Math.min(width - textWidth - 16, Math.max(16, px0 + 12));
-        const labelY = py0 > height * 0.72 ? py0 - 14 : py0 + 18;
-        ctx.fillStyle = `rgba(${palette.textRgb}, 0.42)`;
-        ctx.fillText(label, labelX, labelY);
-        ctx.restore();
+      if (readoutRef.current) {
+        const formattedVal = level.toFixed(2).replace("-", "−");
+        const text = `${formattedVal} (${roots.length} 实根)`;
+        if (text !== lastReadoutText) {
+          lastReadoutText = text;
+          readoutRef.current.textContent = text;
+        }
       }
     };
 
-    const resize = () => {
-      const rect = stageEl.getBoundingClientRect();
-      dpr = window.devicePixelRatio || 1;
+    const rebuild = () => {
+      const rect = canvas.getBoundingClientRect();
       width = rect.width;
       height = rect.height;
-      canvas.width = Math.max(1, Math.floor(width * dpr));
-      canvas.height = Math.max(1, Math.floor(height * dpr));
-      drawFrame(performance.now());
+      if (!width || !height) {
+        if (frameId) {
+          window.cancelAnimationFrame(frameId);
+          frameId = 0;
+        }
+        return;
+      }
+
+      plotHeight = Math.min(390, Math.max(176, height * 0.47));
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      canvas.width = Math.round(width * dpr);
+      canvas.height = Math.round(height * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      readPalette();
+
+      pixels = [];
+      gap = width < 640 ? 8 : 9;
+      const scaleX = width * 0.87 / (X_MAX - X_MIN);
+      const scaleY = plotHeight / Y_SPAN;
+      const zeroY = screenY(0);
+      const xLeftPx = screenX(X_MIN);
+      const xRightPx = screenX(X_MAX);
+
+      for (let px = gap * 0.5; px < width; px += gap) {
+        const x = X_MIN + ((px / width - 0.065) / 0.87) * (X_MAX - X_MIN);
+        const inDomain = x >= X_MIN && x <= X_MAX;
+        const domainEdge = inDomain
+          ? Math.max(0, Math.min(1, (px - xLeftPx + 12) / 62, (xRightPx - px + 12) / 68))
+          : 0;
+        const yMain = inDomain ? screenY(fn(x)) : -10000;
+        const sMain = inDomain ? (-dfn(x) * scaleY) / scaleX : 0;
+
+        const showDeriv = x >= 0.14 && x <= X_MAX;
+        const derivFade = showDeriv ? Math.max(0, Math.min(1, (x - 0.14) / 0.18)) * domainEdge : 0;
+        const yDeriv = showDeriv ? screenY(DERIV_SCALE * dfn(x)) : -10000;
+        const sDeriv = showDeriv ? (-DERIV_SCALE * ddfn(x) * scaleY) / scaleX : 0;
+
+        for (let py = gap * 0.5; py < height; py += gap) {
+          const dMain = inDomain ? Math.abs(py - yMain) / Math.sqrt(1 + sMain * sMain) : 9999;
+          const coreMain = inDomain ? Math.exp(-(dMain * dMain) / 18.5) * domainEdge : 0;
+          const ribbonMain = inDomain ? Math.exp(-(dMain * dMain) / 620) * domainEdge : 0;
+
+          const dDeriv = showDeriv
+            ? Math.abs(py - yDeriv) / Math.sqrt(1 + sDeriv * sDeriv)
+            : 9999;
+          const coreDeriv = showDeriv ? Math.exp(-(dDeriv * dDeriv) / 15) * derivFade : 0;
+          const ribbonDeriv = showDeriv ? Math.exp(-(dDeriv * dDeriv) / 280) * derivFade : 0;
+
+          const dAxis = inDomain ? Math.abs(py - zeroY) : 9999;
+          const axisGlow = inDomain && dAxis < 5 ? 0.055 * (1 - dAxis / 5) * domainEdge : 0;
+
+          const fade = Math.max(0, Math.min(1, (height * 0.86 - py) / (height * 0.25)));
+          const canvasEdge = Math.min(1, px / 64, (width - px) / 64);
+          const variation = 0.76 + 0.24 * Math.sin(px * 0.14 + py * 0.08) ** 2;
+
+          const opacity =
+            (0.055 * canvasEdge +
+              0.48 * coreMain +
+              0.16 * ribbonMain +
+              0.24 * coreDeriv +
+              0.07 * ribbonDeriv +
+              axisGlow) *
+            fade *
+            variation;
+
+          if (opacity > 0.004) {
+            let kind: PixelKind = "grid";
+            if (ribbonMain > 0.032 || coreMain > 0.05) {
+              kind = "curve";
+            } else if (coreDeriv > 0.06 || ribbonDeriv > 0.14) {
+              kind = "deriv";
+            }
+            const size =
+              1.0 +
+              1.4 * coreMain +
+              0.55 * ribbonMain +
+              0.85 * coreDeriv +
+              0.25 * ribbonDeriv;
+            pixels.push({ x: px, y: py, size, opacity, kind });
+          }
+        }
+      }
+
+      render();
+    };
+
+    const animate = (now: number) => {
+      frameId = 0;
+      if (document.hidden || !width) return;
+
+      const dt = Math.min(48, Math.max(0, now - lastTime));
+      lastTime = now;
+      const amount = reducedQuery.matches ? 1 : 1 - Math.exp(-dt / 55);
+      const approach = (v: number, t: number, tol: number) =>
+        Math.abs(t - v) < tol ? t : v + (t - v) * amount;
+
+      level = approach(level, targetLevel, 0.002);
+      lens.x = approach(lens.x, lens.targetX, 0.25);
+      lens.y = approach(lens.y, lens.targetY, 0.25);
+      lens.strength = approach(lens.strength, lens.targetStrength, 0.002);
+
+      render();
+
+      if (
+        level !== targetLevel ||
+        lens.x !== lens.targetX ||
+        lens.y !== lens.targetY ||
+        lens.strength !== lens.targetStrength
+      ) {
+        frameId = window.requestAnimationFrame(animate);
+      }
+    };
+
+    const requestDraw = () => {
+      if (!frameId && !document.hidden && width) {
+        lastTime = performance.now();
+        frameId = window.requestAnimationFrame(animate);
+      }
+    };
+
+    const selectLevel = (rawValue: number) => {
+      targetLevel = Math.max(-1.9, Math.min(1.9, Math.round(rawValue * 20) / 20));
+      if (sliderRef.current) {
+        sliderRef.current.value = String(targetLevel);
+      }
+      requestDraw();
     };
 
     const onPointerMove = (e: PointerEvent) => {
-      const rect = stageEl.getBoundingClientRect();
-      if (rect.width <= 0) return;
-      hovering = true;
-      const relX = e.clientX - rect.left;
-      targetMathX = xMin + Math.max(0, Math.min(1, relX / rect.width)) * (xMax - xMin);
-      if (reducedMotion) {
-        drawFrame(performance.now());
+      if (!width || e.pointerType === "touch") return;
+      const targetEl = e.target as HTMLElement | null;
+      if (targetEl?.closest("button, input, a, .v-composer-shell")) {
+        lens.targetStrength = 0;
+        requestDraw();
+        return;
       }
+      const rect = canvas.getBoundingClientRect();
+      lens.targetX = e.clientX - rect.left;
+      lens.targetY = e.clientY - rect.top;
+      lens.targetStrength = 1;
+      if (!lens.strength) {
+        lens.x = lens.targetX;
+        lens.y = lens.targetY;
+      }
+      // 在画布横向滑动指针时平滑贯穿 1 实根 -> 3 实根 -> 1 实根临界区
+      selectLevel(-1.6 + (lens.targetX / width) * 2.8);
+    };
+
+    const onPointerDown = (e: PointerEvent) => {
+      if (e.pointerType !== "touch" || !width) return;
+      const targetEl = e.target as HTMLElement | null;
+      if (targetEl?.closest("button, input, a, .v-composer-shell")) return;
+      const rect = canvas.getBoundingClientRect();
+      lens.targetX = e.clientX - rect.left;
+      lens.targetY = e.clientY - rect.top;
+      lens.targetStrength = 1;
+      selectLevel(-1.6 + (lens.targetX / width) * 2.8);
     };
 
     const onPointerLeave = () => {
-      hovering = false;
+      lens.targetStrength = 0;
+      requestDraw();
     };
 
-    const observer = new ResizeObserver(resize);
-    observer.observe(stageEl);
-    resize();
+    const sliderEl = sliderRef.current;
+    const onSliderInput = () => {
+      if (!sliderEl) return;
+      lens.targetStrength = 0;
+      selectLevel(Number(sliderEl.value));
+    };
 
-    const themeObserver = new MutationObserver(() => {
-      drawFrame(performance.now());
-    });
+    const onVisibilityChange = () => {
+      if (document.hidden) {
+        if (frameId) {
+          window.cancelAnimationFrame(frameId);
+          frameId = 0;
+        }
+      } else {
+        requestDraw();
+      }
+    };
+
+    const resizeObserver = new ResizeObserver(rebuild);
+    resizeObserver.observe(canvas);
+
+    const themeObserver = new MutationObserver(rebuild);
     themeObserver.observe(document.documentElement, {
       attributes: true,
       attributeFilter: ["data-resolved-theme"],
     });
 
-    parent.addEventListener("pointermove", onPointerMove);
-    parent.addEventListener("pointerleave", onPointerLeave);
+    pageEl.addEventListener("pointermove", onPointerMove, { passive: true });
+    pageEl.addEventListener("pointerdown", onPointerDown, { passive: true });
+    pageEl.addEventListener("pointerleave", onPointerLeave);
+    sliderEl?.addEventListener("input", onSliderInput);
+    reducedQuery.addEventListener("change", requestDraw);
+    document.addEventListener("visibilitychange", onVisibilityChange);
 
-    if (!reducedMotion) {
-      const loop = (now: number) => {
-        drawFrame(now);
-        rafId = window.requestAnimationFrame(loop);
-      };
-      rafId = window.requestAnimationFrame(loop);
-    }
+    rebuild();
 
     return () => {
-      if (rafId) window.cancelAnimationFrame(rafId);
-      observer.disconnect();
+      if (frameId) window.cancelAnimationFrame(frameId);
+      resizeObserver.disconnect();
       themeObserver.disconnect();
-      parent.removeEventListener("pointermove", onPointerMove);
-      parent.removeEventListener("pointerleave", onPointerLeave);
+      pageEl.removeEventListener("pointermove", onPointerMove);
+      pageEl.removeEventListener("pointerdown", onPointerDown);
+      pageEl.removeEventListener("pointerleave", onPointerLeave);
+      sliderEl?.removeEventListener("input", onSliderInput);
+      reducedQuery.removeEventListener("change", requestDraw);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
     };
-  }, []);
+  }, [sliderRef]);
 
   return (
     <div ref={stageRef} className="v-derivative-backdrop" aria-hidden="true">
       <canvas ref={canvasRef} className="v-derivative-canvas" />
-      <div className="v-empty-formulas">
-        {cornerHtml.map((item) => (
-          <div
-            key={item.pos}
-            className={`v-formula-corner v-formula-${item.pos}`}
-            dangerouslySetInnerHTML={{ __html: item.html }}
-          />
-        ))}
+      <div className="v-field-caption">
+        <span className="v-field-eq">
+          <var>f</var>(<var>x</var>) = 2 ln <var>x</var> + e<sup><var>x</var></sup> − 7<var>x</var> + 4
+        </span>
+        <span className="v-field-eq v-field-eq-sub">
+          <var>f</var>′(<var>x</var>) = 2/<var>x</var> + e<sup><var>x</var></sup> − 7
+        </span>
+        <span className="v-field-param v-tabular">
+          <var>k</var> = <span ref={readoutRef}>−0.25 (3 实根)</span>
+        </span>
       </div>
     </div>
   );

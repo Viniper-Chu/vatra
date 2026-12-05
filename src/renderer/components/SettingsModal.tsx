@@ -32,10 +32,9 @@ import {
   PlusIcon,
   RefreshIcon,
   SlidersIcon,
-  SplitModelIcon,
 } from "./Icons";
 
-export type SettingsTab = "general" | "orchestration" | "connections" | "usage";
+export type SettingsTab = "general" | "connections" | "usage";
 
 interface SettingsModalProps {
   open: boolean;
@@ -60,8 +59,7 @@ const THEME_OPTIONS: Array<{ id: ThemeMode; label: string }> = [
 
 const NAV_TABS: Array<{ id: SettingsTab; label: string; icon: React.ReactNode }> = [
   { id: "general", label: "通用", icon: <SlidersIcon size={14} /> },
-  { id: "orchestration", label: "模型与协同", icon: <SplitModelIcon size={14} /> },
-  { id: "connections", label: "连接与协议", icon: <LinkPlugIcon size={14} /> },
+  { id: "connections", label: "模型连接", icon: <LinkPlugIcon size={14} /> },
   { id: "usage", label: "用量与 Token", icon: <ChartBarIcon size={14} /> },
 ];
 
@@ -84,83 +82,66 @@ function formatCompactTokens(val: number): string {
   return val.toLocaleString();
 }
 
-const RoleModelCard: React.FC<{
-  title: string;
-  subtitle: string;
+const OrchestrationModelRow: React.FC<{
+  label: string;
   connections: ConnectionConfig[];
   connectionId: string;
   modelId: string;
   effort: ReasoningEffort;
+  dimmed?: boolean;
   onChange: (nextConnId: string, nextModelId: string, nextEffort: ReasoningEffort) => void;
-}> = ({ title, subtitle, connections, connectionId, modelId, effort, onChange }) => {
+}> = ({ label, connections, connectionId, modelId, effort, dimmed, onChange }) => {
   const activeConn = connections.find((c) => c.id === connectionId) ?? connections[0];
   const activeModel = activeConn?.models.find((m) => m.id === modelId) ?? activeConn?.models[0];
   const supportedEfforts = activeModel?.supportedEfforts ?? ["low"];
   const currentValue = activeConn && activeModel ? `${activeConn.id}::${activeModel.id}` : "";
+  const activeEffort = supportedEfforts.includes(effort) ? effort : supportedEfforts[0];
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-      <div>
-        <div style={{ fontWeight: 500, fontSize: 13.5 }}>{title}</div>
-        <div style={{ fontSize: 12, color: "var(--text-muted)" }}>{subtitle}</div>
-      </div>
+    <div className="v-grouped-row" style={{ opacity: dimmed ? 0.58 : 1, transition: "opacity 160ms ease" }}>
+      <span className="v-grouped-label">{label}</span>
+      <div className="v-orchestration-controls">
+        <select
+          className="v-select-inline"
+          aria-label={label}
+          value={currentValue}
+          onChange={(e) => {
+            const [nextCid, nextMid] = e.target.value.split("::");
+            const conn = connections.find((c) => c.id === nextCid);
+            const model = conn?.models.find((m) => m.id === nextMid);
+            if (!conn || !model) return;
+            const nextEffort = model.supportedEfforts.includes(effort)
+              ? effort
+              : model.supportedEfforts[0];
+            onChange(conn.id, model.id, nextEffort);
+          }}
+        >
+          {connections.map((conn) => (
+            <optgroup key={conn.id} label={conn.name}>
+              {conn.models.map((m) => (
+                <option key={`${conn.id}::${m.id}`} value={`${conn.id}::${m.id}`}>
+                  {m.label}
+                </option>
+              ))}
+            </optgroup>
+          ))}
+        </select>
 
-      <div className="v-grouped-panel">
-        <label className="v-grouped-row">
-          <span className="v-grouped-label">默认模型</span>
-          <select
-            className="v-select-inline"
-            aria-label={title}
-            value={currentValue}
-            onChange={(e) => {
-              const [nextCid, nextMid] = e.target.value.split("::");
-              const conn = connections.find((c) => c.id === nextCid);
-              const model = conn?.models.find((m) => m.id === nextMid);
-              if (!conn || !model) return;
-              const nextEffort = model.supportedEfforts.includes(effort)
-                ? effort
-                : model.supportedEfforts[0];
-              onChange(conn.id, model.id, nextEffort);
-            }}
-          >
-            {connections.map((conn) => (
-              <optgroup key={conn.id} label={conn.name}>
-                {conn.models.map((m) => (
-                  <option key={`${conn.id}::${m.id}`} value={`${conn.id}::${m.id}`}>
-                    {m.label}
-                  </option>
-                ))}
-              </optgroup>
-            ))}
-          </select>
-        </label>
-
-        <div className="v-grouped-row">
-          <span className="v-grouped-label">默认思考强度</span>
-          <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "flex-end", gap: 2 }}>
-            {REASONING_EFFORTS.map((ef) => {
-              const supported = supportedEfforts.includes(ef);
-              const active = supported && effort === ef;
-              return (
-                <button
-                  key={ef}
-                  type="button"
-                  disabled={!supported}
-                  className="v-ghost-btn"
-                  data-active={active ? "true" : "false"}
-                  style={{ padding: "2.5px 7px", fontSize: 11.5, borderRadius: 6.5 }}
-                  onClick={() => {
-                    if (activeConn && activeModel) {
-                      onChange(activeConn.id, activeModel.id, ef);
-                    }
-                  }}
-                >
-                  {REASONING_EFFORT_LABELS[ef]}
-                </button>
-              );
-            })}
-          </div>
-        </div>
+        <select
+          className="v-select-inline v-select-effort"
+          aria-label={`${label}思考强度`}
+          value={activeEffort}
+          onChange={(e) => {
+            if (!activeConn || !activeModel) return;
+            onChange(activeConn.id, activeModel.id, e.target.value as ReasoningEffort);
+          }}
+        >
+          {supportedEfforts.map((ef) => (
+            <option key={ef} value={ef}>
+              {REASONING_EFFORT_LABELS[ef]}
+            </option>
+          ))}
+        </select>
       </div>
     </div>
   );
@@ -462,72 +443,68 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     </div>
                   </div>
                 </section>
-              </>
-            ) : null}
 
-            {activeTab === "orchestration" ? (
-              <>
-                <div className="v-grouped-panel">
-                  <div className="v-grouped-row">
-                    <div>
-                      <div style={{ fontWeight: 500, fontSize: 13.5 }}>默认启用「规划 + 执行」双模协同</div>
-                      <div style={{ fontSize: 12, color: "var(--text-muted)" }}>
-                        参照 Antigravity 双模型分工：强推理负责只读梳理方案，执行模型负责落地实现，复杂场景自动退回重审
+                <div style={{ borderTop: "1px solid var(--border-hairline)" }} />
+
+                <section style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                  <div className="v-grouped-panel">
+                    <div className="v-grouped-row">
+                      <div>
+                        <div style={{ fontWeight: 500 }}>规划与执行</div>
+                        <div style={{ fontSize: 12, color: "var(--text-muted)" }}>
+                          复杂任务先只读梳理方案再移交执行，简单提问直接回答
+                        </div>
                       </div>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-label="启用规划与执行"
+                        aria-checked={settings.defaultDualModelEnabled}
+                        className="v-switch"
+                        data-checked={settings.defaultDualModelEnabled ? "true" : "false"}
+                        onClick={() =>
+                          void onUpdateSettings({
+                            defaultDualModelEnabled: !settings.defaultDualModelEnabled,
+                          })
+                        }
+                      >
+                        <span className="v-switch-thumb" />
+                      </button>
                     </div>
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-label="默认启用规划与执行双模协同"
-                      aria-checked={settings.defaultDualModelEnabled}
-                      className="v-switch"
-                      data-checked={settings.defaultDualModelEnabled ? "true" : "false"}
-                      onClick={() =>
+
+                    <OrchestrationModelRow
+                      label="规划模型"
+                      connections={connections}
+                      connectionId={settings.defaultPlannerConnectionId}
+                      modelId={settings.defaultPlannerModelId}
+                      effort={settings.defaultPlannerEffort}
+                      dimmed={!settings.defaultDualModelEnabled}
+                      onChange={(cid, mid, eff) =>
                         void onUpdateSettings({
-                          defaultDualModelEnabled: !settings.defaultDualModelEnabled,
+                          defaultPlannerConnectionId: cid,
+                          defaultPlannerModelId: mid,
+                          defaultPlannerEffort: eff,
                         })
                       }
-                    >
-                      <span className="v-switch-thumb" />
-                    </button>
+                    />
+
+                    <OrchestrationModelRow
+                      label="执行模型"
+                      connections={connections}
+                      connectionId={settings.defaultExecutorConnectionId}
+                      modelId={settings.defaultExecutorModelId}
+                      effort={settings.defaultExecutorEffort}
+                      dimmed={!settings.defaultDualModelEnabled}
+                      onChange={(cid, mid, eff) =>
+                        void onUpdateSettings({
+                          defaultExecutorConnectionId: cid,
+                          defaultExecutorModelId: mid,
+                          defaultExecutorEffort: eff,
+                        })
+                      }
+                    />
                   </div>
-                </div>
-
-                <RoleModelCard
-                  title="规划模型（Plan）"
-                  subtitle="仅开放只读工具查探工作区，整理方案后经 exit_plan_mode 移交；纯寒暄等简单问题直接回答"
-                  connections={connections}
-                  connectionId={settings.defaultPlannerConnectionId}
-                  modelId={settings.defaultPlannerModelId}
-                  effort={settings.defaultPlannerEffort}
-                  onChange={(cid, mid, eff) =>
-                    void onUpdateSettings({
-                      defaultPlannerConnectionId: cid,
-                      defaultPlannerModelId: mid,
-                      defaultPlannerEffort: eff,
-                    })
-                  }
-                />
-
-                <RoleModelCard
-                  title="执行模型（Execute）"
-                  subtitle="按规划方案落实文件写入、命令测试并输出最终答案；前提失真时可通过 enter_plan_mode 退回规划模型"
-                  connections={connections}
-                  connectionId={settings.defaultExecutorConnectionId}
-                  modelId={settings.defaultExecutorModelId}
-                  effort={settings.defaultExecutorEffort}
-                  onChange={(cid, mid, eff) =>
-                    void onUpdateSettings({
-                      defaultExecutorConnectionId: cid,
-                      defaultExecutorModelId: mid,
-                      defaultExecutorEffort: eff,
-                    })
-                  }
-                />
-
-                <div style={{ fontSize: 12, color: "var(--text-muted)", lineHeight: 1.55 }}>
-                  提示：以上为新建对话的全局默认值；在任意对话窗口左下角的模型选择器中，也可以随时临时切换「单模型」或单独更换当前对话的规划与执行模型。
-                </div>
+                </section>
               </>
             ) : null}
 

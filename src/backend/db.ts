@@ -508,6 +508,42 @@ export class VatreDatabase {
         next.defaultExecutorModelId,
         next.defaultExecutorEffort,
       );
+
+    // 设置中修改规划/执行协同策略后，同步至现有会话，做到“在设置里调好了就行”
+    const syncClauses: string[] = [];
+    const syncValues: Array<string | number> = [];
+    if (patch.defaultDualModelEnabled !== undefined) {
+      syncClauses.push("dual_model_enabled = ?");
+      syncValues.push(next.defaultDualModelEnabled ? 1 : 0);
+    }
+    if (patch.defaultPlannerConnectionId !== undefined) {
+      syncClauses.push("planner_connection_id = ?");
+      syncValues.push(next.defaultPlannerConnectionId);
+    }
+    if (patch.defaultPlannerModelId !== undefined) {
+      syncClauses.push("planner_model_id = ?");
+      syncValues.push(next.defaultPlannerModelId);
+    }
+    if (patch.defaultPlannerEffort !== undefined) {
+      syncClauses.push("planner_reasoning_effort = ?");
+      syncValues.push(next.defaultPlannerEffort);
+    }
+    if (patch.defaultExecutorConnectionId !== undefined) {
+      syncClauses.push("executor_connection_id = ?");
+      syncValues.push(next.defaultExecutorConnectionId);
+    }
+    if (patch.defaultExecutorModelId !== undefined) {
+      syncClauses.push("executor_model_id = ?");
+      syncValues.push(next.defaultExecutorModelId);
+    }
+    if (patch.defaultExecutorEffort !== undefined) {
+      syncClauses.push("executor_reasoning_effort = ?");
+      syncValues.push(next.defaultExecutorEffort);
+    }
+    if (syncClauses.length > 0) {
+      this.db.prepare(`UPDATE sessions SET ${syncClauses.join(", ")}`).run(...syncValues);
+    }
+
     return next;
   }
 

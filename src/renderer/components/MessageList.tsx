@@ -10,7 +10,7 @@ import type {
   WorkspaceCheckpoint,
 } from "../../shared/protocol";
 import { renderMarkdownHtml } from "../lib/markdown";
-import { DerivativeFieldCanvas } from "./DerivativeFieldCanvas";
+import { DerivativeFieldCanvas, STARTER_DERIVATIVE_PROMPT } from "./DerivativeFieldCanvas";
 import {
   ArrowRightMiniIcon,
   CheckIcon,
@@ -44,6 +44,7 @@ interface MessageListProps {
   onPreviewCheckpoint: (checkpointId: string) => Promise<void>;
   onRestoreCheckpoint: (checkpointId: string) => Promise<void>;
   onQuoteSelection: (quotedText: string) => void;
+  onFillStarterPrompt?: (promptText: string) => void;
 }
 
 function formatDuration(ms: number): string {
@@ -794,9 +795,11 @@ export const MessageList: React.FC<MessageListProps> = ({
   onPreviewCheckpoint,
   onRestoreCheckpoint,
   onQuoteSelection,
+  onFillStarterPrompt,
 }) => {
   const areaRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const levelSliderRef = useRef<HTMLInputElement>(null);
   const stickToBottomRef = useRef(true);
   const [activeTurnIdx, setActiveTurnIdx] = useState(0);
   const [selectionBubble, setSelectionBubble] = useState<{
@@ -891,15 +894,38 @@ export const MessageList: React.FC<MessageListProps> = ({
   if (messages.length === 0) {
     return (
       <div className="v-empty-stage">
-        <DerivativeFieldCanvas />
+        <DerivativeFieldCanvas sliderRef={levelSliderRef} />
         <div className="v-empty-fg">
-          <span style={{ color: "var(--accent)", opacity: 0.92 }}>
+          <span style={{ color: "var(--accent)", opacity: 0.94 }}>
             <VatreMark size={44} />
           </span>
           <h1 className="v-empty-title">准备就绪</h1>
           <p className="v-empty-sub">
             {modelLabel ? `当前模型：${modelLabel}` : "选择一个模型，开始新的数学或工程对话"}
           </p>
+          <div className="v-field-tools">
+            <input
+              ref={levelSliderRef}
+              type="range"
+              min="-1.9"
+              max="1.9"
+              step="0.05"
+              defaultValue="-0.25"
+              className="v-level-slider"
+              aria-label="调节水平参数 k 查看交点实根"
+              title="拖动调节水平线 y = k，查看函数图像实根交点"
+            />
+            {onFillStarterPrompt ? (
+              <button
+                type="button"
+                className="v-ghost-btn v-starter-btn"
+                onClick={() => onFillStarterPrompt(STARTER_DERIVATIVE_PROMPT)}
+              >
+                <span>试一道导数题</span>
+                <ArrowRightMiniIcon size={12} />
+              </button>
+            ) : null}
+          </div>
         </div>
       </div>
     );

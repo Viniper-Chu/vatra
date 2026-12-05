@@ -646,17 +646,44 @@ export const App: React.FC = () => {
   const handleUpdateSettings = async (patch: Partial<AppSettings>) => {
     const updated = await callRpc("settings.update", patch);
     setSettings(updated);
-    if (!activeSession) {
-      setDraftSelection((prev) => ({
-        ...prev,
-        dualModelEnabled: updated.defaultDualModelEnabled,
-        plannerConnectionId: updated.defaultPlannerConnectionId,
-        plannerModelId: updated.defaultPlannerModelId,
-        plannerReasoningEffort: updated.defaultPlannerEffort,
-        executorConnectionId: updated.defaultExecutorConnectionId,
-        executorModelId: updated.defaultExecutorModelId,
-        executorReasoningEffort: updated.defaultExecutorEffort,
-      }));
+
+    const orchPatch: Partial<DraftModelConfig> & {
+      dualModelEnabled?: boolean;
+      plannerConnectionId?: string;
+      plannerModelId?: string;
+      plannerReasoningEffort?: ReasoningEffort;
+      executorConnectionId?: string;
+      executorModelId?: string;
+      executorReasoningEffort?: ReasoningEffort;
+    } = {};
+    if (patch.defaultDualModelEnabled !== undefined) {
+      orchPatch.dualModelEnabled = updated.defaultDualModelEnabled;
+    }
+    if (patch.defaultPlannerConnectionId !== undefined) {
+      orchPatch.plannerConnectionId = updated.defaultPlannerConnectionId;
+    }
+    if (patch.defaultPlannerModelId !== undefined) {
+      orchPatch.plannerModelId = updated.defaultPlannerModelId;
+    }
+    if (patch.defaultPlannerEffort !== undefined) {
+      orchPatch.plannerReasoningEffort = updated.defaultPlannerEffort;
+    }
+    if (patch.defaultExecutorConnectionId !== undefined) {
+      orchPatch.executorConnectionId = updated.defaultExecutorConnectionId;
+    }
+    if (patch.defaultExecutorModelId !== undefined) {
+      orchPatch.executorModelId = updated.defaultExecutorModelId;
+    }
+    if (patch.defaultExecutorEffort !== undefined) {
+      orchPatch.executorReasoningEffort = updated.defaultExecutorEffort;
+    }
+
+    if (Object.keys(orchPatch).length > 0) {
+      setDraftSelection((prev) => ({ ...prev, ...orchPatch }));
+      setSessions((prev) => prev.map((s) => ({ ...s, ...orchPatch })));
+      setActiveSession((prev) =>
+        prev ? { ...prev, summary: { ...prev.summary, ...orchPatch } } : null,
+      );
     }
   };
 
@@ -1018,14 +1045,9 @@ export const App: React.FC = () => {
   };
 
   const currentConnection =
-    connections.find(
-      (c) =>
-        c.id === (draftSelection.dualModelEnabled ? draftSelection.executorConnectionId : draftSelection.connectionId),
-    ) ?? connections[0];
+    connections.find((c) => c.id === draftSelection.connectionId) ?? connections[0];
   const currentModel =
-    currentConnection?.models.find(
-      (m) => m.id === (draftSelection.dualModelEnabled ? draftSelection.executorModelId : draftSelection.modelId),
-    ) ?? currentConnection?.models[0];
+    currentConnection?.models.find((m) => m.id === draftSelection.modelId) ?? currentConnection?.models[0];
 
   const branchView = useMemo(
     () =>
@@ -1263,6 +1285,10 @@ export const App: React.FC = () => {
           onRestoreCheckpoint={handleRestoreCheckpoint}
           onQuoteSelection={(text) => {
             setQuotedText(text);
+            setComposerFocusKey((k) => k + 1);
+          }}
+          onFillStarterPrompt={(promptText) => {
+            handleDraftChange(promptText);
             setComposerFocusKey((k) => k + 1);
           }}
         />

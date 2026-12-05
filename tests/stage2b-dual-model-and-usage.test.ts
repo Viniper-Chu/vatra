@@ -479,4 +479,13 @@ test("3. usage.query 按时间窗口、模型与阶段精确聚合真实 Token �
     planPhase.totalTokens + execPhase.totalTokens + singlePhase.totalTokens,
     stats7d.totals.totalTokens,
   );
+
+  // 设置中调整“规划与执行”开关或执行档位后，现有会话应实时同步生效
+  await dispatchRpc(ctx, "settings.update", {
+    defaultDualModelEnabled: true,
+    defaultExecutorEffort: "high",
+  });
+  const synced = await dispatchRpc(ctx, "sessions.get", { sessionId: sess.id });
+  assert.equal(synced.summary.dualModelEnabled, true);
+  assert.equal(synced.summary.executorReasoningEffort, "high");
 });
