@@ -1,10 +1,10 @@
 import type { ReasoningEffort } from "../../shared/model-presets";
 import type {
+  AgentToolName,
   ChatMessage,
   ConnectionConfig,
   ConnectionTestResult,
   TurnUsage,
-  WorkspaceToolName,
 } from "../../shared/protocol";
 import { isLoopbackUrl, resolveLocalPolicy, type ResolvedLocalPolicy } from "../local-qwen-probe";
 import { readSseFrames } from "./sse-reader";
@@ -316,7 +316,7 @@ export const openAICompatibleAdapter: ProtocolAdapter = {
       yield {
         type: "tool-call",
         id: call.id,
-        name: call.name as WorkspaceToolName,
+        name: call.name as AgentToolName,
         argsJson: call.argsJson || "{}",
       };
     }

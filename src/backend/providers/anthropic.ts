@@ -1,9 +1,9 @@
 import type {
+  AgentToolName,
   ChatMessage,
   ConnectionConfig,
   ConnectionTestResult,
   TurnUsage,
-  WorkspaceToolName,
 } from "../../shared/protocol";
 import { readSseFrames } from "./sse-reader";
 import {
@@ -236,7 +236,7 @@ export const anthropicAdapter: ProtocolAdapter = {
       yield {
         type: "tool-call",
         id: call.id,
-        name: call.name as WorkspaceToolName,
+        name: call.name as AgentToolName,
         argsJson,
       };
     }

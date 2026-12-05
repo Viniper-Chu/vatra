@@ -1,15 +1,15 @@
 import type { ReasoningEffort } from "../../shared/model-presets";
 import type {
+  AgentToolName,
   ChatMessage,
   ConnectionConfig,
   ConnectionTestResult,
   TurnUsage,
-  WorkspaceToolName,
 } from "../../shared/protocol";
 import type { ResolvedLocalPolicy } from "../local-qwen-probe";
 
 export interface ToolSchemaDef {
-  name: WorkspaceToolName;
+  name: AgentToolName;
   description: string;
   inputSchema: Record<string, unknown>;
 }
@@ -17,7 +17,7 @@ export interface ToolSchemaDef {
 export type ProviderDeltaEvent =
   | { type: "reasoning-delta"; text: string }
   | { type: "text-delta"; text: string }
-  | { type: "tool-call"; id: string; name: WorkspaceToolName; argsJson: string }
+  | { type: "tool-call"; id: string; name: AgentToolName; argsJson: string }
   | { type: "usage"; usage: TurnUsage };
 
 export interface ProviderStreamOptions {

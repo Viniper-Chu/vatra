@@ -33,6 +33,29 @@ export type WorkspaceToolName =
   | "edit_file"
   | "run_command";
 
+export type AgentCoordinationToolName = "exit_plan_mode" | "enter_plan_mode";
+export type AgentToolName = WorkspaceToolName | AgentCoordinationToolName;
+
+export type AgentPhase = "single" | "plan" | "execute";
+
+export interface PlanHandoffRecord {
+  index: number;
+  plannerConnectionId: string;
+  plannerModelId: string;
+  plannerModelLabel: string;
+  plannerEffort: ReasoningEffort;
+  executorConnectionId: string;
+  executorModelId: string;
+  executorModelLabel: string;
+  executorEffort: ReasoningEffort;
+  plan: string;
+  replanReason?: string;
+  status: "planning" | "handed_off" | "completed";
+  startedAt: number;
+  handedOffAt?: number;
+  completedAt?: number;
+}
+
 export type ApprovalDecision = "approve_once" | "approve_session" | "deny";
 
 export interface ToolCallRecord {
@@ -56,7 +79,7 @@ export interface AgentStepRecord {
   content?: string;
   toolCalls: Array<{
     id: string;
-    name: WorkspaceToolName;
+    name: AgentToolName;
     argsJson: string;
     output: string;
     isError?: boolean;
@@ -133,6 +156,71 @@ export interface AppSettings {
   sidebarSortMode: SidebarSortMode;
   newSessionDraft: string;
   defaultPermissionMode: PermissionMode;
+  defaultDualModelEnabled: boolean;
+  defaultPlannerConnectionId: string;
+  defaultPlannerModelId: string;
+  defaultPlannerEffort: ReasoningEffort;
+  defaultExecutorConnectionId: string;
+  defaultExecutorModelId: string;
+  defaultExecutorEffort: ReasoningEffort;
+}
+
+export type UsageRangeKey = "1d" | "7d" | "30d" | "all";
+
+export interface UsageDailyBucket {
+  dateKey: string;
+  label: string;
+  uncachedInputTokens: number;
+  cacheReadTokens: number;
+  outputTokens: number;
+  reasoningTokens: number;
+  requests: number;
+}
+
+export interface UsageModelRow {
+  key: string;
+  connectionId: string;
+  connectionName: string;
+  modelId: string;
+  modelLabel: string;
+  requests: number;
+  planRequests: number;
+  executeRequests: number;
+  singleRequests: number;
+  inputTokens: number;
+  outputTokens: number;
+  reasoningTokens: number;
+  cacheReadTokens: number;
+  totalTokens: number;
+  cacheHitRate: number | null;
+  avgTokensPerSecond: number | null;
+}
+
+export interface UsagePhaseBreakdown {
+  phase: AgentPhase;
+  requests: number;
+  inputTokens: number;
+  outputTokens: number;
+  reasoningTokens: number;
+  totalTokens: number;
+}
+
+export interface UsageAnalyticsSummary {
+  range: UsageRangeKey;
+  totals: {
+    requests: number;
+    sessionsCount: number;
+    inputTokens: number;
+    outputTokens: number;
+    reasoningTokens: number;
+    cacheReadTokens: number;
+    totalTokens: number;
+    cacheHitRate: number | null;
+    avgTokensPerSecond: number | null;
+  };
+  buckets: UsageDailyBucket[];
+  byModel: UsageModelRow[];
+  byPhase: UsagePhaseBreakdown[];
 }
 
 export interface ProjectSummary {
@@ -199,6 +287,8 @@ export interface LocalModelStatus {
 export interface ThinkingSegment {
   index: number;
   text: string;
+  phase?: AgentPhase;
+  modelLabel?: string;
   startedAt: number;
   endedAt?: number;
   durationMs: number;
@@ -226,6 +316,7 @@ export interface ChatMessage {
   reasoningRaw?: string;
   thinkingSegments: ThinkingSegment[];
   toolCalls: ToolCallRecord[];
+  planHandoffs?: PlanHandoffRecord[];
   agentSteps?: AgentStepRecord[];
   usage?: TurnUsage;
   connectionId?: string;
@@ -244,6 +335,13 @@ export interface SessionSummary {
   connectionId: string;
   modelId: string;
   reasoningEffort: ReasoningEffort;
+  dualModelEnabled: boolean;
+  plannerConnectionId: string;
+  plannerModelId: string;
+  plannerReasoningEffort: ReasoningEffort;
+  executorConnectionId: string;
+  executorModelId: string;
+  executorReasoningEffort: ReasoningEffort;
   projectId: string | null;
   permissionMode: PermissionMode;
   workspaceDir: string | null;
@@ -282,6 +380,7 @@ export interface ConnectionTestResult {
 export const RPC_METHODS = [
   "bootstrap.load",
   "settings.update",
+  "usage.query",
   "connections.save",
   "connections.delete",
   "connections.test",
@@ -333,6 +432,10 @@ export interface VatreRpcMap {
   "settings.update": {
     params: Partial<AppSettings>;
     result: AppSettings;
+  };
+  "usage.query": {
+    params: { range: UsageRangeKey };
+    result: UsageAnalyticsSummary;
   };
   "connections.save": {
     params: ConnectionSaveInput;
@@ -386,6 +489,13 @@ export interface VatreRpcMap {
       connectionId?: string;
       modelId?: string;
       reasoningEffort?: ReasoningEffort;
+      dualModelEnabled?: boolean;
+      plannerConnectionId?: string;
+      plannerModelId?: string;
+      plannerReasoningEffort?: ReasoningEffort;
+      executorConnectionId?: string;
+      executorModelId?: string;
+      executorReasoningEffort?: ReasoningEffort;
       projectId?: string | null;
       permissionMode?: PermissionMode;
       workspaceDir?: string | null;
@@ -407,9 +517,16 @@ export interface VatreRpcMap {
   "sessions.updateModel": {
     params: {
       sessionId: string;
-      connectionId: string;
-      modelId: string;
-      reasoningEffort: ReasoningEffort;
+      connectionId?: string;
+      modelId?: string;
+      reasoningEffort?: ReasoningEffort;
+      dualModelEnabled?: boolean;
+      plannerConnectionId?: string;
+      plannerModelId?: string;
+      plannerReasoningEffort?: ReasoningEffort;
+      executorConnectionId?: string;
+      executorModelId?: string;
+      executorReasoningEffort?: ReasoningEffort;
     };
     result: SessionSummary;
   };
@@ -576,6 +693,8 @@ export type ChatStreamEvent =
       messageId: string;
       segmentIndex: number;
       startedAt: number;
+      phase?: AgentPhase;
+      modelLabel?: string;
     }
   | {
       type: "thinking.delta";
@@ -593,6 +712,26 @@ export type ChatStreamEvent =
       segmentIndex: number;
       durationMs: number;
       tokens: number;
+    }
+  | {
+      type: "plan.started";
+      sessionId: string;
+      messageId: string;
+      handoff: PlanHandoffRecord;
+    }
+  | {
+      type: "plan.handoff";
+      sessionId: string;
+      messageId: string;
+      handoff: PlanHandoffRecord;
+      resetContent: boolean;
+    }
+  | {
+      type: "plan.completed";
+      sessionId: string;
+      messageId: string;
+      handoffIndex: number;
+      completedAt: number;
     }
   | {
       type: "text.delta";

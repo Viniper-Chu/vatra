@@ -90,6 +90,42 @@ export const WORKSPACE_TOOL_DEFS: ToolSchemaDef[] = [
   },
 ];
 
+export const READ_ONLY_WORKSPACE_TOOL_DEFS: ToolSchemaDef[] = WORKSPACE_TOOL_DEFS.filter(
+  (t) => t.name === "list_files" || t.name === "search_text" || t.name === "read_file",
+);
+
+export const EXIT_PLAN_MODE_TOOL_DEF: ToolSchemaDef = {
+  name: "exit_plan_mode",
+  description:
+    "在完成分析与规划后调用此工具，将清晰可执行的分步方案正式移交给执行模型落实修改与生成最终回答。",
+  inputSchema: {
+    type: "object",
+    properties: {
+      plan: {
+        type: "string",
+        description: "结构化执行方案（目标拆解、涉及文件/公式步骤、核验方式及需要重审的条件）",
+      },
+    },
+    required: ["plan"],
+  },
+};
+
+export const ENTER_PLAN_MODE_TOOL_DEF: ToolSchemaDef = {
+  name: "enter_plan_mode",
+  description:
+    "当现有执行方案的前提假设在现场被推翻、目标存在重大歧义或需重新决策时，退回规划模型重审方案。",
+  inputSchema: {
+    type: "object",
+    properties: {
+      reason: {
+        type: "string",
+        description: "说明具体发现的偏差、冲突或需要规划模型重新决策的问题",
+      },
+    },
+    required: ["reason"],
+  },
+};
+
 function realpathOfClosestExisting(targetAbs: string): string {
   let cursor = targetAbs;
   const missingTail: string[] = [];

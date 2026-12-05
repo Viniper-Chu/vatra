@@ -78,6 +78,32 @@ function pickDefaultSelection(
   };
 }
 
+function resolveValidatedModelSelection(
+  ctx: RpcContext,
+  connectionId: string | undefined,
+  modelId: string | undefined,
+  effort: ReasoningEffort | undefined,
+  fallback: { connectionId: string; modelId: string; reasoningEffort: ReasoningEffort },
+  strict = false,
+): { connectionId: string; modelId: string; reasoningEffort: ReasoningEffort } {
+  const connId = connectionId ?? fallback.connectionId;
+  const conn = ctx.db.getConnection(connId) ?? (strict ? undefined : ctx.db.listConnections()[0]);
+  if (!conn) throw new Error("所选模型连接不存在。");
+  const merged = mergeLocalPolicyIntoConnection(conn);
+  const chosenModelId = modelId ?? (conn.id === fallback.connectionId ? fallback.modelId : merged.defaultModelId);
+  const modelMeta = merged.models.find((m) => m.id === chosenModelId) ?? (strict ? undefined : merged.models[0]);
+  if (!modelMeta) throw new Error("所选模型未在连接中登记。");
+  const desiredEffort = effort ?? fallback.reasoningEffort;
+  const validEffort = modelMeta.supportedEfforts.includes(desiredEffort)
+    ? desiredEffort
+    : modelMeta.supportedEfforts[0];
+  return {
+    connectionId: merged.id,
+    modelId: modelMeta.id,
+    reasoningEffort: validEffort,
+  };
+}
+
 export async function dispatchRpc<M extends RpcMethod>(
   ctx: RpcContext,
   method: M,
@@ -114,6 +140,11 @@ export async function dispatchRpc<M extends RpcMethod>(
         ctx.onThemeChange?.(updated.themeMode);
       }
       return updated as VatreRpcMap[M]["result"];
+    }
+
+    case "usage.query": {
+      const p = params as VatreRpcMap["usage.query"]["params"];
+      return ctx.db.queryUsageAnalytics(p?.range ?? "7d") as VatreRpcMap[M]["result"];
     }
 
     case "connections.save": {
@@ -276,29 +307,43 @@ export async function dispatchRpc<M extends RpcMethod>(
 
     case "sessions.create": {
       const p = params as VatreRpcMap["sessions.create"]["params"];
+      const settings = ctx.db.getSettings();
       const connections = ctx.db.listConnections();
       const statuses = await resolveAllLocalStatuses(connections);
       const fallback = pickDefaultSelection(connections, statuses);
-      const connectionId = p.connectionId ?? fallback.connectionId;
-      const conn = connections.find((c) => c.id === connectionId) ?? connections[0];
-      const merged = conn ? mergeLocalPolicyIntoConnection(conn, statuses[conn.id]) : undefined;
-      const modelId = p.modelId ?? merged?.defaultModelId ?? fallback.modelId;
-      const modelMeta = merged?.models.find((m) => m.id === modelId) ?? merged?.models[0];
-      const supported = modelMeta?.supportedEfforts ?? ["low"];
-      const reasoningEffort: ReasoningEffort =
-        p.reasoningEffort && supported.includes(p.reasoningEffort)
-          ? p.reasoningEffort
-          : supported.includes(fallback.reasoningEffort)
-            ? fallback.reasoningEffort
-            : supported[0];
+      const single = resolveValidatedModelSelection(ctx, p.connectionId, p.modelId, p.reasoningEffort, fallback);
+      const planner = resolveValidatedModelSelection(
+        ctx,
+        p.plannerConnectionId ?? settings.defaultPlannerConnectionId,
+        p.plannerModelId ?? settings.defaultPlannerModelId,
+        p.plannerReasoningEffort ?? settings.defaultPlannerEffort,
+        {
+          ...single,
+          reasoningEffort: "high",
+        },
+      );
+      const executor = resolveValidatedModelSelection(
+        ctx,
+        p.executorConnectionId ?? settings.defaultExecutorConnectionId,
+        p.executorModelId ?? settings.defaultExecutorModelId,
+        p.executorReasoningEffort ?? settings.defaultExecutorEffort,
+        single,
+      );
 
       const validProjectId = p.projectId && ctx.db.getProject(p.projectId) ? p.projectId : null;
       const summary = ctx.db.createSession({
         id: `sess_${randomUUID()}`,
         title: "新对话",
-        connectionId: merged?.id ?? connectionId,
-        modelId,
-        reasoningEffort,
+        connectionId: single.connectionId,
+        modelId: single.modelId,
+        reasoningEffort: single.reasoningEffort,
+        dualModelEnabled: p.dualModelEnabled ?? settings.defaultDualModelEnabled,
+        plannerConnectionId: planner.connectionId,
+        plannerModelId: planner.modelId,
+        plannerReasoningEffort: planner.reasoningEffort,
+        executorConnectionId: executor.connectionId,
+        executorModelId: executor.modelId,
+        executorReasoningEffort: executor.reasoningEffort,
         projectId: validProjectId,
         permissionMode: p.permissionMode,
         workspaceDir: p.workspaceDir ?? null,
@@ -351,15 +396,74 @@ export async function dispatchRpc<M extends RpcMethod>(
 
     case "sessions.updateModel": {
       const p = params as VatreRpcMap["sessions.updateModel"]["params"];
-      const conn = ctx.db.getConnection(p.connectionId);
-      if (!conn) throw new Error("所选模型连接不存在。");
-      const merged = mergeLocalPolicyIntoConnection(conn);
-      const modelMeta = merged.models.find((m) => m.id === p.modelId);
-      if (!modelMeta) throw new Error("所选模型未在连接中登记。");
-      const validEffort = modelMeta.supportedEfforts.includes(p.reasoningEffort)
-        ? p.reasoningEffort
-        : modelMeta.supportedEfforts[0];
-      const summary = ctx.db.updateSessionModel(p.sessionId, p.connectionId, p.modelId, validEffort, runningIds);
+      const existing = ctx.db.getSessionSummary(p.sessionId, runningIds);
+      if (!existing) throw new Error("会话不存在。");
+
+      const patch: Parameters<typeof ctx.db.updateSessionModel>[1] = {};
+      if (p.dualModelEnabled !== undefined) {
+        patch.dualModelEnabled = p.dualModelEnabled;
+      }
+      if (p.connectionId !== undefined || p.modelId !== undefined || p.reasoningEffort !== undefined) {
+        const nextSingle = resolveValidatedModelSelection(
+          ctx,
+          p.connectionId,
+          p.modelId,
+          p.reasoningEffort,
+          {
+            connectionId: existing.connectionId,
+            modelId: existing.modelId,
+            reasoningEffort: existing.reasoningEffort,
+          },
+          true,
+        );
+        patch.connectionId = nextSingle.connectionId;
+        patch.modelId = nextSingle.modelId;
+        patch.reasoningEffort = nextSingle.reasoningEffort;
+      }
+      if (
+        p.plannerConnectionId !== undefined ||
+        p.plannerModelId !== undefined ||
+        p.plannerReasoningEffort !== undefined
+      ) {
+        const nextPlanner = resolveValidatedModelSelection(
+          ctx,
+          p.plannerConnectionId,
+          p.plannerModelId,
+          p.plannerReasoningEffort,
+          {
+            connectionId: existing.plannerConnectionId,
+            modelId: existing.plannerModelId,
+            reasoningEffort: existing.plannerReasoningEffort,
+          },
+          true,
+        );
+        patch.plannerConnectionId = nextPlanner.connectionId;
+        patch.plannerModelId = nextPlanner.modelId;
+        patch.plannerReasoningEffort = nextPlanner.reasoningEffort;
+      }
+      if (
+        p.executorConnectionId !== undefined ||
+        p.executorModelId !== undefined ||
+        p.executorReasoningEffort !== undefined
+      ) {
+        const nextExecutor = resolveValidatedModelSelection(
+          ctx,
+          p.executorConnectionId,
+          p.executorModelId,
+          p.executorReasoningEffort,
+          {
+            connectionId: existing.executorConnectionId,
+            modelId: existing.executorModelId,
+            reasoningEffort: existing.executorReasoningEffort,
+          },
+          true,
+        );
+        patch.executorConnectionId = nextExecutor.connectionId;
+        patch.executorModelId = nextExecutor.modelId;
+        patch.executorReasoningEffort = nextExecutor.reasoningEffort;
+      }
+
+      const summary = ctx.db.updateSessionModel(p.sessionId, patch, runningIds);
       if (!summary) throw new Error("会话不存在。");
       return summary as VatreRpcMap[M]["result"];
     }

@@ -11,6 +11,7 @@ import type {
   ConnectionSaveInput,
   LocalModelStatus,
   PermissionMode,
+  PlanHandoffRecord,
   ProjectSummary,
   SandboxStatusDetail,
   SessionDetail,
@@ -21,11 +22,11 @@ import type {
   WorkspaceCheckpoint,
 } from "../shared/protocol";
 import { CheckpointDiffModal } from "./components/CheckpointDiffModal";
-import { Composer } from "./components/Composer";
+import { Composer, type DraftModelConfig } from "./components/Composer";
 import { FolderIcon, GitBranchSandboxIcon, PlusIcon, SidebarToggleIcon } from "./components/Icons";
 import { MessageList } from "./components/MessageList";
 import { ProjectSettingsModal } from "./components/ProjectSettingsModal";
-import { SettingsModal } from "./components/SettingsModal";
+import { SettingsModal, type SettingsTab } from "./components/SettingsModal";
 import { Sidebar } from "./components/Sidebar";
 import {
   callRpc,
@@ -68,6 +69,17 @@ function upsertCheckpoint(
   return [...list, incoming];
 }
 
+function upsertPlanHandoff(
+  list: PlanHandoffRecord[],
+  incoming: PlanHandoffRecord,
+): PlanHandoffRecord[] {
+  const idx = list.findIndex((h) => h.index === incoming.index);
+  if (idx >= 0) {
+    return list.map((h, i) => (i === idx ? incoming : h));
+  }
+  return [...list, incoming];
+}
+
 function folderBaseName(folderPath: string | null | undefined): string {
   if (!folderPath) return "";
   const trimmed = folderPath.replace(/[/\\]+$/u, "");
@@ -99,11 +111,39 @@ function applyStreamEventToAllMessages(
           {
             index: event.segmentIndex,
             text: "",
+            ...(event.phase ? { phase: event.phase } : {}),
+            ...(event.modelLabel ? { modelLabel: event.modelLabel } : {}),
             startedAt: event.startedAt,
             durationMs: 0,
             tokens: 0,
           },
         ],
+      };
+    }
+
+    if (event.type === "plan.started") {
+      return {
+        ...m,
+        planHandoffs: upsertPlanHandoff(m.planHandoffs ?? [], event.handoff),
+      };
+    }
+
+    if (event.type === "plan.handoff") {
+      return {
+        ...m,
+        ...(event.resetContent ? { content: "" } : {}),
+        planHandoffs: upsertPlanHandoff(m.planHandoffs ?? [], event.handoff),
+      };
+    }
+
+    if (event.type === "plan.completed") {
+      return {
+        ...m,
+        planHandoffs: (m.planHandoffs ?? []).map((h) =>
+          h.index === event.handoffIndex
+            ? { ...h, status: "completed", completedAt: event.completedAt }
+            : h,
+        ),
       };
     }
 
@@ -173,6 +213,13 @@ export const App: React.FC = () => {
     sidebarSortMode: "project",
     newSessionDraft: "",
     defaultPermissionMode: "ask",
+    defaultDualModelEnabled: false,
+    defaultPlannerConnectionId: "conn-local-qwen4",
+    defaultPlannerModelId: "qwen4-35b-a3b",
+    defaultPlannerEffort: "high",
+    defaultExecutorConnectionId: "conn-local-qwen4",
+    defaultExecutorModelId: "qwen4-35b-a3b",
+    defaultExecutorEffort: "low",
   });
   const [connections, setConnections] = useState<ConnectionConfig[]>([]);
   const [modelStatuses, setModelStatuses] = useState<Record<string, LocalModelStatus>>({});
@@ -183,18 +230,22 @@ export const App: React.FC = () => {
   const [quotedText, setQuotedText] = useState<string | null>(null);
   const [composerFocusKey, setComposerFocusKey] = useState(0);
 
-  const [draftSelection, setDraftSelection] = useState<{
-    connectionId: string;
-    modelId: string;
-    reasoningEffort: ReasoningEffort;
-  }>({
+  const [draftSelection, setDraftSelection] = useState<DraftModelConfig>({
     connectionId: "conn-local-qwen4",
     modelId: "qwen4-35b-a3b",
     reasoningEffort: "low",
+    dualModelEnabled: false,
+    plannerConnectionId: "conn-local-qwen4",
+    plannerModelId: "qwen4-35b-a3b",
+    plannerReasoningEffort: "high",
+    executorConnectionId: "conn-local-qwen4",
+    executorModelId: "qwen4-35b-a3b",
+    executorReasoningEffort: "low",
   });
   const [draftPermissionMode, setDraftPermissionMode] = useState<PermissionMode>("ask");
 
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>("general");
   const [editingProject, setEditingProject] = useState<ProjectSummary | null>(null);
   const [diffDetail, setDiffDetail] = useState<CheckpointDetail | null>(null);
 
@@ -257,20 +308,32 @@ export const App: React.FC = () => {
           connectionId: data.activeSession.summary.connectionId,
           modelId: data.activeSession.summary.modelId,
           reasoningEffort: data.activeSession.summary.reasoningEffort,
+          dualModelEnabled: data.activeSession.summary.dualModelEnabled,
+          plannerConnectionId: data.activeSession.summary.plannerConnectionId,
+          plannerModelId: data.activeSession.summary.plannerModelId,
+          plannerReasoningEffort: data.activeSession.summary.plannerReasoningEffort,
+          executorConnectionId: data.activeSession.summary.executorConnectionId,
+          executorModelId: data.activeSession.summary.executorModelId,
+          executorReasoningEffort: data.activeSession.summary.executorReasoningEffort,
         });
       } else {
         const initGlobal = data.settings.newSessionDraft ?? "";
         setDraftText(initGlobal);
         latestDraftRef.current = { sessionId: null, text: initGlobal };
-        if (data.connections[0]) {
-          const c = data.connections[0];
-          const m = c.models.find((x) => x.id === c.defaultModelId) ?? c.models[0];
-          setDraftSelection({
-            connectionId: c.id,
-            modelId: m.id,
-            reasoningEffort: m.supportedEfforts.includes("low") ? "low" : m.supportedEfforts[0],
-          });
-        }
+        const c = data.connections[0];
+        const m = c ? c.models.find((x) => x.id === c.defaultModelId) ?? c.models[0] : undefined;
+        setDraftSelection({
+          connectionId: c?.id ?? "conn-local-qwen4",
+          modelId: m?.id ?? "qwen4-35b-a3b",
+          reasoningEffort: m ? (m.supportedEfforts.includes("low") ? "low" : m.supportedEfforts[0]) : "low",
+          dualModelEnabled: data.settings.defaultDualModelEnabled,
+          plannerConnectionId: data.settings.defaultPlannerConnectionId,
+          plannerModelId: data.settings.defaultPlannerModelId,
+          plannerReasoningEffort: data.settings.defaultPlannerEffort,
+          executorConnectionId: data.settings.defaultExecutorConnectionId,
+          executorModelId: data.settings.defaultExecutorModelId,
+          executorReasoningEffort: data.settings.defaultExecutorEffort,
+        });
       }
       setReady(true);
     })();
@@ -453,9 +516,7 @@ export const App: React.FC = () => {
       setSandboxInfo(null);
       setSandboxError(null);
       const created = await callRpc("sessions.create", {
-        connectionId: draftSelection.connectionId,
-        modelId: draftSelection.modelId,
-        reasoningEffort: draftSelection.reasoningEffort,
+        ...draftSelection,
         projectId,
         permissionMode: settings.defaultPermissionMode,
       });
@@ -503,6 +564,13 @@ export const App: React.FC = () => {
       connectionId: detail.summary.connectionId,
       modelId: detail.summary.modelId,
       reasoningEffort: detail.summary.reasoningEffort,
+      dualModelEnabled: detail.summary.dualModelEnabled,
+      plannerConnectionId: detail.summary.plannerConnectionId,
+      plannerModelId: detail.summary.plannerModelId,
+      plannerReasoningEffort: detail.summary.plannerReasoningEffort,
+      executorConnectionId: detail.summary.executorConnectionId,
+      executorModelId: detail.summary.executorModelId,
+      executorReasoningEffort: detail.summary.executorReasoningEffort,
     });
   };
 
@@ -532,6 +600,13 @@ export const App: React.FC = () => {
           connectionId: nextDetail.summary.connectionId,
           modelId: nextDetail.summary.modelId,
           reasoningEffort: nextDetail.summary.reasoningEffort,
+          dualModelEnabled: nextDetail.summary.dualModelEnabled,
+          plannerConnectionId: nextDetail.summary.plannerConnectionId,
+          plannerModelId: nextDetail.summary.plannerModelId,
+          plannerReasoningEffort: nextDetail.summary.plannerReasoningEffort,
+          executorConnectionId: nextDetail.summary.executorConnectionId,
+          executorModelId: nextDetail.summary.executorModelId,
+          executorReasoningEffort: nextDetail.summary.executorReasoningEffort,
         });
       } else {
         setActiveSession(null);
@@ -567,6 +642,28 @@ export const App: React.FC = () => {
       setDraftPermissionMode(updated.defaultPermissionMode);
     }
   };
+
+  const handleUpdateSettings = async (patch: Partial<AppSettings>) => {
+    const updated = await callRpc("settings.update", patch);
+    setSettings(updated);
+    if (!activeSession) {
+      setDraftSelection((prev) => ({
+        ...prev,
+        dualModelEnabled: updated.defaultDualModelEnabled,
+        plannerConnectionId: updated.defaultPlannerConnectionId,
+        plannerModelId: updated.defaultPlannerModelId,
+        plannerReasoningEffort: updated.defaultPlannerEffort,
+        executorConnectionId: updated.defaultExecutorConnectionId,
+        executorModelId: updated.defaultExecutorModelId,
+        executorReasoningEffort: updated.defaultExecutorEffort,
+      }));
+    }
+  };
+
+  const openSettingsAt = useCallback((tab: SettingsTab = "general") => {
+    setSettingsTab(tab);
+    setSettingsOpen(true);
+  }, []);
 
   const handleOrganizeSessions = async (params: {
     sessionId?: string;
@@ -627,26 +724,16 @@ export const App: React.FC = () => {
     setProjects(next);
   };
 
-  const handleSelectModel = async (
-    connectionId: string,
-    modelId: string,
-    reasoningEffort: ReasoningEffort,
-  ) => {
-    setDraftSelection({ connectionId, modelId, reasoningEffort });
+  const handleUpdateModelConfig = async (patch: Partial<DraftModelConfig>) => {
+    setDraftSelection((prev) => ({ ...prev, ...patch }));
     if (activeSession) {
       const updated = await callRpc("sessions.updateModel", {
         sessionId: activeSession.summary.id,
-        connectionId,
-        modelId,
-        reasoningEffort,
+        ...patch,
       });
       setSessions((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
       setActiveSession((prev) => (prev ? { ...prev, summary: updated } : null));
     }
-  };
-
-  const handleSelectEffort = async (effort: ReasoningEffort) => {
-    await handleSelectModel(draftSelection.connectionId, draftSelection.modelId, effort);
   };
 
   const handleChangePermissionMode = async (mode: PermissionMode) => {
@@ -668,9 +755,7 @@ export const App: React.FC = () => {
     setSandboxError(null);
     if (!activeSession) {
       const created = await callRpc("sessions.create", {
-        connectionId: draftSelection.connectionId,
-        modelId: draftSelection.modelId,
-        reasoningEffort: draftSelection.reasoningEffort,
+        ...draftSelection,
         permissionMode: draftPermissionMode,
         workspaceDir: dir,
       });
@@ -785,9 +870,7 @@ export const App: React.FC = () => {
       await callRpc("sessions.saveDraft", { sessionId: null, draftText: "" });
       setSettings((prev) => ({ ...prev, newSessionDraft: "" }));
       const created = await callRpc("sessions.create", {
-        connectionId: draftSelection.connectionId,
-        modelId: draftSelection.modelId,
-        reasoningEffort: draftSelection.reasoningEffort,
+        ...draftSelection,
         permissionMode: draftPermissionMode,
       });
       targetId = created.summary.id;
@@ -935,10 +1018,14 @@ export const App: React.FC = () => {
   };
 
   const currentConnection =
-    connections.find((c) => c.id === draftSelection.connectionId) ?? connections[0];
+    connections.find(
+      (c) =>
+        c.id === (draftSelection.dualModelEnabled ? draftSelection.executorConnectionId : draftSelection.connectionId),
+    ) ?? connections[0];
   const currentModel =
-    currentConnection?.models.find((m) => m.id === draftSelection.modelId) ??
-    currentConnection?.models[0];
+    currentConnection?.models.find(
+      (m) => m.id === (draftSelection.dualModelEnabled ? draftSelection.executorModelId : draftSelection.modelId),
+    ) ?? currentConnection?.models[0];
 
   const branchView = useMemo(
     () =>
@@ -978,7 +1065,7 @@ export const App: React.FC = () => {
           onReorderProjects={handleReorderProjects}
           onOpenProjectSettings={(proj) => setEditingProject(proj)}
           onPickDirectory={pickProjectDirectory}
-          onOpenSettings={() => setSettingsOpen(true)}
+          onOpenSettings={() => openSettingsAt("general")}
         />
       ) : null}
 
@@ -1183,9 +1270,7 @@ export const App: React.FC = () => {
         <Composer
           connections={connections}
           modelStatuses={modelStatuses}
-          selectedConnectionId={draftSelection.connectionId}
-          selectedModelId={draftSelection.modelId}
-          selectedEffort={draftSelection.reasoningEffort}
+          modelConfig={draftSelection}
           permissionMode={effectivePermissionMode}
           hasWorkspace={Boolean(effectiveWorkspaceDir)}
           draftText={draftText}
@@ -1197,8 +1282,7 @@ export const App: React.FC = () => {
           focusRequestKey={composerFocusKey}
           onDraftChange={handleDraftChange}
           onClearQuotedText={() => setQuotedText(null)}
-          onSelectModel={(cid, mid, eff) => void handleSelectModel(cid, mid, eff)}
-          onSelectEffort={(eff) => void handleSelectEffort(eff)}
+          onUpdateModelConfig={(patch) => void handleUpdateModelConfig(patch)}
           onChangePermissionMode={handleChangePermissionMode}
           onSearchWorkspaceFiles={handleSearchWorkspaceFiles}
           onBindDirectoryQuick={handleQuickBindDirectory}
@@ -1209,20 +1293,23 @@ export const App: React.FC = () => {
           onClearQueue={handleClearQueue}
           onStop={handleStop}
           onRefreshStatus={handleRefreshStatus}
-          onOpenSettings={() => setSettingsOpen(true)}
+          onOpenSettings={(tab) => openSettingsAt(tab ?? "connections")}
         />
       </main>
 
       <SettingsModal
         open={settingsOpen}
+        initialTab={settingsTab}
         settings={settings}
         connections={connections}
         onClose={() => setSettingsOpen(false)}
         onUpdateTheme={handleUpdateTheme}
         onUpdateDefaultPermission={handleUpdateDefaultPermission}
+        onUpdateSettings={handleUpdateSettings}
         onSaveConnection={handleSaveConnection}
         onDeleteConnection={handleDeleteConnection}
         onTestConnection={(params) => callRpc("connections.test", params)}
+        onQueryUsage={(range) => callRpc("usage.query", { range })}
       />
 
       <ProjectSettingsModal

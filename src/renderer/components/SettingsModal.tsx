@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import {
   PROTOCOL_LABELS,
   REASONING_EFFORTS,
@@ -20,20 +20,36 @@ import {
   type ConnectionTestResult,
   type PermissionMode,
   type ThemeMode,
+  type UsageAnalyticsSummary,
+  type UsageRangeKey,
 } from "../../shared/protocol";
 import { FullAccessConfirmModal } from "./FullAccessConfirmModal";
-import { CloseIcon, PlusIcon } from "./Icons";
+import {
+  ArrowRightMiniIcon,
+  ChartBarIcon,
+  CloseIcon,
+  LinkPlugIcon,
+  PlusIcon,
+  RefreshIcon,
+  SlidersIcon,
+  SplitModelIcon,
+} from "./Icons";
+
+export type SettingsTab = "general" | "orchestration" | "connections" | "usage";
 
 interface SettingsModalProps {
   open: boolean;
+  initialTab?: SettingsTab;
   settings: AppSettings;
   connections: ConnectionConfig[];
   onClose: () => void;
   onUpdateTheme: (mode: ThemeMode) => Promise<void>;
   onUpdateDefaultPermission: (mode: PermissionMode) => Promise<void>;
+  onUpdateSettings: (patch: Partial<AppSettings>) => Promise<void>;
   onSaveConnection: (input: ConnectionSaveInput) => Promise<void>;
   onDeleteConnection: (id: string) => Promise<void>;
   onTestConnection: (params: { id?: string; draft?: ConnectionSaveInput }) => Promise<ConnectionTestResult>;
+  onQueryUsage: (range: UsageRangeKey) => Promise<UsageAnalyticsSummary>;
 }
 
 const THEME_OPTIONS: Array<{ id: ThemeMode; label: string }> = [
@@ -42,17 +58,131 @@ const THEME_OPTIONS: Array<{ id: ThemeMode; label: string }> = [
   { id: "system", label: "跟随系统" },
 ];
 
+const NAV_TABS: Array<{ id: SettingsTab; label: string; icon: React.ReactNode }> = [
+  { id: "general", label: "通用", icon: <SlidersIcon size={14} /> },
+  { id: "orchestration", label: "模型与协同", icon: <SplitModelIcon size={14} /> },
+  { id: "connections", label: "连接与协议", icon: <LinkPlugIcon size={14} /> },
+  { id: "usage", label: "用量与 Token", icon: <ChartBarIcon size={14} /> },
+];
+
+const USAGE_RANGES: Array<{ id: UsageRangeKey; label: string }> = [
+  { id: "1d", label: "今日" },
+  { id: "7d", label: "近 7 天" },
+  { id: "30d", label: "近 30 天" },
+  { id: "all", label: "全部" },
+];
+
+const PHASE_LABELS: Record<"single" | "plan" | "execute", string> = {
+  single: "单模型直答",
+  plan: "规划阶段",
+  execute: "执行阶段",
+};
+
+function formatCompactTokens(val: number): string {
+  if (val >= 1_000_000) return `${(val / 1_000_000).toFixed(2)}M`;
+  if (val >= 10_000) return `${(val / 1_000).toFixed(1)}K`;
+  return val.toLocaleString();
+}
+
+const RoleModelCard: React.FC<{
+  title: string;
+  subtitle: string;
+  connections: ConnectionConfig[];
+  connectionId: string;
+  modelId: string;
+  effort: ReasoningEffort;
+  onChange: (nextConnId: string, nextModelId: string, nextEffort: ReasoningEffort) => void;
+}> = ({ title, subtitle, connections, connectionId, modelId, effort, onChange }) => {
+  const activeConn = connections.find((c) => c.id === connectionId) ?? connections[0];
+  const activeModel = activeConn?.models.find((m) => m.id === modelId) ?? activeConn?.models[0];
+  const supportedEfforts = activeModel?.supportedEfforts ?? ["low"];
+  const currentValue = activeConn && activeModel ? `${activeConn.id}::${activeModel.id}` : "";
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+      <div>
+        <div style={{ fontWeight: 500, fontSize: 13.5 }}>{title}</div>
+        <div style={{ fontSize: 12, color: "var(--text-muted)" }}>{subtitle}</div>
+      </div>
+
+      <div className="v-grouped-panel">
+        <label className="v-grouped-row">
+          <span className="v-grouped-label">默认模型</span>
+          <select
+            className="v-select-inline"
+            aria-label={title}
+            value={currentValue}
+            onChange={(e) => {
+              const [nextCid, nextMid] = e.target.value.split("::");
+              const conn = connections.find((c) => c.id === nextCid);
+              const model = conn?.models.find((m) => m.id === nextMid);
+              if (!conn || !model) return;
+              const nextEffort = model.supportedEfforts.includes(effort)
+                ? effort
+                : model.supportedEfforts[0];
+              onChange(conn.id, model.id, nextEffort);
+            }}
+          >
+            {connections.map((conn) => (
+              <optgroup key={conn.id} label={conn.name}>
+                {conn.models.map((m) => (
+                  <option key={`${conn.id}::${m.id}`} value={`${conn.id}::${m.id}`}>
+                    {m.label}
+                  </option>
+                ))}
+              </optgroup>
+            ))}
+          </select>
+        </label>
+
+        <div className="v-grouped-row">
+          <span className="v-grouped-label">默认思考强度</span>
+          <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "flex-end", gap: 2 }}>
+            {REASONING_EFFORTS.map((ef) => {
+              const supported = supportedEfforts.includes(ef);
+              const active = supported && effort === ef;
+              return (
+                <button
+                  key={ef}
+                  type="button"
+                  disabled={!supported}
+                  className="v-ghost-btn"
+                  data-active={active ? "true" : "false"}
+                  style={{ padding: "2.5px 7px", fontSize: 11.5, borderRadius: 6.5 }}
+                  onClick={() => {
+                    if (activeConn && activeModel) {
+                      onChange(activeConn.id, activeModel.id, ef);
+                    }
+                  }}
+                >
+                  {REASONING_EFFORT_LABELS[ef]}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
 export const SettingsModal: React.FC<SettingsModalProps> = ({
   open,
+  initialTab = "general",
   settings,
   connections,
   onClose,
   onUpdateTheme,
   onUpdateDefaultPermission,
+  onUpdateSettings,
   onSaveConnection,
   onDeleteConnection,
   onTestConnection,
+  onQueryUsage,
 }) => {
+  const [activeTab, setActiveTab] = useState<SettingsTab>(initialTab);
+
+  // 连接管理表单态
   const [selectedId, setSelectedId] = useState<string | "new">(connections[0]?.id ?? "new");
   const [presetId, setPresetId] = useState<VendorPresetId>("local-qwen4");
   const [protocol, setProtocol] = useState<ProviderProtocol>("openai-chat");
@@ -67,6 +197,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [testResult, setTestResult] = useState<ConnectionTestResult | null>(null);
   const [errorText, setErrorText] = useState<string | null>(null);
   const [confirmingFullAccess, setConfirmingFullAccess] = useState(false);
+
+  // 用量统计状态
+  const [usageRange, setUsageRange] = useState<UsageRangeKey>("7d");
+  const [usageData, setUsageData] = useState<UsageAnalyticsSummary | null>(null);
+  const [usageLoading, setUsageLoading] = useState(false);
 
   const loadFromConnection = (conn: ConnectionConfig) => {
     setSelectedId(conn.id);
@@ -97,13 +232,34 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     setErrorText(null);
   };
 
+  const fetchUsage = useCallback(
+    async (range: UsageRangeKey) => {
+      setUsageLoading(true);
+      try {
+        const res = await onQueryUsage(range);
+        setUsageData(res);
+      } finally {
+        setUsageLoading(false);
+      }
+    },
+    [onQueryUsage],
+  );
+
   useEffect(() => {
     if (!open) return;
-    if (selectedId === "new") return;
-    const matched = connections.find((c) => c.id === selectedId) ?? connections[0];
-    if (matched) loadFromConnection(matched);
-    else startNewWithPreset("deepseek");
-  }, [open]);
+    setActiveTab(initialTab);
+    if (selectedId !== "new") {
+      const matched = connections.find((c) => c.id === selectedId) ?? connections[0];
+      if (matched) loadFromConnection(matched);
+      else startNewWithPreset("deepseek");
+    }
+  }, [open, initialTab]);
+
+  useEffect(() => {
+    if (open && activeTab === "usage") {
+      void fetchUsage(usageRange);
+    }
+  }, [open, activeTab, usageRange, fetchUsage]);
 
   if (!open) return null;
 
@@ -207,9 +363,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     }
   };
 
+  const bucketMaxTotal = usageData
+    ? Math.max(
+        1,
+        ...usageData.buckets.map((b) => b.uncachedInputTokens + b.cacheReadTokens + b.outputTokens),
+      )
+    : 1;
+  const maxModelTotal = usageData?.byModel[0]?.totalTokens || 1;
+
   return (
     <div className="v-modal-backdrop" onClick={onClose}>
-      <div className="v-modal" onClick={(e) => e.stopPropagation()}>
+      <div className="v-modal v-modal-settings" onClick={(e) => e.stopPropagation()}>
         <div className="v-modal-head">
           <span style={{ fontWeight: 600, fontSize: 15, letterSpacing: "-0.015em" }}>设置</span>
           <button
@@ -222,288 +386,604 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </button>
         </div>
 
-        <div className="v-modal-body v-scroll">
-          {/* 外观：macOS 分段控制器 */}
-          <section style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
-            <div>
-              <div style={{ fontWeight: 500 }}>外观</div>
-              <div style={{ fontSize: 12.5, color: "var(--text-muted)" }}>在浅色、深色或跟随系统间切换</div>
-            </div>
-            <div className="v-segmented" role="group" aria-label="外观模式">
-              {THEME_OPTIONS.map((opt) => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  className="v-segmented-item"
-                  data-active={settings.themeMode === opt.id ? "true" : "false"}
-                  onClick={() => void onUpdateTheme(opt.id)}
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
-          </section>
-
-          <div style={{ borderTop: "1px solid var(--border-hairline)" }} />
-
-          {/* 新建会话默认访问档位（无“权限”前缀） */}
-          <section style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
-              <div>
-                <div style={{ fontWeight: 500 }}>新对话默认模式</div>
-                <div style={{ fontSize: 12.5, color: settings.defaultPermissionMode === "full" ? "var(--danger)" : "var(--text-muted)" }}>
-                  {PERMISSION_MODE_DESCRIPTIONS[settings.defaultPermissionMode]}
-                </div>
-              </div>
-              <div className="v-segmented" role="group" aria-label="新对话默认模式">
-                {PERMISSION_MODES.map((mode) => (
-                  <button
-                    key={mode}
-                    type="button"
-                    className="v-segmented-item"
-                    data-active={settings.defaultPermissionMode === mode ? "true" : "false"}
-                    data-danger={mode === "full" && settings.defaultPermissionMode === "full" ? "true" : undefined}
-                    onClick={() => {
-                      if (mode === "full" && settings.defaultPermissionMode !== "full") {
-                        setConfirmingFullAccess(true);
-                        return;
-                      }
-                      void onUpdateDefaultPermission(mode);
-                    }}
-                  >
-                    {PERMISSION_MODE_LABELS[mode]}
-                  </button>
-                ))}
-              </div>
-            </div>
-          </section>
-
-          <div style={{ borderTop: "1px solid var(--border-hairline)" }} />
-
-          {/* 模型协议与分组内嵌表单 */}
-          <section style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-              <div>
-                <div style={{ fontWeight: 500 }}>模型连接与协议</div>
-                <div style={{ fontSize: 12.5, color: "var(--text-muted)" }}>
-                  支持 OpenAI 兼容、Anthropic 与 Gemini；密钥仅存系统钥匙串
-                </div>
-              </div>
+        <div className="v-settings-shell">
+          <nav className="v-settings-nav" aria-label="设置分类">
+            {NAV_TABS.map((tab) => (
               <button
+                key={tab.id}
                 type="button"
-                className="v-ghost-btn"
-                style={{ padding: "5px 10px", fontSize: 12.5, color: "var(--accent)" }}
-                onClick={() => startNewWithPreset("deepseek")}
+                className="v-ghost-btn v-settings-nav-btn"
+                data-active={activeTab === tab.id ? "true" : "false"}
+                onClick={() => setActiveTab(tab.id)}
               >
-                <PlusIcon size={14} />
-                <span>添加连接</span>
+                {tab.icon}
+                <span>{tab.label}</span>
               </button>
-            </div>
+            ))}
+          </nav>
 
-            <div style={{ display: "grid", gridTemplateColumns: "174px 1fr", gap: 16, alignItems: "start" }}>
-              {/* 左侧连接列表 */}
-              <div style={{ display: "flex", flexDirection: "column", gap: 3 }}>
-                {connections.map((c) => (
+          <div className="v-settings-pane v-scroll">
+            {activeTab === "general" ? (
+              <>
+                <section style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
+                  <div>
+                    <div style={{ fontWeight: 500 }}>外观</div>
+                    <div style={{ fontSize: 12.5, color: "var(--text-muted)" }}>在浅色、深色或跟随系统间切换</div>
+                  </div>
+                  <div className="v-segmented" role="group" aria-label="外观模式">
+                    {THEME_OPTIONS.map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        className="v-segmented-item"
+                        data-active={settings.themeMode === opt.id ? "true" : "false"}
+                        onClick={() => void onUpdateTheme(opt.id)}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </section>
+
+                <div style={{ borderTop: "1px solid var(--border-hairline)" }} />
+
+                <section style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
+                    <div>
+                      <div style={{ fontWeight: 500 }}>新对话默认模式</div>
+                      <div
+                        style={{
+                          fontSize: 12.5,
+                          color: settings.defaultPermissionMode === "full" ? "var(--danger)" : "var(--text-muted)",
+                        }}
+                      >
+                        {PERMISSION_MODE_DESCRIPTIONS[settings.defaultPermissionMode]}
+                      </div>
+                    </div>
+                    <div className="v-segmented" role="group" aria-label="新对话默认模式">
+                      {PERMISSION_MODES.map((mode) => (
+                        <button
+                          key={mode}
+                          type="button"
+                          className="v-segmented-item"
+                          data-active={settings.defaultPermissionMode === mode ? "true" : "false"}
+                          data-danger={mode === "full" && settings.defaultPermissionMode === "full" ? "true" : undefined}
+                          onClick={() => {
+                            if (mode === "full" && settings.defaultPermissionMode !== "full") {
+                              setConfirmingFullAccess(true);
+                              return;
+                            }
+                            void onUpdateDefaultPermission(mode);
+                          }}
+                        >
+                          {PERMISSION_MODE_LABELS[mode]}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </section>
+              </>
+            ) : null}
+
+            {activeTab === "orchestration" ? (
+              <>
+                <div className="v-grouped-panel">
+                  <div className="v-grouped-row">
+                    <div>
+                      <div style={{ fontWeight: 500, fontSize: 13.5 }}>默认启用「规划 + 执行」双模协同</div>
+                      <div style={{ fontSize: 12, color: "var(--text-muted)" }}>
+                        参照 Antigravity 双模型分工：强推理负责只读梳理方案，执行模型负责落地实现，复杂场景自动退回重审
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-label="默认启用规划与执行双模协同"
+                      aria-checked={settings.defaultDualModelEnabled}
+                      className="v-switch"
+                      data-checked={settings.defaultDualModelEnabled ? "true" : "false"}
+                      onClick={() =>
+                        void onUpdateSettings({
+                          defaultDualModelEnabled: !settings.defaultDualModelEnabled,
+                        })
+                      }
+                    >
+                      <span className="v-switch-thumb" />
+                    </button>
+                  </div>
+                </div>
+
+                <RoleModelCard
+                  title="规划模型（Plan）"
+                  subtitle="仅开放只读工具查探工作区，整理方案后经 exit_plan_mode 移交；纯寒暄等简单问题直接回答"
+                  connections={connections}
+                  connectionId={settings.defaultPlannerConnectionId}
+                  modelId={settings.defaultPlannerModelId}
+                  effort={settings.defaultPlannerEffort}
+                  onChange={(cid, mid, eff) =>
+                    void onUpdateSettings({
+                      defaultPlannerConnectionId: cid,
+                      defaultPlannerModelId: mid,
+                      defaultPlannerEffort: eff,
+                    })
+                  }
+                />
+
+                <RoleModelCard
+                  title="执行模型（Execute）"
+                  subtitle="按规划方案落实文件写入、命令测试并输出最终答案；前提失真时可通过 enter_plan_mode 退回规划模型"
+                  connections={connections}
+                  connectionId={settings.defaultExecutorConnectionId}
+                  modelId={settings.defaultExecutorModelId}
+                  effort={settings.defaultExecutorEffort}
+                  onChange={(cid, mid, eff) =>
+                    void onUpdateSettings({
+                      defaultExecutorConnectionId: cid,
+                      defaultExecutorModelId: mid,
+                      defaultExecutorEffort: eff,
+                    })
+                  }
+                />
+
+                <div style={{ fontSize: 12, color: "var(--text-muted)", lineHeight: 1.55 }}>
+                  提示：以上为新建对话的全局默认值；在任意对话窗口左下角的模型选择器中，也可以随时临时切换「单模型」或单独更换当前对话的规划与执行模型。
+                </div>
+              </>
+            ) : null}
+
+            {activeTab === "connections" ? (
+              <section style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+                  <div>
+                    <div style={{ fontWeight: 500 }}>模型连接与协议</div>
+                    <div style={{ fontSize: 12.5, color: "var(--text-muted)" }}>
+                      支持 OpenAI 兼容、Anthropic 与 Gemini；密钥仅存系统钥匙串
+                    </div>
+                  </div>
                   <button
-                    key={c.id}
                     type="button"
                     className="v-ghost-btn"
-                    data-active={selectedId === c.id ? "true" : "false"}
-                    style={{
-                      justifyContent: "space-between",
-                      padding: "7px 10px",
-                      fontSize: 13,
-                      width: "100%",
-                    }}
-                    onClick={() => loadFromConnection(c)}
+                    style={{ padding: "5px 10px", fontSize: 12.5, color: "var(--accent)" }}
+                    onClick={() => startNewWithPreset("deepseek")}
                   >
-                    <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{c.name}</span>
-                    <span style={{ fontSize: 11, color: "var(--text-muted)" }}>
-                      {c.isLocal ? "本机" : c.hasApiKey ? "已存" : "缺Key"}
-                    </span>
+                    <PlusIcon size={14} />
+                    <span>添加连接</span>
                   </button>
-                ))}
-                {selectedId === "new" ? (
-                  <div
-                    className="v-ghost-btn"
-                    data-active="true"
-                    style={{ justifyContent: "flex-start", padding: "7px 10px", fontSize: 13 }}
-                  >
-                    + 新建连接
-                  </div>
-                ) : null}
-              </div>
+                </div>
 
-              {/* 右侧 Apple 分组表单 */}
-              <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-                {selectedId === "new" ? (
-                  <div style={{ display: "flex", flexWrap: "wrap", gap: 4 }}>
-                    {VENDOR_PRESET_LIST.map((preset) => (
+                <div style={{ display: "grid", gridTemplateColumns: "156px 1fr", gap: 14, alignItems: "start" }}>
+                  <div style={{ display: "flex", flexDirection: "column", gap: 3 }}>
+                    {connections.map((c) => (
                       <button
-                        key={preset.id}
+                        key={c.id}
                         type="button"
                         className="v-ghost-btn"
-                        data-active={presetId === preset.id ? "true" : "false"}
-                        style={{ padding: "4px 9px", fontSize: 12 }}
-                        onClick={() => startNewWithPreset(preset.id)}
+                        data-active={selectedId === c.id ? "true" : "false"}
+                        style={{
+                          justifyContent: "space-between",
+                          padding: "7px 10px",
+                          fontSize: 13,
+                          width: "100%",
+                        }}
+                        onClick={() => loadFromConnection(c)}
                       >
-                        {preset.displayName}
+                        <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{c.name}</span>
+                        <span style={{ fontSize: 11, color: "var(--text-muted)" }}>
+                          {c.isLocal ? "本机" : c.hasApiKey ? "已存" : "缺Key"}
+                        </span>
                       </button>
+                    ))}
+                    {selectedId === "new" ? (
+                      <div
+                        className="v-ghost-btn"
+                        data-active="true"
+                        style={{ justifyContent: "flex-start", padding: "7px 10px", fontSize: 13 }}
+                      >
+                        + 新建连接
+                      </div>
+                    ) : null}
+                  </div>
+
+                  <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+                    {selectedId === "new" ? (
+                      <div style={{ display: "flex", flexWrap: "wrap", gap: 4 }}>
+                        {VENDOR_PRESET_LIST.map((preset) => (
+                          <button
+                            key={preset.id}
+                            type="button"
+                            className="v-ghost-btn"
+                            data-active={presetId === preset.id ? "true" : "false"}
+                            style={{ padding: "4px 9px", fontSize: 12 }}
+                            onClick={() => startNewWithPreset(preset.id)}
+                          >
+                            {preset.displayName}
+                          </button>
+                        ))}
+                      </div>
+                    ) : null}
+
+                    <div className="v-grouped-panel">
+                      <label className="v-grouped-row">
+                        <span className="v-grouped-label">连接名称</span>
+                        <input className="v-row-input" value={name} onChange={(e) => setName(e.target.value)} />
+                      </label>
+
+                      <div className="v-grouped-row">
+                        <span className="v-grouped-label">通信协议</span>
+                        <div className="v-segmented" role="group" aria-label="通信协议">
+                          {(Object.keys(PROTOCOL_LABELS) as ProviderProtocol[]).map((p) => (
+                            <button
+                              key={p}
+                              type="button"
+                              className="v-segmented-item"
+                              style={{ padding: "3px 9px", fontSize: 12 }}
+                              data-active={protocol === p ? "true" : "false"}
+                              onClick={() => setProtocol(p)}
+                            >
+                              {p === "openai-chat" ? "OpenAI" : p === "anthropic" ? "Claude" : "Gemini"}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      <label className="v-grouped-row">
+                        <span className="v-grouped-label">接口地址</span>
+                        <input
+                          className="v-row-input"
+                          style={{ fontFamily: "ui-monospace, SF Mono, Menlo, monospace", fontSize: 12 }}
+                          value={baseUrl}
+                          placeholder="https://api.deepseek.com/v1"
+                          onChange={(e) => setBaseUrl(e.target.value)}
+                        />
+                      </label>
+
+                      {requiresApiKey ? (
+                        <div className="v-grouped-row">
+                          <span className="v-grouped-label">API Key</span>
+                          <input
+                            type="password"
+                            className="v-row-input"
+                            value={apiKeyInput}
+                            placeholder={existing?.hasApiKey ? "已存钥匙串（留空不变）" : "请输入 API Key"}
+                            onChange={(e) => setApiKeyInput(e.target.value)}
+                          />
+                          {existing?.hasApiKey ? (
+                            <button
+                              type="button"
+                              className="v-ghost-btn"
+                              style={{ padding: "2px 7px", fontSize: 11.5, color: "var(--danger)", flexShrink: 0 }}
+                              onClick={() => void handleClearKey()}
+                            >
+                              清除
+                            </button>
+                          ) : null}
+                        </div>
+                      ) : (
+                        <div className="v-grouped-row">
+                          <span className="v-grouped-label">本地服务</span>
+                          <span style={{ fontSize: 12, color: "var(--text-muted)" }}>免密钥 / 仅探测外部在线状态</span>
+                        </div>
+                      )}
+
+                      <label className="v-grouped-row">
+                        <span className="v-grouped-label">模型列表</span>
+                        <input
+                          className="v-row-input"
+                          value={modelsText}
+                          placeholder="deepseek-chat, deepseek-reasoner"
+                          onChange={(e) => setModelsText(e.target.value)}
+                        />
+                      </label>
+
+                      <div className="v-grouped-row" style={{ alignItems: "center" }}>
+                        <span className="v-grouped-label">思考档位</span>
+                        <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "flex-end", gap: 2 }}>
+                          {REASONING_EFFORTS.map((ef) => (
+                            <button
+                              key={ef}
+                              type="button"
+                              className="v-ghost-btn"
+                              data-active={supportedEfforts.includes(ef) ? "true" : "false"}
+                              style={{ padding: "2.5px 7px", fontSize: 11.5, borderRadius: 6.5 }}
+                              onClick={() => toggleEffort(ef)}
+                            >
+                              {REASONING_EFFORT_LABELS[ef]}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+
+                    {errorText ? <div style={{ fontSize: 12.5, color: "var(--danger)" }}>{errorText}</div> : null}
+
+                    {testResult ? (
+                      <div
+                        className="v-tabular"
+                        style={{
+                          display: "flex",
+                          flexWrap: "wrap",
+                          gap: 10,
+                          fontSize: 12.5,
+                          color: testResult.ok ? "var(--success)" : "var(--danger)",
+                        }}
+                      >
+                        <span>{testResult.message}</span>
+                        {testResult.latencyMs > 0 ? <span>{testResult.latencyMs}ms</span> : null}
+                        {testResult.detectedWindowTokens ? (
+                          <span>上下文 {testResult.detectedWindowTokens.toLocaleString()} tokens</span>
+                        ) : null}
+                      </div>
+                    ) : null}
+
+                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", paddingTop: 2 }}>
+                      <div>
+                        {existing && connections.length > 1 ? (
+                          <button
+                            type="button"
+                            className="v-ghost-btn"
+                            style={{ padding: "6px 10px", fontSize: 12.5, color: "var(--danger)" }}
+                            onClick={() => void handleDelete()}
+                          >
+                            删除连接
+                          </button>
+                        ) : null}
+                      </div>
+                      <div style={{ display: "flex", gap: 8 }}>
+                        <button
+                          type="button"
+                          className="v-ghost-btn"
+                          disabled={testing}
+                          style={{ padding: "6px 12px", fontSize: 13 }}
+                          onClick={() => void handleTest()}
+                        >
+                          {testing ? "测试中…" : "测试连接"}
+                        </button>
+                        <button
+                          type="button"
+                          className="v-primary-btn"
+                          disabled={saving}
+                          onClick={() => void handleSave()}
+                        >
+                          {saving ? "保存中…" : "保存"}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </section>
+            ) : null}
+
+            {activeTab === "usage" ? (
+              <section style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, flexWrap: "wrap" }}>
+                  <div>
+                    <div style={{ fontWeight: 500 }}>模型用量与 Token 统计</div>
+                    <div style={{ fontSize: 12, color: "var(--text-muted)" }}>
+                      基于本机 SQLite 真实请求记录汇总（输入、KV 缓存与生成消耗）
+                    </div>
+                  </div>
+                  <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                    <div className="v-segmented" role="group" aria-label="统计时间范围">
+                      {USAGE_RANGES.map((r) => (
+                        <button
+                          key={r.id}
+                          type="button"
+                          className="v-segmented-item"
+                          style={{ padding: "3.5px 9px", fontSize: 12 }}
+                          data-active={usageRange === r.id ? "true" : "false"}
+                          onClick={() => setUsageRange(r.id)}
+                        >
+                          {r.label}
+                        </button>
+                      ))}
+                    </div>
+                    <button
+                      type="button"
+                      className="v-ghost-btn v-icon-btn"
+                      disabled={usageLoading}
+                      title="刷新统计"
+                      aria-label="刷新用量统计"
+                      onClick={() => void fetchUsage(usageRange)}
+                    >
+                      <RefreshIcon size={13} />
+                    </button>
+                  </div>
+                </div>
+
+                {/* 核心指标概览卡 */}
+                <div className="v-usage-kpis">
+                  <div className="v-usage-card">
+                    <span className="v-usage-card-label">总消耗 Token</span>
+                    <span className="v-usage-card-val v-tabular">
+                      {usageData ? formatCompactTokens(usageData.totals.totalTokens) : "--"}
+                    </span>
+                    <span className="v-usage-card-sub v-tabular">
+                      {usageData
+                        ? `入 ${formatCompactTokens(usageData.totals.inputTokens)} / 出 ${formatCompactTokens(usageData.totals.outputTokens)}`
+                        : "统计中…"}
+                    </span>
+                  </div>
+
+                  <div className="v-usage-card">
+                    <span className="v-usage-card-label">KV 缓存命中率</span>
+                    <span className="v-usage-card-val v-tabular">
+                      {usageData?.totals.cacheHitRate !== null && usageData?.totals.cacheHitRate !== undefined
+                        ? `${(usageData.totals.cacheHitRate * 100).toFixed(1)}%`
+                        : "--"}
+                    </span>
+                    <span className="v-usage-card-sub v-tabular">
+                      {usageData
+                        ? `复用 ${formatCompactTokens(usageData.totals.cacheReadTokens)}`
+                        : "尚无数据"}
+                    </span>
+                  </div>
+
+                  <div className="v-usage-card">
+                    <span className="v-usage-card-label">深度思考 Token</span>
+                    <span className="v-usage-card-val v-tabular">
+                      {usageData ? formatCompactTokens(usageData.totals.reasoningTokens) : "--"}
+                    </span>
+                    <span className="v-usage-card-sub v-tabular">含规划与执行思考</span>
+                  </div>
+
+                  <div className="v-usage-card">
+                    <span className="v-usage-card-label">模型调用次数</span>
+                    <span className="v-usage-card-val v-tabular">
+                      {usageData ? `${usageData.totals.requests}` : "--"}
+                    </span>
+                    <span className="v-usage-card-sub v-tabular">
+                      {usageData
+                        ? `${usageData.totals.sessionsCount} 对话${usageData.totals.avgTokensPerSecond !== null ? ` / ${usageData.totals.avgTokensPerSecond} tok/s` : ""}`
+                        : "统计中…"}
+                    </span>
+                  </div>
+                </div>
+
+                {/* 堆叠柱状趋势图 */}
+                <div className="v-usage-chart-card">
+                  <div className="v-usage-chart-head">
+                    <span style={{ fontWeight: 500, fontSize: 13 }}>Token 消耗趋势</span>
+                    <div className="v-usage-legend">
+                      <span className="v-usage-legend-item">
+                        <span className="v-usage-dot" style={{ background: "var(--accent)" }} />
+                        <span>未缓存输入</span>
+                      </span>
+                      <span className="v-usage-legend-item">
+                        <span className="v-usage-dot" style={{ background: "var(--success)" }} />
+                        <span>缓存读取</span>
+                      </span>
+                      <span className="v-usage-legend-item">
+                        <span className="v-usage-dot" style={{ background: "var(--gold)" }} />
+                        <span>模型输出</span>
+                      </span>
+                    </div>
+                  </div>
+
+                  {usageData && usageData.buckets.length > 0 && usageData.totals.totalTokens > 0 ? (
+                    <div className="v-usage-bars">
+                      {usageData.buckets.map((b, i) => {
+                        const totalBar = b.uncachedInputTokens + b.cacheReadTokens + b.outputTokens;
+                        const totalPct = totalBar > 0 ? Math.max(5, Math.round((totalBar / bucketMaxTotal) * 100)) : 0;
+                        const outPct = totalBar > 0 ? Math.round((b.outputTokens / totalBar) * 100) : 0;
+                        const cachePct = totalBar > 0 ? Math.round((b.cacheReadTokens / totalBar) * 100) : 0;
+                        const uncachedPct = Math.max(0, 100 - outPct - cachePct);
+                        const showLabel =
+                          usageData.buckets.length <= 12 ||
+                          i === 0 ||
+                          i === usageData.buckets.length - 1 ||
+                          i % Math.ceil(usageData.buckets.length / 6) === 0;
+                        return (
+                          <div
+                            key={b.dateKey}
+                            className="v-usage-bar-col"
+                            title={`${b.label}\n请求 ${b.requests} 次\n未缓存输入 ${b.uncachedInputTokens.toLocaleString()}\n缓存读取 ${b.cacheReadTokens.toLocaleString()}\n输出 ${b.outputTokens.toLocaleString()}`}
+                          >
+                            <div className="v-usage-bar-track">
+                              {totalPct > 0 ? (
+                                <div className="v-usage-bar-stack" style={{ height: `${totalPct}%` }}>
+                                  {uncachedPct > 0 ? (
+                                    <div
+                                      className="v-usage-bar-seg"
+                                      style={{ height: `${uncachedPct}%`, background: "var(--accent)" }}
+                                    />
+                                  ) : null}
+                                  {cachePct > 0 ? (
+                                    <div
+                                      className="v-usage-bar-seg"
+                                      style={{ height: `${cachePct}%`, background: "var(--success)" }}
+                                    />
+                                  ) : null}
+                                  {outPct > 0 ? (
+                                    <div
+                                      className="v-usage-bar-seg"
+                                      style={{ height: `${outPct}%`, background: "var(--gold)" }}
+                                    />
+                                  ) : null}
+                                </div>
+                              ) : null}
+                            </div>
+                            <span className="v-usage-bar-label v-tabular">{showLabel ? b.label : ""}</span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    <div className="v-usage-empty">当前时间段内暂无消耗记录</div>
+                  )}
+                </div>
+
+                {/* 协同阶段分摊 */}
+                {usageData ? (
+                  <div className="v-usage-phases">
+                    {usageData.byPhase.map((p) => (
+                      <div key={p.phase} className="v-usage-phase-chip">
+                        <span style={{ fontSize: 12, color: "var(--text-secondary)" }}>
+                          {PHASE_LABELS[p.phase]}
+                        </span>
+                        <span className="v-tabular" style={{ fontSize: 12.5, fontWeight: 500 }}>
+                          {p.requests} 次 / {formatCompactTokens(p.totalTokens)}
+                        </span>
+                      </div>
                     ))}
                   </div>
                 ) : null}
 
-                <div className="v-grouped-panel">
-                  <label className="v-grouped-row">
-                    <span className="v-grouped-label">连接名称</span>
-                    <input className="v-row-input" value={name} onChange={(e) => setName(e.target.value)} />
-                  </label>
+                {/* 按模型消耗明细 */}
+                <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                  <div style={{ fontWeight: 500, fontSize: 13 }}>按模型使用明细</div>
+                  {usageData && usageData.byModel.length > 0 ? (
+                    <div className="v-grouped-panel">
+                      {usageData.byModel.map((row) => {
+                        const pct = Math.max(4, Math.round((row.totalTokens / maxModelTotal) * 100));
+                        return (
+                          <div key={row.key} className="v-usage-model-row">
+                            <div className="v-usage-model-top">
+                              <span style={{ display: "inline-flex", alignItems: "center", gap: 7, minWidth: 0 }}>
+                                <span style={{ fontWeight: 600, fontSize: 13 }}>{row.modelLabel}</span>
+                                <span className="v-usage-conn-tag">{row.connectionName}</span>
+                                {row.planRequests > 0 || row.executeRequests > 0 ? (
+                                  <span className="v-usage-role-tags v-tabular">
+                                    <span>规划 {row.planRequests}</span>
+                                    <ArrowRightMiniIcon size={10} />
+                                    <span>执行 {row.executeRequests}</span>
+                                  </span>
+                                ) : null}
+                              </span>
+                              <span className="v-tabular" style={{ fontWeight: 600, fontSize: 13 }}>
+                                {row.totalTokens.toLocaleString()} tokens
+                              </span>
+                            </div>
 
-                  <div className="v-grouped-row">
-                    <span className="v-grouped-label">通信协议</span>
-                    <div className="v-segmented" role="group" aria-label="通信协议">
-                      {(Object.keys(PROTOCOL_LABELS) as ProviderProtocol[]).map((p) => (
-                        <button
-                          key={p}
-                          type="button"
-                          className="v-segmented-item"
-                          style={{ padding: "3px 9px", fontSize: 12 }}
-                          data-active={protocol === p ? "true" : "false"}
-                          onClick={() => setProtocol(p)}
-                        >
-                          {p === "openai-chat" ? "OpenAI" : p === "anthropic" ? "Claude" : "Gemini"}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
+                            <div className="v-telemetry-bar-track" style={{ marginTop: 2 }}>
+                              <div
+                                className="v-telemetry-bar-fill"
+                                style={{ width: `${pct}%`, background: "var(--accent)" }}
+                              />
+                            </div>
 
-                  <label className="v-grouped-row">
-                    <span className="v-grouped-label">接口地址</span>
-                    <input
-                      className="v-row-input"
-                      style={{ fontFamily: "ui-monospace, SF Mono, Menlo, monospace", fontSize: 12 }}
-                      value={baseUrl}
-                      placeholder="https://api.deepseek.com/v1"
-                      onChange={(e) => setBaseUrl(e.target.value)}
-                    />
-                  </label>
-
-                  {requiresApiKey ? (
-                    <div className="v-grouped-row">
-                      <span className="v-grouped-label">API Key</span>
-                      <input
-                        type="password"
-                        className="v-row-input"
-                        value={apiKeyInput}
-                        placeholder={existing?.hasApiKey ? "已存钥匙串（留空不变）" : "请输入 API Key"}
-                        onChange={(e) => setApiKeyInput(e.target.value)}
-                      />
-                      {existing?.hasApiKey ? (
-                        <button
-                          type="button"
-                          className="v-ghost-btn"
-                          style={{ padding: "2px 7px", fontSize: 11.5, color: "var(--danger)", flexShrink: 0 }}
-                          onClick={() => void handleClearKey()}
-                        >
-                          清除
-                        </button>
-                      ) : null}
+                            <div className="v-usage-model-meta v-tabular">
+                              <span>
+                                {row.requests} 次调用 / 输入 {row.inputTokens.toLocaleString()} / 输出 {row.outputTokens.toLocaleString()}
+                              </span>
+                              <span>
+                                {row.reasoningTokens > 0 ? `思考 ${row.reasoningTokens.toLocaleString()} / ` : ""}
+                                {row.cacheHitRate !== null ? `缓存 ${(row.cacheHitRate * 100).toFixed(1)}%` : "无缓存统计"}
+                                {row.avgTokensPerSecond !== null ? ` / ${row.avgTokensPerSecond} tok/s` : ""}
+                              </span>
+                            </div>
+                          </div>
+                        );
+                      })}
                     </div>
                   ) : (
-                    <div className="v-grouped-row">
-                      <span className="v-grouped-label">本地服务</span>
-                      <span style={{ fontSize: 12, color: "var(--text-muted)" }}>免密钥 / 仅探测外部在线状态</span>
+                    <div className="v-grouped-panel" style={{ padding: "18px 14px", textAlign: "center", color: "var(--text-muted)", fontSize: 12.5 }}>
+                      当前范围内还没有模型调用统计数据，发出任意对话后将自动累计。
                     </div>
                   )}
-
-                  <label className="v-grouped-row">
-                    <span className="v-grouped-label">模型列表</span>
-                    <input
-                      className="v-row-input"
-                      value={modelsText}
-                      placeholder="deepseek-chat, deepseek-reasoner"
-                      onChange={(e) => setModelsText(e.target.value)}
-                    />
-                  </label>
-
-                  <div className="v-grouped-row" style={{ alignItems: "center" }}>
-                    <span className="v-grouped-label">思考档位</span>
-                    <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "flex-end", gap: 2 }}>
-                      {REASONING_EFFORTS.map((ef) => (
-                        <button
-                          key={ef}
-                          type="button"
-                          className="v-ghost-btn"
-                          data-active={supportedEfforts.includes(ef) ? "true" : "false"}
-                          style={{ padding: "2.5px 7px", fontSize: 11.5, borderRadius: 6.5 }}
-                          onClick={() => toggleEffort(ef)}
-                        >
-                          {REASONING_EFFORT_LABELS[ef]}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
                 </div>
-
-                {errorText ? (
-                  <div style={{ fontSize: 12.5, color: "var(--danger)" }}>{errorText}</div>
-                ) : null}
-
-                {testResult ? (
-                  <div
-                    className="v-tabular"
-                    style={{
-                      display: "flex",
-                      flexWrap: "wrap",
-                      gap: 10,
-                      fontSize: 12.5,
-                      color: testResult.ok ? "var(--success)" : "var(--danger)",
-                    }}
-                  >
-                    <span>{testResult.message}</span>
-                    {testResult.latencyMs > 0 ? <span>{testResult.latencyMs}ms</span> : null}
-                    {testResult.detectedWindowTokens ? (
-                      <span>上下文 {testResult.detectedWindowTokens.toLocaleString()} tokens</span>
-                    ) : null}
-                  </div>
-                ) : null}
-
-                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", paddingTop: 2 }}>
-                  <div>
-                    {existing && connections.length > 1 ? (
-                      <button
-                        type="button"
-                        className="v-ghost-btn"
-                        style={{ padding: "6px 10px", fontSize: 12.5, color: "var(--danger)" }}
-                        onClick={() => void handleDelete()}
-                      >
-                        删除连接
-                      </button>
-                    ) : null}
-                  </div>
-                  <div style={{ display: "flex", gap: 8 }}>
-                    <button
-                      type="button"
-                      className="v-ghost-btn"
-                      disabled={testing}
-                      style={{ padding: "6px 12px", fontSize: 13 }}
-                      onClick={() => void handleTest()}
-                    >
-                      {testing ? "测试中…" : "测试连接"}
-                    </button>
-                    <button
-                      type="button"
-                      className="v-primary-btn"
-                      disabled={saving}
-                      onClick={() => void handleSave()}
-                    >
-                      {saving ? "保存中…" : "保存"}
-                    </button>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </section>
+              </section>
+            ) : null}
+          </div>
         </div>
       </div>
 

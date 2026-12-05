@@ -19,6 +19,7 @@ import {
 import { ContextTelemetry } from "./ContextTelemetry";
 import { FullAccessConfirmModal } from "./FullAccessConfirmModal";
 import {
+  ArrowRightMiniIcon,
   AlertTriangleIcon,
   CheckIcon,
   ChevronDownIcon,
@@ -29,17 +30,29 @@ import {
   RefreshIcon,
   SendArrowIcon,
   ShieldIcon,
+  SplitModelIcon,
   SteerIcon,
   StopSquareIcon,
   UndoIcon,
 } from "./Icons";
 
+export interface DraftModelConfig {
+  connectionId: string;
+  modelId: string;
+  reasoningEffort: ReasoningEffort;
+  dualModelEnabled: boolean;
+  plannerConnectionId: string;
+  plannerModelId: string;
+  plannerReasoningEffort: ReasoningEffort;
+  executorConnectionId: string;
+  executorModelId: string;
+  executorReasoningEffort: ReasoningEffort;
+}
+
 interface ComposerProps {
   connections: ConnectionConfig[];
   modelStatuses: Record<string, LocalModelStatus>;
-  selectedConnectionId: string;
-  selectedModelId: string;
-  selectedEffort: ReasoningEffort;
+  modelConfig: DraftModelConfig;
   permissionMode: PermissionMode;
   hasWorkspace: boolean;
   draftText: string;
@@ -51,8 +64,7 @@ interface ComposerProps {
   focusRequestKey?: number;
   onDraftChange: (next: string) => void;
   onClearQuotedText: () => void;
-  onSelectModel: (connectionId: string, modelId: string, effort: ReasoningEffort) => void;
-  onSelectEffort: (effort: ReasoningEffort) => void;
+  onUpdateModelConfig: (patch: Partial<DraftModelConfig>) => void;
   onChangePermissionMode: (mode: PermissionMode) => Promise<void>;
   onSearchWorkspaceFiles: (query: string) => Promise<{ workspaceRoot: string | null; files: WorkspaceFileItem[] }>;
   onBindDirectoryQuick: () => Promise<void>;
@@ -63,15 +75,13 @@ interface ComposerProps {
   onClearQueue: () => Promise<void>;
   onStop: () => Promise<void>;
   onRefreshStatus: (connectionId: string) => Promise<void>;
-  onOpenSettings: () => void;
+  onOpenSettings: (tab?: "general" | "orchestration" | "connections" | "usage") => void;
 }
 
 export const Composer: React.FC<ComposerProps> = ({
   connections,
   modelStatuses,
-  selectedConnectionId,
-  selectedModelId,
-  selectedEffort,
+  modelConfig,
   permissionMode,
   hasWorkspace,
   draftText,
@@ -83,8 +93,7 @@ export const Composer: React.FC<ComposerProps> = ({
   focusRequestKey,
   onDraftChange,
   onClearQuotedText,
-  onSelectModel,
-  onSelectEffort,
+  onUpdateModelConfig,
   onChangePermissionMode,
   onSearchWorkspaceFiles,
   onBindDirectoryQuick,
@@ -98,6 +107,7 @@ export const Composer: React.FC<ComposerProps> = ({
   onOpenSettings,
 }) => {
   const [modelMenuOpen, setModelMenuOpen] = useState(false);
+  const [editingDualRole, setEditingDualRole] = useState<"planner" | "executor">("planner");
   const [permMenuOpen, setPermMenuOpen] = useState(false);
   const [confirmingFullAccess, setConfirmingFullAccess] = useState(false);
   const [probing, setProbing] = useState(false);
@@ -112,14 +122,44 @@ export const Composer: React.FC<ComposerProps> = ({
   const permMenuRef = useRef<HTMLDivElement>(null);
   const mentionTimerRef = useRef<number | null>(null);
 
-  const currentConnection =
-    connections.find((c) => c.id === selectedConnectionId) ?? connections[0];
-  const currentModel =
-    currentModelMeta ??
-    currentConnection?.models.find((m) => m.id === selectedModelId) ??
-    currentConnection?.models[0];
+  const resolveConnAndModel = (connId: string, mId: string) => {
+    const conn = connections.find((c) => c.id === connId) ?? connections[0];
+    const model = conn?.models.find((m) => m.id === mId) ?? conn?.models[0];
+    return { conn, model };
+  };
+
+  const singleResolved = resolveConnAndModel(modelConfig.connectionId, modelConfig.modelId);
+  const plannerResolved = resolveConnAndModel(modelConfig.plannerConnectionId, modelConfig.plannerModelId);
+  const executorResolved = resolveConnAndModel(modelConfig.executorConnectionId, modelConfig.executorModelId);
+
+  const currentConnection = modelConfig.dualModelEnabled ? executorResolved.conn : singleResolved.conn;
+  const currentModel = currentModelMeta ?? (modelConfig.dualModelEnabled ? executorResolved.model : singleResolved.model);
   const currentStatus = currentConnection ? modelStatuses[currentConnection.id] : undefined;
-  const supportedEfforts = currentModel?.supportedEfforts ?? ["low"];
+
+  const activeEffortRole = modelConfig.dualModelEnabled ? editingDualRole : "single";
+  const activeRoleResolved =
+    activeEffortRole === "planner"
+      ? plannerResolved
+      : activeEffortRole === "executor"
+        ? executorResolved
+        : singleResolved;
+  const supportedEfforts = activeRoleResolved.model?.supportedEfforts ?? ["low"];
+  const activeEffortValue =
+    activeEffortRole === "planner"
+      ? modelConfig.plannerReasoningEffort
+      : activeEffortRole === "executor"
+        ? modelConfig.executorReasoningEffort
+        : modelConfig.reasoningEffort;
+
+  const plannerBaseName = plannerResolved.model?.label ?? plannerResolved.model?.id ?? "规划";
+  const executorBaseName = executorResolved.model?.label ?? executorResolved.model?.id ?? "执行";
+  const sameModelName = plannerBaseName === executorBaseName;
+  const plannerShort = sameModelName
+    ? `${plannerBaseName} (${REASONING_EFFORT_LABELS[modelConfig.plannerReasoningEffort]})`
+    : plannerBaseName;
+  const executorShort = sameModelName
+    ? `${executorBaseName} (${REASONING_EFFORT_LABELS[modelConfig.executorReasoningEffort]})`
+    : executorBaseName;
 
   useEffect(() => {
     const el = textareaRef.current;
@@ -456,25 +496,40 @@ export const Composer: React.FC<ComposerProps> = ({
 
         <div className="v-composer-bar">
           <div className="v-composer-left">
-            {/* 模型下拉触发器（无框悬停） */}
+            {/* 模型下拉触发器（支持单模型 / Antigravity 式规划 + 执行双模切换） */}
             <div ref={modelMenuRef} style={{ position: "relative" }}>
               <button
                 type="button"
                 className="v-ghost-btn v-model-trigger"
                 data-active={modelMenuOpen ? "true" : "false"}
-                title="选择模型"
+                title={
+                  modelConfig.dualModelEnabled
+                    ? `协同模式：${plannerShort} -> ${executorShort}`
+                    : "选择模型"
+                }
                 onClick={() => {
                   setPermMenuOpen(false);
                   setModelMenuOpen((o) => !o);
                 }}
               >
-                {currentConnection?.isLocal ? (
-                  <span
-                    className={`v-dot ${currentStatus?.online ? "v-dot-online" : "v-dot-offline"}`}
-                    title={currentStatus?.message}
-                  />
-                ) : null}
-                <span>{currentModel?.label ?? currentModel?.id ?? "未选择模型"}</span>
+                {modelConfig.dualModelEnabled ? (
+                  <>
+                    <SplitModelIcon size={12} />
+                    <span>{plannerShort}</span>
+                    <ArrowRightMiniIcon size={10} />
+                    <span>{executorShort}</span>
+                  </>
+                ) : (
+                  <>
+                    {currentConnection?.isLocal ? (
+                      <span
+                        className={`v-dot ${currentStatus?.online ? "v-dot-online" : "v-dot-offline"}`}
+                        title={currentStatus?.message}
+                      />
+                    ) : null}
+                    <span>{currentModel?.label ?? currentModel?.id ?? "未选择模型"}</span>
+                  </>
+                )}
                 <ChevronDownIcon size={12} />
               </button>
 
@@ -482,8 +537,72 @@ export const Composer: React.FC<ComposerProps> = ({
                 <div
                   className="v-popover v-scroll"
                   data-origin="bottom-left"
-                  style={{ bottom: 36, left: 0, minWidth: 248, maxHeight: 320 }}
+                  style={{ bottom: 36, left: 0, width: 318, maxHeight: 420 }}
                 >
+                  <div style={{ padding: "4px 6px 6px", display: "flex", flexDirection: "column", gap: 6 }}>
+                    <div className="v-segmented" style={{ width: "100%" }} role="group" aria-label="模型协同模式">
+                      <button
+                        type="button"
+                        className="v-segmented-item"
+                        style={{ flex: 1, fontSize: 12, padding: "4px 8px", whiteSpace: "nowrap" }}
+                        data-active={!modelConfig.dualModelEnabled ? "true" : "false"}
+                        onClick={() => onUpdateModelConfig({ dualModelEnabled: false })}
+                      >
+                        单模型
+                      </button>
+                      <button
+                        type="button"
+                        className="v-segmented-item"
+                        style={{ flex: 1, fontSize: 12, padding: "4px 8px", whiteSpace: "nowrap" }}
+                        data-active={modelConfig.dualModelEnabled ? "true" : "false"}
+                        onClick={() => onUpdateModelConfig({ dualModelEnabled: true })}
+                      >
+                        规划 + 执行
+                      </button>
+                    </div>
+
+                    {modelConfig.dualModelEnabled ? (
+                      <div className="v-segmented" style={{ width: "100%" }} role="group" aria-label="当前配置角色">
+                        <button
+                          type="button"
+                          className="v-segmented-item"
+                          style={{
+                            flex: 1,
+                            minWidth: 0,
+                            fontSize: 11.5,
+                            padding: "4px 7px",
+                            whiteSpace: "nowrap",
+                            overflow: "hidden",
+                            textOverflow: "ellipsis",
+                          }}
+                          data-active={editingDualRole === "planner" ? "true" : "false"}
+                          title={`规划：${plannerResolved.model?.label ?? modelConfig.plannerModelId}`}
+                          onClick={() => setEditingDualRole("planner")}
+                        >
+                          规划：{plannerResolved.model?.label ?? modelConfig.plannerModelId}
+                        </button>
+                        <button
+                          type="button"
+                          className="v-segmented-item"
+                          style={{
+                            flex: 1,
+                            minWidth: 0,
+                            fontSize: 11.5,
+                            padding: "4px 7px",
+                            whiteSpace: "nowrap",
+                            overflow: "hidden",
+                            textOverflow: "ellipsis",
+                          }}
+                          data-active={editingDualRole === "executor" ? "true" : "false"}
+                          title={`执行：${executorResolved.model?.label ?? modelConfig.executorModelId}`}
+                          onClick={() => setEditingDualRole("executor")}
+                        >
+                          执行：{executorResolved.model?.label ?? modelConfig.executorModelId}
+                        </button>
+                      </div>
+                    ) : null}
+                  </div>
+
                   {connections.map((conn) => {
                     const st = modelStatuses[conn.id];
                     return (
@@ -510,18 +629,56 @@ export const Composer: React.FC<ComposerProps> = ({
                         </div>
 
                         {conn.models.map((m) => {
-                          const isSelected = conn.id === currentConnection?.id && m.id === currentModel?.id;
+                          const targetConnId = modelConfig.dualModelEnabled
+                            ? editingDualRole === "planner"
+                              ? modelConfig.plannerConnectionId
+                              : modelConfig.executorConnectionId
+                            : modelConfig.connectionId;
+                          const targetModelId = modelConfig.dualModelEnabled
+                            ? editingDualRole === "planner"
+                              ? modelConfig.plannerModelId
+                              : modelConfig.executorModelId
+                            : modelConfig.modelId;
+                          const isSelected = conn.id === targetConnId && m.id === targetModelId;
                           return (
                             <button
                               key={`${conn.id}:${m.id}`}
                               type="button"
                               className="v-popover-item"
                               onClick={() => {
-                                const nextEffort = m.supportedEfforts.includes(selectedEffort)
-                                  ? selectedEffort
-                                  : m.supportedEfforts[0];
-                                onSelectModel(conn.id, m.id, nextEffort);
-                                setModelMenuOpen(false);
+                                if (!modelConfig.dualModelEnabled) {
+                                  const nextEffort = m.supportedEfforts.includes(modelConfig.reasoningEffort)
+                                    ? modelConfig.reasoningEffort
+                                    : m.supportedEfforts[0];
+                                  onUpdateModelConfig({
+                                    connectionId: conn.id,
+                                    modelId: m.id,
+                                    reasoningEffort: nextEffort,
+                                  });
+                                  setModelMenuOpen(false);
+                                } else if (editingDualRole === "planner") {
+                                  const nextEffort = m.supportedEfforts.includes(modelConfig.plannerReasoningEffort)
+                                    ? modelConfig.plannerReasoningEffort
+                                    : m.supportedEfforts.includes("high")
+                                      ? "high"
+                                      : m.supportedEfforts[0];
+                                  onUpdateModelConfig({
+                                    plannerConnectionId: conn.id,
+                                    plannerModelId: m.id,
+                                    plannerReasoningEffort: nextEffort,
+                                  });
+                                  setEditingDualRole("executor");
+                                } else {
+                                  const nextEffort = m.supportedEfforts.includes(modelConfig.executorReasoningEffort)
+                                    ? modelConfig.executorReasoningEffort
+                                    : m.supportedEfforts[0];
+                                  onUpdateModelConfig({
+                                    executorConnectionId: conn.id,
+                                    executorModelId: m.id,
+                                    executorReasoningEffort: nextEffort,
+                                  });
+                                  setModelMenuOpen(false);
+                                }
                               }}
                             >
                               <span style={{ display: "flex", flexDirection: "column", gap: 1 }}>
@@ -545,13 +702,26 @@ export const Composer: React.FC<ComposerProps> = ({
                   })}
 
                   <div style={{ borderTop: "1px solid var(--border-hairline)", marginTop: 4, paddingTop: 4 }}>
+                    {modelConfig.dualModelEnabled ? (
+                      <button
+                        type="button"
+                        className="v-popover-item"
+                        style={{ color: "var(--text-secondary)", fontSize: 12.5 }}
+                        onClick={() => {
+                          setModelMenuOpen(false);
+                          onOpenSettings("orchestration");
+                        }}
+                      >
+                        在设置中调整默认双模协同…
+                      </button>
+                    ) : null}
                     <button
                       type="button"
                       className="v-popover-item"
                       style={{ color: "var(--accent)" }}
                       onClick={() => {
                         setModelMenuOpen(false);
-                        onOpenSettings();
+                        onOpenSettings("connections");
                       }}
                     >
                       配置模型连接…
@@ -561,11 +731,40 @@ export const Composer: React.FC<ComposerProps> = ({
               ) : null}
             </div>
 
+            {modelConfig.dualModelEnabled ? (
+              <div className="v-role-mini-switch" role="group" aria-label="切换思考强度调节角色">
+                <button
+                  type="button"
+                  className="v-ghost-btn v-role-mini-btn"
+                  data-active={editingDualRole === "planner" ? "true" : "false"}
+                  title={`当前调节：规划模型（${plannerBaseName}）思考强度`}
+                  onClick={() => setEditingDualRole("planner")}
+                >
+                  规划
+                </button>
+                <button
+                  type="button"
+                  className="v-ghost-btn v-role-mini-btn"
+                  data-active={editingDualRole === "executor" ? "true" : "false"}
+                  title={`当前调节：执行模型（${executorBaseName}）思考强度`}
+                  onClick={() => setEditingDualRole("executor")}
+                >
+                  执行
+                </button>
+              </div>
+            ) : null}
+
             {/* 完整 7 档思考强度（不支持档位置灰禁用） */}
             <div className="v-effort-group" role="group" aria-label="思考强度">
               {REASONING_EFFORTS.map((effort) => {
                 const supported = supportedEfforts.includes(effort);
-                const active = supported && selectedEffort === effort;
+                const active = supported && activeEffortValue === effort;
+                const prefix =
+                  activeEffortRole === "planner"
+                    ? "规划思考强度："
+                    : activeEffortRole === "executor"
+                      ? "执行思考强度："
+                      : "思考强度：";
                 return (
                   <button
                     key={effort}
@@ -573,8 +772,16 @@ export const Composer: React.FC<ComposerProps> = ({
                     disabled={!supported}
                     className="v-ghost-btn v-effort-btn"
                     data-active={active ? "true" : "false"}
-                    title={supported ? `思考强度：${REASONING_EFFORT_LABELS[effort]}` : "当前所选模型不支持此思考档位"}
-                    onClick={() => onSelectEffort(effort)}
+                    title={supported ? `${prefix}${REASONING_EFFORT_LABELS[effort]}` : "当前所选模型不支持此思考档位"}
+                    onClick={() => {
+                      if (activeEffortRole === "planner") {
+                        onUpdateModelConfig({ plannerReasoningEffort: effort });
+                      } else if (activeEffortRole === "executor") {
+                        onUpdateModelConfig({ executorReasoningEffort: effort });
+                      } else {
+                        onUpdateModelConfig({ reasoningEffort: effort });
+                      }
+                    }}
                   >
                     {REASONING_EFFORT_LABELS[effort]}
                   </button>
@@ -652,6 +859,7 @@ export const Composer: React.FC<ComposerProps> = ({
               messages={branchMessages}
               model={currentModel}
               isRunning={isRunning}
+              onOpenUsageAnalytics={() => onOpenSettings("usage")}
             />
 
             {isRunning ? (

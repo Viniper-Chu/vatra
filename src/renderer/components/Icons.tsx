@@ -218,3 +218,39 @@ export const CloseIcon: React.FC<IconProps> = ({ size = 16 }) => (
     <path d="M6 6l12 12M18 6L6 18" />
   </svg>
 );
+
+export const SlidersIcon: React.FC<IconProps> = ({ size = 14 }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.7} strokeLinecap="round" strokeLinejoin="round">
+    <path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M2 14h4M10 8h4M18 16h4" />
+  </svg>
+);
+
+export const SplitModelIcon: React.FC<IconProps> = ({ size = 14 }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.7} strokeLinecap="round" strokeLinejoin="round">
+    <rect x="3" y="4" width="7" height="7" rx="2" />
+    <rect x="14" y="13" width="7" height="7" rx="2" />
+    <path d="M10 7.5h4a3 3 0 0 1 3 3V13" />
+  </svg>
+);
+
+export const LinkPlugIcon: React.FC<IconProps> = ({ size = 14 }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.7} strokeLinecap="round" strokeLinejoin="round">
+    <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
+    <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
+  </svg>
+);
+
+export const ChartBarIcon: React.FC<IconProps> = ({ size = 14 }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.7} strokeLinecap="round" strokeLinejoin="round">
+    <path d="M4 20h16" />
+    <rect x="6" y="11" width="3.2" height="6" rx="1" />
+    <rect x="10.4" y="7" width="3.2" height="10" rx="1" />
+    <rect x="14.8" y="4" width="3.2" height="13" rx="1" />
+  </svg>
+);
+
+export const ArrowRightMiniIcon: React.FC<IconProps> = ({ size = 12 }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.85} strokeLinecap="round" strokeLinejoin="round">
+    <path d="M5 12h14M13 6l6 6-6 6" />
+  </svg>
+);

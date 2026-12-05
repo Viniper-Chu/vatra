@@ -4,6 +4,7 @@ import type {
   ApprovalDecision,
   ChatMessage,
   PendingToolApproval,
+  PlanHandoffRecord,
   ThinkingSegment,
   ToolCallRecord,
   WorkspaceCheckpoint,
@@ -11,6 +12,7 @@ import type {
 import { renderMarkdownHtml } from "../lib/markdown";
 import { DerivativeFieldCanvas } from "./DerivativeFieldCanvas";
 import {
+  ArrowRightMiniIcon,
   CheckIcon,
   ChevronIcon,
   ChevronLeftIcon,
@@ -22,6 +24,7 @@ import {
   QuoteAskIcon,
   RefreshIcon,
   ShieldIcon,
+  SplitModelIcon,
   TerminalIcon,
   VatreMark,
 } from "./Icons";
@@ -148,7 +151,11 @@ const ThinkingBlock: React.FC<{
   }, 0);
 
   const headText = activeSeg
-    ? "正在思考"
+    ? activeSeg.phase === "plan"
+      ? "正在规划思考"
+      : activeSeg.phase === "execute"
+        ? "正在执行思考"
+        : "正在思考"
     : segments.length === 1
       ? "思考了"
       : `思考了 ${segments.length} 段`;
@@ -173,11 +180,15 @@ const ThinkingBlock: React.FC<{
         <div className="v-thinking-body">
           {segments.map((seg) => {
             const segMs = seg.endedAt != null ? seg.durationMs : (liveTickMs ?? seg.durationMs);
+            const phaseLabel =
+              seg.phase === "plan" ? "规划思考" : seg.phase === "execute" ? "执行思考" : null;
             return (
               <div key={seg.index}>
-                {segments.length > 1 ? (
-                  <div className="v-thinking-seg-tag v-tabular" style={{ display: "flex", gap: 8 }}>
-                    <span>第 {seg.index + 1} 段</span>
+                {segments.length > 1 || phaseLabel ? (
+                  <div className="v-thinking-seg-tag v-tabular" style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                    {phaseLabel ? <span style={{ color: "var(--accent)", fontWeight: 500 }}>{phaseLabel}</span> : null}
+                    {seg.modelLabel ? <span>{seg.modelLabel}</span> : null}
+                    {segments.length > 1 ? <span>第 {seg.index + 1} 段</span> : null}
                     <span>{formatDuration(segMs)}</span>
                     <span>{seg.tokens} tokens</span>
                   </div>
@@ -186,6 +197,74 @@ const ThinkingBlock: React.FC<{
               </div>
             );
           })}
+        </div>
+      ) : null}
+    </div>
+  );
+};
+
+const PlanHandoffsBlock: React.FC<{
+  handoffs: PlanHandoffRecord[];
+  isStreaming: boolean;
+}> = ({ handoffs, isStreaming }) => {
+  const [expanded, setExpanded] = useState(false);
+  if (handoffs.length === 0) return null;
+
+  const latest = handoffs[handoffs.length - 1];
+  const active = isStreaming && latest.status !== "completed";
+
+  return (
+    <div className="v-plan-block">
+      <button
+        type="button"
+        className="v-ghost-btn v-thinking-toggle"
+        onClick={() => setExpanded((o) => !o)}
+      >
+        <ChevronIcon size={12} rotated={expanded} />
+        {active ? <span className="v-dot v-dot-pulse" /> : <SplitModelIcon size={12} />}
+        <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+          <span>
+            {latest.status === "planning"
+              ? "正在规划"
+              : handoffs.length > 1
+                ? `规划与重审 (${handoffs.length})`
+                : "规划方案"}
+          </span>
+          <span style={{ display: "inline-flex", alignItems: "center", gap: 4, color: "var(--text-secondary)" }}>
+            <span>{latest.plannerModelLabel}</span>
+            <ArrowRightMiniIcon size={11} />
+            <span>{latest.executorModelLabel}</span>
+          </span>
+        </span>
+      </button>
+
+      {expanded ? (
+        <div className="v-plan-body">
+          {handoffs.map((h) => (
+            <div key={h.index} className="v-plan-item">
+              <div className="v-plan-item-head">
+                <span style={{ fontWeight: 500, color: "var(--text-primary)" }}>
+                  {h.replanReason ? `第 ${h.index + 1} 轮重审` : "规划移交"}
+                </span>
+                <span style={{ display: "inline-flex", alignItems: "center", gap: 4, color: "var(--text-muted)" }}>
+                  <span>{h.plannerModelLabel}</span>
+                  <ArrowRightMiniIcon size={10} />
+                  <span>{h.executorModelLabel}</span>
+                </span>
+              </div>
+              {h.replanReason ? (
+                <div className="v-plan-replan-reason">重审原因：{h.replanReason}</div>
+              ) : null}
+              {h.plan ? (
+                <div
+                  className="v-prose v-plan-prose"
+                  dangerouslySetInnerHTML={{ __html: renderMarkdownHtml(h.plan) }}
+                />
+              ) : (
+                <div style={{ fontSize: 12.5, color: "var(--text-muted)" }}>规划模型正在梳理步骤…</div>
+              )}
+            </div>
+          ))}
         </div>
       ) : null}
     </div>
@@ -590,6 +669,11 @@ const AssistantMessageItem: React.FC<{
 
   return (
     <div className="v-msg-assistant">
+      <PlanHandoffsBlock
+        handoffs={message.planHandoffs ?? []}
+        isStreaming={message.status === "streaming"}
+      />
+
       <ThinkingBlock
         segments={message.thinkingSegments}
         isStreaming={message.status === "streaming"}
@@ -609,6 +693,7 @@ const AssistantMessageItem: React.FC<{
           dangerouslySetInnerHTML={{ __html: renderedHtml }}
         />
       ) : message.status === "streaming" &&
+        (message.planHandoffs?.length ?? 0) === 0 &&
         message.thinkingSegments.length === 0 &&
         (message.toolCalls?.length ?? 0) === 0 &&
         !showApprovalHere ? (

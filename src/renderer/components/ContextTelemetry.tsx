@@ -6,12 +6,14 @@ interface ContextTelemetryProps {
   messages: ChatMessage[];
   model?: ModelDescriptor;
   isRunning: boolean;
+  onOpenUsageAnalytics?: () => void;
 }
 
 export const ContextTelemetry: React.FC<ContextTelemetryProps> = ({
   messages,
   model,
   isRunning,
+  onOpenUsageAnalytics,
 }) => {
   const [open, setOpen] = useState(false);
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -218,6 +220,22 @@ export const ContextTelemetry: React.FC<ContextTelemetryProps> = ({
                   );
                 })}
               </svg>
+            </div>
+          ) : null}
+
+          {onOpenUsageAnalytics ? (
+            <div className="v-popover-subsec" style={{ marginTop: 8 }}>
+              <button
+                type="button"
+                className="v-popover-item"
+                style={{ color: "var(--accent)", fontSize: 12, padding: "5px 8px" }}
+                onClick={() => {
+                  setOpen(false);
+                  onOpenUsageAnalytics();
+                }}
+              >
+                <span>查看全部模型用量与 Token…</span>
+              </button>
             </div>
           ) : null}
         </div>

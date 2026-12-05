@@ -1,9 +1,9 @@
 import type {
+  AgentToolName,
   ChatMessage,
   ConnectionConfig,
   ConnectionTestResult,
   TurnUsage,
-  WorkspaceToolName,
 } from "../../shared/protocol";
 import { readSseFrames } from "./sse-reader";
 import {
@@ -190,7 +190,7 @@ export const geminiAdapter: ProtocolAdapter = {
     }
 
     let lastMeta: GeminiChunk["usageMetadata"];
-    const emittedCalls: Array<{ id: string; name: WorkspaceToolName; argsJson: string }> = [];
+    const emittedCalls: Array<{ id: string; name: AgentToolName; argsJson: string }> = [];
 
     for await (const frame of readSseFrames(res.body, signal)) {
       const data = frame.data.trim();
@@ -207,7 +207,7 @@ export const geminiAdapter: ProtocolAdapter = {
           if (part.functionCall?.name) {
             emittedCalls.push({
               id: `gem_call_${emittedCalls.length}`,
-              name: part.functionCall.name as WorkspaceToolName,
+              name: part.functionCall.name as AgentToolName,
               argsJson: JSON.stringify(part.functionCall.args ?? {}),
             });
             continue;

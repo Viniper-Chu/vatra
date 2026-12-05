@@ -5,6 +5,7 @@ import { resolveBranchView } from "../shared/branch-tree";
 import { VENDOR_PRESETS, type ModelDescriptor, type ProviderProtocol, type ReasoningEffort, type VendorPresetId } from "../shared/model-presets";
 import {
   PERMISSION_MODES,
+  type AgentPhase,
   type AgentStepRecord,
   type AppSettings,
   type ChatMessage,
@@ -12,6 +13,7 @@ import {
   type ConnectionConfig,
   type ConnectionSaveInput,
   type PermissionMode,
+  type PlanHandoffRecord,
   type ProjectSummary,
   type QueuedMessage,
   type SessionDetail,
@@ -21,8 +23,14 @@ import {
   type ThinkingSegment,
   type ToolCallRecord,
   type TurnUsage,
+  type UsageAnalyticsSummary,
+  type UsageDailyBucket,
+  type UsageModelRow,
+  type UsagePhaseBreakdown,
+  type UsageRangeKey,
   type WorkspaceCheckpoint,
 } from "../shared/protocol";
+import { REASONING_EFFORTS } from "../shared/model-presets";
 
 export interface VatreDatabaseOptions {
   dbPath: string;
@@ -85,7 +93,14 @@ export class VatreDatabase {
         sidebar_collapsed INTEGER NOT NULL DEFAULT 0,
         sidebar_sort_mode TEXT NOT NULL DEFAULT 'project',
         new_session_draft TEXT NOT NULL DEFAULT '',
-        default_permission_mode TEXT NOT NULL DEFAULT 'ask'
+        default_permission_mode TEXT NOT NULL DEFAULT 'ask',
+        default_dual_model_enabled INTEGER NOT NULL DEFAULT 0,
+        default_planner_connection_id TEXT NOT NULL DEFAULT 'conn-local-qwen4',
+        default_planner_model_id TEXT NOT NULL DEFAULT 'qwen4-35b-a3b',
+        default_planner_effort TEXT NOT NULL DEFAULT 'high',
+        default_executor_connection_id TEXT NOT NULL DEFAULT 'conn-local-qwen4',
+        default_executor_model_id TEXT NOT NULL DEFAULT 'qwen4-35b-a3b',
+        default_executor_effort TEXT NOT NULL DEFAULT 'low'
       );
 
       CREATE TABLE IF NOT EXISTS connections (
@@ -121,6 +136,13 @@ export class VatreDatabase {
         connection_id TEXT NOT NULL,
         model_id TEXT NOT NULL,
         reasoning_effort TEXT NOT NULL,
+        dual_model_enabled INTEGER NOT NULL DEFAULT 0,
+        planner_connection_id TEXT,
+        planner_model_id TEXT,
+        planner_reasoning_effort TEXT,
+        executor_connection_id TEXT,
+        executor_model_id TEXT,
+        executor_reasoning_effort TEXT,
         project_id TEXT,
         permission_mode TEXT NOT NULL DEFAULT 'ask',
         workspace_dir TEXT,
@@ -146,6 +168,7 @@ export class VatreDatabase {
         reasoning_raw TEXT,
         thinking_segments_json TEXT NOT NULL DEFAULT '[]',
         tool_calls_json TEXT NOT NULL DEFAULT '[]',
+        plan_handoffs_json TEXT,
         agent_steps_json TEXT,
         usage_json TEXT,
         connection_id TEXT,
@@ -176,16 +199,47 @@ export class VatreDatabase {
         reverted INTEGER NOT NULL DEFAULT 0,
         created_at INTEGER NOT NULL
       );
+
+      CREATE TABLE IF NOT EXISTS usage_events (
+        id TEXT PRIMARY KEY,
+        session_id TEXT NOT NULL,
+        message_id TEXT NOT NULL,
+        connection_id TEXT NOT NULL,
+        connection_name TEXT NOT NULL,
+        model_id TEXT NOT NULL,
+        phase TEXT NOT NULL CHECK (phase IN ('single', 'plan', 'execute')),
+        input_tokens INTEGER NOT NULL DEFAULT 0,
+        output_tokens INTEGER NOT NULL DEFAULT 0,
+        reasoning_tokens INTEGER NOT NULL DEFAULT 0,
+        cache_read_tokens INTEGER NOT NULL DEFAULT 0,
+        prompt_ms INTEGER,
+        tokens_per_second REAL,
+        created_at INTEGER NOT NULL
+      );
     `);
 
-    // 幂等补齐阶段 1A / 1B / 2 新增列
+    // 幂等补齐阶段 1A / 1B / 2 / 2B 新增列
     this.ensureColumn("settings", "sidebar_sort_mode", "TEXT NOT NULL DEFAULT 'project'");
     this.ensureColumn("settings", "new_session_draft", "TEXT NOT NULL DEFAULT ''");
     this.ensureColumn("settings", "default_permission_mode", "TEXT NOT NULL DEFAULT 'ask'");
+    this.ensureColumn("settings", "default_dual_model_enabled", "INTEGER NOT NULL DEFAULT 0");
+    this.ensureColumn("settings", "default_planner_connection_id", "TEXT NOT NULL DEFAULT 'conn-local-qwen4'");
+    this.ensureColumn("settings", "default_planner_model_id", "TEXT NOT NULL DEFAULT 'qwen4-35b-a3b'");
+    this.ensureColumn("settings", "default_planner_effort", "TEXT NOT NULL DEFAULT 'high'");
+    this.ensureColumn("settings", "default_executor_connection_id", "TEXT NOT NULL DEFAULT 'conn-local-qwen4'");
+    this.ensureColumn("settings", "default_executor_model_id", "TEXT NOT NULL DEFAULT 'qwen4-35b-a3b'");
+    this.ensureColumn("settings", "default_executor_effort", "TEXT NOT NULL DEFAULT 'low'");
 
     this.ensureColumn("projects", "custom_instructions", "TEXT NOT NULL DEFAULT ''");
 
     this.ensureColumn("sessions", "project_id", "TEXT");
+    this.ensureColumn("sessions", "dual_model_enabled", "INTEGER NOT NULL DEFAULT 0");
+    this.ensureColumn("sessions", "planner_connection_id", "TEXT");
+    this.ensureColumn("sessions", "planner_model_id", "TEXT");
+    this.ensureColumn("sessions", "planner_reasoning_effort", "TEXT");
+    this.ensureColumn("sessions", "executor_connection_id", "TEXT");
+    this.ensureColumn("sessions", "executor_model_id", "TEXT");
+    this.ensureColumn("sessions", "executor_reasoning_effort", "TEXT");
     this.ensureColumn("sessions", "permission_mode", "TEXT NOT NULL DEFAULT 'ask'");
     this.ensureColumn("sessions", "workspace_dir", "TEXT");
     this.ensureColumn("sessions", "sandbox_path", "TEXT");
@@ -200,6 +254,7 @@ export class VatreDatabase {
     this.ensureColumn("messages", "quoted_text", "TEXT");
     this.ensureColumn("messages", "referenced_files_json", "TEXT NOT NULL DEFAULT '[]'");
     this.ensureColumn("messages", "tool_calls_json", "TEXT NOT NULL DEFAULT '[]'");
+    this.ensureColumn("messages", "plan_handoffs_json", "TEXT");
     this.ensureColumn("messages", "agent_steps_json", "TEXT");
     this.ensureColumn("messages", "steered", "INTEGER NOT NULL DEFAULT 0");
 
@@ -218,10 +273,13 @@ export class VatreDatabase {
         ON projects(sort_order ASC, created_at ASC);
       CREATE INDEX IF NOT EXISTS idx_checkpoints_session
         ON checkpoints(session_id, created_at ASC);
+      CREATE INDEX IF NOT EXISTS idx_usage_events_created
+        ON usage_events(created_at ASC);
     `);
 
     this.reconcileInterruptedStreaming();
     this.backfillLegacyMessageParents();
+    this.backfillLegacyUsageEvents();
   }
 
   private reconcileInterruptedStreaming(): void {
@@ -274,6 +332,68 @@ export class VatreDatabase {
         this.db.prepare("UPDATE sessions SET active_leaf_id = ? WHERE id = ?").run(lastId, sess.id);
       }
     }
+    this.backfillLegacyMessageParentsEnd();
+  }
+
+  private backfillLegacyMessageParentsEnd(): void {
+    // 兼容占位，实际回填已内嵌至 backfillLegacyMessageParents
+  }
+
+  private backfillLegacyUsageEvents(): void {
+    const cntRow = this.db.prepare("SELECT COUNT(*) AS cnt FROM usage_events").get() as { cnt: number };
+    if (Number(cntRow?.cnt ?? 0) > 0) return;
+
+    const rows = this.db
+      .prepare(`
+        SELECT m.id, m.session_id, m.connection_id, m.model_id, m.usage_json, m.created_at,
+               s.connection_id AS s_conn, s.model_id AS s_model
+        FROM messages m
+        LEFT JOIN sessions s ON s.id = m.session_id
+        WHERE m.role = 'assistant' AND m.usage_json IS NOT NULL
+        ORDER BY m.created_at ASC
+      `)
+      .all() as Array<Record<string, unknown>>;
+    if (rows.length === 0) return;
+
+    const connRows = this.db.prepare("SELECT id, name FROM connections").all() as Array<{ id: string; name: string }>;
+    const connNameMap = new Map(connRows.map((c) => [c.id, c.name]));
+
+    const stmt = this.db.prepare(`
+      INSERT INTO usage_events (
+        id, session_id, message_id, connection_id, connection_name, model_id, phase,
+        input_tokens, output_tokens, reasoning_tokens, cache_read_tokens, prompt_ms, tokens_per_second, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, 'single', ?, ?, ?, ?, ?, ?, ?)
+    `);
+
+    this.db.exec("BEGIN");
+    try {
+      for (const r of rows) {
+        const usage = safeJsonParse<TurnUsage | null>(r.usage_json, null);
+        if (!usage) continue;
+        const connId = String(r.connection_id ?? r.s_conn ?? "unknown");
+        const modelId = String(r.model_id ?? r.s_model ?? "unknown");
+        const connName = connNameMap.get(connId) ?? connId;
+        stmt.run(
+          `ue_legacy_${String(r.id)}`,
+          String(r.session_id),
+          String(r.id),
+          connId,
+          connName,
+          modelId,
+          Math.max(0, Math.trunc(usage.inputTokens ?? 0)),
+          Math.max(0, Math.trunc(usage.outputTokens ?? 0)),
+          Math.max(0, Math.trunc(usage.reasoningTokens ?? 0)),
+          Math.max(0, Math.trunc(usage.cacheReadTokens ?? 0)),
+          usage.promptMs ?? null,
+          usage.tokensPerSecond ?? null,
+          Number(r.created_at ?? Date.now()),
+        );
+      }
+      this.db.exec("COMMIT");
+    } catch (err) {
+      this.db.exec("ROLLBACK");
+      throw err;
+    }
   }
 
   private ensureDefaults(): void {
@@ -281,7 +401,11 @@ export class VatreDatabase {
     if (!existingSettings) {
       this.db
         .prepare(
-          "INSERT INTO settings (id, theme_mode, sidebar_collapsed, sidebar_sort_mode, new_session_draft, default_permission_mode) VALUES (1, 'system', 0, 'project', '', 'ask')",
+          `INSERT INTO settings (
+            id, theme_mode, sidebar_collapsed, sidebar_sort_mode, new_session_draft, default_permission_mode,
+            default_dual_model_enabled, default_planner_connection_id, default_planner_model_id, default_planner_effort,
+            default_executor_connection_id, default_executor_model_id, default_executor_effort
+          ) VALUES (1, 'system', 0, 'project', '', 'ask', 0, 'conn-local-qwen4', 'qwen4-35b-a3b', 'high', 'conn-local-qwen4', 'qwen4-35b-a3b', 'low')`,
         )
         .run();
     }
@@ -318,21 +442,25 @@ export class VatreDatabase {
   getSettings(): AppSettings {
     const row = this.db
       .prepare(
-        "SELECT theme_mode, sidebar_collapsed, sidebar_sort_mode, new_session_draft, default_permission_mode FROM settings WHERE id = 1",
+        `SELECT theme_mode, sidebar_collapsed, sidebar_sort_mode, new_session_draft, default_permission_mode,
+                default_dual_model_enabled, default_planner_connection_id, default_planner_model_id, default_planner_effort,
+                default_executor_connection_id, default_executor_model_id, default_executor_effort
+         FROM settings WHERE id = 1`,
       )
-      .get() as {
-      theme_mode: string;
-      sidebar_collapsed: number;
-      sidebar_sort_mode: string;
-      new_session_draft: string;
-      default_permission_mode: string;
-    };
+      .get() as Record<string, unknown>;
     return {
       themeMode: (row?.theme_mode as ThemeMode) || "system",
       sidebarCollapsed: Boolean(row?.sidebar_collapsed),
       sidebarSortMode: normalizeSortMode(row?.sidebar_sort_mode),
-      newSessionDraft: row?.new_session_draft ?? "",
+      newSessionDraft: row?.new_session_draft == null ? "" : String(row.new_session_draft),
       defaultPermissionMode: normalizePermissionMode(row?.default_permission_mode),
+      defaultDualModelEnabled: Boolean(row?.default_dual_model_enabled),
+      defaultPlannerConnectionId: String(row?.default_planner_connection_id || "conn-local-qwen4"),
+      defaultPlannerModelId: String(row?.default_planner_model_id || "qwen4-35b-a3b"),
+      defaultPlannerEffort: normalizeEffort(row?.default_planner_effort, "high"),
+      defaultExecutorConnectionId: String(row?.default_executor_connection_id || "conn-local-qwen4"),
+      defaultExecutorModelId: String(row?.default_executor_model_id || "qwen4-35b-a3b"),
+      defaultExecutorEffort: normalizeEffort(row?.default_executor_effort, "low"),
     };
   }
 
@@ -346,10 +474,25 @@ export class VatreDatabase {
       defaultPermissionMode: patch.defaultPermissionMode
         ? normalizePermissionMode(patch.defaultPermissionMode)
         : current.defaultPermissionMode,
+      defaultDualModelEnabled: patch.defaultDualModelEnabled ?? current.defaultDualModelEnabled,
+      defaultPlannerConnectionId: patch.defaultPlannerConnectionId ?? current.defaultPlannerConnectionId,
+      defaultPlannerModelId: patch.defaultPlannerModelId ?? current.defaultPlannerModelId,
+      defaultPlannerEffort: patch.defaultPlannerEffort
+        ? normalizeEffort(patch.defaultPlannerEffort, current.defaultPlannerEffort)
+        : current.defaultPlannerEffort,
+      defaultExecutorConnectionId: patch.defaultExecutorConnectionId ?? current.defaultExecutorConnectionId,
+      defaultExecutorModelId: patch.defaultExecutorModelId ?? current.defaultExecutorModelId,
+      defaultExecutorEffort: patch.defaultExecutorEffort
+        ? normalizeEffort(patch.defaultExecutorEffort, current.defaultExecutorEffort)
+        : current.defaultExecutorEffort,
     };
     this.db
       .prepare(
-        "UPDATE settings SET theme_mode = ?, sidebar_collapsed = ?, sidebar_sort_mode = ?, new_session_draft = ?, default_permission_mode = ? WHERE id = 1",
+        `UPDATE settings SET
+           theme_mode = ?, sidebar_collapsed = ?, sidebar_sort_mode = ?, new_session_draft = ?, default_permission_mode = ?,
+           default_dual_model_enabled = ?, default_planner_connection_id = ?, default_planner_model_id = ?, default_planner_effort = ?,
+           default_executor_connection_id = ?, default_executor_model_id = ?, default_executor_effort = ?
+         WHERE id = 1`,
       )
       .run(
         next.themeMode,
@@ -357,6 +500,13 @@ export class VatreDatabase {
         next.sidebarSortMode,
         next.newSessionDraft,
         next.defaultPermissionMode,
+        next.defaultDualModelEnabled ? 1 : 0,
+        next.defaultPlannerConnectionId,
+        next.defaultPlannerModelId,
+        next.defaultPlannerEffort,
+        next.defaultExecutorConnectionId,
+        next.defaultExecutorModelId,
+        next.defaultExecutorEffort,
       );
     return next;
   }
@@ -614,6 +764,13 @@ export class VatreDatabase {
     connectionId: string;
     modelId: string;
     reasoningEffort: ReasoningEffort;
+    dualModelEnabled?: boolean;
+    plannerConnectionId?: string;
+    plannerModelId?: string;
+    plannerReasoningEffort?: ReasoningEffort;
+    executorConnectionId?: string;
+    executorModelId?: string;
+    executorReasoningEffort?: ReasoningEffort;
     projectId?: string | null;
     permissionMode?: PermissionMode;
     workspaceDir?: string | null;
@@ -623,17 +780,28 @@ export class VatreDatabase {
       minOrder: number | null;
     };
     const nextSortOrder = typeof minRow?.minOrder === "number" ? minRow.minOrder - 10 : 0;
-    const perm = params.permissionMode ?? this.getSettings().defaultPermissionMode;
+    const settings = this.getSettings();
+    const perm = params.permissionMode ?? settings.defaultPermissionMode;
+    const dualModelEnabled = params.dualModelEnabled ?? settings.defaultDualModelEnabled;
+    const plannerConnectionId = params.plannerConnectionId ?? params.connectionId;
+    const plannerModelId = params.plannerModelId ?? params.modelId;
+    const plannerReasoningEffort = params.plannerReasoningEffort ?? settings.defaultPlannerEffort;
+    const executorConnectionId = params.executorConnectionId ?? params.connectionId;
+    const executorModelId = params.executorModelId ?? params.modelId;
+    const executorReasoningEffort = params.executorReasoningEffort ?? params.reasoningEffort;
+
     this.db
       .prepare(`
         INSERT INTO sessions (
           id, title, connection_id, model_id, reasoning_effort,
+          dual_model_enabled, planner_connection_id, planner_model_id, planner_reasoning_effort,
+          executor_connection_id, executor_model_id, executor_reasoning_effort,
           project_id, permission_mode, workspace_dir,
           sandbox_path, sandbox_branch, sandbox_base_dir,
           pinned, sort_order, draft_text, active_leaf_id,
           created_at, updated_at
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, 0, ?, '', NULL, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, 0, ?, '', NULL, ?, ?)
       `)
       .run(
         params.id,
@@ -641,6 +809,13 @@ export class VatreDatabase {
         params.connectionId,
         params.modelId,
         params.reasoningEffort,
+        dualModelEnabled ? 1 : 0,
+        plannerConnectionId,
+        plannerModelId,
+        plannerReasoningEffort,
+        executorConnectionId,
+        executorModelId,
+        executorReasoningEffort,
         params.projectId ?? null,
         perm,
         params.workspaceDir ?? null,
@@ -659,15 +834,56 @@ export class VatreDatabase {
 
   updateSessionModel(
     sessionId: string,
-    connectionId: string,
-    modelId: string,
-    reasoningEffort: ReasoningEffort,
+    patch: {
+      connectionId?: string;
+      modelId?: string;
+      reasoningEffort?: ReasoningEffort;
+      dualModelEnabled?: boolean;
+      plannerConnectionId?: string;
+      plannerModelId?: string;
+      plannerReasoningEffort?: ReasoningEffort;
+      executorConnectionId?: string;
+      executorModelId?: string;
+      executorReasoningEffort?: ReasoningEffort;
+    },
     runningSessionIds: ReadonlySet<string>,
   ): SessionSummary | undefined {
+    const existing = this.getSessionSummary(sessionId, runningSessionIds);
+    if (!existing) return undefined;
     const now = Date.now();
+    const nextConnId = patch.connectionId ?? existing.connectionId;
+    const nextModelId = patch.modelId ?? existing.modelId;
+    const nextEffort = patch.reasoningEffort ?? existing.reasoningEffort;
+    const nextDual = patch.dualModelEnabled ?? existing.dualModelEnabled;
+    const nextPlannerConn = patch.plannerConnectionId ?? existing.plannerConnectionId;
+    const nextPlannerModel = patch.plannerModelId ?? existing.plannerModelId;
+    const nextPlannerEffort = patch.plannerReasoningEffort ?? existing.plannerReasoningEffort;
+    const nextExecConn = patch.executorConnectionId ?? existing.executorConnectionId;
+    const nextExecModel = patch.executorModelId ?? existing.executorModelId;
+    const nextExecEffort = patch.executorReasoningEffort ?? existing.executorReasoningEffort;
     this.db
-      .prepare("UPDATE sessions SET connection_id = ?, model_id = ?, reasoning_effort = ?, updated_at = ? WHERE id = ?")
-      .run(connectionId, modelId, reasoningEffort, now, sessionId);
+      .prepare(`
+        UPDATE sessions SET
+          connection_id = ?, model_id = ?, reasoning_effort = ?,
+          dual_model_enabled = ?, planner_connection_id = ?, planner_model_id = ?, planner_reasoning_effort = ?,
+          executor_connection_id = ?, executor_model_id = ?, executor_reasoning_effort = ?,
+          updated_at = ?
+        WHERE id = ?
+      `)
+      .run(
+        nextConnId,
+        nextModelId,
+        nextEffort,
+        nextDual ? 1 : 0,
+        nextPlannerConn,
+        nextPlannerModel,
+        nextPlannerEffort,
+        nextExecConn,
+        nextExecModel,
+        nextExecEffort,
+        now,
+        sessionId,
+      );
     return this.getSessionSummary(sessionId, runningSessionIds);
   }
 
@@ -800,10 +1016,10 @@ export class VatreDatabase {
       .prepare(`
         INSERT INTO messages (
           id, session_id, parent_id, role, content, quoted_text, referenced_files_json,
-          reasoning_raw, thinking_segments_json, tool_calls_json, agent_steps_json,
+          reasoning_raw, thinking_segments_json, tool_calls_json, plan_handoffs_json, agent_steps_json,
           usage_json, connection_id, model_id, reasoning_effort, status, steered, error_text,
           created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `)
       .run(
         msg.id,
@@ -816,6 +1032,7 @@ export class VatreDatabase {
         msg.reasoningRaw ?? null,
         JSON.stringify(msg.thinkingSegments),
         JSON.stringify(msg.toolCalls ?? []),
+        msg.planHandoffs ? JSON.stringify(msg.planHandoffs) : null,
         msg.agentSteps ? JSON.stringify(msg.agentSteps) : null,
         msg.usage ? JSON.stringify(msg.usage) : null,
         msg.connectionId ?? null,
@@ -835,7 +1052,7 @@ export class VatreDatabase {
       .prepare(`
         UPDATE messages SET
           content = ?, reasoning_raw = ?, thinking_segments_json = ?,
-          tool_calls_json = ?, agent_steps_json = ?,
+          tool_calls_json = ?, plan_handoffs_json = ?, agent_steps_json = ?,
           usage_json = ?, status = ?, steered = ?, error_text = ?, updated_at = ?
         WHERE id = ?
       `)
@@ -844,6 +1061,7 @@ export class VatreDatabase {
         msg.reasoningRaw ?? null,
         JSON.stringify(msg.thinkingSegments),
         JSON.stringify(msg.toolCalls ?? []),
+        msg.planHandoffs ? JSON.stringify(msg.planHandoffs) : null,
         msg.agentSteps ? JSON.stringify(msg.agentSteps) : null,
         msg.usage ? JSON.stringify(msg.usage) : null,
         msg.status,
@@ -853,6 +1071,234 @@ export class VatreDatabase {
         msg.id,
       );
     this.touchSession(msg.sessionId, msg.updatedAt);
+  }
+
+  // ---- 模型用量账本（Codex 式多维聚合） ----
+
+  recordUsageEvent(event: {
+    id: string;
+    sessionId: string;
+    messageId: string;
+    connectionId: string;
+    connectionName: string;
+    modelId: string;
+    phase: AgentPhase;
+    inputTokens: number;
+    outputTokens: number;
+    reasoningTokens: number;
+    cacheReadTokens: number;
+    promptMs: number | null;
+    tokensPerSecond: number | null;
+    createdAt?: number;
+  }): void {
+    this.db
+      .prepare(`
+        INSERT INTO usage_events (
+          id, session_id, message_id, connection_id, connection_name, model_id, phase,
+          input_tokens, output_tokens, reasoning_tokens, cache_read_tokens,
+          prompt_ms, tokens_per_second, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `)
+      .run(
+        event.id,
+        event.sessionId,
+        event.messageId,
+        event.connectionId,
+        event.connectionName,
+        event.modelId,
+        event.phase,
+        Math.max(0, Math.trunc(event.inputTokens)),
+        Math.max(0, Math.trunc(event.outputTokens)),
+        Math.max(0, Math.trunc(event.reasoningTokens)),
+        Math.max(0, Math.trunc(event.cacheReadTokens)),
+        event.promptMs ?? null,
+        event.tokensPerSecond ?? null,
+        event.createdAt ?? Date.now(),
+      );
+  }
+
+  queryUsageAnalytics(range: UsageRangeKey, nowMs = Date.now()): UsageAnalyticsSummary {
+    const startCutoff = computeRangeCutoffMs(range, nowMs);
+    const rows = (
+      startCutoff === null
+        ? this.db.prepare("SELECT * FROM usage_events ORDER BY created_at ASC").all()
+        : this.db
+            .prepare("SELECT * FROM usage_events WHERE created_at >= ? ORDER BY created_at ASC")
+            .all(startCutoff)
+    ) as Array<Record<string, unknown>>;
+
+    const connections = this.listConnections();
+    const connById = new Map(connections.map((c) => [c.id, c]));
+
+    const bucketMap = new Map<string, UsageDailyBucket>();
+    const orderedBuckets = initUsageBuckets(range, nowMs);
+    for (const b of orderedBuckets) {
+      bucketMap.set(b.dateKey, b);
+    }
+
+    const sessionSet = new Set<string>();
+    const modelAccMap = new Map<
+      string,
+      UsageModelRow & { tpsSum: number; tpsCount: number }
+    >();
+    const phaseAccMap = new Map<AgentPhase, UsagePhaseBreakdown>([
+      ["single", { phase: "single", requests: 0, inputTokens: 0, outputTokens: 0, reasoningTokens: 0, totalTokens: 0 }],
+      ["plan", { phase: "plan", requests: 0, inputTokens: 0, outputTokens: 0, reasoningTokens: 0, totalTokens: 0 }],
+      ["execute", { phase: "execute", requests: 0, inputTokens: 0, outputTokens: 0, reasoningTokens: 0, totalTokens: 0 }],
+    ]);
+
+    let totalInput = 0;
+    let totalOutput = 0;
+    let totalReasoning = 0;
+    let totalCacheRead = 0;
+    let globalTpsSum = 0;
+    let globalTpsCount = 0;
+
+    for (const r of rows) {
+      const createdAt = Number(r.created_at ?? nowMs);
+      const sessionId = String(r.session_id);
+      const connectionId = String(r.connection_id);
+      const fallbackConnName = String(r.connection_name ?? connectionId);
+      const modelId = String(r.model_id);
+      const phaseRaw = String(r.phase);
+      const phase: AgentPhase = phaseRaw === "plan" || phaseRaw === "execute" ? phaseRaw : "single";
+      const inputTokens = Math.max(0, Number(r.input_tokens ?? 0));
+      const outputTokens = Math.max(0, Number(r.output_tokens ?? 0));
+      const reasoningTokens = Math.max(0, Number(r.reasoning_tokens ?? 0));
+      const cacheReadTokens = Math.min(inputTokens, Math.max(0, Number(r.cache_read_tokens ?? 0)));
+      const tps = r.tokens_per_second == null ? null : Number(r.tokens_per_second);
+
+      sessionSet.add(sessionId);
+      totalInput += inputTokens;
+      totalOutput += outputTokens;
+      totalReasoning += reasoningTokens;
+      totalCacheRead += cacheReadTokens;
+      if (tps !== null && Number.isFinite(tps) && tps > 0) {
+        globalTpsSum += tps;
+        globalTpsCount += 1;
+      }
+
+      const bKey = formatBucketKey(range, createdAt);
+      let bucket = bucketMap.get(bKey);
+      if (!bucket && range === "all") {
+        bucket = {
+          dateKey: bKey,
+          label: bKey.slice(5),
+          uncachedInputTokens: 0,
+          cacheReadTokens: 0,
+          outputTokens: 0,
+          reasoningTokens: 0,
+          requests: 0,
+        };
+        bucketMap.set(bKey, bucket);
+        orderedBuckets.push(bucket);
+      }
+      if (bucket) {
+        bucket.uncachedInputTokens += Math.max(0, inputTokens - cacheReadTokens);
+        bucket.cacheReadTokens += cacheReadTokens;
+        bucket.outputTokens += outputTokens;
+        bucket.reasoningTokens += reasoningTokens;
+        bucket.requests += 1;
+      }
+
+      const conn = connById.get(connectionId);
+      const modelMeta = conn?.models.find((m) => m.id === modelId);
+      const modelKey = `${connectionId}::${modelId}`;
+      let modelRow = modelAccMap.get(modelKey);
+      if (!modelRow) {
+        modelRow = {
+          key: modelKey,
+          connectionId,
+          connectionName: conn?.name ?? fallbackConnName,
+          modelId,
+          modelLabel: modelMeta?.label ?? modelId,
+          requests: 0,
+          planRequests: 0,
+          executeRequests: 0,
+          singleRequests: 0,
+          inputTokens: 0,
+          outputTokens: 0,
+          reasoningTokens: 0,
+          cacheReadTokens: 0,
+          totalTokens: 0,
+          cacheHitRate: null,
+          avgTokensPerSecond: null,
+          tpsSum: 0,
+          tpsCount: 0,
+        };
+        modelAccMap.set(modelKey, modelRow);
+      }
+      modelRow.requests += 1;
+      if (phase === "plan") modelRow.planRequests += 1;
+      else if (phase === "execute") modelRow.executeRequests += 1;
+      else modelRow.singleRequests += 1;
+      modelRow.inputTokens += inputTokens;
+      modelRow.outputTokens += outputTokens;
+      modelRow.reasoningTokens += reasoningTokens;
+      modelRow.cacheReadTokens += cacheReadTokens;
+      modelRow.totalTokens += inputTokens + outputTokens;
+      if (tps !== null && Number.isFinite(tps) && tps > 0) {
+        modelRow.tpsSum += tps;
+        modelRow.tpsCount += 1;
+      }
+
+      const pRow = phaseAccMap.get(phase)!;
+      pRow.requests += 1;
+      pRow.inputTokens += inputTokens;
+      pRow.outputTokens += outputTokens;
+      pRow.reasoningTokens += reasoningTokens;
+      pRow.totalTokens += inputTokens + outputTokens;
+    }
+
+    const byModel: UsageModelRow[] = [...modelAccMap.values()]
+      .map((item) => ({
+        key: item.key,
+        connectionId: item.connectionId,
+        connectionName: item.connectionName,
+        modelId: item.modelId,
+        modelLabel: item.modelLabel,
+        requests: item.requests,
+        planRequests: item.planRequests,
+        executeRequests: item.executeRequests,
+        singleRequests: item.singleRequests,
+        inputTokens: item.inputTokens,
+        outputTokens: item.outputTokens,
+        reasoningTokens: item.reasoningTokens,
+        cacheReadTokens: item.cacheReadTokens,
+        totalTokens: item.totalTokens,
+        cacheHitRate:
+          item.inputTokens > 0
+            ? Math.min(1, Math.max(0, item.cacheReadTokens / item.inputTokens))
+            : null,
+        avgTokensPerSecond:
+          item.tpsCount > 0 ? Math.round((item.tpsSum / item.tpsCount) * 10) / 10 : null,
+      }))
+      .sort((a, b) => b.totalTokens - a.totalTokens || b.requests - a.requests);
+
+    const finalBuckets =
+      range === "all" && orderedBuckets.length > 30
+        ? orderedBuckets.slice(-30)
+        : orderedBuckets;
+
+    return {
+      range,
+      totals: {
+        requests: rows.length,
+        sessionsCount: sessionSet.size,
+        inputTokens: totalInput,
+        outputTokens: totalOutput,
+        reasoningTokens: totalReasoning,
+        cacheReadTokens: totalCacheRead,
+        totalTokens: totalInput + totalOutput,
+        cacheHitRate:
+          totalInput > 0 ? Math.min(1, Math.max(0, totalCacheRead / totalInput)) : null,
+        avgTokensPerSecond:
+          globalTpsCount > 0 ? Math.round((globalTpsSum / globalTpsCount) * 10) / 10 : null,
+      },
+      buckets: finalBuckets,
+      byModel,
+      byPhase: [...phaseAccMap.values()],
+    };
   }
 
   // ---- 检查点持久化 ----
@@ -984,6 +1430,89 @@ function normalizePermissionMode(raw: unknown): PermissionMode {
   return "ask";
 }
 
+function normalizeEffort(raw: unknown, fallback: ReasoningEffort): ReasoningEffort {
+  if (typeof raw === "string" && (REASONING_EFFORTS as readonly string[]).includes(raw)) {
+    return raw as ReasoningEffort;
+  }
+  return fallback;
+}
+
+function pad2(n: number): string {
+  return String(n).padStart(2, "0");
+}
+
+function localDayKey(ms: number): string {
+  const d = new Date(ms);
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+}
+
+function formatBucketKey(range: UsageRangeKey, ms: number): string {
+  if (range === "1d") {
+    const d = new Date(ms);
+    const evenHour = d.getHours() - (d.getHours() % 2);
+    return `${localDayKey(ms)}T${pad2(evenHour)}`;
+  }
+  return localDayKey(ms);
+}
+
+function computeRangeCutoffMs(range: UsageRangeKey, nowMs: number): number | null {
+  if (range === "all") return null;
+  if (range === "1d") {
+    return nowMs - 24 * 60 * 60 * 1000;
+  }
+  const days = range === "7d" ? 7 : 30;
+  const start = new Date(nowMs);
+  start.setHours(0, 0, 0, 0);
+  start.setDate(start.getDate() - (days - 1));
+  return start.getTime();
+}
+
+function initUsageBuckets(range: UsageRangeKey, nowMs: number): UsageDailyBucket[] {
+  const out: UsageDailyBucket[] = [];
+  if (range === "all") return out;
+
+  if (range === "1d") {
+    const anchor = new Date(nowMs);
+    const currentEven = anchor.getHours() - (anchor.getHours() % 2);
+    anchor.setHours(currentEven, 0, 0, 0);
+    const stepMs = 2 * 60 * 60 * 1000;
+    for (let i = 11; i >= 0; i--) {
+      const t = anchor.getTime() - i * stepMs;
+      const d = new Date(t);
+      const hourLabel = `${pad2(d.getHours())}:00`;
+      out.push({
+        dateKey: `${localDayKey(t)}T${pad2(d.getHours())}`,
+        label: hourLabel,
+        uncachedInputTokens: 0,
+        cacheReadTokens: 0,
+        outputTokens: 0,
+        reasoningTokens: 0,
+        requests: 0,
+      });
+    }
+    return out;
+  }
+
+  const days = range === "7d" ? 7 : 30;
+  const base = new Date(nowMs);
+  base.setHours(0, 0, 0, 0);
+  for (let i = days - 1; i >= 0; i--) {
+    const d = new Date(base.getTime());
+    d.setDate(d.getDate() - i);
+    const key = localDayKey(d.getTime());
+    out.push({
+      dateKey: key,
+      label: key.slice(5),
+      uncachedInputTokens: 0,
+      cacheReadTokens: 0,
+      outputTokens: 0,
+      reasoningTokens: 0,
+      requests: 0,
+    });
+  }
+  return out;
+}
+
 function rowToConnection(row: Record<string, unknown>): ConnectionConfig {
   return {
     id: String(row.id),
@@ -1023,6 +1552,19 @@ function rowToSessionSummary(
   projectFolderPath: string | null,
 ): SessionSummary {
   const id = String(row.id);
+  const connectionId = String(row.connection_id);
+  const modelId = String(row.model_id);
+  const reasoningEffort = String(row.reasoning_effort) as ReasoningEffort;
+  const plannerConnectionId = row.planner_connection_id ? String(row.planner_connection_id) : connectionId;
+  const plannerModelId = row.planner_model_id ? String(row.planner_model_id) : modelId;
+  const plannerReasoningEffort = row.planner_reasoning_effort
+    ? normalizeEffort(row.planner_reasoning_effort, "high")
+    : "high";
+  const executorConnectionId = row.executor_connection_id ? String(row.executor_connection_id) : connectionId;
+  const executorModelId = row.executor_model_id ? String(row.executor_model_id) : modelId;
+  const executorReasoningEffort = row.executor_reasoning_effort
+    ? normalizeEffort(row.executor_reasoning_effort, reasoningEffort)
+    : reasoningEffort;
   const workspaceDir = row.workspace_dir == null ? null : String(row.workspace_dir);
   const sandboxPath = row.sandbox_path == null ? null : String(row.sandbox_path);
   const sandboxBranch = row.sandbox_branch == null ? null : String(row.sandbox_branch);
@@ -1032,9 +1574,16 @@ function rowToSessionSummary(
   return {
     id,
     title: String(row.title),
-    connectionId: String(row.connection_id),
-    modelId: String(row.model_id),
-    reasoningEffort: String(row.reasoning_effort) as ReasoningEffort,
+    connectionId,
+    modelId,
+    reasoningEffort,
+    dualModelEnabled: Boolean(row.dual_model_enabled),
+    plannerConnectionId,
+    plannerModelId,
+    plannerReasoningEffort,
+    executorConnectionId,
+    executorModelId,
+    executorReasoningEffort,
     projectId: row.project_id == null ? null : String(row.project_id),
     permissionMode: normalizePermissionMode(row.permission_mode),
     workspaceDir,
@@ -1058,6 +1607,9 @@ function rowToMessage(row: Record<string, unknown>): ChatMessage {
   const stepsParsed = row.agent_steps_json
     ? safeJsonParse<AgentStepRecord[] | undefined>(row.agent_steps_json, undefined)
     : undefined;
+  const handoffsParsed = row.plan_handoffs_json
+    ? safeJsonParse<PlanHandoffRecord[] | undefined>(row.plan_handoffs_json, undefined)
+    : undefined;
   return {
     id: String(row.id),
     sessionId: String(row.session_id),
@@ -1069,6 +1621,7 @@ function rowToMessage(row: Record<string, unknown>): ChatMessage {
     reasoningRaw: row.reasoning_raw == null ? undefined : String(row.reasoning_raw),
     thinkingSegments: safeJsonParse<ThinkingSegment[]>(row.thinking_segments_json, []),
     toolCalls: safeJsonParse<ToolCallRecord[]>(row.tool_calls_json, []),
+    planHandoffs: handoffsParsed,
     agentSteps: stepsParsed,
     usage: row.usage_json ? safeJsonParse<TurnUsage | undefined>(row.usage_json, undefined) : undefined,
     connectionId: row.connection_id == null ? undefined : String(row.connection_id),
