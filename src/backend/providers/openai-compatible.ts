@@ -1,0 +1,270 @@
+import type { ReasoningEffort } from "../../shared/model-presets";
+import type { ChatMessage, ConnectionConfig, ConnectionTestResult, TurnUsage } from "../../shared/protocol";
+import { isLoopbackUrl, resolveLocalPolicy, type ResolvedLocalPolicy } from "../local-qwen-probe";
+import { readSseFrames } from "./sse-reader";
+import {
+  readHttpErrorText,
+  trimBaseUrl,
+  VATRE_BASE_SYSTEM_PROMPT,
+  type ProtocolAdapter,
+  type ProviderDeltaEvent,
+  type ProviderStreamOptions,
+} from "./types";
+
+interface OpenAIChunk {
+  choices?: Array<{
+    delta?: {
+      content?: string | null;
+      reasoning?: string | null;
+      reasoning_content?: string | null;
+    };
+    finish_reason?: string | null;
+  }>;
+  usage?: {
+    prompt_tokens?: number;
+    completion_tokens?: number;
+    prompt_cache_hit_tokens?: number;
+    prompt_tokens_details?: { cached_tokens?: number };
+    completion_tokens_details?: { reasoning_tokens?: number };
+  };
+  timings?: {
+    prompt_n?: number;
+    cache_n?: number;
+    prompt_ms?: number;
+    predicted_n?: number;
+    predicted_ms?: number;
+  };
+}
+
+function buildSystemPrompt(localPolicy?: ResolvedLocalPolicy): string {
+  const extra = localPolicy?.mathOutputGuidance?.trim();
+  return extra ? `${VATRE_BASE_SYSTEM_PROMPT}\n${extra}` : VATRE_BASE_SYSTEM_PROMPT;
+}
+
+function buildOpenAIMessages(
+  history: ChatMessage[],
+  systemPrompt: string,
+  preserveReasoning: boolean,
+): Array<Record<string, unknown>> {
+  const out: Array<Record<string, unknown>> = [{ role: "system", content: systemPrompt }];
+  for (const msg of history) {
+    if (msg.role === "user") {
+      out.push({ role: "user", content: msg.content });
+      continue;
+    }
+    const content = msg.content ?? "";
+    const reasoning = msg.reasoningRaw?.trim();
+    if (!content && !reasoning) continue;
+    out.push({
+      role: "assistant",
+      content,
+      ...(preserveReasoning && reasoning ? { reasoning_content: reasoning } : {}),
+    });
+  }
+  return out;
+}
+
+function applyReasoningParams(
+  body: Record<string, unknown>,
+  connection: ConnectionConfig,
+  modelId: string,
+  effort: ReasoningEffort,
+  localPolicy?: ResolvedLocalPolicy,
+): void {
+  const isLocal = connection.isLocal || isLoopbackUrl(connection.baseUrl);
+  if (isLocal && localPolicy) {
+    const validEffort = localPolicy.supportedEfforts.includes(effort) ? effort : localPolicy.defaultEffort;
+    if (localPolicy.effortWireInTemplate) {
+      body.chat_template_kwargs = {
+        ...(localPolicy.templateKwargs ?? {}),
+        reasoning_effort: validEffort,
+      };
+    } else {
+      body.reasoning_effort = validEffort;
+    }
+    if (validEffort !== "off" && localPolicy.thinkingSampling) {
+      Object.assign(body, localPolicy.thinkingSampling);
+    }
+    return;
+  }
+
+  const isDeepSeek = connection.presetId === "deepseek" || connection.baseUrl.includes("api.deepseek.com");
+  if (isDeepSeek) {
+    if (effort === "off") {
+      body.thinking = { type: "disabled" };
+    } else {
+      body.thinking = { type: "enabled" };
+      const mapped = effort === "minimal" ? "low" : effort === "medium" || effort === "xhigh" ? "high" : effort;
+      body.reasoning_effort = mapped;
+    }
+    return;
+  }
+
+  const modelMeta = connection.models.find((m) => m.id === modelId);
+  if (modelMeta && !modelMeta.supportedEfforts.includes(effort)) {
+    return;
+  }
+  if (effort !== "off") {
+    body.reasoning_effort = effort;
+  }
+}
+
+function toTurnUsage(usage?: OpenAIChunk["usage"], timings?: OpenAIChunk["timings"]): TurnUsage | undefined {
+  if (!usage && !timings) return undefined;
+  const cacheN = typeof timings?.cache_n === "number" && timings.cache_n >= 0 ? Math.trunc(timings.cache_n) : undefined;
+  const promptN = typeof timings?.prompt_n === "number" && timings.prompt_n >= 0 ? Math.trunc(timings.prompt_n) : undefined;
+  const rawInput = typeof usage?.prompt_tokens === "number" ? usage.prompt_tokens : 0;
+  const inputTokens = rawInput > 0 ? rawInput : (cacheN ?? 0) + (promptN ?? 0);
+  const cacheReadTokens =
+    usage?.prompt_cache_hit_tokens ??
+    usage?.prompt_tokens_details?.cached_tokens ??
+    cacheN ??
+    0;
+  const outputTokens =
+    typeof usage?.completion_tokens === "number" && usage.completion_tokens > 0
+      ? usage.completion_tokens
+      : typeof timings?.predicted_n === "number"
+        ? Math.max(0, Math.trunc(timings.predicted_n))
+        : 0;
+  const reasoningTokens = usage?.completion_tokens_details?.reasoning_tokens ?? 0;
+  const promptMs = typeof timings?.prompt_ms === "number" && Number.isFinite(timings.prompt_ms) ? Math.round(timings.prompt_ms) : null;
+  const predictedMs = typeof timings?.predicted_ms === "number" && timings.predicted_ms > 0 ? timings.predicted_ms : null;
+  const tokensPerSecond =
+    predictedMs !== null && outputTokens > 0
+      ? Math.round((outputTokens / (predictedMs / 1000)) * 10) / 10
+      : null;
+  const cacheHitRate = inputTokens > 0 ? Math.min(1, Math.max(0, cacheReadTokens / inputTokens)) : null;
+
+  return {
+    inputTokens,
+    outputTokens,
+    reasoningTokens,
+    cacheReadTokens,
+    cacheHitRate,
+    promptMs,
+    tokensPerSecond,
+  };
+}
+
+export const openAICompatibleAdapter: ProtocolAdapter = {
+  async *stream(options: ProviderStreamOptions): AsyncIterable<ProviderDeltaEvent> {
+    const { connection, apiKey, modelId, reasoningEffort, messages, localPolicy, signal } = options;
+    const isLocal = connection.isLocal || isLoopbackUrl(connection.baseUrl);
+    const preserveReasoning = isLocal ? (localPolicy?.preserveReasoningHistory ?? true) : connection.presetId === "deepseek";
+    const systemPrompt = buildSystemPrompt(localPolicy);
+    const selectedModel = connection.models.find((m) => m.id === modelId);
+
+    const body: Record<string, unknown> = {
+      model: modelId,
+      messages: buildOpenAIMessages(messages, systemPrompt, preserveReasoning),
+      stream: true,
+      stream_options: { include_usage: true },
+      ...(isLocal ? { cache_prompt: true } : {}),
+      ...(localPolicy?.outputLimit || selectedModel?.maxOutputTokens
+        ? { max_tokens: localPolicy?.outputLimit ?? selectedModel?.maxOutputTokens }
+        : {}),
+    };
+
+    applyReasoningParams(body, connection, modelId, reasoningEffort, localPolicy);
+
+    const headers: Record<string, string> = { "Content-Type": "application/json" };
+    if (apiKey) {
+      headers.Authorization = `Bearer ${apiKey}`;
+    } else if (isLocal) {
+      headers.Authorization = `Bearer ${localPolicy?.authPlaceholder ?? "local-qwen-only"}`;
+    }
+
+    const url = `${trimBaseUrl(connection.baseUrl)}/chat/completions`;
+    const res = await fetch(url, {
+      method: "POST",
+      headers,
+      body: JSON.stringify(body),
+      signal,
+    });
+
+    if (!res.ok) {
+      throw new Error(await readHttpErrorText(res));
+    }
+    if (!res.body) {
+      throw new Error("服务端未返回流式响应体。");
+    }
+
+    let lastUsage: OpenAIChunk["usage"];
+    let lastTimings: OpenAIChunk["timings"];
+
+    for await (const frame of readSseFrames(res.body, signal)) {
+      const data = frame.data.trim();
+      if (!data || data === "[DONE]") continue;
+      let chunk: OpenAIChunk;
+      try {
+        chunk = JSON.parse(data) as OpenAIChunk;
+      } catch {
+        continue;
+      }
+      if (chunk.usage) lastUsage = chunk.usage;
+      if (chunk.timings) lastTimings = chunk.timings;
+
+      for (const choice of chunk.choices ?? []) {
+        const delta = choice.delta;
+        if (!delta) continue;
+        const reasoning = delta.reasoning_content ?? delta.reasoning ?? "";
+        if (reasoning) {
+          yield { type: "reasoning-delta", text: reasoning };
+        }
+        if (delta.content) {
+          yield { type: "text-delta", text: delta.content };
+        }
+      }
+    }
+
+    const finalUsage = toTurnUsage(lastUsage, lastTimings);
+    if (finalUsage) {
+      yield { type: "usage", usage: finalUsage };
+    }
+  },
+
+  async testConnection(connection: ConnectionConfig, apiKey?: string): Promise<ConnectionTestResult> {
+    const start = Date.now();
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5000);
+    const headers: Record<string, string> = {};
+    const isLocal = !connection.requiresApiKey && (connection.isLocal || isLoopbackUrl(connection.baseUrl));
+    if (apiKey) {
+      headers.Authorization = `Bearer ${apiKey}`;
+    } else if (isLocal) {
+      const policy = resolveLocalPolicy(connection);
+      headers.Authorization = `Bearer ${policy?.authPlaceholder ?? "local-qwen-only"}`;
+    }
+
+    try {
+      const modelsUrl = `${trimBaseUrl(connection.baseUrl)}/models`;
+      const res = await fetch(modelsUrl, { method: "GET", headers, signal: controller.signal });
+      const latencyMs = Date.now() - start;
+      if (res.ok) {
+        let detectedModel: string | undefined;
+        try {
+          const parsed = (await res.json()) as { data?: Array<{ id?: string }> };
+          detectedModel = parsed.data?.[0]?.id;
+        } catch {
+          // 忽略非标准 JSON
+        }
+        return {
+          ok: true,
+          latencyMs,
+          detectedModel,
+          message: detectedModel ? `连接正常（检测到模型 ${detectedModel}）` : "连接正常",
+        };
+      }
+      if (res.status === 401 || res.status === 403) {
+        return { ok: false, latencyMs, message: "鉴权失败，请检查 API Key 是否正确。" };
+      }
+      return { ok: false, latencyMs, message: await readHttpErrorText(res) };
+    } catch (error) {
+      const latencyMs = Date.now() - start;
+      const msg = error instanceof Error && error.name === "AbortError" ? "连接超时（> 5s）" : (error instanceof Error ? error.message : "无法连接");
+      return { ok: false, latencyMs, message: msg };
+    } finally {
+      clearTimeout(timer);
+    }
+  },
+};

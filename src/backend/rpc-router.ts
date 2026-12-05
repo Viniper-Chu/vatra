@@ -1,0 +1,292 @@
+import { randomUUID } from "node:crypto";
+import { VENDOR_PRESETS, type ReasoningEffort } from "../shared/model-presets";
+import type {
+  ConnectionConfig,
+  ConnectionSaveInput,
+  LocalModelStatus,
+  RpcMethod,
+  VatreRpcMap,
+} from "../shared/protocol";
+import type { VatreDatabase } from "./db";
+import type { SecretStore } from "./keychain";
+import { isLoopbackUrl, probeConnectionStatus, resolveLocalPolicy } from "./local-qwen-probe";
+import { getProtocolAdapter } from "./providers";
+import type { RunManager } from "./run-manager";
+
+export interface RpcContext {
+  db: VatreDatabase;
+  secrets: SecretStore;
+  runs: RunManager;
+  onThemeChange?: (mode: "light" | "dark" | "system") => void;
+}
+
+async function resolveAllLocalStatuses(connections: ConnectionConfig[]): Promise<Record<string, LocalModelStatus>> {
+  const entries = await Promise.all(
+    connections.map(async (conn) => [conn.id, await probeConnectionStatus(conn)] as const),
+  );
+  return Object.fromEntries(entries);
+}
+
+function mergeLocalPolicyIntoConnection(conn: ConnectionConfig, status?: LocalModelStatus): ConnectionConfig {
+  if (!conn.isLocal) return conn;
+  const policy = resolveLocalPolicy(conn);
+  if (!policy) return conn;
+  return {
+    ...conn,
+    models: conn.models.map((m) =>
+      m.id === policy.apiModel || conn.models.length === 1
+        ? {
+            ...m,
+            supportedEfforts: status?.supportedEfforts ?? policy.supportedEfforts,
+            contextTokens: status?.contextTokens ?? policy.contextTokens,
+            maxOutputTokens: status?.outputLimit ?? policy.outputLimit,
+          }
+        : m,
+    ),
+  };
+}
+
+function pickDefaultSelection(connections: ConnectionConfig[], modelStatuses: Record<string, LocalModelStatus>): {
+  connectionId: string;
+  modelId: string;
+  reasoningEffort: ReasoningEffort;
+} {
+  const first = connections.find((c) => c.enabled) ?? connections[0];
+  if (!first) {
+    const preset = VENDOR_PRESETS["local-qwen4"];
+    return {
+      connectionId: "conn-local-qwen4",
+      modelId: preset.defaultModelId,
+      reasoningEffort: preset.defaultEffort,
+    };
+  }
+  const merged = mergeLocalPolicyIntoConnection(first, modelStatuses[first.id]);
+  const model = merged.models.find((m) => m.id === merged.defaultModelId) ?? merged.models[0];
+  const efforts = model?.supportedEfforts ?? ["low"];
+  const effort: ReasoningEffort = efforts.includes("low") ? "low" : efforts[0];
+  return {
+    connectionId: merged.id,
+    modelId: model?.id ?? merged.defaultModelId,
+    reasoningEffort: effort,
+  };
+}
+
+export async function dispatchRpc<M extends RpcMethod>(
+  ctx: RpcContext,
+  method: M,
+  params: VatreRpcMap[M]["params"],
+): Promise<VatreRpcMap[M]["result"]> {
+  const runningIds = ctx.runs.runningSessionIds();
+
+  switch (method) {
+    case "bootstrap.load": {
+      const p = params as VatreRpcMap["bootstrap.load"]["params"];
+      const settings = ctx.db.getSettings();
+      const rawConnections = ctx.db.listConnections();
+      const modelStatuses = await resolveAllLocalStatuses(rawConnections);
+      const connections = rawConnections.map((c) => mergeLocalPolicyIntoConnection(c, modelStatuses[c.id]));
+      const sessions = ctx.db.listSessions(runningIds);
+      const targetSessionId = p.activeSessionId && sessions.some((s) => s.id === p.activeSessionId)
+        ? p.activeSessionId
+        : sessions[0]?.id;
+      const activeSession = targetSessionId ? (ctx.db.getSessionDetail(targetSessionId, runningIds) ?? null) : null;
+      return { settings, connections, sessions, activeSession, modelStatuses } as VatreRpcMap[M]["result"];
+    }
+
+    case "settings.update": {
+      const p = params as VatreRpcMap["settings.update"]["params"];
+      const updated = ctx.db.updateSettings(p);
+      if (p.themeMode) {
+        ctx.onThemeChange?.(updated.themeMode);
+      }
+      return updated as VatreRpcMap[M]["result"];
+    }
+
+    case "connections.save": {
+      const p = params as VatreRpcMap["connections.save"]["params"];
+      if (!p.name?.trim() || !p.baseUrl?.trim() || !Array.isArray(p.models) || p.models.length === 0) {
+        throw new Error("请完整填写连接名称、接口地址与至少一个可用模型。");
+      }
+      const id = p.id?.trim() || `conn-${randomUUID().slice(0, 8)}`;
+      const existing = ctx.db.getConnection(id);
+      const isLocal = !p.requiresApiKey && isLoopbackUrl(p.baseUrl);
+      let hasApiKey = existing?.hasApiKey ?? false;
+
+      if (p.clearApiKey) {
+        await ctx.secrets.delete(id);
+        hasApiKey = false;
+      } else if (typeof p.apiKey === "string" && p.apiKey.trim()) {
+        await ctx.secrets.set(id, p.apiKey.trim());
+        hasApiKey = true;
+      }
+
+      const saved = ctx.db.upsertConnection(
+        {
+          ...p,
+          name: p.name.trim(),
+          baseUrl: p.baseUrl.trim(),
+          defaultModelId: p.defaultModelId || p.models[0].id,
+        },
+        id,
+        isLocal,
+        hasApiKey,
+      );
+      const modelStatus = await probeConnectionStatus(saved);
+      return {
+        connection: mergeLocalPolicyIntoConnection(saved, modelStatus),
+        modelStatus,
+      } as VatreRpcMap[M]["result"];
+    }
+
+    case "connections.delete": {
+      const p = params as VatreRpcMap["connections.delete"]["params"];
+      const all = ctx.db.listConnections();
+      if (all.length <= 1) {
+        throw new Error("至少需保留一条模型连接。");
+      }
+      await ctx.secrets.delete(p.id);
+      ctx.db.deleteConnection(p.id);
+      return {
+        deletedId: p.id,
+        nextConnections: ctx.db.listConnections(),
+      } as VatreRpcMap[M]["result"];
+    }
+
+    case "connections.test": {
+      const p = params as VatreRpcMap["connections.test"]["params"];
+      let conn: ConnectionConfig | undefined;
+      let apiKey: string | undefined;
+
+      if (p.draft) {
+        const isLocal = !p.draft.requiresApiKey && isLoopbackUrl(p.draft.baseUrl);
+        const existingId = p.draft.id ?? p.id;
+        apiKey = p.draft.apiKey?.trim() || (existingId ? await ctx.secrets.get(existingId) : undefined);
+        conn = {
+          id: existingId || "draft-test",
+          name: p.draft.name || "测试连接",
+          presetId: p.draft.presetId,
+          protocol: p.draft.protocol,
+          baseUrl: p.draft.baseUrl,
+          models: p.draft.models,
+          defaultModelId: p.draft.defaultModelId,
+          requiresApiKey: p.draft.requiresApiKey,
+          hasApiKey: Boolean(apiKey),
+          isLocal,
+          enabled: true,
+          createdAt: 0,
+          updatedAt: 0,
+        };
+      } else if (p.id) {
+        conn = ctx.db.getConnection(p.id);
+        if (!conn) throw new Error("未找到要测试的连接。");
+        apiKey = conn.requiresApiKey ? await ctx.secrets.get(conn.id) : undefined;
+      } else {
+        throw new Error("缺少连接测试参数。");
+      }
+
+      const adapter = getProtocolAdapter(conn.protocol);
+      const result = await adapter.testConnection(conn, apiKey);
+      if (conn.isLocal) {
+        const policy = resolveLocalPolicy(conn);
+        if (policy) {
+          result.detectedWindowTokens = policy.contextTokens;
+          if (!result.detectedModel) result.detectedModel = policy.modelDisplay;
+        }
+      }
+      return result as VatreRpcMap[M]["result"];
+    }
+
+    case "models.probeStatus": {
+      const p = params as VatreRpcMap["models.probeStatus"]["params"];
+      if (p.connectionId) {
+        const conn = ctx.db.getConnection(p.connectionId);
+        if (!conn) return {} as VatreRpcMap[M]["result"];
+        return { [conn.id]: await probeConnectionStatus(conn) } as VatreRpcMap[M]["result"];
+      }
+      return (await resolveAllLocalStatuses(ctx.db.listConnections())) as VatreRpcMap[M]["result"];
+    }
+
+    case "sessions.create": {
+      const p = params as VatreRpcMap["sessions.create"]["params"];
+      const connections = ctx.db.listConnections();
+      const statuses = await resolveAllLocalStatuses(connections);
+      const fallback = pickDefaultSelection(connections, statuses);
+      const connectionId = p.connectionId ?? fallback.connectionId;
+      const conn = connections.find((c) => c.id === connectionId) ?? connections[0];
+      const merged = conn ? mergeLocalPolicyIntoConnection(conn, statuses[conn.id]) : undefined;
+      const modelId = p.modelId ?? merged?.defaultModelId ?? fallback.modelId;
+      const modelMeta = merged?.models.find((m) => m.id === modelId) ?? merged?.models[0];
+      const supported = modelMeta?.supportedEfforts ?? ["low"];
+      const reasoningEffort: ReasoningEffort =
+        p.reasoningEffort && supported.includes(p.reasoningEffort)
+          ? p.reasoningEffort
+          : supported.includes(fallback.reasoningEffort)
+            ? fallback.reasoningEffort
+            : supported[0];
+
+      const summary = ctx.db.createSession({
+        id: `sess_${randomUUID()}`,
+        title: "新对话",
+        connectionId: merged?.id ?? connectionId,
+        modelId,
+        reasoningEffort,
+      });
+      return { summary, messages: [] } as VatreRpcMap[M]["result"];
+    }
+
+    case "sessions.get": {
+      const p = params as VatreRpcMap["sessions.get"]["params"];
+      const detail = ctx.db.getSessionDetail(p.sessionId, runningIds);
+      if (!detail) throw new Error("会话不存在或已被删除。");
+      return detail as VatreRpcMap[M]["result"];
+    }
+
+    case "sessions.rename": {
+      const p = params as VatreRpcMap["sessions.rename"]["params"];
+      const title = p.title.trim();
+      if (!title) throw new Error("会话名称不能为空。");
+      const summary = ctx.db.renameSession(p.sessionId, title, runningIds);
+      if (!summary) throw new Error("会话不存在。");
+      return summary as VatreRpcMap[M]["result"];
+    }
+
+    case "sessions.delete": {
+      const p = params as VatreRpcMap["sessions.delete"]["params"];
+      if (ctx.runs.isRunning(p.sessionId)) {
+        throw new Error("当前会话仍在运行，请先停止生成后再删除。");
+      }
+      ctx.db.deleteSession(p.sessionId);
+      return { deletedId: p.sessionId } as VatreRpcMap[M]["result"];
+    }
+
+    case "sessions.updateModel": {
+      const p = params as VatreRpcMap["sessions.updateModel"]["params"];
+      const conn = ctx.db.getConnection(p.connectionId);
+      if (!conn) throw new Error("所选模型连接不存在。");
+      const merged = mergeLocalPolicyIntoConnection(conn);
+      const modelMeta = merged.models.find((m) => m.id === p.modelId);
+      if (!modelMeta) throw new Error("所选模型未在连接中登记。");
+      const validEffort = modelMeta.supportedEfforts.includes(p.reasoningEffort)
+        ? p.reasoningEffort
+        : modelMeta.supportedEfforts[0];
+      const summary = ctx.db.updateSessionModel(p.sessionId, p.connectionId, p.modelId, validEffort, runningIds);
+      if (!summary) throw new Error("会话不存在。");
+      return summary as VatreRpcMap[M]["result"];
+    }
+
+    case "chat.send": {
+      const p = params as VatreRpcMap["chat.send"]["params"];
+      return (await ctx.runs.startRun(p.sessionId, p.content)) as VatreRpcMap[M]["result"];
+    }
+
+    case "chat.stop": {
+      const p = params as VatreRpcMap["chat.stop"]["params"];
+      return ctx.runs.stopRun(p.sessionId) as VatreRpcMap[M]["result"];
+    }
+
+    default: {
+      const exhaustive: never = method;
+      throw new Error(`未知 RPC 方法: ${String(exhaustive)}`);
+    }
+  }
+}

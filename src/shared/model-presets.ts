@@ -1,0 +1,210 @@
+export const REASONING_EFFORTS = [
+  "off",
+  "minimal",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+  "max",
+] as const;
+
+export type ReasoningEffort = (typeof REASONING_EFFORTS)[number];
+
+export const REASONING_EFFORT_LABELS: Record<ReasoningEffort, string> = {
+  off: "关",
+  minimal: "极低",
+  low: "低",
+  medium: "中",
+  high: "高",
+  xhigh: "超高",
+  max: "最高",
+};
+
+export type ProviderProtocol = "openai-chat" | "anthropic" | "gemini";
+
+export type VendorPresetId =
+  | "local-qwen4"
+  | "deepseek"
+  | "openai"
+  | "claude"
+  | "gemini"
+  | "grok";
+
+export interface ModelDescriptor {
+  id: string;
+  label: string;
+  supportedEfforts: ReasoningEffort[];
+  contextTokens?: number;
+  maxOutputTokens?: number;
+}
+
+export interface VendorPreset {
+  id: VendorPresetId;
+  displayName: string;
+  protocol: ProviderProtocol;
+  defaultBaseUrl: string;
+  requiresApiKey: boolean;
+  isLocal: boolean;
+  defaultModels: ModelDescriptor[];
+  defaultModelId: string;
+  defaultEffort: ReasoningEffort;
+  description: string;
+}
+
+export const VENDOR_PRESETS: Record<VendorPresetId, VendorPreset> = {
+  "local-qwen4": {
+    id: "local-qwen4",
+    displayName: "本地 Qwen4",
+    protocol: "openai-chat",
+    defaultBaseUrl: "http://127.0.0.1:18080/v1",
+    requiresApiKey: false,
+    isLocal: true,
+    defaultModelId: "qwen4-35b-a3b",
+    defaultEffort: "low",
+    description: "本机 OpenAI 兼容端点（外部手动启停，自动探测部署配置与 KV 缓存）",
+    defaultModels: [
+      {
+        id: "qwen4-35b-a3b",
+        label: "Qwen4 35B A3B",
+        supportedEfforts: ["off", "low", "high", "xhigh"],
+        contextTokens: 65536,
+        maxOutputTokens: 16384,
+      },
+    ],
+  },
+  deepseek: {
+    id: "deepseek",
+    displayName: "DeepSeek",
+    protocol: "openai-chat",
+    defaultBaseUrl: "https://api.deepseek.com/v1",
+    requiresApiKey: true,
+    isLocal: false,
+    defaultModelId: "deepseek-chat",
+    defaultEffort: "high",
+    description: "DeepSeek 官方 OpenAI 兼容接口",
+    defaultModels: [
+      {
+        id: "deepseek-chat",
+        label: "DeepSeek Chat / V3+",
+        supportedEfforts: ["off", "low", "high", "max"],
+      },
+      {
+        id: "deepseek-reasoner",
+        label: "DeepSeek Reasoner",
+        supportedEfforts: ["low", "high", "max"],
+      },
+    ],
+  },
+  openai: {
+    id: "openai",
+    displayName: "OpenAI (GPT)",
+    protocol: "openai-chat",
+    defaultBaseUrl: "https://api.openai.com/v1",
+    requiresApiKey: true,
+    isLocal: false,
+    defaultModelId: "gpt-5",
+    defaultEffort: "medium",
+    description: "OpenAI Chat Completions 协议",
+    defaultModels: [
+      {
+        id: "gpt-5",
+        label: "GPT-5",
+        supportedEfforts: ["off", "minimal", "low", "medium", "high", "xhigh"],
+      },
+      {
+        id: "gpt-4.1",
+        label: "GPT-4.1",
+        supportedEfforts: ["off"],
+      },
+      {
+        id: "o4-mini",
+        label: "o4-mini",
+        supportedEfforts: ["low", "medium", "high"],
+      },
+    ],
+  },
+  claude: {
+    id: "claude",
+    displayName: "Anthropic (Claude)",
+    protocol: "anthropic",
+    defaultBaseUrl: "https://api.anthropic.com/v1",
+    requiresApiKey: true,
+    isLocal: false,
+    defaultModelId: "claude-sonnet-4-6",
+    defaultEffort: "high",
+    description: "Anthropic Messages 原生协议",
+    defaultModels: [
+      {
+        id: "claude-sonnet-4-6",
+        label: "Claude Sonnet 4.6",
+        supportedEfforts: ["off", "low", "medium", "high", "max"],
+      },
+      {
+        id: "claude-opus-4-6",
+        label: "Claude Opus 4.6",
+        supportedEfforts: ["off", "low", "medium", "high", "max"],
+      },
+    ],
+  },
+  gemini: {
+    id: "gemini",
+    displayName: "Google (Gemini)",
+    protocol: "gemini",
+    defaultBaseUrl: "https://generativelanguage.googleapis.com/v1beta",
+    requiresApiKey: true,
+    isLocal: false,
+    defaultModelId: "gemini-2.5-pro",
+    defaultEffort: "high",
+    description: "Gemini 原生流式协议",
+    defaultModels: [
+      {
+        id: "gemini-2.5-pro",
+        label: "Gemini 2.5 Pro",
+        supportedEfforts: ["off", "minimal", "low", "medium", "high"],
+      },
+      {
+        id: "gemini-2.5-flash",
+        label: "Gemini 2.5 Flash",
+        supportedEfforts: ["off", "minimal", "low", "medium", "high"],
+      },
+    ],
+  },
+  grok: {
+    id: "grok",
+    displayName: "xAI (Grok)",
+    protocol: "openai-chat",
+    defaultBaseUrl: "https://api.x.ai/v1",
+    requiresApiKey: true,
+    isLocal: false,
+    defaultModelId: "grok-4",
+    defaultEffort: "high",
+    description: "xAI OpenAI 兼容协议",
+    defaultModels: [
+      {
+        id: "grok-4",
+        label: "Grok 4",
+        supportedEfforts: ["off", "low", "high"],
+      },
+      {
+        id: "grok-3-mini",
+        label: "Grok 3 Mini",
+        supportedEfforts: ["low", "high"],
+      },
+    ],
+  },
+};
+
+export const VENDOR_PRESET_LIST: VendorPreset[] = [
+  VENDOR_PRESETS["local-qwen4"],
+  VENDOR_PRESETS.deepseek,
+  VENDOR_PRESETS.openai,
+  VENDOR_PRESETS.claude,
+  VENDOR_PRESETS.gemini,
+  VENDOR_PRESETS.grok,
+];
+
+export const PROTOCOL_LABELS: Record<ProviderProtocol, string> = {
+  "openai-chat": "OpenAI 兼容",
+  anthropic: "Anthropic Messages",
+  gemini: "Gemini 原生",
+};
