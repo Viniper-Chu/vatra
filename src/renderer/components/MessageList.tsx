@@ -7,6 +7,7 @@ import type {
   PendingToolApproval,
   PendingUserQuestion,
   PlanHandoffRecord,
+  TaskStepItem,
   ThinkingSegment,
   ToolCallRecord,
   UserQuestionAnswer,
@@ -24,19 +25,27 @@ import {
   ChevronIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
+  CloseIcon,
   CompassPlanIcon,
   CopyIcon,
   EditPencilIcon,
+  ExternalOpenIcon,
   FileTextIcon,
+  FolderOpenIcon,
   HistoryUndoIcon,
+  ImageFileIcon,
   MathCurveIcon,
   OpenInPanelIcon,
   QuoteAskIcon,
   RefreshIcon,
   ShieldIcon,
   SplitModelIcon,
+  StepDoneCircleIcon,
+  StepFailedCircleIcon,
+  StepPendingCircleIcon,
   TerminalIcon,
   VatreMark,
+  ZoomExpandIcon,
 } from "./Icons";
 
 interface MessageListProps {
@@ -44,6 +53,7 @@ interface MessageListProps {
   branchByMessageId: Record<string, BranchSiblingInfo>;
   checkpoints: WorkspaceCheckpoint[];
   artifacts: WorkbenchArtifact[];
+  workspaceDir?: string | null;
   pendingApproval: PendingToolApproval | null;
   pendingQuestion: PendingUserQuestion | null;
   modelLabel?: string;
@@ -62,6 +72,8 @@ interface MessageListProps {
   onOpenArtifact: (artifact: WorkbenchArtifact) => void;
   onApprovePlan: (artifactId: string) => Promise<void>;
   onSaveCodeToWorkbench: (code: string, lang: string, messageId: string) => Promise<void>;
+  onFileAction: (filePath: string, action: "preview" | "open" | "reveal", messageId?: string) => Promise<void>;
+  onResolveImagePreview?: (filePath: string) => Promise<string | null>;
   onPreviewCheckpoint: (checkpointId: string) => Promise<void>;
   onRestoreCheckpoint: (checkpointId: string) => Promise<void>;
   onQuoteSelection: (quotedText: string) => void;
@@ -71,6 +83,44 @@ interface MessageListProps {
 function formatDuration(ms: number): string {
   const sec = Math.max(0.1, ms / 1000);
   return `${sec.toFixed(1)}s`;
+}
+
+function formatStepElapsed(ms: number): string {
+  const totalSec = Math.max(1, Math.round(ms / 1000));
+  if (totalSec < 60) return `${totalSec}秒`;
+  const mins = Math.floor(totalSec / 60);
+  return `${mins}分`;
+}
+
+const IMAGE_FILE_EXTS = [".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".svg"];
+
+function isImagePath(p: string): boolean {
+  const lower = p.toLowerCase();
+  return IMAGE_FILE_EXTS.some((ext) => lower.endsWith(ext));
+}
+
+function baseFileName(p: string): string {
+  const clean = p.replace(/[/\\]+$/u, "");
+  const parts = clean.split(/[/\\]/u);
+  return parts[parts.length - 1] || clean;
+}
+
+function fileExtBadge(p: string): string {
+  const name = baseFileName(p);
+  const dot = name.lastIndexOf(".");
+  if (dot < 0 || dot === name.length - 1) return "FILE";
+  return name.slice(dot + 1).toUpperCase().slice(0, 6);
+}
+
+function resolveDeliverableImageUrl(filePath: string, workspaceDir?: string | null): string {
+  if (/^(data:|https?:|file:)/iu.test(filePath)) return filePath;
+  const norm = filePath.replace(/\\/gu, "/");
+  if (norm.startsWith("/")) return `file://${encodeURI(norm)}`;
+  if (workspaceDir) {
+    const base = workspaceDir.replace(/[/\\]+$/u, "");
+    return `file://${encodeURI(`${base}/${norm.replace(/^\.\//u, "")}`)}`;
+  }
+  return filePath;
 }
 
 function useLiveElapsedMs(startedAt: number | null): number | null {
@@ -402,6 +452,91 @@ const ToolCallsBlock: React.FC<{ toolCalls: ToolCallRecord[] }> = ({ toolCalls }
               {tc.output ? (
                 <pre className="v-tool-output v-scroll">{tc.output.slice(0, 1200)}</pre>
               ) : null}
+            </div>
+          ))}
+        </div>
+      ) : null}
+    </div>
+  );
+};
+
+const TaskStepsBlock: React.FC<{
+  steps: TaskStepItem[];
+  isStreaming: boolean;
+  createdAt: number;
+  updatedAt: number;
+}> = ({ steps, isStreaming, createdAt, updatedAt }) => {
+  const hasActive = steps.some((s) => s.status === "in_progress" || s.status === "pending");
+  const [expanded, setExpanded] = useState<boolean>(() => isStreaming || hasActive);
+  const [userToggled, setUserToggled] = useState(false);
+
+  const liveMs = useLiveElapsedMs(isStreaming ? createdAt : null);
+
+  useEffect(() => {
+    if (!userToggled && (isStreaming || hasActive)) {
+      setExpanded(true);
+    }
+  }, [hasActive, isStreaming, userToggled]);
+
+  if (!steps || steps.length === 0) return null;
+
+  const doneCount = steps.filter((s) => s.status === "done" || s.status === "skipped").length;
+  const total = steps.length;
+  const totalMs = isStreaming
+    ? (liveMs ?? Math.max(1000, updatedAt - createdAt))
+    : Math.max(1000, updatedAt - createdAt);
+  const isRunningStep = isStreaming || steps.some((s) => s.status === "in_progress");
+
+  return (
+    <div className="v-steps-block">
+      <button
+        type="button"
+        className="v-ghost-btn v-steps-head v-tabular"
+        onClick={() => {
+          setUserToggled(true);
+          setExpanded((prev) => !prev);
+        }}
+        title={expanded ? "收起执行步骤清单" : "展开查看执行步骤清单"}
+      >
+        <span className="v-steps-time">用时 {formatStepElapsed(totalMs)}</span>
+        <ChevronRightIcon size={11} className={expanded ? "v-steps-chev is-open" : "v-steps-chev"} />
+        <span className="v-steps-head-progress" data-running={isRunningStep ? "true" : "false"}>
+          {isRunningStep ? (
+            <span className="v-step-ring is-running" aria-hidden="true" />
+          ) : doneCount === total ? (
+            <StepDoneCircleIcon size={13} />
+          ) : (
+            <StepPendingCircleIcon size={13} />
+          )}
+          <span>
+            {doneCount}/{total} 步
+          </span>
+        </span>
+      </button>
+
+      {expanded ? (
+        <div className="v-steps-card">
+          {steps.map((step) => (
+            <div
+              key={step.id}
+              className="v-steps-row"
+              data-status={step.status}
+              title={step.title}
+            >
+              <span className="v-steps-icon" aria-hidden="true">
+                {step.status === "done" ? (
+                  <StepDoneCircleIcon size={15} />
+                ) : step.status === "in_progress" ? (
+                  <span className="v-step-ring is-running" />
+                ) : step.status === "failed" ? (
+                  <StepFailedCircleIcon size={15} />
+                ) : step.status === "skipped" ? (
+                  <span className="v-step-skip-dot" />
+                ) : (
+                  <StepPendingCircleIcon size={15} />
+                )}
+              </span>
+              <span className="v-steps-title">{step.title}</span>
             </div>
           ))}
         </div>
@@ -771,6 +906,7 @@ const AssistantMessageItem: React.FC<{
   branchInfo?: BranchSiblingInfo;
   messageCheckpoints: WorkspaceCheckpoint[];
   messageArtifacts: WorkbenchArtifact[];
+  workspaceDir?: string | null;
   pendingApproval: PendingToolApproval | null;
   pendingQuestion: PendingUserQuestion | null;
   isLastAssistant: boolean;
@@ -788,6 +924,9 @@ const AssistantMessageItem: React.FC<{
   onOpenArtifact: (artifact: WorkbenchArtifact) => void;
   onApprovePlan: (artifactId: string) => Promise<void>;
   onSaveCodeToWorkbench: (code: string, lang: string, messageId: string) => Promise<void>;
+  onFileAction: (filePath: string, action: "preview" | "open" | "reveal", messageId?: string) => Promise<void>;
+  onResolveImagePreview?: (filePath: string) => Promise<string | null>;
+  onOpenLightbox: (img: { src: string; alt: string; localFile?: string }) => void;
   onPreviewCheckpoint: (checkpointId: string) => Promise<void>;
   onRestoreCheckpoint: (checkpointId: string) => Promise<void>;
 }> = ({
@@ -795,6 +934,7 @@ const AssistantMessageItem: React.FC<{
   branchInfo,
   messageCheckpoints,
   messageArtifacts,
+  workspaceDir,
   pendingApproval,
   pendingQuestion,
   isLastAssistant,
@@ -808,14 +948,70 @@ const AssistantMessageItem: React.FC<{
   onOpenArtifact,
   onApprovePlan,
   onSaveCodeToWorkbench,
+  onFileAction,
+  onResolveImagePreview,
+  onOpenLightbox,
   onPreviewCheckpoint,
   onRestoreCheckpoint,
 }) => {
   const [copiedReply, setCopiedReply] = useState(false);
   const [blindTriggering, setBlindTriggering] = useState(false);
+  const [resolvedThumbMap, setResolvedThumbMap] = useState<Record<string, string>>({});
   const proseRef = useRef<HTMLDivElement>(null);
 
-  const renderedHtml = useMemo(() => renderMarkdownHtml(message.content), [message.content]);
+  const renderedHtml = useMemo(
+    () => renderMarkdownHtml(message.content, { workspaceDir }),
+    [message.content, workspaceDir],
+  );
+
+  // 汇总本轮助手产出或修改的工作区图片与文件（供回答下方 Codex 式画廊与打开/访达交互）
+  const deliverables = useMemo(() => {
+    const seen = new Set<string>();
+    const list: Array<{ path: string; isImage: boolean }> = [];
+    const pushPath = (rawPath: string) => {
+      const clean = rawPath.trim();
+      if (!clean || seen.has(clean)) return;
+      seen.add(clean);
+      list.push({ path: clean, isImage: isImagePath(clean) });
+    };
+    for (const cp of messageCheckpoints) {
+      for (const f of cp.files) {
+        if (f.action !== "deleted") pushPath(f.relativePath);
+      }
+    }
+    for (const tc of message.toolCalls ?? []) {
+      if ((tc.name === "write_file" || tc.name === "edit_file") && tc.status === "completed") {
+        try {
+          const parsed = JSON.parse(tc.argsJson || "{}") as { path?: unknown };
+          if (typeof parsed.path === "string") pushPath(parsed.path);
+        } catch {
+          // 忽略参数解析失败
+        }
+      }
+    }
+    return list;
+  }, [messageCheckpoints, message.toolCalls]);
+
+  const deliverableImages = useMemo(() => deliverables.filter((d) => d.isImage), [deliverables]);
+  const deliverableFiles = useMemo(() => deliverables.filter((d) => !d.isImage), [deliverables]);
+
+  useEffect(() => {
+    if (!onResolveImagePreview || deliverableImages.length === 0) return;
+    let cancelled = false;
+    for (const imgItem of deliverableImages) {
+      if (resolvedThumbMap[imgItem.path]) continue;
+      void onResolveImagePreview(imgItem.path)
+        .then((url) => {
+          if (!cancelled && url) {
+            setResolvedThumbMap((prev) => (prev[imgItem.path] ? prev : { ...prev, [imgItem.path]: url }));
+          }
+        })
+        .catch(() => undefined);
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [deliverableImages, onResolveImagePreview, resolvedThumbMap]);
 
   const handleCopyReply = async () => {
     await navigator.clipboard.writeText(message.content);
@@ -824,14 +1020,49 @@ const AssistantMessageItem: React.FC<{
   };
 
   const handleProseClick = async (e: React.MouseEvent<HTMLDivElement>) => {
-    const wbTarget = (e.target as HTMLElement | null)?.closest<HTMLButtonElement>("[data-open-workbench]");
+    const el = e.target as HTMLElement | null;
+    const revealTarget = el?.closest<HTMLButtonElement>("[data-reveal-file]");
+    if (revealTarget) {
+      e.preventDefault();
+      e.stopPropagation();
+      const fp = revealTarget.getAttribute("data-reveal-file");
+      if (fp) await onFileAction(fp, "reveal", message.id);
+      return;
+    }
+
+    const zoomTarget = el?.closest<HTMLElement>("[data-zoom-src]");
+    if (zoomTarget) {
+      e.preventDefault();
+      const src = zoomTarget.getAttribute("data-zoom-src") ?? "";
+      const alt = zoomTarget.getAttribute("data-zoom-alt") ?? "";
+      const localFile = zoomTarget.getAttribute("data-local-file") ?? undefined;
+      if (src) {
+        onOpenLightbox({ src, alt, localFile });
+        if (localFile && onResolveImagePreview && !src.startsWith("data:")) {
+          void onResolveImagePreview(localFile).then((dataUrl) => {
+            if (dataUrl) onOpenLightbox({ src: dataUrl, alt, localFile });
+          }).catch(() => undefined);
+        }
+      }
+      return;
+    }
+
+    const fileLinkTarget = el?.closest<HTMLAnchorElement>("a[data-local-file]");
+    if (fileLinkTarget) {
+      e.preventDefault();
+      const fp = fileLinkTarget.getAttribute("data-local-file");
+      if (fp) await onFileAction(fp, "preview", message.id);
+      return;
+    }
+
+    const wbTarget = el?.closest<HTMLButtonElement>("[data-open-workbench]");
     if (wbTarget) {
       const code = wbTarget.getAttribute("data-open-workbench") ?? "";
       const lang = wbTarget.getAttribute("data-code-lang") ?? "markdown";
       await onSaveCodeToWorkbench(code, lang, message.id);
       return;
     }
-    const target = (e.target as HTMLElement | null)?.closest<HTMLButtonElement>("[data-copy-code]");
+    const target = el?.closest<HTMLButtonElement>("[data-copy-code]");
     if (!target) return;
     const code = target.getAttribute("data-copy-code") ?? "";
     await navigator.clipboard.writeText(code);
@@ -841,6 +1072,22 @@ const AssistantMessageItem: React.FC<{
     window.setTimeout(() => {
       if (target.isConnected) target.innerHTML = oldHtml;
     }, 1500);
+  };
+
+  const handleProseImageError = (e: React.SyntheticEvent<HTMLDivElement>) => {
+    const target = e.target as HTMLElement | null;
+    if (!(target instanceof HTMLImageElement)) return;
+    const localFile = target.getAttribute("data-local-file");
+    if (!localFile || target.dataset.fallbackTried === "1" || !onResolveImagePreview) return;
+    target.dataset.fallbackTried = "1";
+    void onResolveImagePreview(localFile)
+      .then((dataUrl) => {
+        if (dataUrl && target.isConnected) {
+          target.src = dataUrl;
+          target.setAttribute("data-zoom-src", dataUrl);
+        }
+      })
+      .catch(() => undefined);
   };
 
   const usageParts: string[] = [];
@@ -878,6 +1125,13 @@ const AssistantMessageItem: React.FC<{
         isStreaming={message.status === "streaming"}
       />
 
+      <TaskStepsBlock
+        steps={message.taskSteps ?? []}
+        isStreaming={message.status === "streaming"}
+        createdAt={message.createdAt}
+        updatedAt={message.updatedAt}
+      />
+
       <ToolCallsBlock toolCalls={message.toolCalls ?? []} />
 
       <CompletedQuestionStrip records={message.questionRecords ?? []} />
@@ -898,6 +1152,7 @@ const AssistantMessageItem: React.FC<{
               ref={proseRef}
               className="v-prose v-prose-streaming"
               onClick={(e) => void handleProseClick(e)}
+              onErrorCapture={handleProseImageError}
               dangerouslySetInnerHTML={{ __html: renderedHtml }}
             />
             <span className="v-streaming-foot-indicator" aria-hidden="true">
@@ -910,12 +1165,14 @@ const AssistantMessageItem: React.FC<{
             ref={proseRef}
             className="v-prose"
             onClick={(e) => void handleProseClick(e)}
+            onErrorCapture={handleProseImageError}
             dangerouslySetInnerHTML={{ __html: renderedHtml }}
           />
         )
       ) : message.status === "streaming" &&
         (message.planHandoffs?.length ?? 0) === 0 &&
         message.thinkingSegments.length === 0 &&
+        (message.taskSteps?.length ?? 0) === 0 &&
         (message.toolCalls?.length ?? 0) === 0 &&
         !showApprovalHere &&
         !showQuestionHere ? (
@@ -925,6 +1182,104 @@ const AssistantMessageItem: React.FC<{
             <AsymmetricInfinityMark size={17} active />
             <span className="v-shimmer-text">正在组织回答</span>
           </div>
+        </div>
+      ) : null}
+
+      {deliverableImages.length > 0 ? (
+        <div className="v-deliverable-gallery">
+          {deliverableImages.map((imgItem) => {
+            const imgSrc = resolvedThumbMap[imgItem.path] || resolveDeliverableImageUrl(imgItem.path, workspaceDir);
+            const fname = baseFileName(imgItem.path);
+            return (
+              <div key={imgItem.path} className="v-deliverable-img-card">
+                <button
+                  type="button"
+                  className="v-deliverable-img-thumb-btn"
+                  title={`点击放大预览图片：${imgItem.path}`}
+                  onClick={() =>
+                    onOpenLightbox({ src: imgSrc, alt: fname, localFile: imgItem.path })
+                  }
+                >
+                  <img src={imgSrc} alt={fname} className="v-deliverable-thumb" />
+                  <span className="v-deliverable-zoom-badge">
+                    <ZoomExpandIcon size={12} />
+                  </span>
+                </button>
+                <div className="v-deliverable-img-foot">
+                  <span className="v-deliverable-name" title={imgItem.path}>
+                    <ImageFileIcon size={12} />
+                    <span>{fname}</span>
+                  </span>
+                  <div className="v-deliverable-btns">
+                    <button
+                      type="button"
+                      className="v-ghost-btn v-icon-btn"
+                      style={{ width: 22, height: 22 }}
+                      title="在右侧工作台预览"
+                      aria-label="在工作台预览"
+                      onClick={() => void onFileAction(imgItem.path, "preview", message.id)}
+                    >
+                      <OpenInPanelIcon size={12} />
+                    </button>
+                    <button
+                      type="button"
+                      className="v-ghost-btn v-icon-btn"
+                      style={{ width: 22, height: 22 }}
+                      title="在访达中显示"
+                      aria-label="在访达中显示"
+                      onClick={() => void onFileAction(imgItem.path, "reveal", message.id)}
+                    >
+                      <FolderOpenIcon size={12} />
+                    </button>
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      ) : null}
+
+      {deliverableFiles.length > 0 ? (
+        <div className="v-deliverable-files">
+          {deliverableFiles.map((fileItem) => {
+            const fname = baseFileName(fileItem.path);
+            return (
+              <div key={fileItem.path} className="v-deliverable-file-card">
+                <button
+                  type="button"
+                  className="v-ghost-btn v-deliverable-file-main"
+                  title={`在工作台预览：${fileItem.path}`}
+                  onClick={() => void onFileAction(fileItem.path, "preview", message.id)}
+                >
+                  <span className="v-attach-badge v-tabular">{fileExtBadge(fileItem.path)}</span>
+                  <span className="v-deliverable-file-title">{fname}</span>
+                  <span className="v-deliverable-file-sub">{fileItem.path}</span>
+                </button>
+                <div className="v-deliverable-btns">
+                  <button
+                    type="button"
+                    className="v-ghost-btn v-icon-btn"
+                    style={{ width: 24, height: 24 }}
+                    title="默认应用打开"
+                    aria-label="默认应用打开"
+                    onClick={() => void onFileAction(fileItem.path, "open", message.id)}
+                  >
+                    <ExternalOpenIcon size={12} />
+                  </button>
+                  <button
+                    type="button"
+                    className="v-ghost-btn v-icon-btn"
+                    style={{ width: 24, height: 24 }}
+                    title="在访达中显示"
+                    aria-label="在访达中显示"
+                    onClick={() => void onFileAction(fileItem.path, "reveal", message.id)}
+                  >
+                    <FolderOpenIcon size={12} />
+                  </button>
+                </div>
+              </div>
+            );
+          })}
         </div>
       ) : null}
 
@@ -1086,6 +1441,7 @@ export const MessageList: React.FC<MessageListProps> = ({
   branchByMessageId,
   checkpoints,
   artifacts,
+  workspaceDir,
   pendingApproval,
   pendingQuestion,
   modelLabel,
@@ -1100,6 +1456,8 @@ export const MessageList: React.FC<MessageListProps> = ({
   onOpenArtifact,
   onApprovePlan,
   onSaveCodeToWorkbench,
+  onFileAction,
+  onResolveImagePreview,
   onPreviewCheckpoint,
   onRestoreCheckpoint,
   onQuoteSelection,
@@ -1115,6 +1473,16 @@ export const MessageList: React.FC<MessageListProps> = ({
     x: number;
     y: number;
   } | null>(null);
+  const [lightbox, setLightbox] = useState<{ src: string; alt: string; localFile?: string } | null>(null);
+
+  useEffect(() => {
+    if (!lightbox) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setLightbox(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [lightbox]);
 
   const userTurns = useMemo(() => messages.filter((m) => m.role === "user"), [messages]);
   const lastAssistantId = useMemo(
@@ -1216,8 +1584,8 @@ export const MessageList: React.FC<MessageListProps> = ({
       <div className="v-empty-stage">
         <DerivativeFieldCanvas sliderRef={levelSliderRef} />
         <div className="v-empty-fg">
-          <span style={{ color: "var(--accent)", opacity: 0.94 }}>
-            <VatreMark size={44} />
+          <span style={{ color: "var(--accent)", opacity: 0.96 }}>
+            <VatreMark size={48} animated />
           </span>
           <h1 className="v-empty-title">准备就绪</h1>
           <p className="v-empty-sub">
@@ -1312,6 +1680,7 @@ export const MessageList: React.FC<MessageListProps> = ({
                 messageArtifacts={artifacts.filter(
                   (a) => a.messageId === msg.id || (msg.artifactIds?.includes(a.id) ?? false),
                 )}
+                workspaceDir={workspaceDir}
                 pendingApproval={pendingApproval}
                 pendingQuestion={pendingQuestion}
                 isLastAssistant={msg.id === lastAssistantId}
@@ -1325,6 +1694,9 @@ export const MessageList: React.FC<MessageListProps> = ({
                 onOpenArtifact={onOpenArtifact}
                 onApprovePlan={onApprovePlan}
                 onSaveCodeToWorkbench={onSaveCodeToWorkbench}
+                onFileAction={onFileAction}
+                onResolveImagePreview={onResolveImagePreview}
+                onOpenLightbox={setLightbox}
                 onPreviewCheckpoint={onPreviewCheckpoint}
                 onRestoreCheckpoint={onRestoreCheckpoint}
               />
@@ -1342,6 +1714,72 @@ export const MessageList: React.FC<MessageListProps> = ({
           ))}
         </div>
       </div>
+
+      {lightbox ? (
+        <div
+          className="v-lightbox-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label="图片放大预览"
+          onClick={() => setLightbox(null)}
+        >
+          <div className="v-lightbox-panel" onClick={(e) => e.stopPropagation()}>
+            <div className="v-lightbox-head">
+              <span className="v-lightbox-title">{lightbox.alt || "图片预览"}</span>
+              <div className="v-lightbox-actions">
+                {lightbox.localFile ? (
+                  <>
+                    <button
+                      type="button"
+                      className="v-ghost-btn"
+                      style={{ padding: "4px 9px", fontSize: 12 }}
+                      onClick={() => {
+                        const fp = lightbox.localFile!;
+                        setLightbox(null);
+                        void onFileAction(fp, "preview");
+                      }}
+                    >
+                      <OpenInPanelIcon size={12} />
+                      <span>工作台</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="v-ghost-btn"
+                      style={{ padding: "4px 9px", fontSize: 12 }}
+                      onClick={() => void onFileAction(lightbox.localFile!, "open")}
+                    >
+                      <ExternalOpenIcon size={12} />
+                      <span>打开</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="v-ghost-btn"
+                      style={{ padding: "4px 9px", fontSize: 12 }}
+                      onClick={() => void onFileAction(lightbox.localFile!, "reveal")}
+                    >
+                      <FolderOpenIcon size={12} />
+                      <span>访达</span>
+                    </button>
+                  </>
+                ) : null}
+                <button
+                  type="button"
+                  className="v-ghost-btn v-icon-btn"
+                  style={{ width: 28, height: 28 }}
+                  title="关闭 (Esc)"
+                  aria-label="关闭大图"
+                  onClick={() => setLightbox(null)}
+                >
+                  <CloseIcon size={14} />
+                </button>
+              </div>
+            </div>
+            <div className="v-lightbox-stage">
+              <img src={lightbox.src} alt={lightbox.alt} className="v-lightbox-img" />
+            </div>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 };

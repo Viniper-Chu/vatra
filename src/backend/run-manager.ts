@@ -22,6 +22,8 @@ import type {
   PlanHandoffRecord,
   QueuedMessage,
   SessionGoalState,
+  TaskStepItem,
+  TaskStepStatus,
   ThinkingSegment,
   ToolCallRecord,
   TurnUsage,
@@ -54,6 +56,7 @@ import {
   PUBLISH_ARTIFACT_TOOL_DEF,
   READ_ONLY_WORKSPACE_TOOL_DEFS,
   UPDATE_GOAL_STATE_TOOL_DEF,
+  UPDATE_STEPS_TOOL_DEF,
   WORKSPACE_TOOL_DEFS,
 } from "./workspace-tools";
 
@@ -181,6 +184,35 @@ function normalizeIncomingQuestions(rawArgs: Record<string, unknown>): {
     });
   }
   return { title, questions };
+}
+
+function normalizeIncomingSteps(
+  rawArgs: Record<string, unknown>,
+  previous?: TaskStepItem[],
+): TaskStepItem[] {
+  const rawSteps = Array.isArray(rawArgs.steps) ? rawArgs.steps : [];
+  const validStatuses = new Set<TaskStepStatus>(["pending", "in_progress", "done", "skipped", "failed"]);
+  const out: TaskStepItem[] = [];
+  for (let i = 0; i < rawSteps.length && out.length < 12; i++) {
+    const item = rawSteps[i];
+    if (!item || typeof item !== "object") continue;
+    const rec = item as Record<string, unknown>;
+    const rawTitle = typeof rec.title === "string" ? rec.title.trim() : "";
+    const cleanedTitle = rawTitle
+      .replace(/^(?:\d+[.、)）]\s*|step\s*\d+[:：.\-\s]*|步骤[一二三四五六七八九十\d]+[:：.\-\s]*)/iu, "")
+      .trim();
+    const title = cleanedTitle || `步骤 ${out.length + 1}`;
+    const statusRaw = typeof rec.status === "string" ? rec.status.trim() : "pending";
+    const status: TaskStepStatus = validStatuses.has(statusRaw as TaskStepStatus)
+      ? (statusRaw as TaskStepStatus)
+      : "pending";
+    const id =
+      typeof rec.id === "string" && rec.id.trim()
+        ? rec.id.trim()
+        : previous?.[out.length]?.id ?? `step_${out.length + 1}`;
+    out.push({ id, title, status });
+  }
+  return out;
 }
 
 interface PendingApprovalEntry {
@@ -1464,6 +1496,38 @@ export class RunManager {
     };
   }
 
+  private executeUpdateStepsCall(opts: {
+    sessionId: string;
+    assistantMessage: ChatMessage;
+    call: { id: string; argsJson: string };
+    maybeFlush: (force?: boolean) => void;
+  }): AgentStepRecord["toolCalls"][number] {
+    const { sessionId, assistantMessage, call, maybeFlush } = opts;
+    const raw = safeParseToolJson(call.argsJson);
+    const nextSteps = normalizeIncomingSteps(raw, assistantMessage.taskSteps);
+    if (nextSteps.length > 0) {
+      assistantMessage.taskSteps = nextSteps;
+      this.emit({
+        type: "steps.updated",
+        sessionId,
+        messageId: assistantMessage.id,
+        steps: nextSteps,
+      });
+      maybeFlush(true);
+    }
+    return {
+      id: call.id,
+      name: "update_steps",
+      argsJson: call.argsJson,
+      output: JSON.stringify({
+        ok: true,
+        total: nextSteps.length,
+        done: nextSteps.filter((s) => s.status === "done").length,
+        inProgress: nextSteps.filter((s) => s.status === "in_progress").length,
+      }),
+    };
+  }
+
   private buildStage4RuntimeContext(
     workspaceRoot: string | null,
     projectCustomInstructions?: string,
@@ -1524,6 +1588,15 @@ export class RunManager {
       );
       promptBlocks.push(`[已就绪外部 MCP 服务]\n${mcpLines.join("\n")}`);
     }
+
+    promptBlocks.push(
+      [
+        "[自适应分步规划准则]",
+        "- 1～2 步即可直接解答的简单提问或寒暄，直接给出答案，不要调用 update_steps；",
+        "- 遇到需要 3 步及以上的复杂任务（如多步数学推导与 SymPy 验算、跨文件阅读编辑、图像/题库对照、多工具协同），无需等待用户开启规划模式，请主动调用 update_steps 列出清晰简短的步骤并在推进时同步状态（in_progress -> done）；",
+        "- 若回答涉及工作区生成或保存的图片与文件，请在正文中给出合法 Markdown 链接或图片语法（如 `![图注](相对路径或绝对路径)`、`[文件名](相对路径或绝对路径)`），前端将自动提供内嵌浏览、点击放大、工作台预览与访达定位。",
+      ].join("\n"),
+    );
 
     return {
       extraSystemPrompt: promptBlocks.length > 0 ? promptBlocks.join("\n\n") : undefined,
@@ -1733,6 +1806,14 @@ export class RunManager {
         call,
         maybeFlush,
         onPublished,
+      });
+    }
+    if (call.name === "update_steps") {
+      return this.executeUpdateStepsCall({
+        sessionId,
+        assistantMessage,
+        call,
+        maybeFlush,
       });
     }
     if (call.name === "update_goal_state" && currentGoal && onGoalChange) {
@@ -2231,13 +2312,14 @@ export class RunManager {
         const planTools: ToolSchemaDef[] = [
           ...(workspaceRoot ? READ_ONLY_WORKSPACE_TOOL_DEFS : []),
           ...stage4ReadOnlyTools,
+          UPDATE_STEPS_TOOL_DEF,
           ASK_USER_QUESTION_TOOL_DEF,
           PUBLISH_ARTIFACT_TOOL_DEF,
           EXIT_PLAN_MODE_TOOL_DEF,
         ];
         const planPrompt = [
           extraSystemPrompt,
-          `[原生规划模式 /plan]\n当前处于只读调研与方案制定阶段，严禁修改文件或执行写入命令。${workspaceRoot ? "请使用 list_files / search_text / read_file 只读查探现场；" : ""}如有关键需求或设计取舍需对齐，可调用 ask_user_question 向用户展示单选/多选问询卡；最后请调用 publish_artifact（kind: "plan", awaitApproval: true）产出清晰可执行的分步方案，供用户在右侧「计划」面板确认后再执行。`,
+          `[规划模式 /plan]\n当前处于只读调研与方案制定阶段，严禁修改文件或执行写入命令。${workspaceRoot ? "请使用 list_files / search_text / read_file 只读查探现场；" : ""}如有关键需求或设计取舍需对齐，可调用 ask_user_question 向用户展示单选/多选问询卡；最后请调用 publish_artifact（kind: "plan", awaitApproval: true）产出清晰可执行的分步方案，供用户在右侧「计划」面板确认后再执行。`,
         ]
           .filter(Boolean)
           .join("\n\n");
@@ -2380,12 +2462,13 @@ export class RunManager {
         const grillTools: ToolSchemaDef[] = [
           ...(workspaceRoot ? READ_ONLY_WORKSPACE_TOOL_DEFS : []),
           ...stage4ReadOnlyTools,
+          UPDATE_STEPS_TOOL_DEF,
           ASK_USER_QUESTION_TOOL_DEF,
           PUBLISH_ARTIFACT_TOOL_DEF,
         ];
         const grillPrompt = [
           extraSystemPrompt,
-          `[苏格拉底式对齐访谈 /grill-me]\n在动手前，通过多轮结构化提问逐项厘清用户的真实意图、约束条件、范围取舍与验收标准。\n- 请调用 ask_user_question 每轮提出 1 至 3 个高质量选择题（每题 2 至 4 个有区分度的选项，优先推荐项标 recommended: true，不要发无意义的是/否）；\n- 根据用户回答${workspaceRoot ? "必要时只读核查代码与文档，" : ""}继续追问或收敛结论；\n- 完全对齐后调用 publish_artifact（kind: "markdown"）保存清晰的需求与决策纪要至工作台，并给出简洁总结。`,
+          `[问询模式 /grill-me]\n在动手前，通过多轮结构化提问逐项厘清用户的真实意图、约束条件、范围取舍与验收标准。\n- 请调用 ask_user_question 每轮提出 1 至 3 个高质量选择题（每题 2 至 4 个有区分度的选项，优先推荐项标 recommended: true，不要发无意义的是/否）；\n- 根据用户回答${workspaceRoot ? "必要时只读核查代码与文档，" : ""}继续追问或收敛结论；\n- 完全对齐后调用 publish_artifact（kind: "markdown"）保存清晰的需求与决策纪要至工作台，并给出简洁总结。`,
         ]
           .filter(Boolean)
           .join("\n\n");
@@ -2490,6 +2573,7 @@ export class RunManager {
         const goalTools: ToolSchemaDef[] = [
           ...(workspaceRoot ? WORKSPACE_TOOL_DEFS : []),
           ...stage4AllTools,
+          UPDATE_STEPS_TOOL_DEF,
           UPDATE_GOAL_STATE_TOOL_DEF,
           ASK_USER_QUESTION_TOOL_DEF,
           PUBLISH_ARTIFACT_TOOL_DEF,
@@ -2502,7 +2586,7 @@ export class RunManager {
           }
           const goalPrompt = [
             extraSystemPrompt,
-            `[目标持续验证模式 /goal · 第 ${iter}/${currentGoal.maxIterations} 轮]\n总目标：${currentGoal.objective}\n- 请先通过 update_goal_state 建立清晰可验证的标准清单；\n- 每完成关键实现与核验后更新 criteria 状态与依据；\n- 全部验收标准均已实测通过时，务必调用 update_goal_state 将 status 设为 "achieved" 后再做最终答复。`,
+            `[目标模式 /goal - 第 ${iter}/${currentGoal.maxIterations} 轮]\n总目标：${currentGoal.objective}\n- 请先通过 update_goal_state 建立清晰可验证的标准清单；\n- 每完成关键实现与核验后更新 criteria 状态与依据；\n- 全部验收标准均已实测通过时，务必调用 update_goal_state 将 status 设为 "achieved" 后再做最终答复。`,
           ]
             .filter(Boolean)
             .join("\n\n");
@@ -2616,26 +2700,14 @@ export class RunManager {
           resetSessionWorkflowToDefault();
         }
       } else if (!session.dualModelEnabled || approvedPlanArtifact) {
-        const hasAttachments = historyForProvider.some((m) => (m.attachments?.length ?? 0) > 0);
-        const hasMathOrMcpCue =
-          mcpServers.some((m) => m.transport !== "builtin" && m.enabled && m.toolNames.length > 0) ||
-          /画板|图像|配图|工作台|讲义|问询|规划|artifact|ask_user_question|publish_artifact|求|导数|极值|单调|不等式|方程|积分|极限|证明|题库|查重|验算|sympy|f\s*\(|\\frac|\\ln|\\int/iu.test(
-            lastUserContent,
-          );
-        const shouldIncludeStage3Tools =
-          Boolean(approvedPlanArtifact) ||
-          Boolean(workspaceRoot) ||
-          !connection.isLocal ||
-          hasAttachments ||
-          hasMathOrMcpCue;
-        const baseTools: ToolSchemaDef[] | undefined = shouldIncludeStage3Tools
-          ? [
-              ...(workspaceRoot ? WORKSPACE_TOOL_DEFS : []),
-              ...stage4AllTools,
-              ASK_USER_QUESTION_TOOL_DEF,
-              PUBLISH_ARTIFACT_TOOL_DEF,
-            ]
-          : undefined;
+        // 保持同一会话多轮间的工具清单结构恒定，既便于自适应调用 update_steps，也守护本地/云端 KV 前缀缓存
+        const baseTools: ToolSchemaDef[] = [
+          ...(workspaceRoot ? WORKSPACE_TOOL_DEFS : []),
+          ...stage4AllTools,
+          UPDATE_STEPS_TOOL_DEF,
+          ASK_USER_QUESTION_TOOL_DEF,
+          PUBLISH_ARTIFACT_TOOL_DEF,
+        ];
         const stepSystem = [
           extraSystemPrompt,
           approvedPlanArtifact
@@ -2781,6 +2853,7 @@ export class RunManager {
           const planTools: ToolSchemaDef[] = [
             ...(workspaceRoot ? READ_ONLY_WORKSPACE_TOOL_DEFS : []),
             ...stage4ReadOnlyTools,
+            UPDATE_STEPS_TOOL_DEF,
             ASK_USER_QUESTION_TOOL_DEF,
             PUBLISH_ARTIFACT_TOOL_DEF,
             EXIT_PLAN_MODE_TOOL_DEF,
@@ -2901,6 +2974,7 @@ export class RunManager {
           const execBaseTools: ToolSchemaDef[] = [
             ...(workspaceRoot ? WORKSPACE_TOOL_DEFS : []),
             ...stage4AllTools,
+            UPDATE_STEPS_TOOL_DEF,
             ASK_USER_QUESTION_TOOL_DEF,
             PUBLISH_ARTIFACT_TOOL_DEF,
             ...(replanCount < 1 ? [ENTER_PLAN_MODE_TOOL_DEF] : []),
@@ -3056,6 +3130,24 @@ export class RunManager {
           sessionId,
           messageId: assistantMessage.id,
           usage: lastUsageSnapshot,
+        });
+      }
+
+      // 正常结束时若无待开始或失败步骤、仅剩进行中步骤，自动收敛为完成状态避免界面持续旋转
+      if (
+        assistantMessage.taskSteps &&
+        assistantMessage.taskSteps.length > 0 &&
+        !assistantMessage.taskSteps.some((s) => s.status === "pending" || s.status === "failed") &&
+        assistantMessage.taskSteps.some((s) => s.status === "in_progress")
+      ) {
+        assistantMessage.taskSteps = assistantMessage.taskSteps.map((s) =>
+          s.status === "in_progress" ? { ...s, status: "done" } : s,
+        );
+        this.emit({
+          type: "steps.updated",
+          sessionId,
+          messageId: assistantMessage.id,
+          steps: assistantMessage.taskSteps,
         });
       }
 

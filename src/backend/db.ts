@@ -32,6 +32,7 @@ import {
   type SessionGoalState,
   type SessionSummary,
   type SidebarSortMode,
+  type TaskStepItem,
   type ThemeMode,
   type ThinkingSegment,
   type ToolCallRecord,
@@ -74,6 +75,14 @@ export function defaultDataDir(appName = "Vatre"): string {
   return join(process.env.APPDATA || process.env.HOME || ".", appName);
 }
 
+function normalizeSidebarWidth(raw: unknown): number {
+  const num = typeof raw === "number" ? raw : Number(raw);
+  if (Number.isFinite(num) && num > 0) {
+    return Math.round(Math.min(380, Math.max(204, num)));
+  }
+  return 248;
+}
+
 export class VatreDatabase {
   readonly db: DatabaseSync;
   readonly dataDir: string;
@@ -108,6 +117,7 @@ export class VatreDatabase {
         theme_mode TEXT NOT NULL DEFAULT 'system',
         font_scale TEXT NOT NULL DEFAULT 'default',
         sidebar_collapsed INTEGER NOT NULL DEFAULT 0,
+        sidebar_width INTEGER NOT NULL DEFAULT 248,
         sidebar_sort_mode TEXT NOT NULL DEFAULT 'project',
         new_session_draft TEXT NOT NULL DEFAULT '',
         default_permission_mode TEXT NOT NULL DEFAULT 'ask',
@@ -237,6 +247,7 @@ export class VatreDatabase {
         plan_handoffs_json TEXT,
         agent_steps_json TEXT,
         workflow_mode TEXT,
+        task_steps_json TEXT,
         question_records_json TEXT NOT NULL DEFAULT '[]',
         artifact_ids_json TEXT NOT NULL DEFAULT '[]',
         blind_verifications_json TEXT NOT NULL DEFAULT '[]',
@@ -302,6 +313,7 @@ export class VatreDatabase {
 
     // 幂等补齐阶段 1A / 1B / 2 / 2B / 第一板块升级新增列
     this.ensureColumn("settings", "font_scale", "TEXT NOT NULL DEFAULT 'default'");
+    this.ensureColumn("settings", "sidebar_width", "INTEGER NOT NULL DEFAULT 248");
     this.ensureColumn("settings", "sidebar_sort_mode", "TEXT NOT NULL DEFAULT 'project'");
     this.ensureColumn("settings", "new_session_draft", "TEXT NOT NULL DEFAULT ''");
     this.ensureColumn("settings", "default_permission_mode", "TEXT NOT NULL DEFAULT 'ask'");
@@ -348,6 +360,7 @@ export class VatreDatabase {
     this.ensureColumn("messages", "plan_handoffs_json", "TEXT");
     this.ensureColumn("messages", "agent_steps_json", "TEXT");
     this.ensureColumn("messages", "workflow_mode", "TEXT");
+    this.ensureColumn("messages", "task_steps_json", "TEXT");
     this.ensureColumn("messages", "question_records_json", "TEXT NOT NULL DEFAULT '[]'");
     this.ensureColumn("messages", "artifact_ids_json", "TEXT NOT NULL DEFAULT '[]'");
     this.ensureColumn("messages", "blind_verifications_json", "TEXT NOT NULL DEFAULT '[]'");
@@ -606,7 +619,7 @@ export class VatreDatabase {
   getSettings(): AppSettings {
     const row = this.db
       .prepare(
-        `SELECT theme_mode, font_scale, sidebar_collapsed, sidebar_sort_mode, new_session_draft, default_permission_mode,
+        `SELECT theme_mode, font_scale, sidebar_collapsed, sidebar_width, sidebar_sort_mode, new_session_draft, default_permission_mode,
                 default_dual_model_enabled, default_combo_id, default_planner_connection_id, default_planner_model_id, default_planner_effort,
                 default_executor_connection_id, default_executor_model_id, default_executor_effort, question_bank_dirs_json
          FROM settings WHERE id = 1`,
@@ -616,6 +629,7 @@ export class VatreDatabase {
       themeMode: (row?.theme_mode as ThemeMode) || "system",
       fontScale: normalizeFontScale(row?.font_scale),
       sidebarCollapsed: Boolean(row?.sidebar_collapsed),
+      sidebarWidth: normalizeSidebarWidth(row?.sidebar_width),
       sidebarSortMode: normalizeSortMode(row?.sidebar_sort_mode),
       newSessionDraft: row?.new_session_draft == null ? "" : String(row.new_session_draft),
       defaultPermissionMode: normalizePermissionMode(row?.default_permission_mode),
@@ -639,6 +653,8 @@ export class VatreDatabase {
       themeMode: patch.themeMode ?? current.themeMode,
       fontScale: patch.fontScale ? normalizeFontScale(patch.fontScale) : current.fontScale,
       sidebarCollapsed: patch.sidebarCollapsed ?? current.sidebarCollapsed,
+      sidebarWidth:
+        patch.sidebarWidth !== undefined ? normalizeSidebarWidth(patch.sidebarWidth) : current.sidebarWidth,
       sidebarSortMode: patch.sidebarSortMode ? normalizeSortMode(patch.sidebarSortMode) : current.sidebarSortMode,
       newSessionDraft: patch.newSessionDraft ?? current.newSessionDraft,
       defaultPermissionMode: patch.defaultPermissionMode
@@ -663,7 +679,7 @@ export class VatreDatabase {
     this.db
       .prepare(
         `UPDATE settings SET
-           theme_mode = ?, font_scale = ?, sidebar_collapsed = ?, sidebar_sort_mode = ?, new_session_draft = ?, default_permission_mode = ?,
+           theme_mode = ?, font_scale = ?, sidebar_collapsed = ?, sidebar_width = ?, sidebar_sort_mode = ?, new_session_draft = ?, default_permission_mode = ?,
            default_dual_model_enabled = ?, default_combo_id = ?, default_planner_connection_id = ?, default_planner_model_id = ?, default_planner_effort = ?,
            default_executor_connection_id = ?, default_executor_model_id = ?, default_executor_effort = ?, question_bank_dirs_json = ?
          WHERE id = 1`,
@@ -672,6 +688,7 @@ export class VatreDatabase {
         next.themeMode,
         next.fontScale,
         next.sidebarCollapsed ? 1 : 0,
+        next.sidebarWidth,
         next.sidebarSortMode,
         next.newSessionDraft,
         next.defaultPermissionMode,
@@ -1633,10 +1650,10 @@ export class VatreDatabase {
         INSERT INTO messages (
           id, session_id, parent_id, role, content, quoted_text, referenced_files_json, attachments_json,
           reasoning_raw, thinking_segments_json, tool_calls_json, plan_handoffs_json, agent_steps_json,
-          workflow_mode, question_records_json, artifact_ids_json, blind_verifications_json,
+          workflow_mode, task_steps_json, question_records_json, artifact_ids_json, blind_verifications_json,
           usage_json, connection_id, model_id, reasoning_effort, status, steered, error_text,
           created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `)
       .run(
         msg.id,
@@ -1653,6 +1670,7 @@ export class VatreDatabase {
         msg.planHandoffs ? JSON.stringify(msg.planHandoffs) : null,
         msg.agentSteps ? JSON.stringify(msg.agentSteps) : null,
         msg.workflowMode ?? null,
+        msg.taskSteps ? JSON.stringify(msg.taskSteps) : null,
         JSON.stringify(msg.questionRecords ?? []),
         JSON.stringify(msg.artifactIds ?? []),
         JSON.stringify(msg.blindVerifications ?? []),
@@ -1675,7 +1693,7 @@ export class VatreDatabase {
         UPDATE messages SET
           content = ?, reasoning_raw = ?, thinking_segments_json = ?,
           tool_calls_json = ?, plan_handoffs_json = ?, agent_steps_json = ?,
-          workflow_mode = ?, question_records_json = ?, artifact_ids_json = ?,
+          workflow_mode = ?, task_steps_json = ?, question_records_json = ?, artifact_ids_json = ?,
           blind_verifications_json = ?,
           usage_json = ?, status = ?, steered = ?, error_text = ?, updated_at = ?
         WHERE id = ?
@@ -1688,6 +1706,7 @@ export class VatreDatabase {
         msg.planHandoffs ? JSON.stringify(msg.planHandoffs) : null,
         msg.agentSteps ? JSON.stringify(msg.agentSteps) : null,
         msg.workflowMode ?? null,
+        msg.taskSteps ? JSON.stringify(msg.taskSteps) : null,
         JSON.stringify(msg.questionRecords ?? []),
         JSON.stringify(msg.artifactIds ?? []),
         JSON.stringify(msg.blindVerifications ?? []),
@@ -2067,7 +2086,14 @@ function normalizeWorkflowMode(raw: unknown): WorkflowMode {
 }
 
 function normalizeArtifactKind(raw: unknown): ArtifactKind {
-  if (raw === "markdown" || raw === "latex" || raw === "math-canvas" || raw === "svg" || raw === "plan") {
+  if (
+    raw === "markdown" ||
+    raw === "latex" ||
+    raw === "math-canvas" ||
+    raw === "svg" ||
+    raw === "plan" ||
+    raw === "image"
+  ) {
     return raw;
   }
   return "markdown";
@@ -2324,6 +2350,9 @@ function rowToMessage(row: Record<string, unknown>): ChatMessage {
     ? safeJsonParse<PlanHandoffRecord[] | undefined>(row.plan_handoffs_json, undefined)
     : undefined;
   const questionRecords = safeJsonParse<CompletedQuestionRecord[]>(row.question_records_json, []);
+  const taskSteps = row.task_steps_json
+    ? safeJsonParse<TaskStepItem[] | undefined>(row.task_steps_json, undefined)
+    : undefined;
   const artifactIds = safeJsonParse<string[]>(row.artifact_ids_json, []);
   const attachments = safeJsonParse<ChatAttachment[]>(row.attachments_json, []);
   const blindVerifications = safeJsonParse<BlindVerificationRecord[]>(row.blind_verifications_json, []);
@@ -2342,6 +2371,7 @@ function rowToMessage(row: Record<string, unknown>): ChatMessage {
     planHandoffs: handoffsParsed,
     agentSteps: stepsParsed,
     ...(row.workflow_mode ? { workflowMode: normalizeWorkflowMode(row.workflow_mode) } : {}),
+    ...(taskSteps && taskSteps.length > 0 ? { taskSteps } : {}),
     ...(questionRecords.length > 0 ? { questionRecords } : {}),
     ...(artifactIds.length > 0 ? { artifactIds } : {}),
     ...(blindVerifications.length > 0 ? { blindVerifications } : {}),

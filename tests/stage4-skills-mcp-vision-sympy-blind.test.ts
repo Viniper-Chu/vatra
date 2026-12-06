@@ -184,6 +184,57 @@ before(async () => {
         return;
       }
 
+      if (lastUserStr.includes("ADAPTIVE_STEPS_CHECK")) {
+        if (lastMsg.role !== "tool") {
+          res.write(
+            `data: ${JSON.stringify({
+              choices: [
+                {
+                  delta: {
+                    reasoning_content: "任务包含多步，主动调用 update_steps 汇报实时规划进度。",
+                    tool_calls: [
+                      {
+                        index: 0,
+                        id: "step_call_1",
+                        type: "function",
+                        function: {
+                          name: "update_steps",
+                          arguments: JSON.stringify({
+                            steps: [
+                              { title: "解析函数定义域与导数零点", status: "done" },
+                              { title: "绘制单调区间并生成配图", status: "in_progress" },
+                            ],
+                          }),
+                        },
+                      },
+                    ],
+                  },
+                },
+              ],
+              usage: { prompt_tokens: 180, completion_tokens: 42 },
+            })}\n\n`,
+          );
+          res.write("data: [DONE]\n\n");
+          res.end();
+          return;
+        }
+        res.write(
+          `data: ${JSON.stringify({
+            choices: [
+              {
+                delta: {
+                  content: "已完成分步求解！请看配图 ![导数示意图](plot-demo.png) 与讲义 [导数讲义.md](notes-demo.md)。",
+                },
+              },
+            ],
+            usage: { prompt_tokens: 220, completion_tokens: 48 },
+          })}\n\n`,
+        );
+        res.write("data: [DONE]\n\n");
+        res.end();
+        return;
+      }
+
       res.write(
         `data: ${JSON.stringify({
           choices: [
@@ -576,4 +627,126 @@ test("5. 运行时注入能力清单与单会话零上下文一键独立盲算�
   assert.equal(bv2.status, "matched");
 
   unsub();
+});
+
+test("6. 默认模式自适应 update_steps 实时规划与 workspace.fileAction 文件图片预览", async () => {
+  const pngBuf = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+    "base64",
+  );
+  writeFileSync(join(wsDir, "plot-demo.png"), pngBuf);
+  writeFileSync(join(wsDir, "notes-demo.md"), "# 导数单调性讲义\n\n当 $x > 0$ 时，$f'(x) > 0$。\n", "utf8");
+  writeFileSync(join(wsDir, ".env"), "SECRET_TOKEN=demo\n", "utf8");
+  writeFileSync(join(tmpRoot, "outside.txt"), "outside\n", "utf8");
+
+  const { connection } = await dispatchRpc(ctx, "connections.save", {
+    name: "Mock Stage4 Adaptive",
+    presetId: "openai",
+    protocol: "openai-chat",
+    baseUrl: `http://127.0.0.1:${mockPort}/v1`,
+    models: [{ id: "mock-stage4-model", label: "Mock Stage4", supportedEfforts: ["off", "low", "high"] }],
+    defaultModelId: "mock-stage4-model",
+    requiresApiKey: true,
+    apiKey: "test-key",
+    enabled: true,
+  });
+
+  const detail = await dispatchRpc(ctx, "sessions.create", {
+    connectionId: connection.id,
+    modelId: "mock-stage4-model",
+    reasoningEffort: "low",
+    workspaceDir: wsDir,
+  });
+  const sid = detail.summary.id;
+  assert.equal(detail.summary.workflowMode, "default");
+
+  const stepEvents: Array<Extract<ChatStreamEvent, { type: "steps.updated" }>> = [];
+  const offSteps = runs.subscribe(sid, (ev) => {
+    if (ev.type === "steps.updated") stepEvents.push(ev);
+  });
+
+  const runDone = new Promise<string>((resolve, reject) => {
+    const off = runs.subscribe(sid, (ev) => {
+      if (ev.type === "run.completed") {
+        off();
+        resolve(ev.messageId);
+      } else if (ev.type === "run.error") {
+        off();
+        reject(new Error(ev.errorText));
+      }
+    });
+  });
+
+  const reqStartIdx = recordedReqs.length;
+  await dispatchRpc(ctx, "chat.send", {
+    sessionId: sid,
+    content: "ADAPTIVE_STEPS_CHECK 请分步求解并生成配图",
+  });
+  const msgId = await runDone;
+  offSteps();
+
+  const defaultReq = recordedReqs[reqStartIdx];
+  assert.ok(defaultReq, "应向模型发出至少一次默认模式请求");
+  assert.ok(defaultReq.toolNames.includes("update_steps"), "默认模式常驻工具集应包含 update_steps");
+  assert.ok(stepEvents.length >= 2, `期望至少两次 steps.updated 事件，实际 ${stepEvents.length}`);
+  assert.equal(stepEvents[0]?.steps[1]?.status, "in_progress");
+  assert.equal(stepEvents.at(-1)?.steps[0]?.status, "done");
+  assert.equal(stepEvents.at(-1)?.steps[1]?.status, "done");
+
+  const reloaded = await dispatchRpc(ctx, "sessions.get", { sessionId: sid });
+  const reloadedMsg = reloaded.messages.find((m) => m.id === msgId);
+  assert.equal(reloadedMsg?.taskSteps?.length, 2);
+  assert.deepEqual(
+    reloadedMsg?.taskSteps?.map((s) => s.status),
+    ["done", "done"],
+  );
+
+  const imgPreview = await dispatchRpc(ctx, "workspace.fileAction", {
+    sessionId: sid,
+    filePath: "plot-demo.png",
+    action: "preview",
+  });
+  assert.equal(imgPreview.ok, true);
+  assert.equal(imgPreview.fileKind, "image");
+  assert.ok(imgPreview.previewDataUrl?.startsWith("data:image/png;base64,"));
+
+  const mdPreview = await dispatchRpc(ctx, "workspace.fileAction", {
+    sessionId: sid,
+    filePath: "notes-demo.md",
+    action: "preview",
+  });
+  assert.equal(mdPreview.ok, true);
+  assert.equal(mdPreview.fileKind, "markdown");
+  assert.ok(mdPreview.textContent?.includes("导数单调性讲义"));
+
+  await assert.rejects(
+    () =>
+      dispatchRpc(ctx, "workspace.fileAction", {
+        sessionId: sid,
+        filePath: "../outside.txt",
+        action: "preview",
+      }),
+    /工作区|目录|越界|拒绝|禁止|不允许|权限|访问/u,
+  );
+
+  await assert.rejects(
+    () =>
+      dispatchRpc(ctx, "workspace.fileAction", {
+        sessionId: sid,
+        filePath: ".env",
+        action: "preview",
+      }),
+    /敏感|拒绝|禁止|受限|不允许|保护/u,
+  );
+
+  // 左侧栏拖拽宽度设置读写与边界裁剪 [204, 380]
+  const resized = await dispatchRpc(ctx, "settings.update", { sidebarWidth: 312 });
+  assert.equal(resized.sidebarWidth, 312);
+  const clampedMax = await dispatchRpc(ctx, "settings.update", { sidebarWidth: 900 });
+  assert.equal(clampedMax.sidebarWidth, 380);
+  const clampedMin = await dispatchRpc(ctx, "settings.update", { sidebarWidth: 90 });
+  assert.equal(clampedMin.sidebarWidth, 204);
+  await dispatchRpc(ctx, "settings.update", { sidebarWidth: 316 });
+  const bootAfterResize = await dispatchRpc(ctx, "bootstrap.load", {});
+  assert.equal(bootAfterResize.settings.sidebarWidth, 316);
 });

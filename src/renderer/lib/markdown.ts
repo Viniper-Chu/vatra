@@ -150,6 +150,48 @@ const COPY_SVG =
   '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>';
 const WORKBENCH_SVG =
   '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="4.5" width="17" height="15" rx="2.6"/><path d="M14 4.7v14.6M7.5 12h4M9.8 9.7 12.1 12l-2.3 2.3"/></svg>';
+const ZOOM_SVG =
+  '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M15 4h5v5M9 20H4v-5M20 4l-6 6M4 20l6-6"/></svg>';
+const FOLDER_SVG =
+  '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4.2a2 2 0 0 1 1.56.75L12 7.3h7a2 2 0 0 1 2 2v8.2a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z"/></svg>';
+
+export interface RenderMarkdownOptions {
+  workspaceDir?: string | null;
+}
+
+function toFileUrl(absPath: string): string {
+  const norm = absPath.replace(/\\/gu, "/");
+  const prefixed = norm.startsWith("/") ? norm : `/${norm}`;
+  return `file://${encodeURI(prefixed)}`;
+}
+
+function resolveLocalHrefTarget(
+  rawHref: string,
+  workspaceDir?: string | null,
+): { localPath: string; fileUrl: string } | null {
+  const trimmed = rawHref.trim();
+  if (!trimmed || trimmed.startsWith("#") || trimmed.startsWith("data:")) return null;
+  if (/^(https?|mailto|tel|blob):/iu.test(trimmed)) return null;
+  if (trimmed.startsWith("file://")) {
+    return { localPath: trimmed, fileUrl: trimmed };
+  }
+  if (/^[a-z][a-z0-9+.-]*:/iu.test(trimmed)) return null;
+  if (trimmed.startsWith("/")) {
+    return { localPath: trimmed, fileUrl: toFileUrl(trimmed) };
+  }
+  const cleanRel = trimmed.replace(/^\.\//u, "");
+  if (workspaceDir) {
+    const base = workspaceDir.replace(/[/\\]+$/u, "");
+    return {
+      localPath: cleanRel,
+      fileUrl: toFileUrl(`${base}/${cleanRel}`),
+    };
+  }
+  return {
+    localPath: cleanRel,
+    fileUrl: cleanRel,
+  };
+}
 
 const md = new MarkdownIt({
   html: false,
@@ -164,10 +206,44 @@ md.renderer.rules.math_inline = (tokens: TokenList, idx: number) => renderLatex(
 md.renderer.rules.math_block = (tokens: TokenList, idx: number) =>
   `<div class="katex-display">${renderLatex(tokens[idx].content, true)}</div>`;
 
-md.renderer.rules.link_open = (tokens, idx, options, _env, self) => {
-  tokens[idx].attrSet("target", "_blank");
-  tokens[idx].attrSet("rel", "noopener noreferrer");
+md.renderer.rules.link_open = (tokens, idx, options, env, self) => {
+  const href = String(tokens[idx].attrGet("href") ?? "");
+  const local = resolveLocalHrefTarget(href, (env as RenderMarkdownOptions | undefined)?.workspaceDir);
+  if (local) {
+    tokens[idx].attrSet("href", "#");
+    tokens[idx].attrSet("class", "v-ans-file-link");
+    tokens[idx].attrSet("data-local-file", local.localPath);
+    tokens[idx].attrSet("title", `点击预览本地文件：${local.localPath}`);
+  } else {
+    tokens[idx].attrSet("target", "_blank");
+    tokens[idx].attrSet("rel", "noopener noreferrer");
+  }
   return self.renderToken(tokens, idx, options);
+};
+
+md.renderer.rules.image = (tokens, idx, _options, env) => {
+  const token = tokens[idx];
+  const rawSrc = String(token.attrGet("src") ?? "");
+  const altText = String(token.content || token.attrGet("alt") || token.attrGet("title") || "");
+  const local = resolveLocalHrefTarget(rawSrc, (env as RenderMarkdownOptions | undefined)?.workspaceDir);
+  const resolvedSrc = local ? local.fileUrl : rawSrc;
+  const caption = altText.trim();
+  const dataLocalAttr = local ? ` data-local-file="${escapeAttr(local.localPath)}"` : "";
+  const revealBtn = local
+    ? `<button type="button" class="v-ans-img-btn" data-reveal-file="${escapeAttr(local.localPath)}" title="在访达中显示">${FOLDER_SVG}<span>访达</span></button>`
+    : "";
+  return (
+    `<figure class="v-ans-figure">` +
+    `<div class="v-ans-img-wrap">` +
+    `<img src="${escapeAttr(resolvedSrc)}" alt="${escapeAttr(caption)}" loading="lazy" class="v-ans-img" data-zoom-src="${escapeAttr(resolvedSrc)}" data-zoom-alt="${escapeAttr(caption)}"${dataLocalAttr} />` +
+    `<div class="v-ans-img-actions">` +
+    `<button type="button" class="v-ans-img-btn" data-zoom-src="${escapeAttr(resolvedSrc)}" data-zoom-alt="${escapeAttr(caption)}"${dataLocalAttr} title="放大查看">${ZOOM_SVG}</button>` +
+    revealBtn +
+    `</div>` +
+    `</div>` +
+    (caption ? `<figcaption class="v-ans-caption">${escapeHtml(caption)}</figcaption>` : "") +
+    `</figure>`
+  );
 };
 
 md.renderer.rules.fence = (tokens, idx) => {
@@ -202,6 +278,6 @@ export function sanitizeSvgHtml(raw: string): string {
   return match ? match[0] : "";
 }
 
-export function renderMarkdownHtml(source: string): string {
-  return md.render(source || "");
+export function renderMarkdownHtml(source: string, options?: RenderMarkdownOptions): string {
+  return md.render(source || "", options ? { workspaceDir: options.workspaceDir } : undefined);
 }

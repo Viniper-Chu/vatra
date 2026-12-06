@@ -1,5 +1,8 @@
+import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
+import { basename, extname, isAbsolute, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { resolveLatestDescendantLeafId } from "../shared/branch-tree";
 import { VENDOR_PRESETS, type ReasoningEffort } from "../shared/model-presets";
 import type {
@@ -9,7 +12,7 @@ import type {
   RpcMethod,
   VatreRpcMap,
 } from "../shared/protocol";
-import { ingestAttachment } from "./attachment-parser";
+import { ingestAttachment, previewWorkspaceOrLocalFile } from "./attachment-parser";
 import { previewCheckpoint, restoreCheckpoint } from "./checkpoint-store";
 import type { VatreDatabase } from "./db";
 import { readWorkspaceRuleFile, saveWorkspaceRuleOrSkill, scanDiscoveredSkills } from "./extensions-store";
@@ -19,7 +22,7 @@ import { probeMcpServer } from "./mcp-client";
 import { getProtocolAdapter } from "./providers";
 import { searchLocalQuestionBank } from "./question-bank";
 import type { RunManager } from "./run-manager";
-import { searchWorkspaceFiles } from "./workspace-tools";
+import { isSensitivePath, resolveWorkspaceTarget, searchWorkspaceFiles } from "./workspace-tools";
 import { cleanupSandboxWorktree, enableSandbox, inspectSandbox, resolveSandbox } from "./worktree-sandbox";
 
 export interface RpcContext {
@@ -772,6 +775,94 @@ export async function dispatchRpc<M extends RpcMethod>(
         ? searchWorkspaceFiles(workspaceRoot, p.query ?? "", p.limit ?? 24)
         : [];
       return { workspaceRoot, files } as VatreRpcMap[M]["result"];
+    }
+
+    case "workspace.fileAction": {
+      const p = params as VatreRpcMap["workspace.fileAction"]["params"];
+      const workspaceRoot = p.sessionId
+        ? ctx.db.getSessionSummary(p.sessionId, runningIds)?.effectiveWorkspaceDir ?? null
+        : null;
+      const rawInput = (p.filePath ?? "").trim().replace(/^@/u, "");
+      if (!rawInput) {
+        throw new Error("文件路径不能为空。");
+      }
+
+      let candidate = rawInput;
+      if (rawInput.startsWith("file://")) {
+        try {
+          candidate = fileURLToPath(rawInput);
+        } catch {
+          throw new Error(`无效的文件链接：${rawInput}`);
+        }
+      }
+
+      let absPath: string;
+      if (isAbsolute(candidate)) {
+        absPath = resolve(candidate);
+        if (workspaceRoot && existsSync(workspaceRoot)) {
+          const check = resolveWorkspaceTarget(workspaceRoot, absPath);
+          if (check.insideWorkspace && isSensitivePath(check.relativePath, true)) {
+            throw new Error(`出于安全策略，已拦截敏感路径访问：${check.relativePath}`);
+          }
+          absPath = check.absPath;
+        }
+      } else {
+        if (!workspaceRoot || !existsSync(workspaceRoot)) {
+          throw new Error(`当前对话尚未绑定本地工作目录，无法解析相对路径：${candidate}`);
+        }
+        const check = resolveWorkspaceTarget(workspaceRoot, candidate);
+        if (!check.insideWorkspace) {
+          throw new Error(`目标路径超出当前工作区边界，已拦截访问：${candidate}`);
+        }
+        if (isSensitivePath(check.relativePath, true)) {
+          throw new Error(`出于安全策略，已拦截敏感路径访问：${check.relativePath}`);
+        }
+        absPath = check.absPath;
+      }
+
+      if (
+        isSensitivePath(absPath, true) ||
+        /^\/(?:etc|private\/etc|System\/Library\/Keychains|Library\/Keychains)(?:\/|$)/iu.test(absPath)
+      ) {
+        throw new Error(`出于安全策略，已拦截敏感文件访问：${basename(absPath)}`);
+      }
+      if (!existsSync(absPath)) {
+        throw new Error(`找不到目标文件：${candidate}`);
+      }
+      const st = statSync(absPath);
+      if (!st.isFile()) {
+        throw new Error(`目标路径不是普通文件：${basename(absPath)}`);
+      }
+
+      if (p.action === "reveal") {
+        spawn("/usr/bin/open", ["-R", absPath], { detached: true, stdio: "ignore" }).unref();
+        return {
+          ok: true,
+          absPath,
+          name: basename(absPath),
+          ext: extname(absPath).toLowerCase(),
+          sizeBytes: st.size,
+          fileKind: "binary",
+        } as VatreRpcMap[M]["result"];
+      }
+      if (p.action === "open") {
+        spawn("/usr/bin/open", [absPath], { detached: true, stdio: "ignore" }).unref();
+        return {
+          ok: true,
+          absPath,
+          name: basename(absPath),
+          ext: extname(absPath).toLowerCase(),
+          sizeBytes: st.size,
+          fileKind: "binary",
+        } as VatreRpcMap[M]["result"];
+      }
+
+      const preview = await previewWorkspaceOrLocalFile(absPath);
+      return {
+        ok: true,
+        absPath,
+        ...preview,
+      } as VatreRpcMap[M]["result"];
     }
 
     case "tools.respondApproval": {

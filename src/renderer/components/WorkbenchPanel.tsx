@@ -20,7 +20,9 @@ import {
   CompassPlanIcon,
   CopyIcon,
   DiffSplitIcon,
+  ExternalOpenIcon,
   FileTextIcon,
+  FolderOpenIcon,
   HistoryUndoIcon,
   MathCurveIcon,
   QuoteAskIcon,
@@ -55,6 +57,7 @@ interface WorkbenchPanelProps {
   onPreviewCheckpoint: (checkpointId: string) => Promise<void>;
   onRestoreCheckpoint: (checkpointId: string) => Promise<void>;
   onApprovePlan: (artifactId: string, note?: string) => Promise<void>;
+  onFileAction?: (filePath: string, action: "open" | "reveal") => Promise<void>;
   onQuotePlanToComposer: (text: string) => void;
 }
 
@@ -86,6 +89,7 @@ export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
   onPreviewCheckpoint,
   onRestoreCheckpoint,
   onApprovePlan,
+  onFileAction,
   onQuotePlanToComposer,
 }) => {
   const [sourceMode, setSourceMode] = useState(false);
@@ -151,6 +155,9 @@ export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
   // 渲染预览 HTML
   const previewRenderedHtml = useMemo(() => {
     if (!activePreview) return "";
+    if (activePreview.kind === "image") {
+      return "";
+    }
     if (activePreview.kind === "svg") {
       return sanitizeSvgHtml(activePreview.content);
     }
@@ -404,6 +411,7 @@ export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
     e.preventDefault();
     const startX = e.clientX;
     const startWidth = width;
+    document.body.setAttribute("data-col-resizing", "true");
     const onMove = (ev: MouseEvent) => {
       const next = Math.min(620, Math.max(340, startWidth + (startX - ev.clientX)));
       onResizeWidth(next);
@@ -411,6 +419,7 @@ export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
     const onUp = () => {
       window.removeEventListener("mousemove", onMove);
       window.removeEventListener("mouseup", onUp);
+      document.body.removeAttribute("data-col-resizing");
     };
     window.addEventListener("mousemove", onMove);
     window.addEventListener("mouseup", onUp);
@@ -557,6 +566,31 @@ export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
                         </button>
                       </div>
 
+                      {activePreview.meta?.filePath && onFileAction ? (
+                        <>
+                          <button
+                            type="button"
+                            className="v-ghost-btn v-icon-btn"
+                            style={{ width: 26, height: 26 }}
+                            title="用系统默认应用打开"
+                            aria-label="默认应用打开"
+                            onClick={() => void onFileAction(activePreview.meta.filePath!, "open")}
+                          >
+                            <ExternalOpenIcon size={13} />
+                          </button>
+                          <button
+                            type="button"
+                            className="v-ghost-btn v-icon-btn"
+                            style={{ width: 26, height: 26 }}
+                            title="在访达中显示"
+                            aria-label="在访达中显示"
+                            onClick={() => void onFileAction(activePreview.meta.filePath!, "reveal")}
+                          >
+                            <FolderOpenIcon size={13} />
+                          </button>
+                        </>
+                      ) : null}
+
                       <button
                         type="button"
                         className="v-ghost-btn v-icon-btn"
@@ -598,7 +632,19 @@ export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
                   </div>
 
                   {sourceMode ? (
-                    <pre className="v-workbench-source v-scroll">{activePreview.content}</pre>
+                    <pre className="v-workbench-source v-scroll">
+                      {activePreview.kind === "image"
+                        ? activePreview.meta?.filePath || activePreview.title
+                        : activePreview.content}
+                    </pre>
+                  ) : activePreview.kind === "image" ? (
+                    <div className="v-workbench-image-frame">
+                      <img
+                        src={activePreview.meta?.previewDataUrl || activePreview.content}
+                        alt={activePreview.title}
+                        className="v-workbench-img"
+                      />
+                    </div>
                   ) : activePreview.kind === "svg" ? (
                     <div
                       className="v-workbench-svg-frame"
@@ -868,7 +914,7 @@ export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
                 <CompassPlanIcon size={20} />
                 <div className="v-workbench-empty-title">暂无执行计划单</div>
                 <div className="v-workbench-empty-sub">
-                  输入 /plan 发起规划任务后，方案将固定在此处供你审阅并一键批准执行。
+                  开启「规划模式」（左下角 + 菜单或 /plan）后，方案将固定在此处供你审阅并一键批准执行。
                 </div>
               </div>
             ) : (

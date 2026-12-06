@@ -229,7 +229,7 @@ export const PUBLISH_ARTIFACT_TOOL_DEF: ToolSchemaDef = {
 export const UPDATE_GOAL_STATE_TOOL_DEF: ToolSchemaDef = {
   name: "update_goal_state",
   description:
-    "在 /goal 目标模式下登记或更新当前目标验收清单、每条标准状态与验证依据；全部达标且自检通过后将 status 设为 achieved。",
+    "在目标模式（/goal）下登记或更新当前目标验收清单、每条标准状态与验证依据；全部达标且自检通过后将 status 设为 achieved。",
   inputSchema: {
     type: "object",
     properties: {
@@ -254,6 +254,34 @@ export const UPDATE_GOAL_STATE_TOOL_DEF: ToolSchemaDef = {
       summary: { type: "string" },
     },
     required: ["status", "criteria"],
+  },
+};
+
+export const UPDATE_STEPS_TOOL_DEF: ToolSchemaDef = {
+  name: "update_steps",
+  description:
+    "向回答界面实时同步多步任务的执行步骤进度清单（不阻断执行）。仅当任务需要 3 步及以上（例如多步数学推导验算、跨文件编辑、工具联调或综合核查）时自主调用，1～2 步简单问题直接作答即可。每次传入完整有序清单，将正在执行的一步标为 in_progress、完成项标为 done。",
+  inputSchema: {
+    type: "object",
+    properties: {
+      steps: {
+        type: "array",
+        description: "完整有序的 2 至 10 个步骤（标题简明，不带前置编号）",
+        items: {
+          type: "object",
+          properties: {
+            id: { type: "string" },
+            title: { type: "string", description: "步骤简述（如：提取边界条件并求导）" },
+            status: {
+              type: "string",
+              enum: ["pending", "in_progress", "done", "skipped", "failed"],
+            },
+          },
+          required: ["title", "status"],
+        },
+      },
+    },
+    required: ["steps"],
   },
 };
 

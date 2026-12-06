@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { basename, extname, join } from "node:path";
 import type { AttachmentKind, ChatAttachment } from "../shared/protocol";
 import { runPythonJson } from "./python-runner";
@@ -84,8 +84,9 @@ try:
             texts.append(f"[第 {idx + 1} 页]\n{t}")
     joined = "\n\n".join(texts)
     preview_url = None
-    # 若前两页文本过少（常见于扫描试题或数学配图页），自动渲染第 1 页供视觉模型直读
-    if page_count > 0 and len(joined.replace("\n", "").strip()) < 80:
+    always_preview = bool(raw.get("alwaysPreviewPage1"))
+    # 若前两页文本过少（常见于扫描试题或数学配图页）或预览请求要求首页缩略图，自动渲染第 1 页
+    if page_count > 0 and (always_preview or len(joined.replace("\n", "").strip()) < 80):
         pix = doc[0].get_pixmap(dpi=150)
         b64 = base64.b64encode(pix.tobytes("png")).decode("ascii")
         preview_url = f"data:image/png;base64,{b64}"
@@ -317,4 +318,163 @@ export async function ingestAttachment(
     storagePath,
     extractedText: textBody,
   };
+}
+
+export async function previewWorkspaceOrLocalFile(absPath: string): Promise<{
+  name: string;
+  ext: string;
+  sizeBytes: number;
+  fileKind: "image" | "svg" | "markdown" | "latex" | "code" | "pdf" | "docx" | "binary";
+  previewDataUrl?: string;
+  textContent?: string;
+  pageCount?: number;
+}> {
+  const st = statSync(absPath);
+  const name = basename(absPath);
+  const ext = extname(name).toLowerCase();
+
+  if (ext === ".svg") {
+    const svgText = readFileSync(absPath, "utf8").slice(0, 240000);
+    return {
+      name,
+      ext,
+      sizeBytes: st.size,
+      fileKind: "svg",
+      textContent: svgText,
+      previewDataUrl: `data:image/svg+xml;base64,${Buffer.from(svgText, "utf8").toString("base64")}`,
+    };
+  }
+
+  if ([".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"].includes(ext)) {
+    if (st.size > MAX_ATTACHMENT_BYTES) {
+      throw new Error("图片文件超过 15 MB 预览上限。");
+    }
+    const mime =
+      ext === ".jpg" || ext === ".jpeg"
+        ? "image/jpeg"
+        : ext === ".webp"
+          ? "image/webp"
+          : ext === ".gif"
+            ? "image/gif"
+            : ext === ".bmp"
+              ? "image/bmp"
+              : "image/png";
+    if (st.size > 1_600_000) {
+      const imgRes = await runPythonJson<{ previewDataUrl?: string }>(IMAGE_NORMALIZE_SCRIPT, {
+        filePath: absPath,
+        mimeType: mime,
+      });
+      if (imgRes.ok && imgRes.data?.previewDataUrl) {
+        return {
+          name,
+          ext,
+          sizeBytes: st.size,
+          fileKind: "image",
+          previewDataUrl: imgRes.data.previewDataUrl,
+        };
+      }
+    }
+    const raw = readFileSync(absPath);
+    return {
+      name,
+      ext,
+      sizeBytes: st.size,
+      fileKind: "image",
+      previewDataUrl: `data:${mime};base64,${raw.toString("base64")}`,
+    };
+  }
+
+  if (ext === ".pdf") {
+    const pdfRes = await runPythonJson<{
+      pageCount?: number;
+      extractedText?: string;
+      previewDataUrl?: string | null;
+    }>(PDF_PARSE_SCRIPT, { filePath: absPath, alwaysPreviewPage1: true });
+    return {
+      name,
+      ext,
+      sizeBytes: st.size,
+      fileKind: "pdf",
+      ...(pdfRes.data?.pageCount ? { pageCount: pdfRes.data.pageCount } : {}),
+      ...(pdfRes.data?.previewDataUrl ? { previewDataUrl: pdfRes.data.previewDataUrl } : {}),
+      textContent:
+        pdfRes.ok && pdfRes.data?.extractedText
+          ? pdfRes.data.extractedText
+          : pdfRes.error || "PDF 未提取到可选中文本。",
+    };
+  }
+
+  if (ext === ".docx") {
+    const docxRes = await runPythonJson<{ extractedText?: string }>(DOCX_PARSE_SCRIPT, {
+      filePath: absPath,
+    });
+    return {
+      name,
+      ext,
+      sizeBytes: st.size,
+      fileKind: "docx",
+      textContent:
+        docxRes.ok && docxRes.data?.extractedText
+          ? docxRes.data.extractedText
+          : docxRes.error || "DOCX 未提取到文本内容。",
+    };
+  }
+
+  const textExts = new Set([
+    ".md",
+    ".markdown",
+    ".tex",
+    ".latex",
+    ".txt",
+    ".json",
+    ".jsonl",
+    ".ts",
+    ".tsx",
+    ".js",
+    ".jsx",
+    ".mjs",
+    ".cjs",
+    ".py",
+    ".css",
+    ".scss",
+    ".html",
+    ".xml",
+    ".yaml",
+    ".yml",
+    ".toml",
+    ".csv",
+    ".tsv",
+    ".sh",
+    ".zsh",
+    ".sql",
+    ".rs",
+    ".go",
+    ".java",
+    ".c",
+    ".cpp",
+    ".h",
+    ".hpp",
+  ]);
+  if (textExts.has(ext) || ext === "") {
+    const buf = readFileSync(absPath);
+    if (buf.subarray(0, 4096).includes(0)) {
+      return { name, ext, sizeBytes: st.size, fileKind: "binary" };
+    }
+    const textContent = buf.subarray(0, 200_000).toString("utf8");
+    const fileKind =
+      ext === ".md" || ext === ".markdown"
+        ? "markdown"
+        : ext === ".tex" || ext === ".latex"
+          ? "latex"
+          : "code";
+    return {
+      name,
+      ext,
+      sizeBytes: st.size,
+      fileKind,
+      textContent,
+    };
+  }
+
+  return { name, ext, sizeBytes: st.size, fileKind: "binary" };
 }

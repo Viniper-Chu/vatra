@@ -32,6 +32,7 @@ import {
   FolderIcon,
   GrillChatIcon,
   PaperclipIcon,
+  PlusIcon,
   QuoteAskIcon,
   RefreshIcon,
   SendArrowIcon,
@@ -45,34 +46,34 @@ import {
 
 const SLASH_WORKFLOWS: Array<{
   command: string;
-  mode: WorkflowMode;
+  mode: Exclude<WorkflowMode, "default">;
   title: string;
   description: string;
 }> = [
   {
     command: "/plan",
     mode: "plan",
-    title: "规划与审批 (/plan)",
+    title: "规划模式 (/plan)",
     description: "只读调研后生成分步方案卡片，经你确认后再开始执行",
   },
   {
     command: "/goal",
     mode: "goal",
-    title: "目标持续核验 (/goal)",
+    title: "目标模式 (/goal)",
     description: "拆解验收标准并自动多轮核验，直到全部达成目标",
   },
   {
     command: "/grill-me",
     mode: "grill",
-    title: "苏格拉底对齐 (/grill-me)",
-    description: "用 Claude 式极简问询卡逐项对齐约束与方案取舍",
+    title: "问询模式 (/grill-me)",
+    description: "用极简问询卡逐项对齐约束条件与方案取舍",
   },
 ];
 
 const WORKFLOW_BANNER_META: Record<Exclude<WorkflowMode, "default">, { label: string; hint: string }> = {
-  plan: { label: "规划模式 /plan", hint: "只读探索后于右侧工作台确认再执行" },
-  goal: { label: "目标模式 /goal", hint: "设定标准并自动复核直至全部达标" },
-  grill: { label: "对齐访谈 /grill-me", hint: "发送后由智能体先提问澄清边界与偏好" },
+  plan: { label: "规划模式", hint: "只读探索后于右侧工作台确认再执行" },
+  goal: { label: "目标模式", hint: "设定标准并自动复核直至全部达标" },
+  grill: { label: "问询模式", hint: "先通过结构化提问澄清边界与偏好" },
 };
 
 const EFFORT_HINTS: Record<ReasoningEffort, string> = {
@@ -172,6 +173,7 @@ export const Composer: React.FC<ComposerProps> = ({
 }) => {
   const [modelMenuOpen, setModelMenuOpen] = useState(false);
   const [permMenuOpen, setPermMenuOpen] = useState(false);
+  const [plusMenuOpen, setPlusMenuOpen] = useState(false);
   const [slashIndex, setSlashIndex] = useState(0);
   const [confirmingFullAccess, setConfirmingFullAccess] = useState(false);
   const [probing, setProbing] = useState(false);
@@ -187,6 +189,7 @@ export const Composer: React.FC<ComposerProps> = ({
   const fileInputRef = useRef<HTMLInputElement>(null);
   const modelMenuRef = useRef<HTMLDivElement>(null);
   const permMenuRef = useRef<HTMLDivElement>(null);
+  const plusMenuRef = useRef<HTMLDivElement>(null);
   const mentionTimerRef = useRef<number | null>(null);
 
   const resolveConnAndModel = (connId: string, mId: string) => {
@@ -237,6 +240,9 @@ export const Composer: React.FC<ComposerProps> = ({
       if (permMenuRef.current && !permMenuRef.current.contains(e.target as Node)) {
         setPermMenuOpen(false);
       }
+      if (plusMenuRef.current && !plusMenuRef.current.contains(e.target as Node)) {
+        setPlusMenuOpen(false);
+      }
     };
     window.addEventListener("mousedown", closeMenus);
     return () => window.removeEventListener("mousedown", closeMenus);
@@ -254,11 +260,14 @@ export const Composer: React.FC<ComposerProps> = ({
     setMentionMatch({ startIdx, query });
   };
 
-  const slashTypedMatch = /^\s*\/([a-z-]*)$/iu.exec(draftText);
+  const slashTypedMatch = /^\s*\/([a-z\u4e00-\u9fff-]*)$/iu.exec(draftText);
   const slashQuery = slashTypedMatch ? slashTypedMatch[1].toLowerCase() : "";
   const filteredSlashCommands = slashTypedMatch
     ? SLASH_WORKFLOWS.filter(
-        (c) => c.command.slice(1).startsWith(slashQuery) || c.mode.startsWith(slashQuery),
+        (c) =>
+          c.command.slice(1).startsWith(slashQuery) ||
+          c.mode.startsWith(slashQuery) ||
+          c.title.toLowerCase().includes(slashQuery),
       )
     : SLASH_WORKFLOWS;
   const showSlashFromTyping = Boolean(slashTypedMatch && filteredSlashCommands.length > 0);
@@ -741,17 +750,128 @@ export const Composer: React.FC<ComposerProps> = ({
 
         <div className="v-composer-bar">
           <div className="v-composer-left">
-            <button
-              type="button"
-              className="v-ghost-btn v-icon-btn"
-              style={{ width: 28, height: 28 }}
-              disabled={attachmentBusy}
-              title="添加图片、PDF、DOCX 或文本附件（支持拖拽/粘贴）"
-              aria-label="添加附件"
-              onClick={() => fileInputRef.current?.click()}
-            >
-              <PaperclipIcon size={14} />
-            </button>
+            <div ref={plusMenuRef} style={{ position: "relative" }}>
+              <button
+                type="button"
+                className="v-ghost-btn v-icon-btn v-plus-trigger"
+                data-open={plusMenuOpen ? "true" : "false"}
+                data-mode-active={workflowMode !== "default" ? "true" : "false"}
+                style={{ width: 28, height: 28, position: "relative" }}
+                disabled={attachmentBusy}
+                title="添加文件与切换对话模式"
+                aria-label="添加文件与模式菜单"
+                onClick={() => {
+                  setModelMenuOpen(false);
+                  setPermMenuOpen(false);
+                  setPlusMenuOpen((o) => !o);
+                }}
+              >
+                <span className="v-plus-glyph">
+                  <PlusIcon size={15} />
+                </span>
+                {workflowMode !== "default" ? (
+                  <span className="v-plus-active-dot" aria-hidden="true" />
+                ) : null}
+              </button>
+
+              {plusMenuOpen ? (
+                <div
+                  className="v-popover v-plus-popover"
+                  data-origin="bottom-left"
+                  style={{ bottom: 36, left: 0, width: 296 }}
+                >
+                  <button
+                    type="button"
+                    className="v-popover-item"
+                    onClick={() => {
+                      setPlusMenuOpen(false);
+                      fileInputRef.current?.click();
+                    }}
+                  >
+                    <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+                      <PaperclipIcon size={14} />
+                      <span>添加图片与文件…</span>
+                    </span>
+                    <span className="v-plus-hotkey">支持 PDF/DOCX</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    className="v-popover-item"
+                    onClick={() => {
+                      setPlusMenuOpen(false);
+                      if (!hasWorkspace) {
+                        void onBindDirectoryQuick();
+                        return;
+                      }
+                      const el = textareaRef.current;
+                      const cur = el?.selectionStart ?? draftText.length;
+                      const prefix = cur > 0 && !/\s$/u.test(draftText.slice(0, cur)) ? " @" : "@";
+                      const next = draftText.slice(0, cur) + prefix + draftText.slice(cur);
+                      onDraftChange(next);
+                      const nextPos = cur + prefix.length;
+                      window.requestAnimationFrame(() => {
+                        el?.focus();
+                        el?.setSelectionRange(nextPos, nextPos);
+                        detectMention(next, nextPos);
+                      });
+                    }}
+                  >
+                    <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+                      <FolderIcon size={14} />
+                      <span>{hasWorkspace ? "引用工作区文件" : "绑定本地工作目录…"}</span>
+                    </span>
+                    <span className="v-plus-hotkey">@</span>
+                  </button>
+
+                  <div className="v-popover-divider" />
+                  <div className="v-popover-group-label">对话模式</div>
+
+                  {SLASH_WORKFLOWS.map((wf) => {
+                    const isCurrent = workflowMode === wf.mode;
+                    const shortTitle =
+                      wf.mode === "plan" ? "规划模式" : wf.mode === "goal" ? "目标模式" : "问询模式";
+                    return (
+                      <button
+                        key={wf.mode}
+                        type="button"
+                        className="v-popover-item"
+                        data-active={isCurrent ? "true" : undefined}
+                        style={{ alignItems: "flex-start", padding: "7px 10px" }}
+                        onClick={() => {
+                          setPlusMenuOpen(false);
+                          onChangeWorkflowMode(isCurrent ? "default" : wf.mode);
+                          window.requestAnimationFrame(() => textareaRef.current?.focus());
+                        }}
+                      >
+                        <span style={{ display: "flex", flexDirection: "column", gap: 1, minWidth: 0 }}>
+                          <span style={{ display: "inline-flex", alignItems: "center", gap: 7, fontWeight: isCurrent ? 600 : 500 }}>
+                            {wf.mode === "plan" ? (
+                              <CompassPlanIcon size={13} />
+                            ) : wf.mode === "goal" ? (
+                              <TargetGoalIcon size={13} />
+                            ) : (
+                              <GrillChatIcon size={13} />
+                            )}
+                            <span>{shortTitle}</span>
+                          </span>
+                          <span style={{ fontSize: 11, color: "var(--text-muted)", lineHeight: 1.35, paddingLeft: 20 }}>
+                            {WORKFLOW_BANNER_META[wf.mode].hint}
+                          </span>
+                        </span>
+                        {isCurrent ? (
+                          <span style={{ color: "var(--accent)", flexShrink: 0, marginTop: 2 }}>
+                            <CheckIcon size={14} />
+                          </span>
+                        ) : (
+                          <span className="v-plus-hotkey" style={{ marginTop: 2 }}>{wf.command}</span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : null}
+            </div>
 
             {/* 模型与自定义规划执行组合选择器 */}
             <div ref={modelMenuRef} style={{ position: "relative" }}>
@@ -766,6 +886,7 @@ export const Composer: React.FC<ComposerProps> = ({
                 }
                 onClick={() => {
                   setPermMenuOpen(false);
+                  setPlusMenuOpen(false);
                   setModelMenuOpen((o) => !o);
                 }}
               >
@@ -1036,6 +1157,7 @@ export const Composer: React.FC<ComposerProps> = ({
                 aria-label={`当前模式：${PERMISSION_MODE_LABELS[permissionMode]}`}
                 onClick={() => {
                   setModelMenuOpen(false);
+                  setPlusMenuOpen(false);
                   setPermMenuOpen((o) => !o);
                 }}
               >

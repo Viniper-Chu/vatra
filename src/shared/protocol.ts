@@ -48,7 +48,8 @@ export type AgentCoordinationToolName =
   | "enter_plan_mode"
   | "ask_user_question"
   | "publish_artifact"
-  | "update_goal_state";
+  | "update_goal_state"
+  | "update_steps";
 export type AgentToolName = ExecutableToolName | AgentCoordinationToolName;
 
 export type AttachmentKind = "image" | "pdf" | "docx" | "text";
@@ -129,7 +130,15 @@ export interface SessionGoalState {
   updatedAt: number;
 }
 
-export type ArtifactKind = "markdown" | "latex" | "math-canvas" | "svg" | "plan";
+export type TaskStepStatus = "pending" | "in_progress" | "done" | "skipped" | "failed";
+
+export interface TaskStepItem {
+  id: string;
+  title: string;
+  status: TaskStepStatus;
+}
+
+export type ArtifactKind = "markdown" | "latex" | "math-canvas" | "svg" | "plan" | "image";
 
 export interface MathCanvasExpression {
   expr: string;
@@ -156,6 +165,8 @@ export interface WorkbenchArtifactMeta {
   approvalStatus?: "draft" | "awaiting_approval" | "approved" | "completed";
   approvedAt?: number;
   language?: string;
+  filePath?: string;
+  previewDataUrl?: string;
   mathSpec?: MathCanvasSpec;
 }
 
@@ -289,6 +300,7 @@ export interface AppSettings {
   themeMode: ThemeMode;
   fontScale: ChatFontScale;
   sidebarCollapsed: boolean;
+  sidebarWidth: number;
   sidebarSortMode: SidebarSortMode;
   newSessionDraft: string;
   defaultPermissionMode: PermissionMode;
@@ -559,6 +571,7 @@ export interface ChatMessage {
   planHandoffs?: PlanHandoffRecord[];
   agentSteps?: AgentStepRecord[];
   workflowMode?: WorkflowMode;
+  taskSteps?: TaskStepItem[];
   questionRecords?: CompletedQuestionRecord[];
   artifactIds?: string[];
   blindVerifications?: BlindVerificationRecord[];
@@ -662,6 +675,7 @@ export const RPC_METHODS = [
   "sessions.organize",
   "sessions.saveDraft",
   "workspace.searchFiles",
+  "workspace.fileAction",
   "tools.respondApproval",
   "questions.respond",
   "checkpoints.preview",
@@ -963,6 +977,24 @@ export interface VatreRpcMap {
       files: WorkspaceFileItem[];
     };
   };
+  "workspace.fileAction": {
+    params: {
+      sessionId?: string | null;
+      filePath: string;
+      action: "preview" | "open" | "reveal";
+    };
+    result: {
+      ok: boolean;
+      absPath: string;
+      name: string;
+      ext: string;
+      sizeBytes: number;
+      fileKind: "image" | "svg" | "markdown" | "latex" | "code" | "pdf" | "docx" | "binary";
+      previewDataUrl?: string;
+      textContent?: string;
+      pageCount?: number;
+    };
+  };
   "tools.respondApproval": {
     params: {
       sessionId: string;
@@ -1251,6 +1283,12 @@ export type ChatStreamEvent =
       sessionId: string;
       goalState: SessionGoalState | null;
       workflowMode: WorkflowMode;
+    }
+  | {
+      type: "steps.updated";
+      sessionId: string;
+      messageId: string;
+      steps: TaskStepItem[];
     }
   | {
       type: "blind.updated";

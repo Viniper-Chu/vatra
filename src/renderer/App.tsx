@@ -280,6 +280,10 @@ function applyStreamEventToAllMessages(
       return { ...m, usage: event.usage };
     }
 
+    if (event.type === "steps.updated") {
+      return { ...m, taskSteps: event.steps };
+    }
+
     if (event.type === "blind.updated") {
       return {
         ...m,
@@ -303,6 +307,7 @@ export const App: React.FC = () => {
     themeMode: "system",
     fontScale: "default",
     sidebarCollapsed: false,
+    sidebarWidth: 248,
     sidebarSortMode: "project",
     newSessionDraft: "",
     defaultPermissionMode: "ask",
@@ -357,6 +362,8 @@ export const App: React.FC = () => {
   const [workbenchOpen, setWorkbenchOpen] = useState(false);
   const [workbenchTab, setWorkbenchTab] = useState<WorkbenchTab>("preview");
   const [workbenchWidth, setWorkbenchWidth] = useState(430);
+  const [sidebarDragWidth, setSidebarDragWidth] = useState<number | null>(null);
+  const effectiveSidebarWidth = sidebarDragWidth ?? (settings.sidebarWidth || 248);
   const [selectedArtifactId, setSelectedArtifactId] = useState<string | null>(null);
 
   const [workspaceMenuOpen, setWorkspaceMenuOpen] = useState(false);
@@ -840,6 +847,45 @@ export const App: React.FC = () => {
       sidebarCollapsed: !settings.sidebarCollapsed,
     });
     setSettings(updated);
+  };
+
+  const handleStartSidebarResize = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    const startX = e.clientX;
+    const startWidth = settings.sidebarWidth || 248;
+    let latestWidth = startWidth;
+    setSidebarDragWidth(startWidth);
+    document.body.setAttribute("data-col-resizing", "true");
+
+    const onMove = (ev: MouseEvent) => {
+      const maxAllowed = Math.max(
+        204,
+        Math.min(380, window.innerWidth - (workbenchOpen ? workbenchWidth + 340 : 420)),
+      );
+      const next = Math.round(Math.min(maxAllowed, Math.max(204, startWidth + (ev.clientX - startX))));
+      latestWidth = next;
+      setSidebarDragWidth(next);
+    };
+
+    const onUp = () => {
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+      document.body.removeAttribute("data-col-resizing");
+      setSidebarDragWidth(null);
+      if (latestWidth !== (settings.sidebarWidth || 248)) {
+        void handleUpdateSettings({ sidebarWidth: latestWidth });
+      }
+    };
+
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+  };
+
+  const handleResetSidebarWidth = () => {
+    if ((settings.sidebarWidth || 248) !== 248) {
+      void handleUpdateSettings({ sidebarWidth: 248 });
+    }
   };
 
   const handleChangeSortMode = async (mode: SidebarSortMode) => {
@@ -1403,6 +1449,66 @@ export const App: React.FC = () => {
     });
   };
 
+  const handleResolveImagePreview = useCallback(
+    async (filePath: string): Promise<string | null> => {
+      const res = await callRpc("workspace.fileAction", {
+        sessionId: activeSession?.summary.id ?? null,
+        filePath,
+        action: "preview",
+      });
+      return res.previewDataUrl ?? null;
+    },
+    [activeSession?.summary.id],
+  );
+
+  const handleFileAction = async (
+    filePath: string,
+    action: "preview" | "open" | "reveal",
+    messageId?: string,
+  ) => {
+    const res = await callRpc("workspace.fileAction", {
+      sessionId: activeSession?.summary.id ?? null,
+      filePath,
+      action,
+    });
+    if (action !== "preview" || !activeSession) return;
+
+    const kind: ArtifactKind =
+      res.fileKind === "image"
+        ? "image"
+        : res.fileKind === "svg"
+          ? "svg"
+          : res.fileKind === "latex"
+            ? "latex"
+            : "markdown";
+    const content =
+      res.fileKind === "svg"
+        ? res.textContent ?? ""
+        : res.fileKind === "image"
+          ? res.previewDataUrl ?? res.absPath
+          : res.fileKind === "pdf" || res.fileKind === "docx"
+            ? `### ${res.name}${res.pageCount ? `（${res.pageCount} 页）` : ""}\n\n${res.textContent ?? ""}`
+            : res.fileKind === "code"
+              ? `\`\`\`${res.ext.replace(/^\./u, "") || "text"}\n${res.textContent ?? ""}\n\`\`\``
+              : res.fileKind === "binary"
+                ? `文件 \`${res.name}\`（${Math.max(1, Math.round(res.sizeBytes / 1024))} KB）为二进制格式，可通过工具栏按钮用系统默认应用打开或在访达中定位。`
+                : res.textContent ?? "";
+
+    const existing = activeSession.artifacts.find((a) => a.meta?.filePath === res.absPath);
+    await handleSaveArtifact({
+      ...(existing ? { id: existing.id } : {}),
+      messageId: messageId ?? existing?.messageId ?? null,
+      kind,
+      title: res.name,
+      content,
+      meta: {
+        language: res.ext.replace(/^\./u, ""),
+        filePath: res.absPath,
+        ...(res.previewDataUrl ? { previewDataUrl: res.previewDataUrl } : {}),
+      },
+    });
+  };
+
   const handleRestoreCheckpoint = async (checkpointId: string) => {
     const res = await callRpc("checkpoints.restore", { checkpointId });
     setActiveSession((prev) =>
@@ -1628,6 +1734,7 @@ export const App: React.FC = () => {
     <div className="v-app">
       {!settings.sidebarCollapsed ? (
         <Sidebar
+          width={effectiveSidebarWidth}
           sessions={sessions}
           projects={projects}
           sortMode={settings.sidebarSortMode}
@@ -1652,10 +1759,44 @@ export const App: React.FC = () => {
         />
       ) : null}
 
-      <main
-        className="v-main"
-        data-has-goal={mainSurface === "chat" && effectiveGoalState ? "true" : "false"}
+      <div
+        className="v-stage-wrap"
+        data-sidebar-collapsed={settings.sidebarCollapsed ? "true" : "false"}
+        data-resizing={sidebarDragWidth !== null ? "true" : "false"}
       >
+        {!settings.sidebarCollapsed ? (
+          <div
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="拖拽调整左侧栏宽度（双击恢复默认）"
+            aria-valuemin={204}
+            aria-valuemax={380}
+            aria-valuenow={effectiveSidebarWidth}
+            tabIndex={0}
+            className="v-sidebar-resizer v-no-drag"
+            data-dragging={sidebarDragWidth !== null ? "true" : "false"}
+            title="左右拖拽调整侧栏宽度，双击恢复默认"
+            onMouseDown={handleStartSidebarResize}
+            onDoubleClick={handleResetSidebarWidth}
+            onKeyDown={(e) => {
+              if (e.key === "ArrowLeft") {
+                e.preventDefault();
+                void handleUpdateSettings({ sidebarWidth: Math.max(204, effectiveSidebarWidth - 12) });
+              } else if (e.key === "ArrowRight") {
+                e.preventDefault();
+                void handleUpdateSettings({ sidebarWidth: Math.min(380, effectiveSidebarWidth + 12) });
+              } else if (e.key === "Enter") {
+                e.preventDefault();
+                handleResetSidebarWidth();
+              }
+            }}
+          />
+        ) : null}
+        <div className="v-stage-sheet">
+          <main
+            className="v-main"
+            data-has-goal={mainSurface === "chat" && effectiveGoalState ? "true" : "false"}
+          >
         <header
           className="v-topbar v-drag"
           data-sidebar-collapsed={settings.sidebarCollapsed ? "true" : "false"}
@@ -1896,6 +2037,7 @@ export const App: React.FC = () => {
               branchByMessageId={branchView.branchByMessageId}
               checkpoints={activeSession?.checkpoints ?? []}
               artifacts={activeSession?.artifacts ?? []}
+              workspaceDir={effectiveWorkspaceDir}
               pendingApproval={activeSession?.pendingApproval ?? null}
               pendingQuestion={activeSession?.pendingQuestion ?? null}
               modelLabel={currentModel?.label ?? currentModel?.id}
@@ -1910,6 +2052,8 @@ export const App: React.FC = () => {
               onOpenArtifact={handleOpenArtifact}
               onApprovePlan={handleApprovePlan}
               onSaveCodeToWorkbench={handleSaveCodeToWorkbench}
+              onFileAction={handleFileAction}
+              onResolveImagePreview={handleResolveImagePreview}
               onPreviewCheckpoint={handlePreviewCheckpoint}
               onRestoreCheckpoint={handleRestoreCheckpoint}
               onQuoteSelection={(text) => {
@@ -1961,31 +2105,6 @@ export const App: React.FC = () => {
         )}
       </main>
 
-      <SettingsModal
-        open={settingsOpen}
-        initialTab={settingsTab}
-        settings={settings}
-        connections={connections}
-        modelCombos={modelCombos}
-        onClose={() => setSettingsOpen(false)}
-        onUpdateTheme={handleUpdateTheme}
-        onUpdateDefaultPermission={handleUpdateDefaultPermission}
-        onUpdateSettings={handleUpdateSettings}
-        onSaveCombo={handleSaveCombo}
-        onDeleteCombo={handleDeleteCombo}
-        onSaveConnection={handleSaveConnection}
-        onDeleteConnection={handleDeleteConnection}
-        onTestConnection={(params) => callRpc("connections.test", params)}
-        onQueryUsage={(range) => callRpc("usage.query", { range })}
-      />
-
-      <ProjectSettingsModal
-        project={editingProject}
-        onClose={() => setEditingProject(null)}
-        onPickDirectory={pickProjectDirectory}
-        onSave={handleUpdateProject}
-      />
-
       {mainSurface === "chat" ? (
         <WorkbenchPanel
           open={workbenchOpen}
@@ -2012,12 +2131,40 @@ export const App: React.FC = () => {
           onPreviewCheckpoint={handlePreviewCheckpoint}
           onRestoreCheckpoint={handleRestoreCheckpoint}
           onApprovePlan={handleApprovePlan}
+          onFileAction={(filePath, action) => handleFileAction(filePath, action)}
           onQuotePlanToComposer={(text) => {
             handleDraftChange(text);
             setComposerFocusKey((k) => k + 1);
           }}
         />
       ) : null}
+        </div>
+      </div>
+
+      <SettingsModal
+        open={settingsOpen}
+        initialTab={settingsTab}
+        settings={settings}
+        connections={connections}
+        modelCombos={modelCombos}
+        onClose={() => setSettingsOpen(false)}
+        onUpdateTheme={handleUpdateTheme}
+        onUpdateDefaultPermission={handleUpdateDefaultPermission}
+        onUpdateSettings={handleUpdateSettings}
+        onSaveCombo={handleSaveCombo}
+        onDeleteCombo={handleDeleteCombo}
+        onSaveConnection={handleSaveConnection}
+        onDeleteConnection={handleDeleteConnection}
+        onTestConnection={(params) => callRpc("connections.test", params)}
+        onQueryUsage={(range) => callRpc("usage.query", { range })}
+      />
+
+      <ProjectSettingsModal
+        project={editingProject}
+        onClose={() => setEditingProject(null)}
+        onPickDirectory={pickProjectDirectory}
+        onSave={handleUpdateProject}
+      />
     </div>
   );
 };

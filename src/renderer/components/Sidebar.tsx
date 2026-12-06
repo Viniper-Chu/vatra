@@ -24,6 +24,7 @@ import {
 export type MainSurface = "chat" | "automations" | "extensions";
 
 interface SidebarProps {
+  width: number;
   sessions: SessionSummary[];
   projects: ProjectSummary[];
   sortMode: SidebarSortMode;
@@ -98,6 +99,7 @@ function renderProjectGlyph(kind: ProjectIconKind, collapsed: boolean): React.Re
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({
+  width,
   sessions,
   projects,
   sortMode,
@@ -553,7 +555,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const threadListSessions = sortMode === "project" ? unassignedSessions : nonPinnedSessions;
 
   return (
-    <aside className="v-sidebar">
+    <aside className="v-sidebar" style={{ width }}>
       <div className="v-sidebar-top v-drag">
         <button
           type="button"
