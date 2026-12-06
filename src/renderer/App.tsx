@@ -6,7 +6,9 @@ import type {
   ApprovalDecision,
   ArtifactKind,
   AutomationItem,
+  AutomationRunItem,
   AutomationSaveInput,
+  BackgroundJobItem,
   BlindVerificationRecord,
   ChatAttachment,
   ChatMessage,
@@ -29,6 +31,7 @@ import type {
   SessionDetail,
   SessionSummary,
   SidebarSortMode,
+  SubagentRunRecord,
   ThemeMode,
   ToolCallRecord,
   UserQuestionAnswer,
@@ -126,6 +129,28 @@ function upsertBlindVerification(
     return list.map((v, i) => (i === idx ? incoming : v));
   }
   return [...list, incoming];
+}
+
+function upsertSubagentRun(
+  list: SubagentRunRecord[],
+  incoming: SubagentRunRecord,
+): SubagentRunRecord[] {
+  const idx = list.findIndex((s) => s.id === incoming.id);
+  if (idx >= 0) {
+    return list.map((s, i) => (i === idx ? incoming : s));
+  }
+  return [...list, incoming];
+}
+
+function upsertBackgroundJob(
+  list: BackgroundJobItem[],
+  incoming: BackgroundJobItem,
+): BackgroundJobItem[] {
+  const idx = list.findIndex((j) => j.id === incoming.id);
+  if (idx >= 0) {
+    return list.map((j, i) => (i === idx ? incoming : j));
+  }
+  return [incoming, ...list];
 }
 
 function readFileAsBase64(file: File): Promise<string> {
@@ -296,6 +321,16 @@ function applyStreamEventToAllMessages(
       };
     }
 
+    if (event.type === "subagent.updated") {
+      return {
+        ...m,
+        subagentRuns: upsertSubagentRun(
+          m.subagentRuns ?? [],
+          event.subagent,
+        ),
+      };
+    }
+
     if (event.type === "run.completed" || event.type === "run.stopped" || event.type === "run.error") {
       return event.message;
     }
@@ -327,6 +362,8 @@ export const App: React.FC = () => {
   const [modelStatuses, setModelStatuses] = useState<Record<string, LocalModelStatus>>({});
   const [modelCombos, setModelCombos] = useState<ModelCombo[]>([]);
   const [automations, setAutomations] = useState<AutomationItem[]>([]);
+  const [automationRuns, setAutomationRuns] = useState<AutomationRunItem[]>([]);
+  const [backgroundJobs, setBackgroundJobs] = useState<BackgroundJobItem[]>([]);
   const [skills, setSkills] = useState<DiscoveredSkillItem[]>([]);
   const [mcpServers, setMcpServers] = useState<McpServerConfig[]>([]);
   const [skillsLoading, setSkillsLoading] = useState(false);
@@ -422,6 +459,8 @@ export const App: React.FC = () => {
       setModelStatuses(data.modelStatuses);
       setModelCombos(data.modelCombos ?? []);
       setAutomations(data.automations ?? []);
+      setAutomationRuns(data.automationRuns ?? []);
+      setBackgroundJobs(data.backgroundJobs ?? []);
       setProjects(data.projects);
       setSessions(data.sessions);
       setActiveSession(data.activeSession);
@@ -483,6 +522,18 @@ export const App: React.FC = () => {
   // 全局单一流订阅
   useEffect(() => {
     const unsub = subscribeSessionStream("*", (event) => {
+      if (event.type === "automation.updated") {
+        setAutomations(event.automations);
+        setAutomationRuns(event.automationRuns);
+        setSessions(event.sessions);
+        return;
+      }
+
+      if (event.type === "job.updated") {
+        setBackgroundJobs((prev) => upsertBackgroundJob(prev, event.job));
+        return;
+      }
+
       if (event.type === "session.renamed") {
         setSessions((prev) =>
           prev.map((s) => (s.id === event.sessionId ? { ...s, title: event.title } : s)),
@@ -1677,6 +1728,34 @@ export const App: React.FC = () => {
   const handleDeleteAutomation = async (id: string) => {
     const res = await callRpc("automations.delete", { id });
     setAutomations(res.automations);
+    setAutomationRuns((prev) => prev.filter((r) => r.automationId !== id));
+  };
+
+  const handleRunAutomationNow = async (id: string) => {
+    const res = await callRpc("automations.runNow", { id });
+    setAutomations(res.automations);
+    setAutomationRuns(res.automationRuns);
+    setSessions(res.sessions);
+  };
+
+  const handleMarkAutomationRead = async (opts: { runId?: string; all?: boolean }) => {
+    const res = await callRpc("automations.markRead", opts);
+    setAutomationRuns(res.automationRuns);
+  };
+
+  const handleDeleteAutomationRun = async (runId: string) => {
+    const res = await callRpc("automations.deleteRun", { runId });
+    setAutomationRuns(res.automationRuns);
+  };
+
+  const handleRefreshJobs = async () => {
+    const res = await callRpc("jobs.list", { sessionId: null });
+    setBackgroundJobs(res.jobs);
+  };
+
+  const handleKillJob = async (jobId: string) => {
+    const res = await callRpc("jobs.kill", { jobId });
+    setBackgroundJobs(res.jobs);
   };
 
   const effectivePermissionMode = activeSession?.summary.permissionMode ?? draftPermissionMode;
@@ -1795,6 +1874,7 @@ export const App: React.FC = () => {
           activeSessionId={activeSessionId}
           mainSurface={mainSurface}
           enabledAutomationsCount={automations.filter((a) => a.enabled).length}
+          unreadAutomationCount={automationRuns.filter((r) => r.unread).length}
           onChangeMainSurface={setMainSurface}
           onToggleCollapse={() => void handleToggleSidebar()}
           onChangeSortMode={(mode) => void handleChangeSortMode(mode)}
@@ -2061,9 +2141,17 @@ export const App: React.FC = () => {
         {mainSurface === "automations" ? (
           <AutomationsView
             automations={automations}
+            automationRuns={automationRuns}
             projects={projects}
             onSaveAutomation={handleSaveAutomation}
             onDeleteAutomation={handleDeleteAutomation}
+            onRunNow={handleRunAutomationNow}
+            onMarkRunRead={handleMarkAutomationRead}
+            onDeleteRun={handleDeleteAutomationRun}
+            onOpenSession={async (sid) => {
+              await handleSelectSession(sid);
+              setMainSurface("chat");
+            }}
             onBackToChat={() => setMainSurface("chat")}
           />
         ) : mainSurface === "extensions" ? (
@@ -2180,6 +2268,8 @@ export const App: React.FC = () => {
               .reverse()
               .find((m) => (m.planHandoffs?.length ?? 0) > 0)?.planHandoffs ?? []
           }
+          backgroundJobs={backgroundJobs}
+          currentSessionId={activeSessionId}
           onResizeWidth={setWorkbenchWidth}
           onChangeTab={setWorkbenchTab}
           onSelectArtifact={setSelectedArtifactId}
@@ -2189,6 +2279,8 @@ export const App: React.FC = () => {
           onPreviewCheckpoint={handlePreviewCheckpoint}
           onRestoreCheckpoint={handleRestoreCheckpoint}
           onApprovePlan={handleApprovePlan}
+          onRefreshJobs={handleRefreshJobs}
+          onKillJob={handleKillJob}
           onFileAction={(filePath, action) => handleFileAction(filePath, action)}
           onNormalizeOcr={handleNormalizeOcr}
           onApplyOcrRepair={handleApplyOcrRepair}

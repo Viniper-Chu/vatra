@@ -7,6 +7,8 @@ import type {
   AgentToolName,
   ApprovalDecision,
   ArtifactKind,
+  AutomationItem,
+  AutomationRunItem,
   BlindVerificationRecord,
   ChatAttachment,
   ChatMessage,
@@ -22,6 +24,7 @@ import type {
   PlanHandoffRecord,
   QueuedMessage,
   SessionGoalState,
+  SubagentRunRecord,
   TaskStepItem,
   TaskStepStatus,
   ThinkingSegment,
@@ -34,10 +37,17 @@ import type {
   WorkspaceToolName,
 } from "../shared/protocol";
 import { TurnCheckpointCollector } from "./checkpoint-store";
-import type { VatreDatabase } from "./db";
+import { computeNextAutomationRun, type VatreDatabase } from "./db";
 import { scanDiscoveredSkills } from "./extensions-store";
+import {
+  BackgroundJobManager,
+  JOB_KILL_TOOL_DEF,
+  JOB_LIST_TOOL_DEF,
+  JOB_OUTPUT_TOOL_DEF,
+  JOB_START_TOOL_DEF,
+} from "./job-manager";
 import type { SecretStore } from "./keychain";
-import { probeConnectionStatus, resolveLocalPolicy, type ResolvedLocalPolicy } from "./local-qwen-probe";
+import { isLoopbackUrl, probeConnectionStatus, resolveLocalPolicy, type ResolvedLocalPolicy } from "./local-qwen-probe";
 import { executeMathDocManage, MATH_DOC_MANAGE_TOOL_DEF } from "./math-doc-engine";
 import { executeMathGeneratePlot, MATH_GENERATE_PLOT_TOOL_DEF } from "./math-plot-engine";
 import { executeMathSympySolve, MATH_SYMPY_SOLVE_TOOL_DEF } from "./math-solver";
@@ -52,6 +62,7 @@ import { getProtocolAdapter } from "./providers";
 import type { ToolSchemaDef } from "./providers/types";
 import { SEARCH_QUESTION_BANK_TOOL_DEF, searchLocalQuestionBank } from "./question-bank";
 import { executeShuyanqiaoOcrRepair, SHUYANQIAO_OCR_REPAIR_TOOL_DEF } from "./shuyanqiao-bridge";
+import { DELEGATE_SUBAGENTS_TOOL_DEF, executeDelegateSubagents } from "./subagent-runner";
 import {
   executeWebFetch,
   executeWebSearch,
@@ -308,18 +319,35 @@ function normalizeComparableAnswer(raw: string): string {
 }
 
 export class RunManager {
+  readonly jobs: BackgroundJobManager;
   private readonly activeRuns = new Map<string, ActiveRun>();
   private readonly listeners = new Map<string, Set<(event: ChatStreamEvent) => void>>();
   private readonly pendingApprovals = new Map<string, PendingApprovalEntry>();
   private readonly pendingQuestions = new Map<string, PendingQuestionEntry>();
   private readonly sessionApprovedCategories = new Map<string, Set<string>>();
   private readonly activeBlindVerifications = new Set<string>();
+  private automationTimer: ReturnType<typeof setInterval> | null = null;
   private disposed = false;
 
   constructor(
     private readonly db: VatreDatabase,
     private readonly secrets: SecretStore,
-  ) {}
+  ) {
+    this.jobs = new BackgroundJobManager({
+      onJobUpdated: (job) => {
+        if (this.disposed) return;
+        this.emit({
+          type: "job.updated",
+          sessionId: job.sessionId,
+          job,
+        });
+      },
+    });
+    this.automationTimer = setInterval(() => {
+      void this.tickDueAutomations();
+    }, 20000);
+    this.automationTimer.unref?.();
+  }
 
   runningSessionIds(): ReadonlySet<string> {
     return new Set(this.activeRuns.keys());
@@ -384,6 +412,11 @@ export class RunManager {
 
   dispose(): void {
     this.disposed = true;
+    if (this.automationTimer) {
+      clearInterval(this.automationTimer);
+      this.automationTimer = null;
+    }
+    this.jobs.dispose();
     for (const [sid, pending] of this.pendingApprovals.entries()) {
       this.pendingApprovals.delete(sid);
       pending.resolve("deny");
@@ -471,7 +504,8 @@ export class RunManager {
   }
 
   emit(event: ChatStreamEvent): void {
-    const targets = [this.listeners.get(event.sessionId), this.listeners.get("*")];
+    const sid = "sessionId" in event ? event.sessionId : undefined;
+    const targets = sid ? [this.listeners.get(sid), this.listeners.get("*")] : [this.listeners.get("*")];
     for (const bucket of targets) {
       if (!bucket) continue;
       for (const cb of bucket) {
@@ -482,6 +516,16 @@ export class RunManager {
         }
       }
     }
+  }
+
+  emitAutomationState(): void {
+    if (this.disposed) return;
+    this.emit({
+      type: "automation.updated",
+      automations: this.db.listAutomations(),
+      automationRuns: this.db.listAutomationRuns(),
+      sessions: this.db.listSessions(this.runningSessionIds()),
+    });
   }
 
   private async resolveConnectionWithKey(connectionId: string, roleLabel: string): Promise<{
@@ -1588,8 +1632,22 @@ export class RunManager {
 
     const settings = this.db.getSettings();
     const mcpServers = this.db.listMcpServers();
-    const stage4ReadOnlyTools: ToolSchemaDef[] = [WEB_SEARCH_TOOL_DEF, WEB_FETCH_TOOL_DEF];
-    const stage4AllTools: ToolSchemaDef[] = [WEB_SEARCH_TOOL_DEF, WEB_FETCH_TOOL_DEF];
+    const stage4ReadOnlyTools: ToolSchemaDef[] = [
+      WEB_SEARCH_TOOL_DEF,
+      WEB_FETCH_TOOL_DEF,
+      DELEGATE_SUBAGENTS_TOOL_DEF,
+      JOB_LIST_TOOL_DEF,
+      JOB_OUTPUT_TOOL_DEF,
+    ];
+    const stage4AllTools: ToolSchemaDef[] = [
+      WEB_SEARCH_TOOL_DEF,
+      WEB_FETCH_TOOL_DEF,
+      DELEGATE_SUBAGENTS_TOOL_DEF,
+      JOB_START_TOOL_DEF,
+      JOB_LIST_TOOL_DEF,
+      JOB_OUTPUT_TOOL_DEF,
+      JOB_KILL_TOOL_DEF,
+    ];
 
     const mathSolverOn = mcpServers.some(
       (s) => s.builtinId === "vatre-math-solver" && s.enabled,
@@ -1659,6 +1717,8 @@ export class RunManager {
     assistantMessage: ChatMessage;
     agentWorkspaceRoot: string;
     boundWorkspaceRoot: string | null;
+    readOnlyWorkspace?: boolean;
+    collector?: TurnCheckpointCollector;
     call: { id: string; name: ExecutableToolName; argsJson: string };
     controller: AbortController;
     maybeFlush: (force?: boolean) => void;
@@ -1669,6 +1729,8 @@ export class RunManager {
       assistantMessage,
       agentWorkspaceRoot,
       boundWorkspaceRoot,
+      readOnlyWorkspace,
+      collector,
       call,
       controller,
       maybeFlush,
@@ -1688,14 +1750,25 @@ export class RunManager {
               ? `办公文档与表格工具（${actionTag || "inspect"}）`
               : call.name === "shuyanqiao_ocr_repair"
                 ? `数研桥 18765 对照修复（${actionTag || "health"}）`
-                : call.name === "search_question_bank"
-                  ? `检索本地题库「${String(args.query ?? "").slice(0, 24)}」`
-                  : call.name === "web_search"
-                    ? `联网搜索「${String(args.query ?? "").slice(0, 24)}」`
-                    : call.name === "web_fetch"
-                      ? `抓取网页 ${String(args.url ?? "").slice(0, 42)}`
-                      : `调用 MCP 工具 ${String(args.toolName ?? "")}`;
+                : call.name === "delegate_subagents"
+                  ? `多子智能体协同（${Array.isArray(args.tasks) ? args.tasks.length : 0} 个角色）`
+                  : call.name === "job_start"
+                    ? `启动后台进程 ${String(args.command ?? "").slice(0, 32)}`
+                    : call.name === "job_list"
+                      ? "列出托管后台进程"
+                      : call.name === "job_output"
+                        ? `查看后台进程输出 (${String(args.jobId ?? "")})`
+                        : call.name === "job_kill"
+                          ? `终止后台进程 (${String(args.jobId ?? "")})`
+                          : call.name === "search_question_bank"
+                            ? `检索本地题库「${String(args.query ?? "").slice(0, 24)}」`
+                            : call.name === "web_search"
+                              ? `联网搜索「${String(args.query ?? "").slice(0, 24)}」`
+                              : call.name === "web_fetch"
+                                ? `抓取网页 ${String(args.url ?? "").slice(0, 42)}`
+                                : `调用 MCP 工具 ${String(args.toolName ?? "")}`;
 
+    const isJobMutating = call.name === "job_start" || call.name === "job_kill";
     const record: ToolCallRecord = {
       id: call.id,
       name: call.name,
@@ -1708,20 +1781,25 @@ export class RunManager {
             ? String(args.title ?? args.slug ?? args.filePath ?? "").slice(0, 60)
             : call.name === "office_document_tool" || call.name === "shuyanqiao_ocr_repair"
               ? String(args.filePath ?? args.outputPath ?? actionTag).slice(0, 60)
-              : call.name === "search_question_bank" || call.name === "web_search"
-                ? String(args.query ?? "").slice(0, 60)
-                : call.name === "web_fetch"
-                  ? String(args.url ?? "").slice(0, 80)
-                  : `${String(args.serverId ?? "")}:${String(args.toolName ?? "")}`,
+              : call.name === "delegate_subagents"
+                ? String(args.mode ?? "parallel")
+                : call.name === "job_start"
+                  ? String(args.command ?? "").slice(0, 80)
+                  : call.name === "job_list" || call.name === "job_output" || call.name === "job_kill"
+                    ? String(args.jobId ?? "all").slice(0, 60)
+                    : call.name === "search_question_bank" || call.name === "web_search"
+                      ? String(args.query ?? "").slice(0, 60)
+                      : call.name === "web_fetch"
+                        ? String(args.url ?? "").slice(0, 80)
+                        : `${String(args.serverId ?? "")}:${String(args.toolName ?? "")}`,
       riskLevel:
-        isExternalMcp ||
-        call.name === "math_generate_plot" ||
-        (call.name === "math_doc_manage" && actionTag !== "lint_typography") ||
-        (call.name === "office_document_tool" && (actionTag === "create_docx" || actionTag === "create_xlsx"))
-          ? isExternalMcp
-            ? "command"
-            : "write"
-          : "read",
+        isExternalMcp || isJobMutating
+          ? "command"
+          : call.name === "math_generate_plot" ||
+              (call.name === "math_doc_manage" && actionTag !== "lint_typography") ||
+              (call.name === "office_document_tool" && (actionTag === "create_docx" || actionTag === "create_xlsx"))
+            ? "write"
+            : "read",
       status: "running",
       startedAt: Date.now(),
     };
@@ -1733,11 +1811,31 @@ export class RunManager {
       toolCall: { ...record },
     });
 
-    if (isExternalMcp) {
+    if (isExternalMcp || isJobMutating) {
       const latestSession = this.db.getSessionSummary(sessionId, this.runningSessionIds());
       const permMode = latestSession?.permissionMode ?? "ask";
       const approvedCats = this.sessionApprovedCategories.get(sessionId);
-      if (needsUserApproval(permMode, "command", undefined, approvedCats)) {
+      const jobCmd = call.name === "job_start" ? String(args.command ?? "") : undefined;
+      if (jobCmd && isHardBlockedDestructiveCommand(jobCmd)) {
+        record.status = "denied";
+        record.isError = true;
+        record.output = `安全拦截：命令「${jobCmd}」属于高危破坏性操作，禁止后台启动。`;
+        record.endedAt = Date.now();
+        this.emit({
+          type: "tool.completed",
+          sessionId,
+          messageId: assistantMessage.id,
+          toolCall: { ...record },
+        });
+        return {
+          id: call.id,
+          name: call.name,
+          argsJson: call.argsJson,
+          output: record.output,
+          isError: true,
+        };
+      }
+      if (needsUserApproval(permMode, "command", jobCmd, approvedCats)) {
         record.status = "awaiting_approval";
         this.emit({
           type: "tool.started",
@@ -1746,11 +1844,16 @@ export class RunManager {
           toolCall: { ...record },
         });
         maybeFlush(true);
+        const approvalDesc = isJobMutating
+          ? call.name === "job_start"
+            ? `启动后台进程：\n工作目录：${agentWorkspaceRoot}\n命令：${String(args.command ?? "")}`
+            : `终止后台进程：${String(args.jobId ?? "")}`
+          : `MCP 服务：${String(args.serverId ?? "")}\n工具名：${String(args.toolName ?? "")}\n参数：\n${JSON.stringify(args.arguments ?? {}, null, 2)}`;
         const decision = await this.waitForUserApproval(
           sessionId,
           assistantMessage.id,
           record,
-          `MCP 服务：${String(args.serverId ?? "")}\n工具名：${String(args.toolName ?? "")}\n参数：\n${JSON.stringify(args.arguments ?? {}, null, 2)}`,
+          approvalDesc,
           controller.signal,
         );
         if (controller.signal.aborted) {
@@ -1759,7 +1862,7 @@ export class RunManager {
         if (decision === "deny") {
           record.status = "denied";
           record.isError = true;
-          record.output = "用户拒绝执行外部 MCP 工具调用。";
+          record.output = isJobMutating ? "用户拒绝执行后台进程管理操作。" : "用户拒绝执行外部 MCP 工具调用。";
           record.endedAt = Date.now();
           this.emit({
             type: "tool.completed",
@@ -1899,6 +2002,124 @@ export class RunManager {
           },
         });
       }
+    } else if (call.name === "delegate_subagents") {
+      const target = await this.resolveSessionExecutionTarget(sessionId);
+      const usePlanner = Boolean(readOnlyWorkspace && target.session.dualModelEnabled);
+      const subConn = usePlanner ? target.plannerConnection : target.connection;
+      const subApiKey = usePlanner ? target.plannerApiKey : target.apiKey;
+      const subModelId = usePlanner
+        ? target.session.plannerModelId
+        : target.session.dualModelEnabled
+          ? target.session.executorModelId
+          : target.session.modelId;
+      const subEffort = usePlanner
+        ? target.session.plannerReasoningEffort
+        : target.session.dualModelEnabled
+          ? target.session.executorReasoningEffort
+          : target.session.reasoningEffort;
+      const subApproved = this.sessionApprovedCategories.get(sessionId) ?? new Set<string>();
+      if (!this.sessionApprovedCategories.has(sessionId)) {
+        this.sessionApprovedCategories.set(sessionId, subApproved);
+      }
+
+      const subRes = await executeDelegateSubagents({
+        sessionId,
+        assistantMessageId: assistantMessage.id,
+        parentToolCallId: call.id,
+        parentPhase: usePlanner ? "plan" : target.session.dualModelEnabled ? "execute" : "single",
+        permissionMode: target.session.permissionMode,
+        readOnlyWorkspace,
+        workspaceRoot: agentWorkspaceRoot,
+        boundWorkspaceRoot,
+        connection: subConn,
+        apiKey: subApiKey,
+        modelId: subModelId,
+        reasoningEffort: subEffort,
+        localPolicy: resolveLocalPolicy(subConn),
+        collector,
+        approvedCategories: subApproved,
+        signal: controller.signal,
+        db: this.db,
+        jobManager: this.jobs,
+        args,
+        requestApproval: async (reqOpts) => {
+          const subRec: ToolCallRecord = {
+            id: reqOpts.toolCallId,
+            name: reqOpts.toolName as ExecutableToolName,
+            argsJson: "{}",
+            title: reqOpts.title,
+            target: reqOpts.target,
+            riskLevel: reqOpts.riskLevel,
+            status: "awaiting_approval",
+            startedAt: Date.now(),
+          };
+          assistantMessage.toolCalls.push(subRec);
+          this.emit({
+            type: "tool.started",
+            sessionId,
+            messageId: assistantMessage.id,
+            toolCall: { ...subRec },
+          });
+          maybeFlush(true);
+          const decision = await this.waitForUserApproval(
+            sessionId,
+            assistantMessage.id,
+            subRec,
+            reqOpts.preview,
+            controller.signal,
+          );
+          subRec.status = decision === "deny" ? "denied" : "completed";
+          subRec.endedAt = Date.now();
+          this.emit({
+            type: "tool.completed",
+            sessionId,
+            messageId: assistantMessage.id,
+            toolCall: { ...subRec },
+          });
+          return decision;
+        },
+        onSubagentUpdated: (sub) => {
+          const list = assistantMessage.subagentRuns ? [...assistantMessage.subagentRuns] : [];
+          const idx = list.findIndex((x) => x.id === sub.id);
+          if (idx >= 0) list[idx] = sub;
+          else list.push(sub);
+          assistantMessage.subagentRuns = list;
+          this.emit({
+            type: "subagent.updated",
+            sessionId,
+            messageId: assistantMessage.id,
+            subagent: sub,
+          });
+          this.db.updateMessageSubagentRuns(assistantMessage.id, list);
+        },
+        onArtifactPublished: (art) => pushArtifactToWorkbench(art),
+        onCheckpointCreated: (cp) => {
+          this.emit({
+            type: cp.isNew ? "checkpoint.created" : "checkpoint.updated",
+            sessionId,
+            messageId: assistantMessage.id,
+            checkpoint: cp.checkpoint,
+          });
+        },
+      });
+      execRes = { output: subRes.output, isError: !subRes.ok };
+    } else if (call.name === "job_start") {
+      const jr = this.jobs.startJob({
+        sessionId,
+        workspaceRoot: agentWorkspaceRoot,
+        command: String(args.command ?? ""),
+        cwd: typeof args.cwd === "string" ? args.cwd : undefined,
+      });
+      execRes = { output: jr.output, isError: !jr.ok };
+    } else if (call.name === "job_list") {
+      const list = this.jobs.listJobs(args.allSessions ? undefined : sessionId);
+      execRes = { output: JSON.stringify(list, null, 2) };
+    } else if (call.name === "job_output") {
+      const jr = this.jobs.getJobOutput(String(args.jobId ?? ""), Number(args.tailChars ?? 4000));
+      execRes = { output: jr.output, isError: !jr.ok };
+    } else if (call.name === "job_kill") {
+      const jr = await this.jobs.killJob(String(args.jobId ?? ""));
+      execRes = { output: jr.output, isError: !jr.ok };
     } else if (call.name === "search_question_bank") {
       const dirs = [
         ...this.db.getSettings().questionBankDirs,
@@ -2083,6 +2304,11 @@ export class RunManager {
       call.name === "math_doc_manage" ||
       call.name === "office_document_tool" ||
       call.name === "shuyanqiao_ocr_repair" ||
+      call.name === "delegate_subagents" ||
+      call.name === "job_start" ||
+      call.name === "job_list" ||
+      call.name === "job_output" ||
+      call.name === "job_kill" ||
       call.name === "search_question_bank" ||
       call.name === "mcp_call_tool" ||
       call.name === "web_search" ||
@@ -2090,17 +2316,19 @@ export class RunManager {
     ) {
       if (readOnlyWorkspace) {
         const parsedAction = String(safeParseToolJson(call.argsJson).action ?? "");
-        const isMutatingStage5 =
+        const isMutatingStage5Or6 =
           call.name === "math_generate_plot" ||
           (call.name === "math_doc_manage" && parsedAction !== "lint_typography") ||
           (call.name === "office_document_tool" && (parsedAction === "create_docx" || parsedAction === "create_xlsx")) ||
-          (call.name === "shuyanqiao_ocr_repair" && parsedAction === "ocr_and_normalize");
-        if (isMutatingStage5) {
+          (call.name === "shuyanqiao_ocr_repair" && parsedAction === "ocr_and_normalize") ||
+          call.name === "job_start" ||
+          call.name === "job_kill";
+        if (isMutatingStage5Or6) {
           return {
             id: call.id,
             name: call.name,
             argsJson: call.argsJson,
-            output: `当前处于只读规划/访谈阶段，禁止直接执行生成或写盘工具（${call.name} ${parsedAction}）。`,
+            output: `当前处于只读规划/访谈阶段，禁止直接执行生成、进程写控制或落盘工具（${call.name} ${parsedAction}）。`,
             isError: true,
           };
         }
@@ -2110,6 +2338,8 @@ export class RunManager {
         assistantMessage,
         agentWorkspaceRoot: workspaceRoot,
         boundWorkspaceRoot,
+        readOnlyWorkspace,
+        collector,
         call: { id: call.id, name: call.name, argsJson: call.argsJson },
         controller,
         maybeFlush,
@@ -3992,6 +4222,190 @@ export class RunManager {
       compactedCount: res.compactedCount,
       session: updated,
     };
+  }
+
+  private async pickAutomationConnection(projectId: string | null): Promise<{
+    connection: ConnectionConfig;
+    modelId: string;
+    reasoningEffort: ChatMessage["reasoningEffort"];
+  }> {
+    const runningIds = this.runningSessionIds();
+    const sessions = this.db.listSessions(runningIds);
+    const preferredSession =
+      (projectId ? sessions.find((s) => s.projectId === projectId) : undefined) ?? sessions[0];
+    if (preferredSession) {
+      const conn = this.db.getConnection(preferredSession.connectionId);
+      if (conn && conn.enabled) {
+        const keyReady = !conn.requiresApiKey || Boolean(await this.secrets.get(conn.id));
+        if (keyReady) {
+          return {
+            connection: conn,
+            modelId: preferredSession.modelId,
+            reasoningEffort: preferredSession.reasoningEffort,
+          };
+        }
+      }
+    }
+
+    const enabledConns = this.db.listConnections().filter((c) => c.enabled);
+    const ordered = [
+      ...enabledConns.filter((c) => !c.isLocal),
+      ...enabledConns.filter((c) => c.isLocal),
+    ];
+    for (const conn of ordered) {
+      const keyReady = !conn.requiresApiKey || Boolean(await this.secrets.get(conn.id));
+      if (!keyReady) continue;
+      const model = conn.models.find((m) => m.id === conn.defaultModelId) ?? conn.models[0];
+      const efforts = model?.supportedEfforts ?? ["low"];
+      return {
+        connection: conn,
+        modelId: model?.id ?? conn.defaultModelId,
+        reasoningEffort: efforts.includes("low") ? "low" : efforts[0],
+      };
+    }
+    throw new Error("当前没有可用的在线模型连接，无法执行自动化任务。");
+  }
+
+  async triggerAutomationNow(
+    automationId: string,
+    opts?: { scheduled?: boolean; nowMs?: number },
+  ): Promise<{
+    run: AutomationRunItem;
+    automations: AutomationItem[];
+    automationRuns: AutomationRunItem[];
+    sessions: ReturnType<VatreDatabase["listSessions"]>;
+  } | null> {
+    if (this.disposed) return null;
+    const auto = this.db.getAutomation(automationId);
+    if (!auto) {
+      throw new Error("找不到指定的自动化任务。");
+    }
+    if (opts?.scheduled && auto.lastStatus === "running") {
+      return null;
+    }
+
+    const target = await this.pickAutomationConnection(auto.projectId);
+    const isLocalConn =
+      Boolean(target.connection.isLocal) ||
+      (!target.connection.requiresApiKey && isLoopbackUrl(target.connection.baseUrl));
+    if (opts?.scheduled && isLocalConn && this.activeRuns.size > 0) {
+      // 礼让用户正在进行的本地单槽推理，待空闲再巡检
+      return null;
+    }
+
+    const now = opts?.nowMs ?? Date.now();
+    const proj = auto.projectId ? this.db.getProject(auto.projectId) : undefined;
+    const session = this.db.createSession({
+      id: `sess_${randomUUID().slice(0, 8)}`,
+      title: `[自动化] ${auto.name}`,
+      connectionId: target.connection.id,
+      modelId: target.modelId,
+      reasoningEffort: target.reasoningEffort ?? "low",
+      projectId: proj ? proj.id : null,
+      workspaceDir: proj?.folderPath ?? null,
+      permissionMode: "auto",
+    });
+
+    const runId = `arun_${randomUUID().slice(0, 8)}`;
+    const initialRun: AutomationRunItem = {
+      id: runId,
+      automationId: auto.id,
+      automationName: auto.name,
+      sessionId: session.id,
+      projectId: session.projectId,
+      status: "running",
+      summary: "正在后台执行巡检与结果汇总…",
+      unread: true,
+      startedAt: now,
+    };
+    this.db.insertAutomationRun(initialRun);
+    const nextDue = computeNextAutomationRun(auto.frequency, auto.scheduleText, now);
+    this.db.updateAutomationRuntime(auto.id, {
+      lastRunAt: now,
+      nextRunAt: auto.enabled ? nextDue : null,
+      lastStatus: "running",
+    });
+    this.emitAutomationState();
+
+    const safetyPrompt = [
+      `[定时自动化巡检任务：${auto.name}]`,
+      auto.prompt,
+      "",
+      "执行边界：结果统一归集于本会话与自动化收件箱摘要，严禁执行对外发送消息、上传发布或破坏性删除。",
+    ].join("\n");
+
+    try {
+      const started = await this.startRun(session.id, safetyPrompt, { clearDraft: false });
+      const activeRun = this.activeRuns.get(started.sessionId);
+      if (activeRun) {
+        void activeRun.donePromise.finally(() => {
+          if (this.disposed) return;
+          const msg = this.db.getMessage(started.assistantMessageId);
+          const completedAt = Date.now();
+          const finalStatus: AutomationRunItem["status"] =
+            !msg || msg.status === "error" || msg.status === "stopped" ? "error" : "completed";
+          const rawSummary =
+            finalStatus === "error"
+              ? msg?.errorText || "自动化任务执行中断或发生异常"
+              : (msg?.content || "").trim() || "已完成巡检（无文本摘要，请打开会话查看工具记录）。";
+          const clippedSummary =
+            rawSummary.length > 360 ? `${rawSummary.slice(0, 360)}…` : rawSummary;
+
+          this.db.updateAutomationRun(runId, {
+            status: finalStatus,
+            summary: clippedSummary,
+            unread: true,
+            completedAt,
+          });
+          this.db.updateAutomationRuntime(auto.id, {
+            lastStatus: finalStatus,
+            lastRunAt: completedAt,
+          });
+          this.emitAutomationState();
+        });
+      }
+    } catch (err) {
+      const completedAt = Date.now();
+      const errMsg = err instanceof Error ? err.message : String(err);
+      this.db.updateAutomationRun(runId, {
+        status: "error",
+        summary: errMsg,
+        unread: true,
+        completedAt,
+      });
+      this.db.updateAutomationRuntime(auto.id, {
+        lastStatus: "error",
+        lastRunAt: completedAt,
+      });
+      this.emitAutomationState();
+    }
+
+    const latestRun =
+      this.db.listAutomationRuns(60).find((r) => r.id === runId) ?? initialRun;
+    return {
+      run: latestRun,
+      automations: this.db.listAutomations(),
+      automationRuns: this.db.listAutomationRuns(),
+      sessions: this.db.listSessions(this.runningSessionIds()),
+    };
+  }
+
+  async tickDueAutomations(nowMs = Date.now()): Promise<number> {
+    if (this.disposed) return 0;
+    const all = this.db.listAutomations().filter((a) => a.enabled);
+    let triggered = 0;
+    for (const auto of all) {
+      if (auto.lastStatus === "running") continue;
+      if (auto.nextRunAt && auto.nextRunAt <= nowMs) {
+        try {
+          const res = await this.triggerAutomationNow(auto.id, { scheduled: true, nowMs });
+          if (res) triggered += 1;
+        } catch {
+          // 单条自动化调度失败不影响其他规则
+        }
+      }
+    }
+    return triggered;
   }
 }
 

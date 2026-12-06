@@ -32,6 +32,7 @@ interface SidebarProps {
   activeSessionId: string | null;
   mainSurface: MainSurface;
   enabledAutomationsCount: number;
+  unreadAutomationCount?: number;
   onChangeMainSurface: (surface: MainSurface) => void;
   onToggleCollapse: () => void;
   onChangeSortMode: (mode: SidebarSortMode) => void;
@@ -107,6 +108,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   activeSessionId,
   mainSurface,
   enabledAutomationsCount,
+  unreadAutomationCount = 0,
   onChangeMainSurface,
   onToggleCollapse,
   onChangeSortMode,
@@ -595,14 +597,16 @@ export const Sidebar: React.FC<SidebarProps> = ({
           type="button"
           className="v-ghost-btn v-nav-item"
           data-active={mainSurface === "automations" ? "true" : "false"}
-          data-tip="定时自动任务与巡检规则"
+          data-tip="自动化收件箱与定时巡检规则"
           onClick={() => onChangeMainSurface("automations")}
         >
           <span className="v-nav-item-left">
             <AutomationClockIcon size={15} />
             <span>自动化</span>
           </span>
-          {enabledAutomationsCount > 0 ? (
+          {unreadAutomationCount > 0 ? (
+            <span className="v-session-badge v-session-badge-unread v-tabular">{unreadAutomationCount}</span>
+          ) : enabledAutomationsCount > 0 ? (
             <span className="v-session-badge v-tabular">{enabledAutomationsCount}</span>
           ) : null}
         </button>

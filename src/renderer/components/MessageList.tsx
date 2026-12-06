@@ -7,6 +7,7 @@ import type {
   PendingToolApproval,
   PendingUserQuestion,
   PlanHandoffRecord,
+  SubagentRunRecord,
   TaskStepItem,
   ThinkingSegment,
   ToolCallRecord,
@@ -547,6 +548,110 @@ const TaskStepsBlock: React.FC<{
               <span className="v-steps-title">{step.title}</span>
             </div>
           ))}
+        </div>
+      ) : null}
+    </div>
+  );
+};
+
+const SUBAGENT_STATUS_LABELS: Record<SubagentRunRecord["status"], string> = {
+  queued: "排队中",
+  running: "协同运行中",
+  completed: "已完成",
+  error: "失败",
+  stopped: "已停止",
+};
+
+const SubagentBoard: React.FC<{
+  runs: SubagentRunRecord[];
+  isStreaming: boolean;
+}> = ({ runs, isStreaming }) => {
+  const [expanded, setExpanded] = useState(true);
+  const [openSummaries, setOpenSummaries] = useState<Record<string, boolean>>({});
+  if (runs.length === 0) return null;
+
+  const doneCount = runs.filter((r) => r.status === "completed").length;
+  const activeCount = runs.filter((r) => r.status === "running" || r.status === "queued").length;
+  const running = isStreaming && activeCount > 0;
+
+  return (
+    <div className="v-subagent-board">
+      <button
+        type="button"
+        className="v-ghost-btn v-thinking-toggle"
+        onClick={() => setExpanded((o) => !o)}
+      >
+        <ChevronIcon size={12} rotated={expanded} />
+        {running ? <AsymmetricInfinityMark size={15} active /> : <SplitModelIcon size={13} />}
+        <span className={running ? "v-shimmer-text" : undefined}>
+          {running
+            ? `多子智能体协同中 (${doneCount}/${runs.length} 完成)`
+            : `多子智能体协同已完成 (${doneCount}/${runs.length})`}
+        </span>
+      </button>
+
+      {expanded ? (
+        <div className="v-subagent-list">
+          {runs.map((r) => {
+            const hasSummary = Boolean(r.outputSummary?.trim());
+            const isOpen = openSummaries[r.id] ?? r.status === "completed";
+            return (
+              <div key={r.id} className="v-subagent-card" data-status={r.status}>
+                <div className="v-subagent-card-head">
+                  <div style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0, flex: 1 }}>
+                    <span className="v-subagent-role-badge">{r.roleLabel}</span>
+                    {r.readOnly ? <span className="v-subagent-readonly-tag">只读</span> : null}
+                    <span className="v-subagent-title" title={r.title}>
+                      {r.title}
+                    </span>
+                  </div>
+                  <div style={{ display: "inline-flex", alignItems: "center", gap: 6, flexShrink: 0 }}>
+                    {r.toolCallCount > 0 ? (
+                      <span className="v-tabular" style={{ fontSize: 11, color: "var(--text-muted)" }}>
+                        {r.toolCallCount} 次工具
+                      </span>
+                    ) : null}
+                    <span className="v-subagent-status" data-status={r.status}>
+                      {r.status === "running" ? <AsymmetricInfinityMark size={13} active /> : null}
+                      <span>{SUBAGENT_STATUS_LABELS[r.status]}</span>
+                    </span>
+                  </div>
+                </div>
+
+                {r.toolSummaries.length > 0 ? (
+                  <div className="v-subagent-tools">
+                    {r.toolSummaries.slice(-4).map((t, i) => (
+                      <span key={i} className="v-mcp-tool-pill">
+                        {t}
+                      </span>
+                    ))}
+                  </div>
+                ) : null}
+
+                {hasSummary ? (
+                  <div className="v-subagent-summary-wrap">
+                    <button
+                      type="button"
+                      className="v-ghost-btn"
+                      style={{ padding: "2px 6px", fontSize: 11.5, color: "var(--text-muted)" }}
+                      onClick={() =>
+                        setOpenSummaries((prev) => ({ ...prev, [r.id]: !isOpen }))
+                      }
+                    >
+                      <ChevronIcon size={10} rotated={isOpen} />
+                      <span>{isOpen ? "收起结果" : "查看子智能体结果"}</span>
+                    </button>
+                    {isOpen ? (
+                      <div
+                        className="v-prose v-subagent-prose"
+                        dangerouslySetInnerHTML={{ __html: renderMarkdownHtml(r.outputSummary) }}
+                      />
+                    ) : null}
+                  </div>
+                ) : null}
+              </div>
+            );
+          })}
         </div>
       ) : null}
     </div>
@@ -1140,6 +1245,11 @@ const AssistantMessageItem: React.FC<{
         updatedAt={message.updatedAt}
       />
 
+      <SubagentBoard
+        runs={message.subagentRuns ?? []}
+        isStreaming={message.status === "streaming"}
+      />
+
       <ToolCallsBlock toolCalls={message.toolCalls ?? []} />
 
       <CompletedQuestionStrip records={message.questionRecords ?? []} />
@@ -1164,6 +1274,7 @@ const AssistantMessageItem: React.FC<{
         (message.planHandoffs?.length ?? 0) === 0 &&
         message.thinkingSegments.length === 0 &&
         (message.taskSteps?.length ?? 0) === 0 &&
+        (message.subagentRuns?.length ?? 0) === 0 &&
         (message.toolCalls?.length ?? 0) === 0 &&
         !showApprovalHere &&
         !showQuestionHere ? (

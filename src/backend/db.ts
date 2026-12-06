@@ -12,6 +12,7 @@ import {
   type ArtifactKind,
   type AutomationFrequency,
   type AutomationItem,
+  type AutomationRunItem,
   type BlindVerificationRecord,
   type ChatAttachment,
   type ChatFontScale,
@@ -32,6 +33,7 @@ import {
   type SessionGoalState,
   type SessionSummary,
   type SidebarSortMode,
+  type SubagentRunRecord,
   type TaskStepItem,
   type ThemeMode,
   type ThinkingSegment,
@@ -172,8 +174,24 @@ export class VatreDatabase {
         schedule_text TEXT NOT NULL DEFAULT '每天 09:00',
         project_id TEXT,
         enabled INTEGER NOT NULL DEFAULT 1,
+        last_run_at INTEGER,
+        next_run_at INTEGER,
+        last_status TEXT NOT NULL DEFAULT 'idle',
         created_at INTEGER NOT NULL,
         updated_at INTEGER NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS automation_runs (
+        id TEXT PRIMARY KEY,
+        automation_id TEXT NOT NULL,
+        automation_name TEXT NOT NULL,
+        session_id TEXT,
+        project_id TEXT,
+        status TEXT NOT NULL DEFAULT 'running',
+        summary TEXT NOT NULL DEFAULT '',
+        unread INTEGER NOT NULL DEFAULT 1,
+        started_at INTEGER NOT NULL,
+        completed_at INTEGER
       );
 
       CREATE TABLE IF NOT EXISTS connections (
@@ -370,7 +388,12 @@ export class VatreDatabase {
     this.ensureColumn("messages", "question_records_json", "TEXT NOT NULL DEFAULT '[]'");
     this.ensureColumn("messages", "artifact_ids_json", "TEXT NOT NULL DEFAULT '[]'");
     this.ensureColumn("messages", "blind_verifications_json", "TEXT NOT NULL DEFAULT '[]'");
+    this.ensureColumn("messages", "subagent_runs_json", "TEXT NOT NULL DEFAULT '[]'");
     this.ensureColumn("messages", "steered", "INTEGER NOT NULL DEFAULT 0");
+
+    this.ensureColumn("automations", "last_run_at", "INTEGER");
+    this.ensureColumn("automations", "next_run_at", "INTEGER");
+    this.ensureColumn("automations", "last_status", "TEXT NOT NULL DEFAULT 'idle'");
 
     this.db.exec(`
       CREATE INDEX IF NOT EXISTS idx_messages_session_created
@@ -391,6 +414,8 @@ export class VatreDatabase {
         ON session_artifacts(session_id, updated_at DESC);
       CREATE INDEX IF NOT EXISTS idx_usage_events_created
         ON usage_events(created_at ASC);
+      CREATE INDEX IF NOT EXISTS idx_automation_runs_started
+        ON automation_runs(started_at DESC);
     `);
 
     this.reconcileInterruptedStreaming();
@@ -916,13 +941,20 @@ export class VatreDatabase {
     }
   }
 
-  // ---- 定时自动化任务 ----
+  // ---- 定时自动化任务与收件箱记录 ----
 
   listAutomations(): AutomationItem[] {
     const rows = this.db
       .prepare("SELECT * FROM automations ORDER BY created_at DESC")
       .all() as Array<Record<string, unknown>>;
     return rows.map(rowToAutomation);
+  }
+
+  getAutomation(id: string): AutomationItem | undefined {
+    const row = this.db.prepare("SELECT * FROM automations WHERE id = ?").get(id) as
+      | Record<string, unknown>
+      | undefined;
+    return row ? rowToAutomation(row) : undefined;
   }
 
   upsertAutomation(params: {
@@ -933,13 +965,21 @@ export class VatreDatabase {
     scheduleText: string;
     projectId: string | null;
     enabled: boolean;
+    nextRunAt?: number | null;
   }): AutomationItem {
     const now = Date.now();
-    const existing = this.db.prepare("SELECT id FROM automations WHERE id = ?").get(params.id);
+    const existing = this.getAutomation(params.id);
+    const nextRunAt =
+      params.nextRunAt !== undefined
+        ? params.nextRunAt
+        : params.enabled
+          ? computeNextAutomationRun(params.frequency, params.scheduleText, now)
+          : null;
     if (existing) {
       this.db
         .prepare(`
-          UPDATE automations SET name = ?, prompt = ?, frequency = ?, schedule_text = ?, project_id = ?, enabled = ?, updated_at = ?
+          UPDATE automations
+          SET name = ?, prompt = ?, frequency = ?, schedule_text = ?, project_id = ?, enabled = ?, next_run_at = ?, updated_at = ?
           WHERE id = ?
         `)
         .run(
@@ -949,14 +989,15 @@ export class VatreDatabase {
           params.scheduleText,
           params.projectId,
           params.enabled ? 1 : 0,
+          nextRunAt,
           now,
           params.id,
         );
     } else {
       this.db
         .prepare(`
-          INSERT INTO automations (id, name, prompt, frequency, schedule_text, project_id, enabled, created_at, updated_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+          INSERT INTO automations (id, name, prompt, frequency, schedule_text, project_id, enabled, last_run_at, next_run_at, last_status, created_at, updated_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, 'idle', ?, ?)
         `)
         .run(
           params.id,
@@ -966,16 +1007,117 @@ export class VatreDatabase {
           params.scheduleText,
           params.projectId,
           params.enabled ? 1 : 0,
+          nextRunAt,
           now,
           now,
         );
     }
-    const row = this.db.prepare("SELECT * FROM automations WHERE id = ?").get(params.id) as Record<string, unknown>;
-    return rowToAutomation(row);
+    return this.getAutomation(params.id)!;
+  }
+
+  updateAutomationRuntime(
+    id: string,
+    patch: {
+      lastRunAt?: number | null;
+      nextRunAt?: number | null;
+      lastStatus?: "idle" | "running" | "completed" | "error";
+    },
+  ): AutomationItem | undefined {
+    const existing = this.getAutomation(id);
+    if (!existing) return undefined;
+    const now = Date.now();
+    this.db
+      .prepare("UPDATE automations SET last_run_at = ?, next_run_at = ?, last_status = ?, updated_at = ? WHERE id = ?")
+      .run(
+        patch.lastRunAt !== undefined ? patch.lastRunAt : (existing.lastRunAt ?? null),
+        patch.nextRunAt !== undefined ? patch.nextRunAt : (existing.nextRunAt ?? null),
+        patch.lastStatus ?? existing.lastStatus ?? "idle",
+        now,
+        id,
+      );
+    return this.getAutomation(id);
   }
 
   deleteAutomation(id: string): void {
+    this.db.prepare("DELETE FROM automation_runs WHERE automation_id = ?").run(id);
     this.db.prepare("DELETE FROM automations WHERE id = ?").run(id);
+  }
+
+  listAutomationRuns(limit = 60): AutomationRunItem[] {
+    const rows = this.db
+      .prepare("SELECT * FROM automation_runs ORDER BY started_at DESC LIMIT ?")
+      .all(Math.max(1, Math.min(200, limit))) as Array<Record<string, unknown>>;
+    return rows.map(rowToAutomationRun);
+  }
+
+  insertAutomationRun(run: AutomationRunItem): AutomationRunItem {
+    this.db
+      .prepare(`
+        INSERT INTO automation_runs (
+          id, automation_id, automation_name, session_id, project_id, status, summary, unread, started_at, completed_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `)
+      .run(
+        run.id,
+        run.automationId,
+        run.automationName,
+        run.sessionId,
+        run.projectId,
+        run.status,
+        run.summary,
+        run.unread ? 1 : 0,
+        run.startedAt,
+        run.completedAt ?? null,
+      );
+    return run;
+  }
+
+  updateAutomationRun(
+    runId: string,
+    patch: {
+      sessionId?: string | null;
+      status?: "running" | "completed" | "error";
+      summary?: string;
+      unread?: boolean;
+      completedAt?: number | null;
+    },
+  ): AutomationRunItem | undefined {
+    const existingRow = this.db.prepare("SELECT * FROM automation_runs WHERE id = ?").get(runId) as
+      | Record<string, unknown>
+      | undefined;
+    if (!existingRow) return undefined;
+    const existing = rowToAutomationRun(existingRow);
+    this.db
+      .prepare(
+        "UPDATE automation_runs SET session_id = ?, status = ?, summary = ?, unread = ?, completed_at = ? WHERE id = ?",
+      )
+      .run(
+        patch.sessionId !== undefined ? patch.sessionId : existing.sessionId,
+        patch.status ?? existing.status,
+        patch.summary !== undefined ? patch.summary : existing.summary,
+        (patch.unread !== undefined ? patch.unread : existing.unread) ? 1 : 0,
+        patch.completedAt !== undefined ? patch.completedAt : (existing.completedAt ?? null),
+        runId,
+      );
+    const updatedRow = this.db.prepare("SELECT * FROM automation_runs WHERE id = ?").get(runId) as Record<
+      string,
+      unknown
+    >;
+    return rowToAutomationRun(updatedRow);
+  }
+
+  markAutomationRunsRead(opts: { runId?: string; all?: boolean }): AutomationRunItem[] {
+    if (opts.all) {
+      this.db.prepare("UPDATE automation_runs SET unread = 0 WHERE unread = 1").run();
+    } else if (opts.runId) {
+      this.db.prepare("UPDATE automation_runs SET unread = 0 WHERE id = ?").run(opts.runId);
+    }
+    return this.listAutomationRuns();
+  }
+
+  deleteAutomationRun(runId: string): boolean {
+    const res = this.db.prepare("DELETE FROM automation_runs WHERE id = ?").run(runId);
+    return res.changes > 0;
   }
 
   // ---- 技能启停与 MCP 服务管理 ----
@@ -1665,6 +1807,7 @@ export class VatreDatabase {
   }
 
   deleteSession(sessionId: string): void {
+    this.db.prepare("UPDATE automation_runs SET session_id = NULL WHERE session_id = ?").run(sessionId);
     this.db.prepare("DELETE FROM sessions WHERE id = ?").run(sessionId);
   }
 
@@ -1727,9 +1870,10 @@ export class VatreDatabase {
           id, session_id, parent_id, role, content, quoted_text, referenced_files_json, attachments_json,
           reasoning_raw, thinking_segments_json, tool_calls_json, plan_handoffs_json, agent_steps_json,
           workflow_mode, task_steps_json, question_records_json, artifact_ids_json, blind_verifications_json,
+          subagent_runs_json,
           usage_json, connection_id, model_id, reasoning_effort, status, steered, error_text,
           created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `)
       .run(
         msg.id,
@@ -1750,6 +1894,7 @@ export class VatreDatabase {
         JSON.stringify(msg.questionRecords ?? []),
         JSON.stringify(msg.artifactIds ?? []),
         JSON.stringify(msg.blindVerifications ?? []),
+        JSON.stringify(msg.subagentRuns ?? []),
         msg.usage ? JSON.stringify(msg.usage) : null,
         msg.connectionId ?? null,
         msg.modelId ?? null,
@@ -1770,7 +1915,7 @@ export class VatreDatabase {
           content = ?, reasoning_raw = ?, thinking_segments_json = ?,
           tool_calls_json = ?, plan_handoffs_json = ?, agent_steps_json = ?,
           workflow_mode = ?, task_steps_json = ?, question_records_json = ?, artifact_ids_json = ?,
-          blind_verifications_json = ?,
+          blind_verifications_json = ?, subagent_runs_json = ?,
           usage_json = ?, status = ?, steered = ?, error_text = ?, updated_at = ?
         WHERE id = ?
       `)
@@ -1786,6 +1931,7 @@ export class VatreDatabase {
         JSON.stringify(msg.questionRecords ?? []),
         JSON.stringify(msg.artifactIds ?? []),
         JSON.stringify(msg.blindVerifications ?? []),
+        JSON.stringify(msg.subagentRuns ?? []),
         msg.usage ? JSON.stringify(msg.usage) : null,
         msg.status,
         msg.steered ? 1 : 0,
@@ -1804,6 +1950,16 @@ export class VatreDatabase {
     this.db
       .prepare("UPDATE messages SET blind_verifications_json = ?, updated_at = ? WHERE id = ?")
       .run(JSON.stringify(records), now, messageId);
+  }
+
+  updateMessageSubagentRuns(
+    messageId: string,
+    runs: SubagentRunRecord[],
+  ): void {
+    const now = Date.now();
+    this.db
+      .prepare("UPDATE messages SET subagent_runs_json = ?, updated_at = ? WHERE id = ?")
+      .run(JSON.stringify(runs), now, messageId);
   }
 
   // ---- 模型用量账本（Codex 式多维聚合） ----
@@ -2310,8 +2466,75 @@ function rowToModelCombo(row: Record<string, unknown>): ModelCombo {
   };
 }
 
+export function computeNextAutomationRun(
+  frequency: AutomationFrequency,
+  scheduleText: string,
+  fromMs = Date.now(),
+): number {
+  const text = (scheduleText || "").trim();
+  const timeMatch = /(\d{1,2})\s*[:：]\s*(\d{2})/u.exec(text);
+  const hour = timeMatch ? Math.min(23, Math.max(0, Number(timeMatch[1]))) : 9;
+  const minute = timeMatch ? Math.min(59, Math.max(0, Number(timeMatch[2]))) : 0;
+
+  if (frequency === "interval") {
+    const secMatch = /每\s*(\d+(?:\.\d+)?)\s*(秒|sec|s\b)/iu.exec(text);
+    if (secMatch) {
+      return fromMs + Math.max(5_000, Math.round(Number(secMatch[1]) * 1000));
+    }
+    const minMatch = /每\s*(\d+(?:\.\d+)?)\s*(分|分钟|min|m\b)/iu.exec(text);
+    if (minMatch) {
+      return fromMs + Math.max(60_000, Math.round(Number(minMatch[1]) * 60_000));
+    }
+    const hourMatch = /每\s*(\d+(?:\.\d+)?)\s*(小时|时|hour|h\b)/iu.exec(text);
+    if (hourMatch) {
+      return fromMs + Math.max(60_000, Math.round(Number(hourMatch[1]) * 3600_000));
+    }
+    return fromMs + 4 * 3600_000;
+  }
+
+  if (frequency === "weekly") {
+    const weekdayMap: Array<[RegExp, number]> = [
+      [/周日|星期日|星期天|周天|sun/iu, 0],
+      [/周一|星期一|mon/iu, 1],
+      [/周二|星期二|tue/iu, 2],
+      [/周三|星期三|wed/iu, 3],
+      [/周四|星期四|thu/iu, 4],
+      [/周五|星期五|fri/iu, 5],
+      [/周六|星期六|sat/iu, 6],
+    ];
+    let targetDay = 1;
+    for (const [re, dayNum] of weekdayMap) {
+      if (re.test(text)) {
+        targetDay = dayNum;
+        break;
+      }
+    }
+    const candidate = new Date(fromMs);
+    candidate.setHours(hour, minute, 0, 0);
+    const diffDays = (targetDay - candidate.getDay() + 7) % 7;
+    candidate.setDate(candidate.getDate() + diffDays);
+    if (candidate.getTime() <= fromMs + 5000) {
+      candidate.setDate(candidate.getDate() + 7);
+    }
+    return candidate.getTime();
+  }
+
+  // daily
+  const candidate = new Date(fromMs);
+  candidate.setHours(hour, minute, 0, 0);
+  if (candidate.getTime() <= fromMs + 5000) {
+    candidate.setDate(candidate.getDate() + 1);
+  }
+  return candidate.getTime();
+}
+
 function rowToAutomation(row: Record<string, unknown>): AutomationItem {
   const freq = row.frequency === "weekly" || row.frequency === "interval" ? row.frequency : "daily";
+  const lastStatusRaw = String(row.last_status ?? "idle");
+  const lastStatus: AutomationItem["lastStatus"] =
+    lastStatusRaw === "running" || lastStatusRaw === "completed" || lastStatusRaw === "error"
+      ? lastStatusRaw
+      : "idle";
   return {
     id: String(row.id),
     name: String(row.name),
@@ -2320,8 +2543,28 @@ function rowToAutomation(row: Record<string, unknown>): AutomationItem {
     scheduleText: String(row.schedule_text || "每天 09:00"),
     projectId: row.project_id == null ? null : String(row.project_id),
     enabled: Boolean(row.enabled),
+    lastRunAt: row.last_run_at == null ? null : Number(row.last_run_at),
+    nextRunAt: row.next_run_at == null ? null : Number(row.next_run_at),
+    lastStatus,
     createdAt: Number(row.created_at),
     updatedAt: Number(row.updated_at),
+  };
+}
+
+function rowToAutomationRun(row: Record<string, unknown>): AutomationRunItem {
+  const st = String(row.status ?? "completed");
+  const status: AutomationRunItem["status"] = st === "running" || st === "error" ? st : "completed";
+  return {
+    id: String(row.id),
+    automationId: String(row.automation_id),
+    automationName: String(row.automation_name),
+    sessionId: row.session_id == null ? null : String(row.session_id),
+    projectId: row.project_id == null ? null : String(row.project_id),
+    status,
+    summary: String(row.summary ?? ""),
+    unread: Boolean(row.unread),
+    startedAt: Number(row.started_at),
+    completedAt: row.completed_at == null ? undefined : Number(row.completed_at),
   };
 }
 
@@ -2435,6 +2678,7 @@ function rowToMessage(row: Record<string, unknown>): ChatMessage {
   const artifactIds = safeJsonParse<string[]>(row.artifact_ids_json, []);
   const attachments = safeJsonParse<ChatAttachment[]>(row.attachments_json, []);
   const blindVerifications = safeJsonParse<BlindVerificationRecord[]>(row.blind_verifications_json, []);
+  const subagentRuns = safeJsonParse<SubagentRunRecord[]>(row.subagent_runs_json, []);
   return {
     id: String(row.id),
     sessionId: String(row.session_id),
@@ -2454,6 +2698,7 @@ function rowToMessage(row: Record<string, unknown>): ChatMessage {
     ...(questionRecords.length > 0 ? { questionRecords } : {}),
     ...(artifactIds.length > 0 ? { artifactIds } : {}),
     ...(blindVerifications.length > 0 ? { blindVerifications } : {}),
+    ...(subagentRuns.length > 0 ? { subagentRuns } : {}),
     usage: row.usage_json ? safeJsonParse<TurnUsage | undefined>(row.usage_json, undefined) : undefined,
     connectionId: row.connection_id == null ? undefined : String(row.connection_id),
     modelId: row.model_id == null ? undefined : String(row.model_id),

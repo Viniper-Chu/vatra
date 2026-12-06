@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
 interface TooltipPayload {
@@ -15,6 +15,8 @@ interface TooltipPayload {
  */
 export const GlobalTooltipLayer: React.FC = () => {
   const [tooltip, setTooltip] = useState<TooltipPayload | null>(null);
+  const [coords, setCoords] = useState<{ left: number; top: number } | null>(null);
+  const tooltipRef = useRef<HTMLDivElement>(null);
   const openTimerRef = useRef<number | null>(null);
   const warmUntilRef = useRef<number>(0);
   const activeElRef = useRef<HTMLElement | null>(null);
@@ -34,6 +36,7 @@ export const GlobalTooltipLayer: React.FC = () => {
         activeElRef.current = null;
       }
       setTooltip(null);
+      setCoords(null);
     };
 
     const extractPayload = (target: HTMLElement): TooltipPayload | null => {
@@ -42,7 +45,11 @@ export const GlobalTooltipLayer: React.FC = () => {
         const rawTitle = target.getAttribute("title")?.trim() ?? "";
         target.removeAttribute("title");
         if (rawTitle) {
-          target.setAttribute("data-tip", rawTitle);
+          const lines = rawTitle.split(/\r?\n/u).map((l) => l.trim()).filter(Boolean);
+          target.setAttribute("data-tip", lines[0] ?? rawTitle);
+          if (lines.length > 1 && !target.hasAttribute("data-tip-sub")) {
+            target.setAttribute("data-tip-sub", lines.slice(1).join("\n"));
+          }
         }
       }
       if (
@@ -58,7 +65,8 @@ export const GlobalTooltipLayer: React.FC = () => {
       const sub = target.getAttribute("data-tip-sub")?.trim() || undefined;
       const explicitPos = target.getAttribute("data-tip-pos")?.trim();
       const preferredPlace =
-        explicitPos === "right" || (!explicitPos && Boolean(target.closest(".v-sidebar-nav, .v-sidebar-list")))
+        explicitPos === "right" ||
+        (!explicitPos && Boolean(target.closest(".v-sidebar-nav, .v-sidebar-list, .v-sidebar-footer")))
           ? "right"
           : explicitPos === "above" || explicitPos === "below"
             ? explicitPos
@@ -92,13 +100,17 @@ export const GlobalTooltipLayer: React.FC = () => {
       activeElRef.current = candidate;
       const delayMs = Date.now() < warmUntilRef.current ? 0 : 150;
       if (delayMs === 0) {
+        setCoords(null);
         setTooltip({ ...payload, anchorRect: candidate.getBoundingClientRect() });
       } else {
         openTimerRef.current = window.setTimeout(() => {
           openTimerRef.current = null;
           if (!candidate.isConnected) return;
           const refreshed = extractPayload(candidate);
-          if (refreshed) setTooltip(refreshed);
+          if (refreshed) {
+            setCoords(null);
+            setTooltip(refreshed);
+          }
         }, delayMs);
       }
     };
@@ -134,40 +146,63 @@ export const GlobalTooltipLayer: React.FC = () => {
     };
   }, []);
 
-  if (!tooltip) return null;
-
-  const { anchorRect, text, kbd, sub, preferredPlace } = tooltip;
-  const resolvedPlace: "right" | "above" | "below" =
-    preferredPlace === "right" && anchorRect.right + 120 < window.innerWidth
+  const resolvedPlace: "right" | "above" | "below" = !tooltip
+    ? "above"
+    : tooltip.preferredPlace === "right" && tooltip.anchorRect.right + 120 < window.innerWidth
       ? "right"
-      : preferredPlace === "above"
+      : tooltip.preferredPlace === "above"
         ? "above"
-        : preferredPlace === "below"
+        : tooltip.preferredPlace === "below"
           ? "below"
-          : anchorRect.top < 76
+          : tooltip.anchorRect.top < 76
             ? "below"
             : "above";
 
-  const centerX = anchorRect.left + anchorRect.width * 0.5;
-  const left =
-    resolvedPlace === "right"
-      ? Math.min(window.innerWidth - 296, anchorRect.right + 8)
-      : Math.max(24, Math.min(window.innerWidth - 24, centerX));
-  const top =
-    resolvedPlace === "right"
-      ? Math.max(20, Math.min(window.innerHeight - 24, anchorRect.top + anchorRect.height * 0.5))
-      : resolvedPlace === "below"
-        ? Math.min(window.innerHeight - 40, anchorRect.bottom + 8)
-        : Math.max(12, anchorRect.top - 8);
+  useLayoutEffect(() => {
+    if (!tooltip || !tooltipRef.current) return;
+    const el = tooltipRef.current;
+    const tipW = el.offsetWidth || 120;
+    const tipH = el.offsetHeight || 30;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const pad = 8;
+    const { anchorRect } = tooltip;
+
+    let rawLeft: number;
+    let rawTop: number;
+    if (resolvedPlace === "right") {
+      rawLeft = anchorRect.right + 8;
+      rawTop = anchorRect.top + anchorRect.height * 0.5 - tipH * 0.5;
+    } else if (resolvedPlace === "below") {
+      rawLeft = anchorRect.left + anchorRect.width * 0.5 - tipW * 0.5;
+      rawTop = anchorRect.bottom + 8;
+    } else {
+      rawLeft = anchorRect.left + anchorRect.width * 0.5 - tipW * 0.5;
+      rawTop = anchorRect.top - tipH - 8;
+      if (rawTop < pad) {
+        rawTop = anchorRect.bottom + 8;
+      }
+    }
+
+    const left = Math.round(Math.min(Math.max(pad, rawLeft), Math.max(pad, vw - tipW - pad)));
+    const top = Math.round(Math.min(Math.max(pad, rawTop), Math.max(pad, vh - tipH - pad)));
+    setCoords({ left, top });
+  }, [tooltip, resolvedPlace]);
+
+  if (!tooltip) return null;
+
+  const { text, kbd, sub, anchorRect } = tooltip;
 
   return createPortal(
     <div
+      ref={tooltipRef}
       className="v-hover-tooltip"
       role="tooltip"
       data-place={resolvedPlace}
       style={{
-        left,
-        top,
+        left: coords ? coords.left : Math.max(8, Math.round(anchorRect.right + 8)),
+        top: coords ? coords.top : Math.max(8, Math.round(anchorRect.top)),
+        visibility: coords ? "visible" : "hidden",
       }}
     >
       <div className="v-hover-tooltip-row">

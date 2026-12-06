@@ -46,7 +46,12 @@ export type MathAndMcpToolName =
   | "mcp_call_tool"
   | "web_search"
   | "web_fetch"
-  | "memory_manage";
+  | "memory_manage"
+  | "delegate_subagents"
+  | "job_start"
+  | "job_list"
+  | "job_output"
+  | "job_kill";
 
 export type ExecutableToolName = WorkspaceToolName | MathAndMcpToolName;
 
@@ -403,6 +408,41 @@ export interface ModelComboSaveInput {
   setAsDefault?: boolean;
 }
 
+export type SubagentRoleId = "researcher" | "math_verifier" | "coder" | "reviewer";
+
+export interface SubagentRunRecord {
+  id: string;
+  parentToolCallId: string;
+  role: SubagentRoleId;
+  roleLabel: string;
+  title: string;
+  task: string;
+  modelLabel: string;
+  readOnly: boolean;
+  status: "queued" | "running" | "completed" | "error" | "stopped";
+  toolCallCount: number;
+  toolSummaries: string[];
+  outputSummary: string;
+  startedAt: number;
+  completedAt?: number;
+}
+
+export type BackgroundJobStatus = "running" | "exited" | "failed" | "killed";
+
+export interface BackgroundJobItem {
+  id: string;
+  sessionId: string;
+  command: string;
+  cwd: string;
+  pid: number | null;
+  status: BackgroundJobStatus;
+  exitCode: number | null;
+  startedAt: number;
+  endedAt?: number;
+  outputTail: string;
+  totalBytes: number;
+}
+
 export type AutomationFrequency = "daily" | "weekly" | "interval";
 
 export interface AutomationItem {
@@ -413,6 +453,9 @@ export interface AutomationItem {
   scheduleText: string;
   projectId: string | null;
   enabled: boolean;
+  lastRunAt?: number | null;
+  nextRunAt?: number | null;
+  lastStatus?: "idle" | "running" | "completed" | "error";
   createdAt: number;
   updatedAt: number;
 }
@@ -425,6 +468,19 @@ export interface AutomationSaveInput {
   scheduleText: string;
   projectId?: string | null;
   enabled?: boolean;
+}
+
+export interface AutomationRunItem {
+  id: string;
+  automationId: string;
+  automationName: string;
+  sessionId: string | null;
+  projectId: string | null;
+  status: "running" | "completed" | "error";
+  summary: string;
+  unread: boolean;
+  startedAt: number;
+  completedAt?: number;
 }
 
 export interface DiscoveredSkillItem {
@@ -638,6 +694,7 @@ export interface ChatMessage {
   questionRecords?: CompletedQuestionRecord[];
   artifactIds?: string[];
   blindVerifications?: BlindVerificationRecord[];
+  subagentRuns?: SubagentRunRecord[];
   usage?: TurnUsage;
   connectionId?: string;
   modelId?: string;
@@ -791,6 +848,11 @@ export const RPC_METHODS = [
   "chat.compact",
   "shuyanqiao.normalize",
   "shuyanqiao.applyRepair",
+  "jobs.list",
+  "jobs.kill",
+  "automations.runNow",
+  "automations.markRead",
+  "automations.deleteRun",
 ] as const;
 
 export type RpcMethod = (typeof RPC_METHODS)[number];
@@ -803,6 +865,8 @@ export interface VatreRpcMap {
       connections: ConnectionConfig[];
       modelCombos: ModelCombo[];
       automations: AutomationItem[];
+      automationRuns: AutomationRunItem[];
+      backgroundJobs: BackgroundJobItem[];
       projects: ProjectSummary[];
       sessions: SessionSummary[];
       activeSession: SessionDetail | null;
@@ -1331,6 +1395,31 @@ export interface VatreRpcMap {
       checkpoint?: WorkspaceCheckpoint;
     };
   };
+  "jobs.list": {
+    params: { sessionId?: string | null };
+    result: { jobs: BackgroundJobItem[] };
+  };
+  "jobs.kill": {
+    params: { jobId: string };
+    result: { ok: boolean; jobs: BackgroundJobItem[] };
+  };
+  "automations.runNow": {
+    params: { id: string };
+    result: {
+      run: AutomationRunItem;
+      automations: AutomationItem[];
+      automationRuns: AutomationRunItem[];
+      sessions: SessionSummary[];
+    };
+  };
+  "automations.markRead": {
+    params: { runId?: string; all?: boolean };
+    result: { automationRuns: AutomationRunItem[] };
+  };
+  "automations.deleteRun": {
+    params: { runId: string };
+    result: { deletedId: string; automationRuns: AutomationRunItem[] };
+  };
 }
 
 export type ChatStreamEvent =
@@ -1464,6 +1553,23 @@ export type ChatStreamEvent =
       sessionId: string;
       messageId: string;
       verification: BlindVerificationRecord;
+    }
+  | {
+      type: "subagent.updated";
+      sessionId: string;
+      messageId: string;
+      subagent: SubagentRunRecord;
+    }
+  | {
+      type: "job.updated";
+      sessionId: string;
+      job: BackgroundJobItem;
+    }
+  | {
+      type: "automation.updated";
+      automations: AutomationItem[];
+      automationRuns: AutomationRunItem[];
+      sessions: SessionSummary[];
     }
   | {
       type: "checkpoint.created";

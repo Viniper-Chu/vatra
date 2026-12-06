@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import type {
   ArtifactKind,
+  BackgroundJobItem,
   CheckpointDetail,
   OcrRepairTargetWriteback,
   PlanHandoffRecord,
@@ -16,6 +17,7 @@ import {
   numericDerivative,
 } from "../lib/math-expr";
 import {
+  AsymmetricInfinityMark,
   CheckIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
@@ -30,10 +32,11 @@ import {
   MathCurveIcon,
   QuoteAskIcon,
   RefreshIcon,
+  TerminalIcon,
   UndoIcon,
 } from "./Icons";
 
-export type WorkbenchTab = "preview" | "canvas" | "diff" | "plan";
+export type WorkbenchTab = "preview" | "canvas" | "diff" | "plan" | "jobs";
 
 const TYPOGRAPHY_RULE_LABELS: Record<string, string> = {
   upright_log_operator: "直立对数算子",
@@ -65,6 +68,8 @@ interface WorkbenchPanelProps {
   diffDetail: CheckpointDetail | null;
   sandboxInfo: SandboxStatusDetail | null;
   planHandoffs: PlanHandoffRecord[];
+  backgroundJobs?: BackgroundJobItem[];
+  currentSessionId?: string | null;
   onResizeWidth: (nextWidth: number) => void;
   onChangeTab: (tab: WorkbenchTab) => void;
   onSelectArtifact: (id: string | null) => void;
@@ -80,6 +85,8 @@ interface WorkbenchPanelProps {
   onPreviewCheckpoint: (checkpointId: string) => Promise<void>;
   onRestoreCheckpoint: (checkpointId: string) => Promise<void>;
   onApprovePlan: (artifactId: string, note?: string) => Promise<void>;
+  onRefreshJobs?: () => Promise<void>;
+  onKillJob?: (jobId: string) => Promise<void>;
   onFileAction?: (filePath: string, action: "open" | "reveal") => Promise<void>;
   onNormalizeOcr?: (
     text: string,
@@ -118,6 +125,8 @@ export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
   diffDetail,
   sandboxInfo,
   planHandoffs,
+  backgroundJobs = [],
+  currentSessionId = null,
   onResizeWidth,
   onChangeTab,
   onSelectArtifact,
@@ -127,6 +136,8 @@ export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
   onPreviewCheckpoint,
   onRestoreCheckpoint,
   onApprovePlan,
+  onRefreshJobs,
+  onKillJob,
   onFileAction,
   onNormalizeOcr,
   onApplyOcrRepair,
@@ -563,6 +574,19 @@ export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
             onClick={() => onChangeTab("plan")}
           >
             计划
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "jobs"}
+            className="v-segmented-item"
+            data-active={activeTab === "jobs" ? "true" : "false"}
+            onClick={() => onChangeTab("jobs")}
+          >
+            进程
+            {backgroundJobs.some((j) => j.status === "running")
+              ? ` (${backgroundJobs.filter((j) => j.status === "running").length})`
+              : ""}
           </button>
         </div>
 
@@ -1277,7 +1301,7 @@ export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
               </div>
             )}
           </div>
-        ) : (
+        ) : activeTab === "plan" ? (
           <div className="v-workbench-sec">
             {planArtifacts.length === 0 && planHandoffs.length === 0 ? (
               <div className="v-workbench-empty">
@@ -1390,6 +1414,89 @@ export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
                   </div>
                 ) : null}
               </>
+            )}
+          </div>
+        ) : (
+          <div className="v-workbench-sec">
+            <div className="v-workbench-toolbar">
+              <div className="v-workbench-art-title">
+                <TerminalIcon size={14} />
+                <span className="v-workbench-art-title-text">后台托管进程</span>
+              </div>
+              {onRefreshJobs ? (
+                <button
+                  type="button"
+                  className="v-ghost-btn"
+                  style={{ padding: "4px 9px", fontSize: 12 }}
+                  onClick={() => void onRefreshJobs()}
+                >
+                  <RefreshIcon size={12} />
+                  <span>刷新</span>
+                </button>
+              ) : null}
+            </div>
+
+            {backgroundJobs.length === 0 ? (
+              <div className="v-workbench-empty">
+                <TerminalIcon size={24} />
+                <div>暂无后台运行中的托管进程</div>
+                <div style={{ fontSize: 11.5 }}>
+                  当 Agent 通过 `job_start` 启动开发服务器或长时脚本时，此处可实时查看日志尾部与终止进程组
+                </div>
+              </div>
+            ) : (
+              <div className="v-jobs-list">
+                {[...backgroundJobs]
+                  .sort((a, b) => {
+                    const aCur = currentSessionId && a.sessionId === currentSessionId ? 0 : 1;
+                    const bCur = currentSessionId && b.sessionId === currentSessionId ? 0 : 1;
+                    if (aCur !== bCur) return aCur - bCur;
+                    return b.startedAt - a.startedAt;
+                  })
+                  .map((job) => (
+                    <div key={job.id} className="v-job-card" data-status={job.status}>
+                      <div className="v-job-head">
+                        <div style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0, flex: 1 }}>
+                          {job.status === "running" ? <AsymmetricInfinityMark size={13} active /> : null}
+                          <span className="v-job-cmd" title={job.command}>
+                            {job.command}
+                          </span>
+                        </div>
+                        <span className="v-job-status-pill" data-status={job.status}>
+                          {job.status === "running"
+                            ? "运行中"
+                            : job.status === "killed"
+                              ? "已终止"
+                              : job.status === "failed"
+                                ? "异常退出"
+                                : "已退出"}
+                        </span>
+                      </div>
+                      <div className="v-job-meta v-tabular">
+                        <span>{job.id}</span>
+                        {job.pid ? <span>PID {job.pid}</span> : null}
+                        <span>
+                          {job.totalBytes < 1024
+                            ? `${job.totalBytes} B`
+                            : `${(job.totalBytes / 1024).toFixed(1)} KB`}
+                        </span>
+                      </div>
+                      <pre className="v-job-output v-scroll">{job.outputTail || "（尚无标准输出）"}</pre>
+                      {job.status === "running" && onKillJob ? (
+                        <div style={{ display: "flex", justifyContent: "flex-end" }}>
+                          <button
+                            type="button"
+                            className="v-ghost-btn"
+                            style={{ padding: "4px 10px", fontSize: 12, color: "var(--danger)" }}
+                            onClick={() => void onKillJob(job.id)}
+                          >
+                            终止进程组
+                          </button>
+                        </div>
+                      ) : null}
+                    </div>
+                  ))}
+              </div>
             )}
           </div>
         )}

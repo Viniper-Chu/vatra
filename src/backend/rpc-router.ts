@@ -143,6 +143,8 @@ export async function dispatchRpc<M extends RpcMethod>(
       const connections = rawConnections.map((c) => mergeLocalPolicyIntoConnection(c, modelStatuses[c.id]));
       const modelCombos = ctx.db.listModelCombos();
       const automations = ctx.db.listAutomations();
+      const automationRuns = ctx.db.listAutomationRuns();
+      const backgroundJobs = ctx.runs.jobs.listJobs();
       const projects = ctx.db.listProjects();
       const sessions = ctx.db.listSessions(runningIds);
       const targetSessionId =
@@ -161,6 +163,8 @@ export async function dispatchRpc<M extends RpcMethod>(
         connections,
         modelCombos,
         automations,
+        automationRuns,
+        backgroundJobs,
         projects,
         sessions,
         activeSession,
@@ -1166,6 +1170,51 @@ export async function dispatchRpc<M extends RpcMethod>(
         repairedText: p.repairedText,
         targetWriteback: p.targetWriteback,
       })) as VatreRpcMap[M]["result"];
+    }
+
+    case "jobs.list": {
+      const p = params as VatreRpcMap["jobs.list"]["params"];
+      return {
+        jobs: ctx.runs.jobs.listJobs(p?.sessionId ?? null),
+      } as VatreRpcMap[M]["result"];
+    }
+
+    case "jobs.kill": {
+      const p = params as VatreRpcMap["jobs.kill"]["params"];
+      const killed = await ctx.runs.jobs.killJob(p.jobId);
+      return {
+        ok: killed.ok,
+        jobs: ctx.runs.jobs.listJobs(null),
+      } as VatreRpcMap[M]["result"];
+    }
+
+    case "automations.runNow": {
+      const p = params as VatreRpcMap["automations.runNow"]["params"];
+      const triggered = await ctx.runs.triggerAutomationNow(p.id, { scheduled: false });
+      if (!triggered) {
+        throw new Error("当前无法执行该自动化任务。");
+      }
+      return triggered as VatreRpcMap[M]["result"];
+    }
+
+    case "automations.markRead": {
+      const p = params as VatreRpcMap["automations.markRead"]["params"];
+      const automationRuns = ctx.db.markAutomationRunsRead({
+        runId: p?.runId,
+        all: p?.all,
+      });
+      ctx.runs.emitAutomationState();
+      return { automationRuns } as VatreRpcMap[M]["result"];
+    }
+
+    case "automations.deleteRun": {
+      const p = params as VatreRpcMap["automations.deleteRun"]["params"];
+      ctx.db.deleteAutomationRun(p.runId);
+      ctx.runs.emitAutomationState();
+      return {
+        deletedId: p.runId,
+        automationRuns: ctx.db.listAutomationRuns(),
+      } as VatreRpcMap[M]["result"];
     }
 
     default: {

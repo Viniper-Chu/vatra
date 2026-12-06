@@ -1,17 +1,23 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import type {
   AutomationFrequency,
   AutomationItem,
+  AutomationRunItem,
   AutomationSaveInput,
   ProjectSummary,
 } from "../../shared/protocol";
-import { AutomationClockIcon, FolderIcon, PlusIcon } from "./Icons";
+import { AsymmetricInfinityMark, AutomationClockIcon, FolderIcon, PlusIcon } from "./Icons";
 
 interface AutomationsViewProps {
   automations: AutomationItem[];
+  automationRuns: AutomationRunItem[];
   projects: ProjectSummary[];
   onSaveAutomation: (input: AutomationSaveInput) => Promise<void>;
   onDeleteAutomation: (id: string) => Promise<void>;
+  onRunNow: (id: string) => Promise<void>;
+  onMarkRunRead: (opts: { runId?: string; all?: boolean }) => Promise<void>;
+  onDeleteRun: (runId: string) => Promise<void>;
+  onOpenSession: (sessionId: string) => Promise<void>;
   onBackToChat: () => void;
 }
 
@@ -21,13 +27,29 @@ const FREQ_OPTIONS: Array<{ id: AutomationFrequency; label: string; placeholder:
   { id: "interval", label: "定时", placeholder: "每 4 小时" },
 ];
 
+function formatClockTime(ts?: number | null): string {
+  if (!ts || !Number.isFinite(ts)) return "";
+  const d = new Date(ts);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
 export const AutomationsView: React.FC<AutomationsViewProps> = ({
   automations,
+  automationRuns,
   projects,
   onSaveAutomation,
   onDeleteAutomation,
+  onRunNow,
+  onMarkRunRead,
+  onDeleteRun,
+  onOpenSession,
   onBackToChat,
 }) => {
+  const unreadCount = automationRuns.filter((r) => r.unread).length;
+  const [subTab, setSubTab] = useState<"inbox" | "rules">(
+    automationRuns.length > 0 ? "inbox" : "rules",
+  );
   const [editingId, setEditingId] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [name, setName] = useState("");
@@ -36,10 +58,18 @@ export const AutomationsView: React.FC<AutomationsViewProps> = ({
   const [projectId, setProjectId] = useState<string>("");
   const [prompt, setPrompt] = useState("");
   const [saving, setSaving] = useState(false);
+  const [runningId, setRunningId] = useState<string | null>(null);
   const [errorText, setErrorText] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
+  useEffect(() => {
+    if (automationRuns.length > 0 && automations.length === 0) {
+      setSubTab("inbox");
+    }
+  }, [automationRuns.length, automations.length]);
+
   const openCreate = () => {
+    setSubTab("rules");
     setEditingId(null);
     setCreating(true);
     setName("");
@@ -51,6 +81,7 @@ export const AutomationsView: React.FC<AutomationsViewProps> = ({
   };
 
   const openEdit = (item: AutomationItem) => {
+    setSubTab("rules");
     setCreating(true);
     setEditingId(item.id);
     setName(item.name);
@@ -87,17 +118,54 @@ export const AutomationsView: React.FC<AutomationsViewProps> = ({
     }
   };
 
+  const handleTriggerNow = async (id: string) => {
+    setRunningId(id);
+    setErrorText(null);
+    try {
+      await onRunNow(id);
+      setSubTab("inbox");
+    } catch (err) {
+      setErrorText(err instanceof Error ? err.message : String(err));
+    } finally {
+      setRunningId(null);
+    }
+  };
+
   return (
     <div className="v-subpage v-scroll">
       <div className="v-subpage-inner">
         <div className="v-subpage-head">
-          <div>
+          <div style={{ minWidth: 0, flex: 1 }}>
             <h1 className="v-subpage-title">自动化</h1>
             <p className="v-subpage-sub">
-              配置按周期执行的巡检、整理与研究任务；结果统一归集于本地会话工作区，不自动外发消息
+              按周期执行本地巡检、题库整理与研究任务；结果统一归集到收件箱与本地会话，不自动外发消息
             </p>
           </div>
-          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 8, flexShrink: 0 }}>
+            <div className="v-segmented" role="tablist" aria-label="自动化视图切换">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={subTab === "inbox"}
+                className="v-segmented-item"
+                style={{ padding: "4px 10px", fontSize: 12 }}
+                data-active={subTab === "inbox" ? "true" : "false"}
+                onClick={() => setSubTab("inbox")}
+              >
+                收件箱{unreadCount > 0 ? ` (${unreadCount})` : automationRuns.length > 0 ? ` (${automationRuns.length})` : ""}
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={subTab === "rules"}
+                className="v-segmented-item"
+                style={{ padding: "4px 10px", fontSize: 12 }}
+                data-active={subTab === "rules" ? "true" : "false"}
+                onClick={() => setSubTab("rules")}
+              >
+                定时规则{automations.length > 0 ? ` (${automations.length})` : ""}
+              </button>
+            </div>
             <button type="button" className="v-ghost-btn" style={{ padding: "6px 11px", fontSize: 13 }} onClick={onBackToChat}>
               返回对话
             </button>
@@ -204,7 +272,108 @@ export const AutomationsView: React.FC<AutomationsViewProps> = ({
           </div>
         ) : null}
 
-        {automations.length === 0 ? (
+        {!creating && errorText ? (
+          <div style={{ fontSize: 12.5, color: "var(--danger)" }}>{errorText}</div>
+        ) : null}
+
+        {subTab === "inbox" ? (
+          automationRuns.length === 0 ? (
+            <div className="v-grouped-panel v-subpage-empty">
+              <AutomationClockIcon size={26} />
+              <div style={{ fontWeight: 500, fontSize: 14, color: "var(--text-primary)" }}>收件箱暂无自动化结果</div>
+              <div style={{ fontSize: 12.5, color: "var(--text-muted)", maxWidth: 420 }}>
+                定时规则到点执行或点击「立即试跑」后，运行摘要与对应会话入口将汇总于此。
+              </div>
+            </div>
+          ) : (
+            <div className="v-inbox-section">
+              {unreadCount > 0 ? (
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 8 }}>
+                  <span style={{ fontSize: 12, color: "var(--text-secondary)" }}>
+                    共有 {unreadCount} 条未读巡检结果
+                  </span>
+                  <button
+                    type="button"
+                    className="v-ghost-btn"
+                    style={{ padding: "4px 10px", fontSize: 12, color: "var(--accent)" }}
+                    onClick={() => void onMarkRunRead({ all: true })}
+                  >
+                    全部标为已读
+                  </button>
+                </div>
+              ) : null}
+
+              <div className="v-inbox-list">
+                {automationRuns.map((run) => {
+                  const linkedProj = run.projectId ? projects.find((p) => p.id === run.projectId) : null;
+                  return (
+                    <div key={run.id} className="v-inbox-card" data-unread={run.unread ? "true" : "false"}>
+                      <div className="v-inbox-card-head">
+                        <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0, flex: 1 }}>
+                          {run.unread ? <span className="v-inbox-unread-dot" aria-label="未读" /> : null}
+                          {run.status === "running" ? <AsymmetricInfinityMark size={15} active /> : null}
+                          <span style={{ fontWeight: 600, fontSize: 13.5, color: "var(--text-primary)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                            {run.automationName}
+                          </span>
+                          <span className="v-inbox-status-pill" data-status={run.status}>
+                            {run.status === "running" ? "执行中" : run.status === "error" ? "异常" : "已完成"}
+                          </span>
+                          {linkedProj ? (
+                            <span className="v-usage-role-tags">
+                              <FolderIcon size={11} />
+                              <span>{linkedProj.name}</span>
+                            </span>
+                          ) : null}
+                        </div>
+                        <span className="v-tabular" style={{ fontSize: 11.5, color: "var(--text-muted)", flexShrink: 0 }}>
+                          {formatClockTime(run.completedAt ?? run.startedAt)}
+                        </span>
+                      </div>
+
+                      <div className="v-inbox-summary">{run.summary || "暂无摘要输出"}</div>
+
+                      <div className="v-inbox-actions">
+                        {run.sessionId ? (
+                          <button
+                            type="button"
+                            className="v-ghost-btn"
+                            style={{ padding: "4px 10px", fontSize: 12, color: "var(--accent)" }}
+                            onClick={async () => {
+                              if (run.unread) {
+                                await onMarkRunRead({ runId: run.id });
+                              }
+                              await onOpenSession(run.sessionId!);
+                            }}
+                          >
+                            打开对应会话
+                          </button>
+                        ) : null}
+                        {run.unread ? (
+                          <button
+                            type="button"
+                            className="v-ghost-btn"
+                            style={{ padding: "4px 9px", fontSize: 12 }}
+                            onClick={() => void onMarkRunRead({ runId: run.id })}
+                          >
+                            标为已读
+                          </button>
+                        ) : null}
+                        <button
+                          type="button"
+                          className="v-ghost-btn"
+                          style={{ padding: "4px 9px", fontSize: 12, color: "var(--danger)" }}
+                          onClick={() => void onDeleteRun(run.id)}
+                        >
+                          删除记录
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )
+        ) : automations.length === 0 ? (
           <div className="v-grouped-panel v-subpage-empty">
             <AutomationClockIcon size={26} />
             <div style={{ fontWeight: 500, fontSize: 14, color: "var(--text-primary)" }}>尚未配置自动化任务</div>
@@ -216,10 +385,12 @@ export const AutomationsView: React.FC<AutomationsViewProps> = ({
           <div className="v-grouped-panel">
             {automations.map((item) => {
               const linkedProject = item.projectId ? projects.find((p) => p.id === item.projectId) : null;
+              const isTrig = runningId === item.id || item.lastStatus === "running";
               return (
                 <div key={item.id} className="v-grouped-row" style={{ alignItems: "flex-start", padding: "12px 15px" }}>
                   <div style={{ display: "flex", flexDirection: "column", gap: 4, minWidth: 0, flex: 1 }}>
                     <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                      {isTrig ? <AsymmetricInfinityMark size={14} active /> : null}
                       <span style={{ fontWeight: 600, fontSize: 13.5, color: "var(--text-primary)" }}>
                         {item.name}
                       </span>
@@ -230,6 +401,11 @@ export const AutomationsView: React.FC<AutomationsViewProps> = ({
                           <span>{linkedProject.name}</span>
                         </span>
                       ) : null}
+                      {item.nextRunAt && item.enabled ? (
+                        <span className="v-tabular" style={{ fontSize: 11, color: "var(--text-muted)" }}>
+                          下次：{formatClockTime(item.nextRunAt)}
+                        </span>
+                      ) : null}
                     </div>
                     <div style={{ fontSize: 12.5, color: "var(--text-secondary)", lineHeight: 1.5 }}>
                       {item.prompt}
@@ -237,6 +413,15 @@ export const AutomationsView: React.FC<AutomationsViewProps> = ({
                   </div>
 
                   <div style={{ display: "flex", alignItems: "center", gap: 8, flexShrink: 0 }}>
+                    <button
+                      type="button"
+                      className="v-ghost-btn"
+                      style={{ padding: "4px 9px", fontSize: 12, color: "var(--accent)" }}
+                      disabled={isTrig}
+                      onClick={() => void handleTriggerNow(item.id)}
+                    >
+                      {isTrig ? "试跑中…" : "立即试跑"}
+                    </button>
                     <button
                       type="button"
                       className="v-ghost-btn"

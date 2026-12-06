@@ -38,6 +38,11 @@ html[data-resolved-theme="light"] {
   --shadow-composer: 0 1px 3px rgba(15, 23, 42, 0.04), 0 10px 28px -6px rgba(15, 23, 42, 0.07);
   --shadow-popover: 0 2px 8px rgba(15, 23, 42, 0.08), 0 22px 54px -8px rgba(15, 23, 42, 0.18);
   --shadow-segment: 0 1px 2px rgba(15, 23, 42, 0.07), 0 1px 4px rgba(15, 23, 42, 0.04);
+  --bg-tooltip: rgba(15, 23, 42, 0.94);
+  --border-tooltip: rgba(255, 255, 255, 0.12);
+  --text-tooltip: #F8FAFC;
+  --text-tooltip-sub: #CBD5E1;
+  --bg-tooltip-kbd: rgba(255, 255, 255, 0.16);
 
   /* Apple 弹簧与流体过渡曲线 */
   --ease-spring: cubic-bezier(0.32, 0.72, 0, 1);
@@ -88,6 +93,11 @@ html[data-resolved-theme="dark"] {
   --shadow-composer: 0 2px 6px rgba(0, 0, 0, 0.28), 0 12px 32px -6px rgba(0, 0, 0, 0.44);
   --shadow-popover: 0 4px 12px rgba(0, 0, 0, 0.36), 0 24px 60px -8px rgba(0, 0, 0, 0.62);
   --shadow-segment: 0 1px 3px rgba(0, 0, 0, 0.32), 0 1px 1px rgba(255, 255, 255, 0.04) inset;
+  --bg-tooltip: rgba(28, 35, 52, 0.96);
+  --border-tooltip: rgba(255, 255, 255, 0.14);
+  --text-tooltip: #F8FAFC;
+  --text-tooltip-sub: #94A3B8;
+  --bg-tooltip-kbd: rgba(255, 255, 255, 0.14);
 
   /* 语法高亮（深色午夜蓝） */
   --hl-keyword: #8AB4FF;
@@ -2253,6 +2263,10 @@ html[data-resolved-theme="dark"] .v-popover .v-segmented-item[data-active="true"
   cursor: pointer;
   max-width: 240px;
 }
+.v-select-inline option {
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+}
 .v-select-effort {
   max-width: 78px;
   color: var(--text-secondary);
@@ -2626,7 +2640,7 @@ html[data-font-scale="comfortable"] {
 }
 .v-subpage-head {
   display: flex;
-  align-items: flex-end;
+  align-items: center;
   justify-content: space-between;
   gap: 16px;
   flex-wrap: wrap;
@@ -2645,10 +2659,19 @@ html[data-font-scale="comfortable"] {
   color: var(--text-muted);
 }
 .v-subpage-empty {
-  padding: 36px 20px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 42px 24px;
   text-align: center;
   font-size: 13px;
   color: var(--text-muted);
+}
+.v-subpage-empty > * {
+  margin-left: auto;
+  margin-right: auto;
 }
 .v-ext-grid {
   display: grid;
@@ -4451,26 +4474,17 @@ html[data-resolved-theme="dark"] .v-question-option[data-selected="true"] {
   max-width: 280px;
   padding: 6px 9px;
   border-radius: 9px;
-  background: var(--bg-popover);
+  background: var(--bg-tooltip);
   backdrop-filter: saturate(180%) blur(18px);
   -webkit-backdrop-filter: saturate(180%) blur(18px);
-  border: 1px solid var(--border-popover);
+  border: 1px solid var(--border-tooltip);
   box-shadow: var(--shadow-popover);
-  color: var(--text-primary);
+  color: var(--text-tooltip);
   pointer-events: none;
   display: flex;
   flex-direction: column;
   gap: 2px;
   animation: v-tooltip-fade-in 120ms var(--ease-out-quart);
-}
-.v-hover-tooltip[data-place="above"] {
-  transform: translate(-50%, -100%);
-}
-.v-hover-tooltip[data-place="below"] {
-  transform: translate(-50%, 0);
-}
-.v-hover-tooltip[data-place="right"] {
-  transform: translate(0, -50%);
 }
 .v-hover-tooltip-row {
   display: flex;
@@ -4491,16 +4505,17 @@ html[data-resolved-theme="dark"] .v-question-option[data-selected="true"] {
   line-height: 1;
   padding: 2px 5px;
   border-radius: 5px;
-  background: var(--bg-segment);
-  border: 1px solid var(--border-hairline);
-  color: var(--text-secondary);
+  background: var(--bg-tooltip-kbd);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: var(--text-tooltip);
   flex-shrink: 0;
 }
 .v-hover-tooltip-sub {
   font-size: 11px;
-  line-height: 1.35;
-  color: var(--text-muted);
-  word-break: break-all;
+  line-height: 1.38;
+  color: var(--text-tooltip-sub);
+  white-space: pre-line;
+  word-break: break-word;
 }
 
 /* 阶段 5：右侧工作台双版讲义预览与数研桥 18765 OCR 对照修复 */
@@ -4643,5 +4658,212 @@ html[data-resolved-theme="dark"] .v-question-option[data-selected="true"] {
   border: 1px solid var(--border-tool-card);
 }
 
+/* 阶段 6：自动化收件箱、多子智能体协同面板与工作台后台进程列表 */
+.v-session-badge-unread {
+  background: var(--accent);
+  color: var(--accent-fg);
+}
+.v-inbox-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.v-inbox-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.v-inbox-card {
+  padding: 12px 14px;
+  border-radius: 13px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-hairline);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.v-inbox-card[data-unread="true"] {
+  border-color: var(--accent-soft);
+  box-shadow: 0 1px 4px rgba(37, 75, 133, 0.08);
+}
+.v-inbox-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.v-inbox-unread-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--accent);
+  flex-shrink: 0;
+}
+.v-inbox-status-pill,
+.v-job-status-pill,
+.v-subagent-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 500;
+  background: var(--bg-segment);
+  color: var(--text-secondary);
+  flex-shrink: 0;
+}
+.v-inbox-status-pill[data-status="completed"],
+.v-subagent-status[data-status="completed"] {
+  background: var(--success-soft);
+  color: var(--success);
+}
+.v-inbox-status-pill[data-status="error"],
+.v-job-status-pill[data-status="failed"],
+.v-job-status-pill[data-status="killed"],
+.v-subagent-status[data-status="error"] {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+.v-inbox-status-pill[data-status="running"],
+.v-job-status-pill[data-status="running"],
+.v-subagent-status[data-status="running"] {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.v-inbox-summary {
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--text-secondary);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.v-inbox-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+.v-subagent-board {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 4px;
+}
+.v-subagent-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 8px;
+}
+.v-subagent-card {
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--bg-tool-card);
+  border: 1px solid var(--border-tool-card);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.v-subagent-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.v-subagent-role-badge {
+  padding: 1.5px 6px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  background: var(--accent-soft);
+  color: var(--accent);
+  flex-shrink: 0;
+}
+.v-subagent-readonly-tag {
+  padding: 1px 5px;
+  border-radius: 5px;
+  font-size: 10.5px;
+  background: var(--bg-segment);
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+.v-subagent-title {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.v-subagent-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.v-subagent-summary-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+.v-subagent-prose {
+  width: 100%;
+  font-size: 12.5px;
+  line-height: 1.6;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: var(--bg-canvas);
+  border: 1px solid var(--border-hairline);
+}
+.v-jobs-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.v-job-card {
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--bg-tool-card);
+  border: 1px solid var(--border-tool-card);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.v-job-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.v-job-cmd {
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.v-job-meta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+.v-job-output {
+  margin: 0;
+  max-height: 150px;
+  padding: 8px 9px;
+  border-radius: 8px;
+  background: var(--bg-canvas);
+  border: 1px solid var(--border-hairline);
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  font-size: 11px;
+  line-height: 1.48;
+  color: var(--text-secondary);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
 
 
