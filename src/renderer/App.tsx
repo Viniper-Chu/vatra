@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { resolveBranchView } from "../shared/branch-tree";
+import { folderBaseName } from "../shared/path-utils";
 import type { ReasoningEffort } from "../shared/model-presets";
 import type {
   AppSettings,
@@ -175,13 +176,6 @@ function readFileAsBase64(file: File): Promise<string> {
     reader.onerror = () => reject(new Error(`读取附件「${file.name}」失败。`));
     reader.readAsDataURL(file);
   });
-}
-
-function folderBaseName(folderPath: string | null | undefined): string {
-  if (!folderPath) return "";
-  const trimmed = folderPath.replace(/[/\\]+$/u, "");
-  const parts = trimmed.split(/[/\\]/u);
-  return parts[parts.length - 1] || trimmed;
 }
 
 function applyStreamEventToAllMessages(

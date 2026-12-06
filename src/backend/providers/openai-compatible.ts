@@ -6,7 +6,8 @@ import type {
   ConnectionTestResult,
   TurnUsage,
 } from "../../shared/protocol";
-import { isLoopbackUrl, resolveLocalPolicy, type ResolvedLocalPolicy } from "../local-qwen-probe";
+import { resolveLocalPolicy, type ResolvedLocalPolicy } from "../local-qwen-probe";
+import { isLoopbackUrl } from "../net-policy";
 import { readSseFrames } from "./sse-reader";
 import {
   extractMultimodalPayload,

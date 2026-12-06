@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { collectAncestorChain, resolveBranchView } from "../shared/branch-tree";
+import { safeJsonParseObj } from "../shared/path-utils";
 import type {
   AgentPhase,
   AgentStepRecord,
@@ -47,7 +48,8 @@ import {
   JOB_START_TOOL_DEF,
 } from "./job-manager";
 import type { SecretStore } from "./keychain";
-import { isLoopbackUrl, probeConnectionStatus, resolveLocalPolicy, type ResolvedLocalPolicy } from "./local-qwen-probe";
+import { probeConnectionStatus, resolveLocalPolicy, type ResolvedLocalPolicy } from "./local-qwen-probe";
+import { isLocalConnectionEndpoint } from "./net-policy";
 import { executeMathDocManage, MATH_DOC_MANAGE_TOOL_DEF } from "./math-doc-engine";
 import { executeMathGeneratePlot, MATH_GENERATE_PLOT_TOOL_DEF } from "./math-plot-engine";
 import { executeMathSympySolve, MATH_SYMPY_SOLVE_TOOL_DEF } from "./math-solver";
@@ -94,17 +96,6 @@ import {
 
 function resolveModelLabel(connection: ConnectionConfig, modelId: string): string {
   return connection.models.find((m) => m.id === modelId)?.label ?? modelId;
-}
-
-function safeParseToolJson(raw: string): Record<string, unknown> {
-  try {
-    const parsed = JSON.parse(raw || "{}");
-    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
-      ? (parsed as Record<string, unknown>)
-      : {};
-  } catch {
-    return {};
-  }
 }
 
 const WORKSPACE_TOOL_NAMES = new Set<string>([
@@ -1538,7 +1529,7 @@ export class RunManager {
     signal: AbortSignal;
   }): Promise<AgentStepRecord["toolCalls"][number]> {
     const { sessionId, assistantMessage, call, signal } = opts;
-    const rawArgs = safeParseToolJson(call.argsJson);
+    const rawArgs = safeJsonParseObj(call.argsJson);
     const { title, questions } = normalizeIncomingQuestions(rawArgs);
     const now = Date.now();
     const pending: PendingUserQuestion = {
@@ -1622,7 +1613,7 @@ export class RunManager {
     onPublished?: (artifact: WorkbenchArtifact) => void;
   }): AgentStepRecord["toolCalls"][number] {
     const { sessionId, assistantMessage, workflowMode, call, maybeFlush, onPublished } = opts;
-    const raw = safeParseToolJson(call.argsJson);
+    const raw = safeJsonParseObj(call.argsJson);
     const kindRaw = String(raw.kind ?? "markdown");
     const kind: ArtifactKind =
       kindRaw === "latex" || kindRaw === "math-canvas" || kindRaw === "svg" || kindRaw === "plan"
@@ -1682,7 +1673,7 @@ export class RunManager {
     onGoalChange: (next: SessionGoalState) => void;
   }): AgentStepRecord["toolCalls"][number] {
     const { sessionId, currentGoal, call, onGoalChange } = opts;
-    const raw = safeParseToolJson(call.argsJson);
+    const raw = safeJsonParseObj(call.argsJson);
     const statusRaw = String(raw.status ?? currentGoal.status);
     const status: SessionGoalState["status"] =
       statusRaw === "verifying" ||
@@ -1748,7 +1739,7 @@ export class RunManager {
     maybeFlush: (force?: boolean) => void;
   }): AgentStepRecord["toolCalls"][number] {
     const { sessionId, assistantMessage, call, maybeFlush } = opts;
-    const raw = safeParseToolJson(call.argsJson);
+    const raw = safeJsonParseObj(call.argsJson);
     const nextSteps = normalizeIncomingSteps(raw, assistantMessage.taskSteps);
     if (nextSteps.length > 0) {
       assistantMessage.taskSteps = nextSteps;
@@ -1927,7 +1918,7 @@ export class RunManager {
       maybeFlush,
       onPublished,
     } = opts;
-    const args = safeParseToolJson(call.argsJson);
+    const args = safeJsonParseObj(call.argsJson);
     const isExternalMcp = call.name === "mcp_call_tool";
     const actionTag = String(args.action ?? "");
     const title =
@@ -2465,7 +2456,7 @@ export class RunManager {
       });
     }
     if (call.name === "memory_manage") {
-      const memArgs = safeParseToolJson(call.argsJson);
+      const memArgs = safeJsonParseObj(call.argsJson);
       const memAction = String(memArgs.action ?? "list");
       if (readOnlyWorkspace && (memAction === "save" || memAction === "delete")) {
         return {
@@ -2535,7 +2526,7 @@ export class RunManager {
       call.name === "web_fetch"
     ) {
       if (readOnlyWorkspace) {
-        const parsedArgs = safeParseToolJson(call.argsJson);
+        const parsedArgs = safeJsonParseObj(call.argsJson);
         const parsedAction = String(parsedArgs.action ?? "");
         const parsedMcpTool = String(parsedArgs.toolName ?? "");
         const isMutatingStage5Or6 =
@@ -3217,7 +3208,7 @@ export class RunManager {
           }
 
           if (exitCall) {
-            const parsed = safeParseToolJson(exitCall.argsJson);
+            const parsed = safeJsonParseObj(exitCall.argsJson);
             exitPlanText = String(parsed.plan ?? "").trim() || stepText.trim();
             stepToolResults.push({
               id: exitCall.id,
@@ -3808,7 +3799,7 @@ export class RunManager {
             }
 
             if (exitCall) {
-              const parsed = safeParseToolJson(exitCall.argsJson);
+              const parsed = safeJsonParseObj(exitCall.argsJson);
               const planText =
                 String(parsed.plan ?? "").trim() || stepText.trim() || "按用户目标分步完成并核验。";
               handoff.plan = planText;
@@ -3927,7 +3918,7 @@ export class RunManager {
             const replanCall =
               replanCount < 1 ? incomingToolCalls.find((c) => c.name === "enter_plan_mode") : undefined;
             if (replanCall) {
-              const parsed = safeParseToolJson(replanCall.argsJson);
+              const parsed = safeJsonParseObj(replanCall.argsJson);
               pendingReplanReason =
                 String(parsed.reason ?? "").trim() || "现场状况与原方案前提不符，需要重审方案。";
               replanCount += 1;
@@ -4336,7 +4327,7 @@ export class RunManager {
 
         const toolResults: AgentStepRecord["toolCalls"] = [];
         for (const c of mathCalls) {
-          const res = await executeMathSympySolve(safeParseToolJson(c.argsJson), controller.signal);
+          const res = await executeMathSympySolve(safeJsonParseObj(c.argsJson), controller.signal);
           record.sympySummary = res.output.slice(0, 600);
           toolResults.push({
             id: c.id,
@@ -4613,9 +4604,7 @@ export class RunManager {
     }
 
     const target = await this.pickAutomationConnection(auto.projectId);
-    const isLocalConn =
-      Boolean(target.connection.isLocal) ||
-      (!target.connection.requiresApiKey && isLoopbackUrl(target.connection.baseUrl));
+    const isLocalConn = isLocalConnectionEndpoint(target.connection);
     if (opts?.scheduled && isLocalConn && this.activeRuns.size > 0) {
       // 礼让用户正在进行的本地单槽推理，待空闲再巡检
       return null;

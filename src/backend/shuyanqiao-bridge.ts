@@ -6,6 +6,7 @@ import type { OcrRepairMeta, OcrRepairTargetWriteback, WorkspaceCheckpoint } fro
 import { TurnCheckpointCollector } from "./checkpoint-store";
 import type { VatreDatabase } from "./db";
 import { normalizeMathTypography, type TypographyMode } from "./math-typography";
+import { isLoopbackUrl } from "./net-policy";
 import type { ToolSchemaDef } from "./providers/types";
 import { resolveWorkspaceTarget } from "./workspace-tools";
 
@@ -82,6 +83,9 @@ async function directLoopbackRequest(params: {
     parsed = new URL(params.url);
   } catch {
     return { ok: false, status: 0, bodyText: "", error: `无效的 18765 地址：${params.url}` };
+  }
+  if (!isLoopbackUrl(parsed.toString())) {
+    return { ok: false, status: 0, bodyText: "", error: `出于本地环回安全策略，禁止直连非本机地址：${parsed.hostname}` };
   }
 
   return new Promise((resolveReq) => {

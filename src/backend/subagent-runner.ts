@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { safeJsonParseObj } from "../shared/path-utils";
 import type {
   AgentPhase,
   AgentStepRecord,
@@ -17,7 +18,8 @@ import type { TurnCheckpointCollector } from "./checkpoint-store";
 import type { VatreDatabase } from "./db";
 import type { BackgroundJobManager } from "./job-manager";
 import { JOB_LIST_TOOL_DEF, JOB_OUTPUT_TOOL_DEF } from "./job-manager";
-import { isLoopbackUrl, type ResolvedLocalPolicy } from "./local-qwen-probe";
+import { type ResolvedLocalPolicy } from "./local-qwen-probe";
+import { isLocalConnectionEndpoint } from "./net-policy";
 import { executeMathDocManage, MATH_DOC_MANAGE_TOOL_DEF } from "./math-doc-engine";
 import { executeMathGeneratePlot, MATH_GENERATE_PLOT_TOOL_DEF } from "./math-plot-engine";
 import { executeMathSympySolve, MATH_SYMPY_SOLVE_TOOL_DEF } from "./math-solver";
@@ -96,17 +98,6 @@ const ROLE_META: Record<SubagentRoleId, { label: string; guidance: string; alway
 };
 
 const MAX_SUBAGENT_STEPS = 6;
-
-function safeJsonParseObj(raw: string): Record<string, unknown> {
-  try {
-    const parsed = JSON.parse(raw || "{}");
-    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
-      ? (parsed as Record<string, unknown>)
-      : {};
-  } catch {
-    return {};
-  }
-}
 
 function approxTokens(text: string): number {
   if (!text) return 0;
@@ -201,8 +192,7 @@ export async function executeDelegateSubagents(
   }
 
   const requestedMode = args.mode === "sequential" ? "sequential" : "parallel";
-  const isLocalSlot =
-    Boolean(connection.isLocal) || (!connection.requiresApiKey && isLoopbackUrl(connection.baseUrl));
+  const isLocalSlot = isLocalConnectionEndpoint(connection);
   const effectiveConcurrency =
     requestedMode === "sequential" || isLocalSlot ? 1 : Math.min(3, rawTasks.length);
 

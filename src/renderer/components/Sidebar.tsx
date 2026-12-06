@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { folderBaseName } from "../../shared/path-utils";
 import type { ProjectIconKind, ProjectSummary, SessionSummary, SidebarSortMode } from "../../shared/protocol";
 import {
   AsymmetricInfinityMark,
@@ -84,13 +85,6 @@ interface ActiveDragVisual {
   clientX: number;
   clientY: number;
   dropTarget: DropTarget | null;
-}
-
-function folderBaseName(folderPath: string | null): string {
-  if (!folderPath) return "";
-  const trimmed = folderPath.replace(/[/\\]+$/u, "");
-  const parts = trimmed.split(/[/\\]/u);
-  return parts[parts.length - 1] || trimmed;
 }
 
 const SORT_LABELS: Array<{ id: SidebarSortMode; label: string }> = [

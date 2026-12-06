@@ -16,6 +16,9 @@
 ## ADR-004：架构门禁自动化
 - **决策**：将分层依赖方向、Tarjan 有向图零环检测、单文件行数上限（`.ts/.tsx <= 1250`、`.css <= 1500`）与零遗留标识符检测写入 `tests/architecture-governance.test.ts`，成为每次 `npm test` 的硬门槛。
 
+## ADR-005：共享协议分域与跨层基础工具/网络策略单源化
+- **决策**：`src/shared/protocol.ts` 拆分为 `src/shared/protocol/{domain-types,rpc-contract,stream-events}.ts` 并以 `export *` 保持 barrel 兼容性；路径文件名解析与安全 JSON 解析统一收敛到 `src/shared/path-utils.ts`；环回判定、私网 SSRF 拦截与本地端点判定统一收敛到 `src/backend/net-policy.ts`，消除 6 处重复实现。
+
 ## 待用户 `/grill-me` 最终拍板的发布决策
 1. GitHub 仓库 `Viniper-Chu/vatre` 可见性：`Public`（推荐，支持免令牌更新检测）vs `Private`。
 2. 本机默认连接预设（18080 Qwen4 / 18765 数研桥）面向 GitHub 外部用户的初始呈现方式。

@@ -19,7 +19,8 @@ import type { VatreDatabase } from "./db";
 import { readWorkspaceRuleFile, saveWorkspaceRuleOrSkill, scanDiscoveredSkills } from "./extensions-store";
 import { commitGitChanges, inspectGitFileDiff, inspectGitStatus } from "./git-ops";
 import type { SecretStore } from "./keychain";
-import { isLoopbackUrl, probeConnectionStatus, resolveLocalPolicy } from "./local-qwen-probe";
+import { probeConnectionStatus, resolveLocalPolicy } from "./local-qwen-probe";
+import { isLoopbackUrl } from "./net-policy";
 import { closeStdioMcpSession, probeMcpServer } from "./mcp-client";
 import {
   deleteMemoryEntry,

@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import type { BranchSiblingInfo } from "../../shared/branch-tree";
+import { baseFileName, fileExtBadge, isImagePath } from "../../shared/path-utils";
 import type {
   ApprovalDecision,
   BlindVerificationRecord,
@@ -100,26 +101,6 @@ function formatStepElapsed(ms: number): string {
   if (totalSec < 60) return `${totalSec}秒`;
   const mins = Math.floor(totalSec / 60);
   return `${mins}分`;
-}
-
-const IMAGE_FILE_EXTS = [".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".svg"];
-
-function isImagePath(p: string): boolean {
-  const lower = p.toLowerCase();
-  return IMAGE_FILE_EXTS.some((ext) => lower.endsWith(ext));
-}
-
-function baseFileName(p: string): string {
-  const clean = p.replace(/[/\\]+$/u, "");
-  const parts = clean.split(/[/\\]/u);
-  return parts[parts.length - 1] || clean;
-}
-
-function fileExtBadge(p: string): string {
-  const name = baseFileName(p);
-  const dot = name.lastIndexOf(".");
-  if (dot < 0 || dot === name.length - 1) return "FILE";
-  return name.slice(dot + 1).toUpperCase().slice(0, 6);
 }
 
 function resolveDeliverableImageUrl(filePath: string, workspaceDir?: string | null): string {

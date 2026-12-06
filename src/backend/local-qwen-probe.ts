@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { REASONING_EFFORTS, type ReasoningEffort } from "../shared/model-presets";
 import type { ConnectionConfig, LocalModelStatus } from "../shared/protocol";
+import { isLoopbackUrl } from "./net-policy";
 
 export interface ResolvedLocalPolicy {
   endpointOrigin: string;
@@ -28,15 +29,6 @@ export interface ResolvedLocalPolicy {
 let cachedFile:
   | { path: string; mtimeNs: bigint; size: bigint; raw: string }
   | undefined;
-
-export function isLoopbackUrl(rawUrl: string): boolean {
-  try {
-    const u = new URL(rawUrl);
-    return u.hostname === "127.0.0.1" || u.hostname === "localhost" || u.hostname === "::1" || u.hostname === "[::1]";
-  } catch {
-    return false;
-  }
-}
 
 export function normalizeOrigin(rawUrl: string): string | undefined {
   try {

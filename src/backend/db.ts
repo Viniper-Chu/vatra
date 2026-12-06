@@ -3,6 +3,7 @@ import { mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { resolveBranchView } from "../shared/branch-tree";
+import { safeJsonParse } from "../shared/path-utils";
 import { VENDOR_PRESETS, type ModelDescriptor, type ProviderProtocol, type ReasoningEffort, type VendorPresetId } from "../shared/model-presets";
 import {
   PERMISSION_MODES,
@@ -2909,13 +2910,4 @@ function rowToQueuedMessage(row: Record<string, unknown>): QueuedMessage {
     content: String(row.content),
     createdAt: Number(row.created_at),
   };
-}
-
-function safeJsonParse<T>(raw: unknown, fallback: T): T {
-  if (typeof raw !== "string" || !raw) return fallback;
-  try {
-    return JSON.parse(raw) as T;
-  } catch {
-    return fallback;
-  }
 }
