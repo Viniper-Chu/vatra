@@ -128,6 +128,9 @@ export function estimateTokens(text: string): number {
 
 export function estimateMessageContextTokens(msg: ChatMessage): number {
   let total = estimateTokens(msg.content) + 16;
+  if (msg.referencedContextBlock) {
+    total += estimateTokens(msg.referencedContextBlock);
+  }
   for (const step of msg.agentSteps ?? []) {
     if (step.content) {
       total += estimateTokens(step.content);
@@ -983,7 +986,10 @@ export class RunManager {
       ? collectAncestorChain(allMessages, parentLeafId)
       : [];
 
-    const { referencedFiles } = extractReferencedFiles(session.effectiveWorkspaceDir, parsedSlash.cleanedContent);
+    const { referencedFiles, contextBlock } = extractReferencedFiles(
+      session.effectiveWorkspaceDir,
+      parsedSlash.cleanedContent,
+    );
 
     const now = Date.now();
     const userMessage: ChatMessage = {
@@ -994,6 +1000,7 @@ export class RunManager {
       content: trimmed,
       ...(opts?.quotedText?.trim() ? { quotedText: opts.quotedText.trim() } : {}),
       referencedFiles,
+      ...(contextBlock ? { referencedContextBlock: contextBlock } : {}),
       ...(attachments.length > 0 ? { attachments } : {}),
       thinkingSegments: [],
       toolCalls: [],
@@ -1274,7 +1281,7 @@ export class RunManager {
       ? collectAncestorChain(allMessages, originalUser.parentId)
       : [];
 
-    const { referencedFiles } = extractReferencedFiles(session.effectiveWorkspaceDir, content);
+    const { referencedFiles, contextBlock } = extractReferencedFiles(session.effectiveWorkspaceDir, content);
 
     const now = Date.now();
     const newUser: ChatMessage = {
@@ -1285,6 +1292,7 @@ export class RunManager {
       content,
       ...(originalUser.quotedText ? { quotedText: originalUser.quotedText } : {}),
       referencedFiles,
+      ...(contextBlock ? { referencedContextBlock: contextBlock } : {}),
       thinkingSegments: [],
       toolCalls: [],
       status: "completed",
@@ -2865,12 +2873,21 @@ export class RunManager {
       connection.models.find((m) => m.id === modelId)?.contextTokens ??
       localPolicy?.contextTokens ??
       65536;
+    const compactionTrigger =
+      localPolicy?.compactionTriggerTokens ?? Math.floor(activeModelTokens * 0.75);
+    const microTrigger = Math.min(compactionTrigger, Math.floor(activeModelTokens * 0.70));
     const sysOverheadTokens = estimateTokens(extraSystemPrompt ?? "") + 1200;
     let estTotalTokens =
       sysOverheadTokens + compactedHistory.reduce((sum, m) => sum + estimateMessageContextTokens(m), 0);
-    if (estTotalTokens > Math.floor(activeModelTokens * 0.55)) {
+    if (estTotalTokens > microTrigger) {
       const micro = microcompactStaleToolOutputs(compactedHistory, 2);
       if (micro.compactedTools > 0) {
+        for (let i = 0; i < compactedHistory.length; i++) {
+          const nextMsg = micro.messages[i];
+          if (nextMsg && nextMsg !== compactedHistory[i] && nextMsg.role === "assistant") {
+            this.db.updateMessage(nextMsg);
+          }
+        }
         compactedHistory = micro.messages;
         estTotalTokens =
           sysOverheadTokens + compactedHistory.reduce((sum, m) => sum + estimateMessageContextTokens(m), 0);
@@ -2878,7 +2895,7 @@ export class RunManager {
     }
     if (
       compactedHistory.length > 4 &&
-      estTotalTokens > Math.floor(activeModelTokens * 0.75)
+      estTotalTokens > compactionTrigger
     ) {
       try {
         const keepTail = Math.min(4, Math.max(2, compactedHistory.length - 2));
@@ -2912,14 +2929,20 @@ export class RunManager {
       }
     }
 
-    // 在多步循环开始前一次性解析尾条用户消息的 @文件 引用，确保同轮多步前缀缓存稳定命中
+    // @file 快照已写入 referencedContextBlock 并由适配器固定渲染；仅旧消息缺失该字段时一次性兜底解析
     const frozenHistory = compactedHistory.map((msg, idx) => {
-      if (idx === compactedHistory.length - 1 && msg.role === "user" && boundWorkspaceRoot) {
+      if (
+        idx === compactedHistory.length - 1 &&
+        msg.role === "user" &&
+        boundWorkspaceRoot &&
+        !msg.referencedContextBlock &&
+        !msg.content.includes("[用户通过 @ 引用的工作区文件内容]")
+      ) {
         const extracted = extractReferencedFiles(boundWorkspaceRoot, msg.content);
         if (extracted.contextBlock) {
           return {
             ...msg,
-            content: `${msg.content}\n\n${extracted.contextBlock}`,
+            referencedContextBlock: extracted.contextBlock,
           };
         }
       }
@@ -2967,6 +2990,7 @@ export class RunManager {
       stepLocalPolicy?: ResolvedLocalPolicy;
       stepMessages: ChatMessage[];
       stepTools?: ToolSchemaDef[];
+      stepToolChoice?: "auto" | "none";
       stepSystemPrompt?: string;
     }) => {
       const {
@@ -2978,6 +3002,7 @@ export class RunManager {
         stepLocalPolicy,
         stepMessages,
         stepTools,
+        stepToolChoice,
         stepSystemPrompt,
       } = opts;
       activeModelErrorConn = stepConnection;
@@ -2995,6 +3020,7 @@ export class RunManager {
         reasoningEffort: stepEffort ?? "low",
         messages: stepMessages,
         tools: stepTools,
+        toolChoice: stepToolChoice,
         extraSystemPrompt: stepSystemPrompt,
         localPolicy: stepLocalPolicy,
         signal: controller.signal,
@@ -3086,10 +3112,12 @@ export class RunManager {
           tokensPerSecond: stepUsage?.tokensPerSecond ?? null,
         });
 
-        cumInputTokens = stepIn || cumInputTokens;
+        if (stepUsage) {
+          cumInputTokens = stepIn;
+          cumCacheRead = stepCache;
+        }
         cumOutputTokens += estOut;
         cumReasoningTokens += estReason;
-        cumCacheRead = stepCache || cumCacheRead;
         lastUsageSnapshot = {
           inputTokens: cumInputTokens,
           outputTokens: cumOutputTokens,
@@ -3171,7 +3199,8 @@ export class RunManager {
             stepEffort: useEffort,
             stepLocalPolicy: useLocal,
             stepMessages,
-            stepTools: isForcedEnd ? undefined : planTools,
+            stepTools: planTools,
+            stepToolChoice: isForcedEnd ? "none" : undefined,
             stepSystemPrompt: planPrompt,
           });
           if (stepText.trim()) lastPlanText = stepText;
@@ -3325,7 +3354,8 @@ export class RunManager {
             stepEffort: useEffort,
             stepLocalPolicy: useLocal,
             stepMessages,
-            stepTools: isForcedEnd ? undefined : grillTools,
+            stepTools: grillTools,
+            stepToolChoice: isForcedEnd ? "none" : undefined,
             stepSystemPrompt: grillPrompt,
           });
 
@@ -3446,7 +3476,8 @@ export class RunManager {
               stepEffort: reasoningEffort,
               stepLocalPolicy: localPolicy,
               stepMessages,
-              stepTools: isForcedEnd ? undefined : goalTools,
+              stepTools: goalTools,
+              stepToolChoice: isForcedEnd ? "none" : undefined,
               stepSystemPrompt: goalPrompt,
             });
 
@@ -3576,7 +3607,7 @@ export class RunManager {
           }
 
           const isForcedSummary = stepIdx === MAX_AGENT_STEPS;
-          const stepTools = isForcedSummary ? undefined : baseTools;
+          const stepTools = baseTools;
           const stepsSoFar = assistantMessage.agentSteps ?? [];
 
           const stepMessages = buildLinearContinuationMessages(
@@ -3604,6 +3635,7 @@ export class RunManager {
             stepLocalPolicy: localPolicy,
             stepMessages,
             stepTools,
+            stepToolChoice: isForcedSummary ? "none" : undefined,
             stepSystemPrompt: stepSystem,
           });
 
@@ -3892,11 +3924,7 @@ export class RunManager {
               throw new DOMException("Aborted", "AbortError");
             }
             const isForcedSummary = eStep === MAX_AGENT_STEPS;
-            const stepTools = isForcedSummary
-              ? undefined
-              : execBaseTools.length > 0
-                ? execBaseTools
-                : undefined;
+            const stepTools = execBaseTools.length > 0 ? execBaseTools : undefined;
 
             const stepMessages = buildLinearContinuationMessages(
               frozenHistory,
@@ -3923,6 +3951,7 @@ export class RunManager {
               stepLocalPolicy: executorLocalPolicy,
               stepMessages,
               stepTools,
+              stepToolChoice: isForcedSummary && execBaseTools.length > 0 ? "none" : undefined,
               stepSystemPrompt: execPrompt,
             });
 
@@ -4201,10 +4230,10 @@ export class RunManager {
           blindVerifications: undefined,
         };
       }
-      if (idx === rawAncestors.length - 1 && workspaceRoot) {
+      if (idx === rawAncestors.length - 1 && workspaceRoot && !m.referencedContextBlock) {
         const extracted = extractReferencedFiles(workspaceRoot, m.content);
         if (extracted.contextBlock) {
-          return { ...m, content: `${m.content}\n\n${extracted.contextBlock}` };
+          return { ...m, referencedContextBlock: extracted.contextBlock };
         }
       }
       return m;
@@ -4745,11 +4774,18 @@ function formatConnectionError(
 ): string {
   const raw = error instanceof Error ? error.message : String(error);
   const causeCode = (error as { cause?: { code?: string } } | undefined)?.cause?.code;
+  const isLocal = connection.isLocal || (!connection.requiresApiKey && isLoopbackUrl(connection.baseUrl));
   if (
-    connection.isLocal &&
+    isLocal &&
     (causeCode === "ECONNREFUSED" || /ECONNREFUSED|fetch failed/iu.test(raw))
   ) {
-    return `无法连接到本地模型（${connection.baseUrl}），请确认已在外部手动启动服务。`;
+    let host = connection.baseUrl.replace(/\/+$/u, "");
+    try {
+      host = new URL(connection.baseUrl).host || host;
+    } catch {
+      // fallback
+    }
+    return `本地模型当前未启动（${host} 离线）。请在外部「本地模型」控制窗口手动启动模型后再发送，Vatre 不会自动拉起模型。`;
   }
   return raw;
 }

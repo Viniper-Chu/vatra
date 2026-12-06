@@ -6,7 +6,7 @@ import type {
   ConnectionTestResult,
   TurnUsage,
 } from "../../shared/protocol";
-import type { ResolvedLocalPolicy } from "../local-qwen-probe";
+import { isLoopbackUrl, type ResolvedLocalPolicy } from "../local-qwen-probe";
 
 export interface ToolSchemaDef {
   name: AgentToolName;
@@ -27,6 +27,7 @@ export interface ProviderStreamOptions {
   reasoningEffort: ReasoningEffort;
   messages: ChatMessage[];
   tools?: ToolSchemaDef[];
+  toolChoice?: "auto" | "none";
   extraSystemPrompt?: string;
   localPolicy?: ResolvedLocalPolicy;
   signal: AbortSignal;
@@ -55,7 +56,14 @@ export interface MultimodalUserPayload {
   images: MultimodalImagePart[];
 }
 
-export function resolveModelSupportsVision(connection: ConnectionConfig, modelId: string): boolean {
+export function resolveModelSupportsVision(
+  connection: ConnectionConfig,
+  modelId: string,
+  localPolicy?: ResolvedLocalPolicy,
+): boolean {
+  if ((connection.isLocal || isLoopbackUrl(connection.baseUrl)) && localPolicy?.visionEnabled !== undefined) {
+    return localPolicy.visionEnabled;
+  }
   const meta = connection.models.find((m) => m.id === modelId);
   return modelSupportsVision(modelId, meta);
 }
@@ -79,6 +87,10 @@ export function extractMultimodalPayload(
   }
   if (msg.content.trim()) {
     blocks.push(msg.content);
+  }
+  const refBlock = msg.referencedContextBlock?.trim();
+  if (refBlock && !msg.content.includes(refBlock)) {
+    blocks.push(refBlock);
   }
 
   const images: MultimodalImagePart[] = [];

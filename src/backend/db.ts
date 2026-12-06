@@ -263,6 +263,7 @@ export class VatreDatabase {
         content TEXT NOT NULL,
         quoted_text TEXT,
         referenced_files_json TEXT NOT NULL DEFAULT '[]',
+        referenced_context_block TEXT,
         attachments_json TEXT NOT NULL DEFAULT '[]',
         reasoning_raw TEXT,
         thinking_segments_json TEXT NOT NULL DEFAULT '[]',
@@ -381,6 +382,7 @@ export class VatreDatabase {
     this.ensureColumn("messages", "parent_id", "TEXT");
     this.ensureColumn("messages", "quoted_text", "TEXT");
     this.ensureColumn("messages", "referenced_files_json", "TEXT NOT NULL DEFAULT '[]'");
+    this.ensureColumn("messages", "referenced_context_block", "TEXT");
     this.ensureColumn("messages", "attachments_json", "TEXT NOT NULL DEFAULT '[]'");
     this.ensureColumn("messages", "tool_calls_json", "TEXT NOT NULL DEFAULT '[]'");
     this.ensureColumn("messages", "plan_handoffs_json", "TEXT");
@@ -1923,13 +1925,13 @@ export class VatreDatabase {
     this.db
       .prepare(`
         INSERT INTO messages (
-          id, session_id, parent_id, role, content, quoted_text, referenced_files_json, attachments_json,
+          id, session_id, parent_id, role, content, quoted_text, referenced_files_json, referenced_context_block, attachments_json,
           reasoning_raw, thinking_segments_json, tool_calls_json, plan_handoffs_json, agent_steps_json,
           workflow_mode, task_steps_json, question_records_json, artifact_ids_json, blind_verifications_json,
           subagent_runs_json,
           usage_json, connection_id, model_id, reasoning_effort, status, steered, error_text,
           created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `)
       .run(
         msg.id,
@@ -1939,6 +1941,7 @@ export class VatreDatabase {
         msg.content,
         msg.quotedText ?? null,
         JSON.stringify(msg.referencedFiles ?? []),
+        msg.referencedContextBlock ?? null,
         JSON.stringify(msg.attachments ?? []),
         msg.reasoningRaw ?? null,
         JSON.stringify(msg.thinkingSegments),
@@ -2743,6 +2746,9 @@ function rowToMessage(row: Record<string, unknown>): ChatMessage {
     content: String(row.content),
     quotedText: row.quoted_text == null ? undefined : String(row.quoted_text),
     referencedFiles: safeJsonParse<string[]>(row.referenced_files_json, []),
+    ...(row.referenced_context_block != null
+      ? { referencedContextBlock: String(row.referenced_context_block) }
+      : {}),
     ...(attachments.length > 0 ? { attachments } : {}),
     reasoningRaw: row.reasoning_raw == null ? undefined : String(row.reasoning_raw),
     thinkingSegments: safeJsonParse<ThinkingSegment[]>(row.thinking_segments_json, []),

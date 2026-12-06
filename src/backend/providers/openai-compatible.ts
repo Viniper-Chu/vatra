@@ -50,6 +50,7 @@ interface OpenAIChunk {
     prompt_ms?: number;
     predicted_n?: number;
     predicted_ms?: number;
+    predicted_per_second?: number;
   };
 }
 
@@ -146,15 +147,17 @@ function applyReasoningParams(
   if (isLocal && localPolicy) {
     const validEffort = localPolicy.supportedEfforts.includes(effort) ? effort : localPolicy.defaultEffort;
     const wireEffort = validEffort === "off" ? "none" : validEffort;
+    body.reasoning_effort = wireEffort;
     if (localPolicy.effortWireInTemplate) {
       body.chat_template_kwargs = {
         ...(localPolicy.templateKwargs ?? {}),
         reasoning_effort: wireEffort,
+        preserve_thinking: localPolicy.preserveReasoningHistory,
       };
-    } else {
-      body.reasoning_effort = wireEffort;
     }
-    if (validEffort !== "off" && localPolicy.thinkingSampling) {
+    if (validEffort === "off") {
+      Object.assign(body, localPolicy.nonThinkingSampling ?? { temperature: 0.6, top_p: 0.8, top_k: 20 });
+    } else if (localPolicy.thinkingSampling) {
       Object.assign(body, localPolicy.thinkingSampling);
     }
     return;
@@ -201,10 +204,15 @@ function toTurnUsage(usage?: OpenAIChunk["usage"], timings?: OpenAIChunk["timing
   const reasoningTokens = usage?.completion_tokens_details?.reasoning_tokens ?? 0;
   const promptMs = typeof timings?.prompt_ms === "number" && Number.isFinite(timings.prompt_ms) ? Math.round(timings.prompt_ms) : null;
   const predictedMs = typeof timings?.predicted_ms === "number" && timings.predicted_ms > 0 ? timings.predicted_ms : null;
-  const tokensPerSecond =
-    predictedMs !== null && outputTokens > 0
-      ? Math.round((outputTokens / (predictedMs / 1000)) * 10) / 10
-      : null;
+  const rawTps =
+    typeof timings?.predicted_per_second === "number" &&
+    Number.isFinite(timings.predicted_per_second) &&
+    timings.predicted_per_second > 0
+      ? timings.predicted_per_second
+      : predictedMs !== null && outputTokens > 0
+        ? outputTokens / (predictedMs / 1000)
+        : null;
+  const tokensPerSecond = rawTps !== null ? Math.round(rawTps * 10) / 10 : null;
   const cacheHitRate = inputTokens > 0 ? Math.min(1, Math.max(0, cacheReadTokens / inputTokens)) : null;
 
   return {
@@ -227,6 +235,7 @@ export const openAICompatibleAdapter: ProtocolAdapter = {
       reasoningEffort,
       messages,
       tools,
+      toolChoice,
       extraSystemPrompt,
       localPolicy,
       signal,
@@ -237,7 +246,7 @@ export const openAICompatibleAdapter: ProtocolAdapter = {
     const systemPrompt = buildSystemPrompt(localPolicy, extraSystemPrompt);
     const selectedModel = connection.models.find((m) => m.id === modelId);
     const hasTools = Boolean(tools && tools.length > 0);
-    const supportsVision = resolveModelSupportsVision(connection, modelId);
+    const supportsVision = resolveModelSupportsVision(connection, modelId, localPolicy);
 
     const body: Record<string, unknown> = {
       model: modelId,
@@ -262,6 +271,7 @@ export const openAICompatibleAdapter: ProtocolAdapter = {
                 parameters: t.inputSchema,
               },
             })),
+            ...(toolChoice ? { tool_choice: toolChoice } : {}),
             ...(isLocal && localPolicy ? { parallel_tool_calls: localPolicy.parallelToolCalls } : {}),
           }
         : {}),
@@ -280,12 +290,32 @@ export const openAICompatibleAdapter: ProtocolAdapter = {
     }
 
     const url = `${trimBaseUrl(connection.baseUrl)}/chat/completions`;
-    const res = await fetch(url, {
-      method: "POST",
-      headers,
-      body: JSON.stringify(body),
-      signal,
-    });
+    let res: Response;
+    try {
+      res = await fetch(url, {
+        method: "POST",
+        headers,
+        body: JSON.stringify(body),
+        signal,
+      });
+    } catch (error) {
+      if (isLocal && !connection.requiresApiKey) {
+        const raw = error instanceof Error ? error.message : String(error);
+        const causeCode = (error as { cause?: { code?: string } } | undefined)?.cause?.code;
+        if (causeCode === "ECONNREFUSED" || /ECONNREFUSED|fetch failed/iu.test(raw)) {
+          let host = trimBaseUrl(connection.baseUrl);
+          try {
+            host = new URL(connection.baseUrl).host || host;
+          } catch {
+            // fallback
+          }
+          throw new Error(
+            `本地模型当前未启动（${host} 离线）。请在外部「本地模型」控制窗口手动启动模型后再发送，Vatre 不会自动拉起模型。`,
+          );
+        }
+      }
+      throw error;
+    }
 
     if (!res.ok) {
       throw new Error(await readHttpErrorText(res));
