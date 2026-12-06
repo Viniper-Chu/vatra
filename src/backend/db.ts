@@ -228,6 +228,8 @@ export class VatreDatabase {
         sort_order INTEGER NOT NULL DEFAULT 0,
         draft_text TEXT NOT NULL DEFAULT '',
         active_leaf_id TEXT,
+        context_summary TEXT,
+        compacted_until_msg_id TEXT,
         created_at INTEGER NOT NULL,
         updated_at INTEGER NOT NULL
       );
@@ -351,6 +353,8 @@ export class VatreDatabase {
     this.ensureColumn("sessions", "sort_order", "INTEGER NOT NULL DEFAULT 0");
     this.ensureColumn("sessions", "draft_text", "TEXT NOT NULL DEFAULT ''");
     this.ensureColumn("sessions", "active_leaf_id", "TEXT");
+    this.ensureColumn("sessions", "context_summary", "TEXT");
+    this.ensureColumn("sessions", "compacted_until_msg_id", "TEXT");
 
     this.ensureColumn("messages", "parent_id", "TEXT");
     this.ensureColumn("messages", "quoted_text", "TEXT");
@@ -1370,6 +1374,19 @@ export class VatreDatabase {
     return this.getSessionSummary(sessionId, runningSessionIds);
   }
 
+  saveSessionCompaction(
+    sessionId: string,
+    summaryText: string | null,
+    compactedUntilMsgId: string | null,
+  ): void {
+    const now = Date.now();
+    this.db
+      .prepare(
+        "UPDATE sessions SET context_summary = ?, compacted_until_msg_id = ?, updated_at = ? WHERE id = ?",
+      )
+      .run(summaryText, compactedUntilMsgId, now, sessionId);
+  }
+
   updateSessionModel(
     sessionId: string,
     patch: {
@@ -1625,6 +1642,9 @@ export class VatreDatabase {
     const queuedMessages = this.listQueuedMessages(sessionId);
     const checkpoints = this.listCheckpoints(sessionId);
     const artifacts = this.listArtifacts(sessionId);
+    const compactRow = this.db
+      .prepare("SELECT context_summary, compacted_until_msg_id FROM sessions WHERE id = ?")
+      .get(sessionId) as { context_summary?: string | null; compacted_until_msg_id?: string | null } | undefined;
     const hasInterrupted = branchView.visibleMessages.some((m) => m.status === "interrupted") || summary.hasInterrupted;
     return {
       summary: {
@@ -1641,6 +1661,8 @@ export class VatreDatabase {
       artifacts,
       pendingApproval: null,
       pendingQuestion: null,
+      contextSummary: compactRow?.context_summary ?? null,
+      compactedUntilMessageId: compactRow?.compacted_until_msg_id ?? null,
     };
   }
 
@@ -2322,6 +2344,7 @@ function rowToSessionSummary(
     activeLeafId: row.active_leaf_id == null ? null : String(row.active_leaf_id),
     queuedCount,
     hasInterrupted,
+    hasContextSummary: Boolean(row.context_summary),
     isRunning: runningSessionIds.has(id),
     createdAt: Number(row.created_at),
     updatedAt: Number(row.updated_at),

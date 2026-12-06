@@ -184,6 +184,102 @@ before(async () => {
         return;
       }
 
+      if (system.includes("[上下文压缩助手]")) {
+        res.write(
+          `data: ${JSON.stringify({
+            choices: [
+              {
+                delta: {
+                  content: "【阶段摘要】已完成无绑定工作区桌面文件写入与权限链路核验，后续可继续记忆读写。",
+                },
+              },
+            ],
+            usage: { prompt_tokens: 90, completion_tokens: 26 },
+          })}\n\n`,
+        );
+        res.write("data: [DONE]\n\n");
+        res.end();
+        return;
+      }
+
+      if (lastUserStr.includes("UNBOUND_GENERAL_AGENT_CHECK")) {
+        if (lastMsg.role !== "tool") {
+          res.write(
+            `data: ${JSON.stringify({
+              choices: [
+                {
+                  delta: {
+                    reasoning_content: "未绑定工作区时，工作区工具会自动落位到默认代理沙盒目录 agent-workspace。",
+                    tool_calls: [
+                      {
+                        index: 0,
+                        id: "unbound_write_1",
+                        type: "function",
+                        function: {
+                          name: "write_file",
+                          arguments: JSON.stringify({
+                            path: "general-task.txt",
+                            content: "Vatre general desktop agent ok\n",
+                          }),
+                        },
+                      },
+                      {
+                        index: 1,
+                        id: "unbound_cmd_2",
+                        type: "function",
+                        function: {
+                          name: "run_command",
+                          arguments: JSON.stringify({
+                            command: "cat general-task.txt",
+                          }),
+                        },
+                      },
+                    ],
+                  },
+                },
+              ],
+              usage: { prompt_tokens: 150, completion_tokens: 38 },
+            })}\n\n`,
+          );
+          res.write("data: [DONE]\n\n");
+          res.end();
+          return;
+        }
+        res.write(
+          `data: ${JSON.stringify({
+            choices: [
+              {
+                delta: {
+                  content: "通用桌面任务已完成，输出内容已写入 [general-task.txt](general-task.txt)。",
+                },
+              },
+            ],
+            usage: { prompt_tokens: 190, completion_tokens: 34 },
+          })}\n\n`,
+        );
+        res.write("data: [DONE]\n\n");
+        res.end();
+        return;
+      }
+
+      if (lastUserStr.includes("COMPACT_CHECK")) {
+        res.write(
+          `data: ${JSON.stringify({
+            choices: [
+              {
+                delta: {
+                  content: "已收到多轮上下文确认信息。",
+                },
+              },
+            ],
+            usage: { prompt_tokens: 110, completion_tokens: 18 },
+          })}\n\n`,
+        );
+        res.write("data: [DONE]\n\n");
+        res.end();
+        return;
+      }
+
       if (lastUserStr.includes("ADAPTIVE_STEPS_CHECK")) {
         if (lastMsg.role !== "tool") {
           res.write(
@@ -749,4 +845,163 @@ test("6. 默认模式自适应 update_steps 实时规划与 workspace.fileAction
   await dispatchRpc(ctx, "settings.update", { sidebarWidth: 316 });
   const bootAfterResize = await dispatchRpc(ctx, "bootstrap.load", {});
   assert.equal(bootAfterResize.settings.sidebarWidth, 316);
+});
+
+test("7. 通用无绑定工作区 Agent 工具闭环、Claude 式层级记忆与上下文压缩", async () => {
+  const { connection } = await dispatchRpc(ctx, "connections.save", {
+    name: "Mock General Memory",
+    presetId: "openai",
+    protocol: "openai-chat",
+    baseUrl: `http://127.0.0.1:${mockPort}/v1`,
+    models: [{ id: "mock-stage4-model", label: "Mock Stage4", supportedEfforts: ["off", "low", "high"] }],
+    defaultModelId: "mock-stage4-model",
+    requiresApiKey: true,
+    apiKey: "test-key",
+    enabled: true,
+  });
+
+  // 场景 A：无绑定工作区 (workspaceDir: null) + full 权限，仍可调用通用读写、终端、联网与记忆工具
+  const unbound = await dispatchRpc(ctx, "sessions.create", {
+    connectionId: connection.id,
+    modelId: "mock-stage4-model",
+    reasoningEffort: "low",
+    workspaceDir: null,
+    permissionMode: "full",
+  });
+  const unboundSid = unbound.summary.id;
+  assert.equal(unbound.summary.workspaceDir, null);
+
+  const waitDone = (sessionId: string) =>
+    new Promise<string>((resolve, reject) => {
+      const off = runs.subscribe(sessionId, (ev) => {
+        if (ev.type === "run.completed") {
+          off();
+          resolve(ev.messageId);
+        } else if (ev.type === "run.error") {
+          off();
+          reject(new Error(ev.errorText));
+        }
+      });
+    });
+
+  const reqIdxBefore = recordedReqs.length;
+  const done1 = waitDone(unboundSid);
+  await dispatchRpc(ctx, "chat.send", {
+    sessionId: unboundSid,
+    content: "UNBOUND_GENERAL_AGENT_CHECK 请在默认工作区写入测试文件并读取确认",
+  });
+  await done1;
+
+  const unboundReq = recordedReqs[reqIdxBefore];
+  assert.ok(unboundReq, "无绑定会话应向模型发送请求");
+  for (const requiredTool of [
+    "write_file",
+    "run_command",
+    "read_file",
+    "web_search",
+    "web_fetch",
+    "memory_manage",
+    "update_steps",
+  ]) {
+    assert.ok(
+      unboundReq.toolNames.includes(requiredTool),
+      `无绑定默认模式常驻工具集应包含 ${requiredTool}`,
+    );
+  }
+
+  const defaultWsFile = join(db.dataDir, "agent-workspace", "general-task.txt");
+  assert.equal(existsSync(defaultWsFile), true, "无绑定会话应将文件写入 dataDir/agent-workspace");
+
+  const previewGeneral = await dispatchRpc(ctx, "workspace.fileAction", {
+    sessionId: unboundSid,
+    filePath: "general-task.txt",
+    action: "preview",
+  });
+  assert.equal(previewGeneral.ok, true);
+  assert.ok(previewGeneral.textContent?.includes("Vatre general desktop agent ok"));
+
+  // 场景 B：Claude Code 式层级规则 (CLAUDE.md) + 全局/项目 MEMORY.md 与主题文件保存/注入/删除
+  const memWsDir = join(tmpRoot, "memory-workspace");
+  mkdirSync(memWsDir, { recursive: true });
+  writeFileSync(join(memWsDir, "CLAUDE.md"), "# 团队规范\n项目专属准则：优先使用原生工具链。\n", "utf8");
+
+  await dispatchRpc(ctx, "sessions.updateAccess", {
+    sessionId: unboundSid,
+    workspaceDir: memWsDir,
+    permissionMode: "full",
+  });
+
+  await dispatchRpc(ctx, "memory.save", {
+    scope: "global",
+    workspaceDir: memWsDir,
+    slug: "feedback-concise",
+    type: "feedback",
+    name: "回答精炼且附文件链接",
+    description: "全局协作反馈偏好",
+    content: "每次回答先给直接结论，并附 clickable 文件路径。",
+  });
+  await dispatchRpc(ctx, "memory.save", {
+    scope: "project",
+    workspaceDir: memWsDir,
+    slug: "proj-toolchain",
+    type: "project",
+    name: "导数项目架构约定",
+    description: "项目架构长期记忆",
+    content: "优先走 SymPy 符号校验并同步检查前后端契约。",
+  });
+
+  const listed = await dispatchRpc(ctx, "memory.list", { workspaceDir: memWsDir });
+  assert.ok(listed.globalEntries.some((e) => e.slug === "feedback-concise"));
+  assert.ok(listed.projectEntries.some((e) => e.slug === "proj-toolchain"));
+  assert.ok(listed.ruleFiles.some((r) => r.label.includes("CLAUDE.md")));
+
+  // 再发送 2 轮对话验证记忆注入与上下文压缩前置轮次
+  const memReqIdx = recordedReqs.length;
+  const done2 = waitDone(unboundSid);
+  await dispatchRpc(ctx, "chat.send", {
+    sessionId: unboundSid,
+    content: "COMPACT_CHECK 第一轮记忆与规则核对",
+  });
+  await done2;
+
+  const memReq = recordedReqs[memReqIdx];
+  assert.ok(memReq?.system.includes("[全局长期记忆索引 (global)]"), "system prompt 应注入全局记忆索引");
+  assert.ok(memReq?.system.includes("[当前项目记忆索引 (project)]"), "system prompt 应注入项目记忆索引");
+  assert.ok(memReq?.system.includes("项目专属准则：优先使用原生工具链"), "system prompt 应注入工作区 CLAUDE.md");
+
+  const done3 = waitDone(unboundSid);
+  await dispatchRpc(ctx, "chat.send", {
+    sessionId: unboundSid,
+    content: "COMPACT_CHECK 第二轮上下文扩充",
+  });
+  await done3;
+
+  // 场景 C：手动触发 chat.compact 浓缩上下文并持久化恢复
+  const compactRes = await dispatchRpc(ctx, "chat.compact", {
+    sessionId: unboundSid,
+    focusHint: "保留测试写入路径",
+  });
+  assert.equal(compactRes.ok, true);
+  assert.ok(compactRes.summaryText.includes("【阶段摘要】"));
+  assert.ok(compactRes.compactedCount >= 1);
+  assert.equal(compactRes.session.summary.hasContextSummary, true);
+  assert.equal(compactRes.session.contextSummary, compactRes.summaryText);
+
+  const reloadedAfterCompact = await dispatchRpc(ctx, "sessions.get", { sessionId: unboundSid });
+  assert.equal(reloadedAfterCompact.summary.hasContextSummary, true);
+  assert.equal(reloadedAfterCompact.contextSummary, compactRes.summaryText);
+
+  // 验证 memory.delete 清理记忆条目
+  const afterDelGlobal = await dispatchRpc(ctx, "memory.delete", {
+    scope: "global",
+    slug: "feedback-concise",
+    workspaceDir: memWsDir,
+  });
+  assert.equal(afterDelGlobal.globalEntries.some((e) => e.slug === "feedback-concise"), false);
+  const afterDelProj = await dispatchRpc(ctx, "memory.delete", {
+    scope: "project",
+    slug: "proj-toolchain",
+    workspaceDir: memWsDir,
+  });
+  assert.equal(afterDelProj.projectEntries.some((e) => e.slug === "proj-toolchain"), false);
 });

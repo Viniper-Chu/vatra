@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import type { ProjectIconKind, ProjectSummary, SessionSummary, SidebarSortMode } from "../../shared/protocol";
 import {
+  AsymmetricInfinityMark,
   AutomationClockIcon,
   BookOpenIcon,
   CheckIcon,
@@ -400,9 +401,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
         }}
       >
         {s.isRunning ? (
-          <span className="v-dot v-dot-pulse" title="正在生成" />
+          <span className="v-session-infinity" data-tip="正在思考与执行">
+            <AsymmetricInfinityMark size={15} active />
+          </span>
         ) : s.hasInterrupted ? (
-          <span className="v-dot v-dot-warn" title="上次中断未完成" />
+          <span className="v-dot v-dot-warn" data-tip="上次中断未完成" />
         ) : null}
 
         {isEditing ? (
@@ -424,7 +427,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             }}
           />
         ) : (
-          <span className="v-session-title" title={s.title}>
+          <span className="v-session-title" data-tip={s.title} data-tip-sub={s.effectiveWorkspaceDir ?? undefined}>
             {s.title}
           </span>
         )}
@@ -560,7 +563,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         <button
           type="button"
           className="v-ghost-btn v-icon-btn v-no-drag"
-          title="收起侧栏"
+          data-tip="收起侧栏"
           aria-label="收起侧栏"
           onClick={onToggleCollapse}
         >
@@ -574,6 +577,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
           type="button"
           className="v-ghost-btn v-nav-item"
           data-active={mainSurface === "chat" && !activeSessionId ? "true" : "false"}
+          data-tip="发起新对话"
+          data-kbd="⌘N"
           onClick={() => {
             onChangeMainSurface("chat");
             onNewSession(null);
@@ -590,6 +595,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           type="button"
           className="v-ghost-btn v-nav-item"
           data-active={mainSurface === "automations" ? "true" : "false"}
+          data-tip="定时自动任务与巡检规则"
           onClick={() => onChangeMainSurface("automations")}
         >
           <span className="v-nav-item-left">
@@ -605,6 +611,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           type="button"
           className="v-ghost-btn v-nav-item"
           data-active={mainSurface === "extensions" ? "true" : "false"}
+          data-tip="管理内置技能、目录规则与 MCP 工具"
           onClick={() => onChangeMainSurface("extensions")}
         >
           <span className="v-nav-item-left">
@@ -1068,7 +1075,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
         <button
           type="button"
           className="v-ghost-btn v-icon-btn"
-          title="设置 (⌘,)"
+          data-tip="打开设置"
+          data-kbd="⌘,"
           aria-label="设置"
           onClick={onOpenSettings}
         >

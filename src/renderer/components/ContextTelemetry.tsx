@@ -7,6 +7,7 @@ interface ContextTelemetryProps {
   model?: ModelDescriptor;
   isRunning: boolean;
   onOpenUsageAnalytics?: () => void;
+  onCompactContext?: () => void;
 }
 
 export const ContextTelemetry: React.FC<ContextTelemetryProps> = ({
@@ -14,20 +15,46 @@ export const ContextTelemetry: React.FC<ContextTelemetryProps> = ({
   model,
   isRunning,
   onOpenUsageAnalytics,
+  onCompactContext,
 }) => {
-  const [open, setOpen] = useState(false);
+  const [pinnedOpen, setPinnedOpen] = useState(false);
+  const [hoverOpen, setHoverOpen] = useState(false);
+  const open = pinnedOpen || hoverOpen;
   const wrapRef = useRef<HTMLDivElement>(null);
+  const hoverTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
-    if (!open) return;
+    if (!pinnedOpen) return;
     const onDown = (e: MouseEvent) => {
       if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) {
-        setOpen(false);
+        setPinnedOpen(false);
       }
     };
     window.addEventListener("mousedown", onDown);
     return () => window.removeEventListener("mousedown", onDown);
-  }, [open]);
+  }, [pinnedOpen]);
+
+  useEffect(() => {
+    return () => {
+      if (hoverTimerRef.current !== null) window.clearTimeout(hoverTimerRef.current);
+    };
+  }, []);
+
+  const scheduleHoverOpen = () => {
+    if (hoverTimerRef.current !== null) window.clearTimeout(hoverTimerRef.current);
+    hoverTimerRef.current = window.setTimeout(() => {
+      hoverTimerRef.current = null;
+      setHoverOpen(true);
+    }, 150);
+  };
+
+  const scheduleHoverClose = () => {
+    if (hoverTimerRef.current !== null) window.clearTimeout(hoverTimerRef.current);
+    hoverTimerRef.current = window.setTimeout(() => {
+      hoverTimerRef.current = null;
+      setHoverOpen(false);
+    }, 180);
+  };
 
   const stats = useMemo(() => {
     const usages: TurnUsage[] = [];
@@ -86,14 +113,19 @@ export const ContextTelemetry: React.FC<ContextTelemetryProps> = ({
   const maxSpeed = stats.speedSeries.length ? Math.max(...stats.speedSeries) : 0;
 
   return (
-    <div ref={wrapRef} style={{ position: "relative" }}>
+    <div
+      ref={wrapRef}
+      className="v-telemetry-trigger-wrap"
+      style={{ position: "relative" }}
+      onMouseEnter={scheduleHoverOpen}
+      onMouseLeave={scheduleHoverClose}
+    >
       <button
         type="button"
         className="v-ghost-btn v-icon-btn"
         data-active={open ? "true" : "false"}
-        title={titleText}
-        aria-label="上下文与速率统计"
-        onClick={() => setOpen((o) => !o)}
+        aria-label={titleText}
+        onClick={() => setPinnedOpen((o) => !o)}
       >
         <svg width={17} height={17} viewBox="0 0 20 20" aria-hidden="true">
           <circle
@@ -223,19 +255,38 @@ export const ContextTelemetry: React.FC<ContextTelemetryProps> = ({
             </div>
           ) : null}
 
-          {onOpenUsageAnalytics ? (
+          {onCompactContext || onOpenUsageAnalytics ? (
             <div className="v-popover-subsec" style={{ marginTop: 8 }}>
-              <button
-                type="button"
-                className="v-popover-item"
-                style={{ color: "var(--accent)", fontSize: 12, padding: "5px 8px" }}
-                onClick={() => {
-                  setOpen(false);
-                  onOpenUsageAnalytics();
-                }}
-              >
-                <span>查看全部模型用量与 Token…</span>
-              </button>
+              {onCompactContext && messages.length > 0 ? (
+                <button
+                  type="button"
+                  className="v-popover-item"
+                  style={{ fontSize: 12, padding: "5px 8px" }}
+                  disabled={isRunning}
+                  onClick={() => {
+                    setPinnedOpen(false);
+                    setHoverOpen(false);
+                    onCompactContext();
+                  }}
+                >
+                  <span>压缩上下文整理记忆</span>
+                  <span className="v-plus-hotkey">/compact</span>
+                </button>
+              ) : null}
+              {onOpenUsageAnalytics ? (
+                <button
+                  type="button"
+                  className="v-popover-item"
+                  style={{ color: "var(--accent)", fontSize: 12, padding: "5px 8px" }}
+                  onClick={() => {
+                    setPinnedOpen(false);
+                    setHoverOpen(false);
+                    onOpenUsageAnalytics();
+                  }}
+                >
+                  <span>查看全部模型用量与 Token…</span>
+                </button>
+              ) : null}
             </div>
           ) : null}
         </div>

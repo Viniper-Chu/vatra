@@ -1,7 +1,8 @@
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, statSync } from "node:fs";
-import { basename, extname, isAbsolute, resolve } from "node:path";
+import { homedir } from "node:os";
+import { basename, extname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { resolveLatestDescendantLeafId } from "../shared/branch-tree";
 import { VENDOR_PRESETS, type ReasoningEffort } from "../shared/model-presets";
@@ -19,10 +20,23 @@ import { readWorkspaceRuleFile, saveWorkspaceRuleOrSkill, scanDiscoveredSkills }
 import type { SecretStore } from "./keychain";
 import { isLoopbackUrl, probeConnectionStatus, resolveLocalPolicy } from "./local-qwen-probe";
 import { probeMcpServer } from "./mcp-client";
+import {
+  deleteMemoryEntry,
+  discoverContextRuleFiles,
+  listMemoryEntriesForScope,
+  resolveMemoryScopeDir,
+  saveMemoryEntry,
+} from "./memory-store";
 import { getProtocolAdapter } from "./providers";
 import { searchLocalQuestionBank } from "./question-bank";
 import type { RunManager } from "./run-manager";
-import { isSensitivePath, resolveWorkspaceTarget, searchWorkspaceFiles } from "./workspace-tools";
+import {
+  ensureDefaultAgentWorkspace,
+  isCredentialSecretPath,
+  isSensitivePath,
+  resolveWorkspaceTarget,
+  searchWorkspaceFiles,
+} from "./workspace-tools";
 import { cleanupSandboxWorktree, enableSandbox, inspectSandbox, resolveSandbox } from "./worktree-sandbox";
 
 export interface RpcContext {
@@ -779,16 +793,23 @@ export async function dispatchRpc<M extends RpcMethod>(
 
     case "workspace.fileAction": {
       const p = params as VatreRpcMap["workspace.fileAction"]["params"];
-      const workspaceRoot = p.sessionId
-        ? ctx.db.getSessionSummary(p.sessionId, runningIds)?.effectiveWorkspaceDir ?? null
-        : null;
+      const summary = p.sessionId ? ctx.db.getSessionSummary(p.sessionId, runningIds) : undefined;
+      const boundWorkspaceRoot =
+        summary?.effectiveWorkspaceDir && existsSync(summary.effectiveWorkspaceDir)
+          ? summary.effectiveWorkspaceDir
+          : null;
+      const workspaceRoot = boundWorkspaceRoot ?? (p.sessionId ? ensureDefaultAgentWorkspace(ctx.db.dataDir) : null);
       const rawInput = (p.filePath ?? "").trim().replace(/^@/u, "");
       if (!rawInput) {
         throw new Error("文件路径不能为空。");
       }
 
       let candidate = rawInput;
-      if (rawInput.startsWith("file://")) {
+      if (candidate === "~") {
+        candidate = homedir();
+      } else if (candidate.startsWith("~/")) {
+        candidate = join(homedir(), candidate.slice(2));
+      } else if (rawInput.startsWith("file://")) {
         try {
           candidate = fileURLToPath(rawInput);
         } catch {
@@ -821,7 +842,7 @@ export async function dispatchRpc<M extends RpcMethod>(
       }
 
       if (
-        isSensitivePath(absPath, true) ||
+        isCredentialSecretPath(absPath) ||
         /^\/(?:etc|private\/etc|System\/Library\/Keychains|Library\/Keychains)(?:\/|$)/iu.test(absPath)
       ) {
         throw new Error(`出于安全策略，已拦截敏感文件访问：${basename(absPath)}`);
@@ -1042,9 +1063,87 @@ export async function dispatchRpc<M extends RpcMethod>(
       return (await ctx.runs.resumeInterrupted(p.sessionId, p.assistantMessageId)) as VatreRpcMap[M]["result"];
     }
 
+    case "memory.list": {
+      const p = params as VatreRpcMap["memory.list"]["params"];
+      const wsDir =
+        p.workspaceDir && existsSync(p.workspaceDir) ? p.workspaceDir : null;
+      return {
+        globalEntries: listMemoryEntriesForScope({ dataDir: ctx.db.dataDir, scope: "global" }),
+        projectEntries: listMemoryEntriesForScope({
+          dataDir: ctx.db.dataDir,
+          scope: "project",
+          workspaceDir: wsDir,
+          projectId: p.projectId,
+        }),
+        ruleFiles: discoverContextRuleFiles(wsDir),
+        memoryRootDir: resolveMemoryScopeDir({ dataDir: ctx.db.dataDir, scope: "global" })!,
+        projectMemoryDir: resolveMemoryScopeDir({
+          dataDir: ctx.db.dataDir,
+          scope: "project",
+          workspaceDir: wsDir,
+          projectId: p.projectId,
+        }),
+      } as VatreRpcMap[M]["result"];
+    }
+
+    case "memory.save": {
+      const p = params as VatreRpcMap["memory.save"]["params"];
+      const wsDir =
+        p.workspaceDir && existsSync(p.workspaceDir) ? p.workspaceDir : null;
+      const entry = saveMemoryEntry({
+        dataDir: ctx.db.dataDir,
+        scope: p.scope,
+        workspaceDir: wsDir,
+        projectId: p.projectId,
+        slug: p.slug,
+        type: p.type,
+        name: p.name,
+        description: p.description,
+        content: p.content,
+      });
+      return {
+        entry,
+        globalEntries: listMemoryEntriesForScope({ dataDir: ctx.db.dataDir, scope: "global" }),
+        projectEntries: listMemoryEntriesForScope({
+          dataDir: ctx.db.dataDir,
+          scope: "project",
+          workspaceDir: wsDir,
+          projectId: p.projectId,
+        }),
+      } as VatreRpcMap[M]["result"];
+    }
+
+    case "memory.delete": {
+      const p = params as VatreRpcMap["memory.delete"]["params"];
+      const wsDir =
+        p.workspaceDir && existsSync(p.workspaceDir) ? p.workspaceDir : null;
+      deleteMemoryEntry({
+        dataDir: ctx.db.dataDir,
+        scope: p.scope,
+        slug: p.slug,
+        workspaceDir: wsDir,
+        projectId: p.projectId,
+      });
+      return {
+        deletedSlug: p.slug,
+        globalEntries: listMemoryEntriesForScope({ dataDir: ctx.db.dataDir, scope: "global" }),
+        projectEntries: listMemoryEntriesForScope({
+          dataDir: ctx.db.dataDir,
+          scope: "project",
+          workspaceDir: wsDir,
+          projectId: p.projectId,
+        }),
+      } as VatreRpcMap[M]["result"];
+    }
+
     case "chat.blindVerify": {
       const p = params as VatreRpcMap["chat.blindVerify"]["params"];
       return (await ctx.runs.blindVerify(p.sessionId, p.assistantMessageId)) as VatreRpcMap[M]["result"];
+    }
+
+    case "chat.compact": {
+      const p = params as VatreRpcMap["chat.compact"]["params"];
+      return (await ctx.runs.compactSession(p.sessionId, p.focusHint)) as VatreRpcMap[M]["result"];
     }
 
     default: {

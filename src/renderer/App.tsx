@@ -40,6 +40,7 @@ import { AutomationsView } from "./components/AutomationsView";
 import { Composer, type DraftModelConfig } from "./components/Composer";
 import { ExtensionsView } from "./components/ExtensionsView";
 import { GoalBanner } from "./components/GoalBanner";
+import { GlobalTooltipLayer } from "./components/HoverTooltip";
 import {
   FolderIcon,
   GitBranchSandboxIcon,
@@ -872,6 +873,9 @@ export const App: React.FC = () => {
       window.removeEventListener("mousemove", onMove);
       window.removeEventListener("mouseup", onUp);
       document.body.removeAttribute("data-col-resizing");
+      if (latestWidth !== (settings.sidebarWidth || 248)) {
+        setSettings((prev) => ({ ...prev, sidebarWidth: latestWidth }));
+      }
       setSidebarDragWidth(null);
       if (latestWidth !== (settings.sidebarWidth || 248)) {
         void handleUpdateSettings({ sidebarWidth: latestWidth });
@@ -1461,6 +1465,12 @@ export const App: React.FC = () => {
     [activeSession?.summary.id],
   );
 
+  const handleCompactSession = async () => {
+    if (!activeSession || activeSession.summary.isRunning) return;
+    const res = await callRpc("chat.compact", { sessionId: activeSession.summary.id });
+    setActiveSession(res.session);
+  };
+
   const handleFileAction = async (
     filePath: string,
     action: "preview" | "open" | "reveal",
@@ -1810,7 +1820,7 @@ export const App: React.FC = () => {
                 <button
                   type="button"
                   className="v-ghost-btn v-icon-btn"
-                  title="展开侧栏"
+                  data-tip="展开侧栏"
                   aria-label="展开侧栏"
                   onClick={() => void handleToggleSidebar()}
                 >
@@ -1819,7 +1829,8 @@ export const App: React.FC = () => {
                 <button
                   type="button"
                   className="v-ghost-btn v-icon-btn"
-                  title="新建对话 (⌘N)"
+                  data-tip="新建对话"
+                  data-kbd="⌘N"
                   aria-label="新建对话"
                   onClick={() => void handleNewSession(null)}
                 >
@@ -1983,7 +1994,8 @@ export const App: React.FC = () => {
               className="v-ghost-btn v-icon-btn"
               data-active={workbenchOpen ? "true" : "false"}
               style={{ width: 30, height: 30, position: "relative" }}
-              title="切换右侧辅助工作台 (⌘B)"
+              data-tip="切换右侧辅助工作台"
+              data-kbd="⌘B"
               aria-label="切换右侧辅助工作台"
               onClick={() => setWorkbenchOpen((o) => !o)}
             >
@@ -2038,6 +2050,7 @@ export const App: React.FC = () => {
               checkpoints={activeSession?.checkpoints ?? []}
               artifacts={activeSession?.artifacts ?? []}
               workspaceDir={effectiveWorkspaceDir}
+              contextSummary={activeSession?.contextSummary}
               pendingApproval={activeSession?.pendingApproval ?? null}
               pendingQuestion={activeSession?.pendingQuestion ?? null}
               modelLabel={currentModel?.label ?? currentModel?.id}
@@ -2100,6 +2113,7 @@ export const App: React.FC = () => {
               onStop={handleStop}
               onRefreshStatus={handleRefreshStatus}
               onOpenSettings={(tab) => openSettingsAt(tab ?? "connections")}
+              onCompactSession={handleCompactSession}
             />
           </>
         )}
@@ -2147,6 +2161,8 @@ export const App: React.FC = () => {
         settings={settings}
         connections={connections}
         modelCombos={modelCombos}
+        workspaceDir={effectiveWorkspaceDir}
+        projectId={activeSession?.summary.projectId ?? null}
         onClose={() => setSettingsOpen(false)}
         onUpdateTheme={handleUpdateTheme}
         onUpdateDefaultPermission={handleUpdateDefaultPermission}
@@ -2157,6 +2173,9 @@ export const App: React.FC = () => {
         onDeleteConnection={handleDeleteConnection}
         onTestConnection={(params) => callRpc("connections.test", params)}
         onQueryUsage={(range) => callRpc("usage.query", { range })}
+        onListMemories={(params) => callRpc("memory.list", params)}
+        onSaveMemory={(params) => callRpc("memory.save", params)}
+        onDeleteMemory={(params) => callRpc("memory.delete", params)}
       />
 
       <ProjectSettingsModal
@@ -2165,6 +2184,8 @@ export const App: React.FC = () => {
         onPickDirectory={pickProjectDirectory}
         onSave={handleUpdateProject}
       />
+
+      <GlobalTooltipLayer />
     </div>
   );
 };

@@ -70,6 +70,40 @@ const SLASH_WORKFLOWS: Array<{
   },
 ];
 
+type SlashCommandItem =
+  | {
+      command: string;
+      kind: "mode";
+      mode: Exclude<WorkflowMode, "default">;
+      title: string;
+      description: string;
+    }
+  | {
+      command: string;
+      kind: "action";
+      action: "compact" | "memory";
+      title: string;
+      description: string;
+    };
+
+const SLASH_COMMANDS: SlashCommandItem[] = [
+  ...SLASH_WORKFLOWS.map((wf) => ({ ...wf, kind: "mode" as const })),
+  {
+    command: "/compact",
+    kind: "action",
+    action: "compact",
+    title: "压缩上下文 (/compact)",
+    description: "把较早对话折叠归纳为精炼摘要，释放窗口容量",
+  },
+  {
+    command: "/memory",
+    kind: "action",
+    action: "memory",
+    title: "分层记忆 (/memory)",
+    description: "查看与管理 Claude 式全局/项目长期记忆与规则",
+  },
+];
+
 const WORKFLOW_BANNER_META: Record<Exclude<WorkflowMode, "default">, { label: string; hint: string }> = {
   plan: { label: "规划模式", hint: "只读探索后于右侧工作台确认再执行" },
   goal: { label: "目标模式", hint: "设定标准并自动复核直至全部达标" },
@@ -134,6 +168,7 @@ interface ComposerProps {
   onStop: () => Promise<void>;
   onRefreshStatus: (connectionId: string) => Promise<void>;
   onOpenSettings: (tab?: SettingsTab) => void;
+  onCompactSession?: () => Promise<void>;
 }
 
 export const Composer: React.FC<ComposerProps> = ({
@@ -170,6 +205,7 @@ export const Composer: React.FC<ComposerProps> = ({
   onStop,
   onRefreshStatus,
   onOpenSettings,
+  onCompactSession,
 }) => {
   const [modelMenuOpen, setModelMenuOpen] = useState(false);
   const [permMenuOpen, setPermMenuOpen] = useState(false);
@@ -263,22 +299,28 @@ export const Composer: React.FC<ComposerProps> = ({
   const slashTypedMatch = /^\s*\/([a-z\u4e00-\u9fff-]*)$/iu.exec(draftText);
   const slashQuery = slashTypedMatch ? slashTypedMatch[1].toLowerCase() : "";
   const filteredSlashCommands = slashTypedMatch
-    ? SLASH_WORKFLOWS.filter(
+    ? SLASH_COMMANDS.filter(
         (c) =>
           c.command.slice(1).startsWith(slashQuery) ||
-          c.mode.startsWith(slashQuery) ||
+          (c.kind === "mode" ? c.mode.startsWith(slashQuery) : c.action.startsWith(slashQuery)) ||
           c.title.toLowerCase().includes(slashQuery),
       )
-    : SLASH_WORKFLOWS;
+    : SLASH_COMMANDS;
   const showSlashFromTyping = Boolean(slashTypedMatch && filteredSlashCommands.length > 0);
 
   useEffect(() => {
     setSlashIndex(0);
   }, [slashQuery]);
 
-  const applySlashCommand = (item: (typeof SLASH_WORKFLOWS)[number]) => {
-    onChangeWorkflowMode(item.mode);
-    if (/^\s*\/[a-z-]*$/iu.test(draftText)) {
+  const applySlashCommand = (item: SlashCommandItem) => {
+    if (item.kind === "mode") {
+      onChangeWorkflowMode(item.mode);
+    } else if (item.action === "memory") {
+      onOpenSettings("memory");
+    } else if (item.action === "compact") {
+      void onCompactSession?.();
+    }
+    if (/^\s*\/[a-z\u4e00-\u9fff-]*$/iu.test(draftText)) {
       onDraftChange("");
     }
     window.requestAnimationFrame(() => textareaRef.current?.focus());
@@ -420,7 +462,7 @@ export const Composer: React.FC<ComposerProps> = ({
         {showSlashFromTyping ? (
           <div className="v-popover v-slash-popover" data-origin="bottom-left">
             {filteredSlashCommands.map((cmd, idx) => {
-              const isSelected = workflowMode === cmd.mode;
+              const isSelected = cmd.kind === "mode" && workflowMode === cmd.mode;
               return (
                 <button
                   key={cmd.command}
@@ -758,7 +800,8 @@ export const Composer: React.FC<ComposerProps> = ({
                 data-mode-active={workflowMode !== "default" ? "true" : "false"}
                 style={{ width: 28, height: 28, position: "relative" }}
                 disabled={attachmentBusy}
-                title="添加文件与切换对话模式"
+                data-tip="添加文件、绑定目录或切换模式"
+                data-kbd="/"
                 aria-label="添加文件与模式菜单"
                 onClick={() => {
                   setModelMenuOpen(false);
@@ -879,10 +922,15 @@ export const Composer: React.FC<ComposerProps> = ({
                 type="button"
                 className="v-ghost-btn v-model-trigger"
                 data-active={modelMenuOpen ? "true" : "false"}
-                title={
+                data-tip={
                   activeCombo
-                    ? `自定义组合：${activeCombo.name}（${activeCombo.plannerModelId} → ${activeCombo.executorModelId}）`
-                    : "选择模型或规划执行组合"
+                    ? `自定义组合：${activeCombo.name}`
+                    : `当前模型：${currentModel?.label ?? currentModel?.id ?? "未选择"}`
+                }
+                data-tip-sub={
+                  activeCombo
+                    ? `${activeCombo.plannerModelId} -> ${activeCombo.executorModelId}`
+                    : "点击切换模型或深度思考档位"
                 }
                 onClick={() => {
                   setPermMenuOpen(false);
@@ -1153,7 +1201,8 @@ export const Composer: React.FC<ComposerProps> = ({
                 className="v-ghost-btn v-perm-trigger"
                 data-active={permMenuOpen ? "true" : "false"}
                 data-danger={permissionMode === "full" ? "true" : undefined}
-                title={PERMISSION_MODE_DESCRIPTIONS[permissionMode]}
+                data-tip={`访问模式：${PERMISSION_MODE_LABELS[permissionMode]}`}
+                data-tip-sub={PERMISSION_MODE_DESCRIPTIONS[permissionMode]}
                 aria-label={`当前模式：${PERMISSION_MODE_LABELS[permissionMode]}`}
                 onClick={() => {
                   setModelMenuOpen(false);
@@ -1218,6 +1267,7 @@ export const Composer: React.FC<ComposerProps> = ({
               model={currentModel}
               isRunning={isRunning}
               onOpenUsageAnalytics={() => onOpenSettings("usage")}
+              onCompactContext={onCompactSession ? () => void onCompactSession() : undefined}
             />
 
             {isRunning ? (
@@ -1227,7 +1277,8 @@ export const Composer: React.FC<ComposerProps> = ({
                     <button
                       type="button"
                       className="v-ghost-btn v-mode-pill"
-                      title="待当前回答结束后自动发送 (Enter)"
+                      data-tip="待当前回答结束后自动发送"
+                      data-kbd="↵"
                       onClick={() => void submitEnqueue()}
                     >
                       排队 ↵
@@ -1235,7 +1286,8 @@ export const Composer: React.FC<ComposerProps> = ({
                     <button
                       type="button"
                       className="v-primary-btn v-mode-pill"
-                      title="立即中断当前生成并转向此指令 (⌘+Enter)"
+                      data-tip="立即中断并转向此新指令"
+                      data-kbd="⌘↵"
                       onClick={() => void submitSteer()}
                     >
                       引导 ⌘↵
@@ -1245,7 +1297,7 @@ export const Composer: React.FC<ComposerProps> = ({
                 <button
                   type="button"
                   className="v-stop-btn"
-                  title="停止生成"
+                  data-tip="停止当前生成"
                   aria-label="停止生成"
                   onClick={() => void onStop()}
                 >
@@ -1257,7 +1309,8 @@ export const Composer: React.FC<ComposerProps> = ({
                 type="button"
                 className="v-send-btn"
                 disabled={!draftText.trim() && attachments.length === 0}
-                title="发送 (Enter)"
+                data-tip="发送消息"
+                data-kbd="↵"
                 aria-label="发送"
                 onClick={() => void submitSend()}
               >

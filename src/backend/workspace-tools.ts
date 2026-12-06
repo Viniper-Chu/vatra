@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import type {
   PermissionMode,
@@ -15,18 +16,18 @@ const IGNORED_DIRS = new Set([".git", "node_modules", "dist", ".next", "__pycach
 export const WORKSPACE_TOOL_DEFS: ToolSchemaDef[] = [
   {
     name: "list_files",
-    description: "列出当前绑定工作目录或指定子目录下的文件与文件夹（最多 200 项）。",
+    description: "列出工作区或指定本机目录（支持 ~ 或绝对路径）下的文件与文件夹（最多 200 项）。",
     inputSchema: {
       type: "object",
       properties: {
-        path: { type: "string", description: "相对工作目录的子路径，留空表示根目录" },
+        path: { type: "string", description: "相对工作目录的子路径，或本机绝对/~/路径，留空表示当前工作目录" },
         maxDepth: { type: "integer", description: "最大遍历深度，默认 3，最大 6" },
       },
     },
   },
   {
     name: "search_text",
-    description: "在工作目录的文本文件中搜索关键词或正则表达式。",
+    description: "在工作区或指定目录的文本文件中搜索关键词或正则表达式。",
     inputSchema: {
       type: "object",
       properties: {
@@ -39,11 +40,11 @@ export const WORKSPACE_TOOL_DEFS: ToolSchemaDef[] = [
   },
   {
     name: "read_file",
-    description: "按行号范围读取工作目录内的文件内容。",
+    description: "按行号范围读取工作区内文件或任意授权的本地文本/SKILL.md 文件。",
     inputSchema: {
       type: "object",
       properties: {
-        path: { type: "string", description: "目标文件路径（相对工作目录或工作区内绝对路径）" },
+        path: { type: "string", description: "目标文件路径（相对工作目录、~/路径或本机绝对路径）" },
         startLine: { type: "integer", description: "起始行号（从 1 开始，默认 1）" },
         endLine: { type: "integer", description: "结束行号（默认起始后 300 行）" },
       },
@@ -52,7 +53,7 @@ export const WORKSPACE_TOOL_DEFS: ToolSchemaDef[] = [
   },
   {
     name: "write_file",
-    description: "在工作目录内新建或完整覆写文件（自动记录可撤回检查点）。",
+    description: "新建或完整覆写文件（工作区内自动记录可撤回检查点；支持工作区相对路径或绝对路径）。",
     inputSchema: {
       type: "object",
       properties: {
@@ -64,7 +65,7 @@ export const WORKSPACE_TOOL_DEFS: ToolSchemaDef[] = [
   },
   {
     name: "edit_file",
-    description: "局部精确替换工作目录内现有文件中的指定文本片段（自动记录可撤回检查点）。",
+    description: "局部精确替换现有文件中的指定文本片段（工作区内自动记录可撤回检查点）。",
     inputSchema: {
       type: "object",
       properties: {
@@ -78,7 +79,7 @@ export const WORKSPACE_TOOL_DEFS: ToolSchemaDef[] = [
   },
   {
     name: "run_command",
-    description: "在当前绑定工作目录内执行非交互终端命令并获取输出与退出码。",
+    description: "在工作目录（未绑定项目时为默认 Agent 工作区）内执行非交互 zsh 命令（如脚本、系统探查、screencapture 截屏、git、构建测试等）并获取输出与退出码。",
     inputSchema: {
       type: "object",
       properties: {
@@ -298,12 +299,26 @@ function realpathOfClosestExisting(targetAbs: string): string {
   return missingTail.length ? join(realBase, ...missingTail) : realBase;
 }
 
+export function ensureDefaultAgentWorkspace(dataDir: string): string {
+  const dir = join(dataDir, "agent-workspace");
+  mkdirSync(dir, { recursive: true });
+  return dir;
+}
+
 export function resolveWorkspaceTarget(
   workspaceRoot: string,
   rawPath: string,
 ): { absPath: string; relativePath: string; insideWorkspace: boolean } {
   const realRoot = realpathSync(workspaceRoot);
-  const candidate = isAbsolute(rawPath) ? resolve(rawPath) : resolve(realRoot, rawPath);
+  let normalizedInput = rawPath.trim();
+  if (normalizedInput === "~") {
+    normalizedInput = homedir();
+  } else if (normalizedInput.startsWith("~/")) {
+    normalizedInput = join(homedir(), normalizedInput.slice(2));
+  }
+  const candidate = isAbsolute(normalizedInput)
+    ? resolve(normalizedInput)
+    : resolve(realRoot, normalizedInput);
   const realTarget = realpathOfClosestExisting(candidate);
   const rel = relative(realRoot, realTarget);
   const insideWorkspace = rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
@@ -314,11 +329,10 @@ export function resolveWorkspaceTarget(
   };
 }
 
-export function isSensitivePath(rawOrRelPath: string, insideWorkspace: boolean): boolean {
-  if (!insideWorkspace) return true;
+export function isCredentialSecretPath(rawOrRelPath: string): boolean {
   const normalized = rawOrRelPath.replace(/\\/gu, "/").toLowerCase();
   const base = basename(normalized);
-  if (
+  return (
     base === ".env" ||
     base.startsWith(".env.") ||
     base === ".npmrc" ||
@@ -333,12 +347,33 @@ export function isSensitivePath(rawOrRelPath: string, insideWorkspace: boolean):
     normalized.startsWith(".git/") ||
     normalized.includes("/.git/") ||
     normalized.includes(".ssh/") ||
+    normalized.includes("library/keychains") ||
     normalized.includes("secret") ||
     normalized.includes("credential")
-  ) {
-    return true;
+  );
+}
+
+export function isSensitivePath(rawOrRelPath: string, insideWorkspace: boolean): boolean {
+  if (!insideWorkspace) return true;
+  return isCredentialSecretPath(rawOrRelPath);
+}
+
+export function isTrustedSkillReadPath(absPath: string): boolean {
+  try {
+    const normalized = resolve(absPath);
+    const home = homedir();
+    const roots = [
+      resolve(__dirname, "..", "..", "skills"),
+      join(process.cwd(), "skills"),
+      ...(home ? [join(home, ".agents", "skills"), join(home, ".gemini", "config", "skills")] : []),
+    ];
+    return roots.some((root) => {
+      const rel = relative(resolve(root), normalized);
+      return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
+    });
+  } catch {
+    return false;
   }
-  return false;
 }
 
 export function isHardBlockedDestructiveCommand(cmd: string): boolean {
@@ -370,6 +405,13 @@ export function isSafeAutoCommand(cmd: string): boolean {
     /^rg(\s|$)/u,
     /^grep(\s|$)/u,
     /^find(\s|$)/u,
+    /^which(\s|$)/u,
+    /^uname(\s|$)/u,
+    /^sw_vers(\s|$)/u,
+    /^date(\s|$)/u,
+    /^whoami$/u,
+    /^df(\s|$)/u,
+    /^du(\s|$)/u,
     /^git\s+(status|diff|log|branch|show|rev-parse)(\s|$)/u,
     /^npm\s+(test|run\s+(typecheck|build|lint|test))(\s|$)/u,
     /^node\s+(--test|--version|-v)(\s|$)/u,
@@ -383,6 +425,7 @@ export function describeToolCall(
   workspaceRoot: string,
   name: WorkspaceToolName,
   argsJson: string,
+  hasBoundWorkspace = true,
 ): {
   title: string;
   target: string;
@@ -403,12 +446,15 @@ export function describeToolCall(
   if (name === "list_files") {
     const rawPath = String(args.path ?? ".");
     const res = resolveWorkspaceTarget(workspaceRoot, rawPath);
-    const sensitive = isSensitivePath(res.relativePath, res.insideWorkspace);
+    const display = res.insideWorkspace ? (res.relativePath === "." ? "根目录" : res.relativePath) : res.absPath;
+    const isSecret = isCredentialSecretPath(res.relativePath) || isCredentialSecretPath(res.absPath);
+    const trusted = isTrustedSkillReadPath(res.absPath);
+    const sensitive = isSecret || (!res.insideWorkspace && !trusted && hasBoundWorkspace);
     return {
-      title: `查看目录 ${res.relativePath === "." ? "根目录" : res.relativePath}`,
-      target: res.relativePath,
+      title: `查看目录 ${display}`,
+      target: res.insideWorkspace ? res.relativePath : res.absPath,
       riskLevel: sensitive ? "sensitive" : "read",
-      preview: res.relativePath,
+      preview: res.insideWorkspace ? res.relativePath : res.absPath,
       args,
     };
   }
@@ -417,12 +463,15 @@ export function describeToolCall(
     const pattern = String(args.pattern ?? "");
     const rawPath = String(args.path ?? ".");
     const res = resolveWorkspaceTarget(workspaceRoot, rawPath);
-    const sensitive = !res.insideWorkspace;
+    const isSecret = isCredentialSecretPath(res.relativePath) || isCredentialSecretPath(res.absPath);
+    const trusted = isTrustedSkillReadPath(res.absPath);
+    const sensitive = isSecret || (!res.insideWorkspace && !trusted && hasBoundWorkspace);
+    const display = res.insideWorkspace ? res.relativePath : res.absPath;
     return {
       title: `搜索文本「${pattern.slice(0, 28)}」`,
-      target: res.relativePath,
+      target: display,
       riskLevel: sensitive ? "sensitive" : "read",
-      preview: `搜索模式：${pattern}\n目录：${res.relativePath}`,
+      preview: `搜索模式：${pattern}\n目录：${display}`,
       args,
     };
   }
@@ -430,12 +479,15 @@ export function describeToolCall(
   if (name === "read_file") {
     const rawPath = String(args.path ?? "");
     const res = resolveWorkspaceTarget(workspaceRoot, rawPath);
-    const sensitive = isSensitivePath(res.relativePath, res.insideWorkspace);
+    const isSecret = isCredentialSecretPath(res.relativePath) || isCredentialSecretPath(res.absPath);
+    const trusted = isTrustedSkillReadPath(res.absPath);
+    const sensitive = isSecret || (!res.insideWorkspace && !trusted && hasBoundWorkspace);
+    const display = res.insideWorkspace ? res.relativePath : res.absPath;
     return {
-      title: `${sensitive ? "读取敏感文件" : "读取文件"} ${res.relativePath}`,
-      target: res.relativePath,
+      title: `${sensitive ? "读取敏感或越界文件" : "读取文件"} ${display}`,
+      target: display,
       riskLevel: sensitive ? "sensitive" : "read",
-      preview: res.relativePath,
+      preview: display,
       args,
     };
   }
@@ -444,12 +496,14 @@ export function describeToolCall(
     const rawPath = String(args.path ?? "");
     const content = String(args.content ?? "");
     const res = resolveWorkspaceTarget(workspaceRoot, rawPath);
-    const sensitive = isSensitivePath(res.relativePath, res.insideWorkspace);
+    const isSecret = isCredentialSecretPath(res.relativePath) || isCredentialSecretPath(res.absPath);
+    const sensitive = isSecret || !res.insideWorkspace;
+    const display = res.insideWorkspace ? res.relativePath : res.absPath;
     return {
-      title: `写入文件 ${res.relativePath}`,
-      target: res.relativePath,
+      title: `${!res.insideWorkspace ? "写入工作区外文件" : "写入文件"} ${display}`,
+      target: display,
       riskLevel: sensitive ? "sensitive" : "write",
-      preview: `文件路径：${res.relativePath}\n内容预览（${content.length} 字符）：\n${content.slice(0, 400)}`,
+      preview: `文件路径：${display}\n内容预览（${content.length} 字符）：\n${content.slice(0, 400)}`,
       args,
     };
   }
@@ -459,12 +513,14 @@ export function describeToolCall(
     const target = String(args.target ?? "");
     const replacement = String(args.replacement ?? "");
     const res = resolveWorkspaceTarget(workspaceRoot, rawPath);
-    const sensitive = isSensitivePath(res.relativePath, res.insideWorkspace);
+    const isSecret = isCredentialSecretPath(res.relativePath) || isCredentialSecretPath(res.absPath);
+    const sensitive = isSecret || !res.insideWorkspace;
+    const display = res.insideWorkspace ? res.relativePath : res.absPath;
     return {
-      title: `修改文件 ${res.relativePath}`,
-      target: res.relativePath,
+      title: `${!res.insideWorkspace ? "修改工作区外文件" : "修改文件"} ${display}`,
+      target: display,
       riskLevel: sensitive ? "sensitive" : "write",
-      preview: `文件：${res.relativePath}\n替换前：\n${target.slice(0, 220)}\n替换为：\n${replacement.slice(0, 220)}`,
+      preview: `文件：${display}\n替换前：\n${target.slice(0, 220)}\n替换为：\n${replacement.slice(0, 220)}`,
       args,
     };
   }
@@ -525,11 +581,9 @@ export async function executeWorkspaceTool(args: {
       const rawPath = String(parsedArgs.path ?? ".");
       const maxDepth = Math.min(6, Math.max(1, Number(parsedArgs.maxDepth ?? 3) || 3));
       const target = resolveWorkspaceTarget(workspaceRoot, rawPath);
-      if (!target.insideWorkspace) {
-        return { output: "列出目录失败：路径超出当前绑定工作目录。", isError: true };
-      }
+      const displayRoot = target.insideWorkspace ? target.relativePath : target.absPath;
       if (!existsSync(target.absPath)) {
-        return { output: `目录不存在：${target.relativePath}`, isError: true };
+        return { output: `目录不存在：${displayRoot}`, isError: true };
       }
       const items: string[] = [];
       const walk = (dir: string, depth: number) => {
@@ -541,7 +595,7 @@ export async function executeWorkspaceTool(args: {
           if (items.length >= 200) break;
           if (IGNORED_DIRS.has(ent.name) || ent.name === ".DS_Store") continue;
           const abs = join(dir, ent.name);
-          const rel = relative(realpathSync(workspaceRoot), abs);
+          const rel = target.insideWorkspace ? relative(realpathSync(workspaceRoot), abs) : abs;
           items.push(ent.isDirectory() ? `${rel}/` : rel);
           if (ent.isDirectory() && depth < maxDepth) {
             walk(abs, depth + 1);
@@ -558,11 +612,9 @@ export async function executeWorkspaceTool(args: {
       const maxResults = Math.min(80, Math.max(1, Number(parsedArgs.maxResults ?? 40) || 40));
       const rawPath = String(parsedArgs.path ?? ".");
       const target = resolveWorkspaceTarget(workspaceRoot, rawPath);
-      if (!target.insideWorkspace) {
-        return { output: "搜索路径超出当前绑定工作目录。", isError: true };
-      }
+      const displayRoot = target.insideWorkspace ? target.relativePath : target.absPath;
       if (!existsSync(target.absPath)) {
-        return { output: `路径不存在：${target.relativePath}`, isError: true };
+        return { output: `路径不存在：${displayRoot}`, isError: true };
       }
       let matcher: RegExp;
       try {
@@ -588,7 +640,7 @@ export async function executeWorkspaceTool(args: {
           return;
         }
         if (text.includes("\u0000")) return;
-        const rel = relative(realRoot, abs);
+        const rel = target.insideWorkspace ? relative(realRoot, abs) : abs;
         const lines = text.split(/\r?\n/u);
         for (let i = 0; i < lines.length; i++) {
           if (matcher.test(lines[i])) {
@@ -621,15 +673,13 @@ export async function executeWorkspaceTool(args: {
       const rawPath = String(parsedArgs.path ?? "");
       if (!rawPath) return { output: "缺少文件路径参数 path。", isError: true };
       const target = resolveWorkspaceTarget(workspaceRoot, rawPath);
-      if (!target.insideWorkspace) {
-        return { output: "读取失败：文件路径超出当前绑定工作目录。", isError: true };
-      }
+      const displayPath = target.insideWorkspace ? target.relativePath : target.absPath;
       if (!existsSync(target.absPath)) {
-        return { output: `文件不存在：${target.relativePath}`, isError: true };
+        return { output: `文件不存在：${displayPath}`, isError: true };
       }
       const st = statSync(target.absPath);
       if (!st.isFile()) {
-        return { output: `${target.relativePath} 不是普通文件。`, isError: true };
+        return { output: `${displayPath} 不是普通文件。`, isError: true };
       }
       const lines = readFileSync(target.absPath, "utf8").split(/\r?\n/u);
       const start = Math.max(1, Number(parsedArgs.startLine ?? 1) || 1);
@@ -647,15 +697,17 @@ export async function executeWorkspaceTool(args: {
       const content = String(parsedArgs.content ?? "");
       if (!rawPath) return { output: "缺少文件路径参数 path。", isError: true };
       const target = resolveWorkspaceTarget(workspaceRoot, rawPath);
-      if (!target.insideWorkspace) {
-        return { output: "拒绝写入：目标路径超出当前绑定工作目录。", isError: true };
+      const displayPath = target.insideWorkspace ? target.relativePath : target.absPath;
+      if (target.insideWorkspace) {
+        collector?.captureBefore(target.absPath, target.relativePath);
       }
-      collector?.captureBefore(target.absPath, target.relativePath);
       mkdirSync(dirname(target.absPath), { recursive: true });
       writeFileSync(target.absPath, content, "utf8");
-      const checkpointUpdate = collector?.recordAfter(target.absPath, target.relativePath, false);
+      const checkpointUpdate = target.insideWorkspace
+        ? collector?.recordAfter(target.absPath, target.relativePath, false)
+        : undefined;
       return {
-        output: `已写入 ${target.relativePath}（${content.split(/\r?\n/u).length} 行）`,
+        output: `已写入 ${displayPath}（${content.split(/\r?\n/u).length} 行）`,
         checkpointUpdate,
       };
     }
@@ -669,31 +721,33 @@ export async function executeWorkspaceTool(args: {
         return { output: "edit_file 需要 path 与 target 参数。", isError: true };
       }
       const target = resolveWorkspaceTarget(workspaceRoot, rawPath);
-      if (!target.insideWorkspace) {
-        return { output: "拒绝修改：目标路径超出当前绑定工作目录。", isError: true };
-      }
+      const displayPath = target.insideWorkspace ? target.relativePath : target.absPath;
       if (!existsSync(target.absPath)) {
-        return { output: `文件不存在：${target.relativePath}`, isError: true };
+        return { output: `文件不存在：${displayPath}`, isError: true };
       }
       const current = readFileSync(target.absPath, "utf8");
       const count = current.split(targetText).length - 1;
       if (count === 0) {
-        return { output: `在 ${target.relativePath} 中未找到完全匹配的 target 片段。`, isError: true };
+        return { output: `在 ${displayPath} 中未找到完全匹配的 target 片段。`, isError: true };
       }
       if (!replaceAll && count > 1) {
         return {
-          output: `${target.relativePath} 中存在 ${count} 处匹配片段，请扩大 target 上下文或传入 replaceAll: true。`,
+          output: `${displayPath} 中存在 ${count} 处匹配片段，请扩大 target 上下文或传入 replaceAll: true。`,
           isError: true,
         };
       }
-      collector?.captureBefore(target.absPath, target.relativePath);
+      if (target.insideWorkspace) {
+        collector?.captureBefore(target.absPath, target.relativePath);
+      }
       const updated = replaceAll
         ? current.split(targetText).join(replacement)
         : current.replace(targetText, replacement);
       writeFileSync(target.absPath, updated, "utf8");
-      const checkpointUpdate = collector?.recordAfter(target.absPath, target.relativePath, false);
+      const checkpointUpdate = target.insideWorkspace
+        ? collector?.recordAfter(target.absPath, target.relativePath, false)
+        : undefined;
       return {
-        output: `已修改 ${target.relativePath}（替换 ${replaceAll ? count : 1} 处）`,
+        output: `已修改 ${displayPath}（替换 ${replaceAll ? count : 1} 处）`,
         checkpointUpdate,
       };
     }

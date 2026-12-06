@@ -19,6 +19,10 @@ import {
   type ConnectionConfig,
   type ConnectionSaveInput,
   type ConnectionTestResult,
+  type DiscoveredContextRuleItem,
+  type MemoryEntryItem,
+  type MemoryEntryType,
+  type MemoryScope,
   type ModelCombo,
   type ModelComboSaveInput,
   type PermissionMode,
@@ -33,6 +37,7 @@ import {
   CheckIcon,
   CloseIcon,
   LinkPlugIcon,
+  MemoryBrainIcon,
   PaletteAppearanceIcon,
   PlusIcon,
   RefreshIcon,
@@ -40,7 +45,7 @@ import {
   SplitModelIcon,
 } from "./Icons";
 
-export type SettingsTab = "general" | "appearance" | "combos" | "connections" | "usage";
+export type SettingsTab = "general" | "appearance" | "memory" | "combos" | "connections" | "usage";
 
 interface SettingsModalProps {
   open: boolean;
@@ -48,6 +53,8 @@ interface SettingsModalProps {
   settings: AppSettings;
   connections: ConnectionConfig[];
   modelCombos: ModelCombo[];
+  workspaceDir?: string | null;
+  projectId?: string | null;
   onClose: () => void;
   onUpdateTheme: (mode: ThemeMode) => Promise<void>;
   onUpdateDefaultPermission: (mode: PermissionMode) => Promise<void>;
@@ -58,6 +65,37 @@ interface SettingsModalProps {
   onDeleteConnection: (id: string) => Promise<void>;
   onTestConnection: (params: { id?: string; draft?: ConnectionSaveInput }) => Promise<ConnectionTestResult>;
   onQueryUsage: (range: UsageRangeKey) => Promise<UsageAnalyticsSummary>;
+  onListMemories: (params: { workspaceDir?: string | null; projectId?: string | null }) => Promise<{
+    globalEntries: MemoryEntryItem[];
+    projectEntries: MemoryEntryItem[];
+    ruleFiles: DiscoveredContextRuleItem[];
+    memoryRootDir: string;
+    projectMemoryDir: string | null;
+  }>;
+  onSaveMemory: (params: {
+    scope: MemoryScope;
+    workspaceDir?: string | null;
+    projectId?: string | null;
+    slug?: string;
+    type: MemoryEntryType;
+    name: string;
+    description: string;
+    content: string;
+  }) => Promise<{
+    entry: MemoryEntryItem;
+    globalEntries: MemoryEntryItem[];
+    projectEntries: MemoryEntryItem[];
+  }>;
+  onDeleteMemory: (params: {
+    scope: MemoryScope;
+    slug: string;
+    workspaceDir?: string | null;
+    projectId?: string | null;
+  }) => Promise<{
+    deletedSlug: string;
+    globalEntries: MemoryEntryItem[];
+    projectEntries: MemoryEntryItem[];
+  }>;
 }
 
 const THEME_OPTIONS: Array<{ id: ThemeMode; label: string; desc: string }> = [
@@ -75,6 +113,7 @@ const FONT_SCALE_OPTIONS: Array<{ id: ChatFontScale; label: string }> = [
 const NAV_TABS: Array<{ id: SettingsTab; label: string; icon: React.ReactNode }> = [
   { id: "general", label: "通用", icon: <SlidersIcon size={14} /> },
   { id: "appearance", label: "外观", icon: <PaletteAppearanceIcon size={14} /> },
+  { id: "memory", label: "记忆", icon: <MemoryBrainIcon size={14} /> },
   { id: "combos", label: "规划与执行", icon: <SplitModelIcon size={14} /> },
   { id: "connections", label: "模型连接", icon: <LinkPlugIcon size={14} /> },
   { id: "usage", label: "用量与 Token", icon: <ChartBarIcon size={14} /> },
@@ -170,6 +209,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   settings,
   connections,
   modelCombos,
+  workspaceDir,
+  projectId,
   onClose,
   onUpdateTheme,
   onUpdateDefaultPermission,
@@ -180,6 +221,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onDeleteConnection,
   onTestConnection,
   onQueryUsage,
+  onListMemories,
+  onSaveMemory,
+  onDeleteMemory,
 }) => {
   const [activeTab, setActiveTab] = useState<SettingsTab>(initialTab);
 
@@ -220,6 +264,38 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [usageRange, setUsageRange] = useState<UsageRangeKey>("7d");
   const [usageData, setUsageData] = useState<UsageAnalyticsSummary | null>(null);
   const [usageLoading, setUsageLoading] = useState(false);
+
+  // Claude Code 式分层记忆管理状态
+  const [memoryScope, setMemoryScope] = useState<MemoryScope>("global");
+  const [globalMemories, setGlobalMemories] = useState<MemoryEntryItem[]>([]);
+  const [projectMemories, setProjectMemories] = useState<MemoryEntryItem[]>([]);
+  const [ruleFiles, setRuleFiles] = useState<DiscoveredContextRuleItem[]>([]);
+  const [memoryLoading, setMemoryLoading] = useState(false);
+  const [memType, setMemType] = useState<MemoryEntryType>("feedback");
+  const [memSlug, setMemSlug] = useState("");
+  const [memName, setMemName] = useState("");
+  const [memDesc, setMemDesc] = useState("");
+  const [memContent, setMemContent] = useState("");
+  const [memNotice, setMemNotice] = useState<string | null>(null);
+  const [memSaving, setMemSaving] = useState(false);
+
+  const refreshMemories = useCallback(async () => {
+    setMemoryLoading(true);
+    try {
+      const res = await onListMemories({ workspaceDir, projectId });
+      setGlobalMemories(res.globalEntries);
+      setProjectMemories(res.projectEntries);
+      setRuleFiles(res.ruleFiles);
+    } finally {
+      setMemoryLoading(false);
+    }
+  }, [onListMemories, projectId, workspaceDir]);
+
+  useEffect(() => {
+    if (open && activeTab === "memory") {
+      void refreshMemories();
+    }
+  }, [activeTab, open, refreshMemories]);
 
   const loadFromConnection = (conn: ConnectionConfig) => {
     setSelectedId(conn.id);
@@ -659,6 +735,217 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         {opt.label}
                       </button>
                     ))}
+                  </div>
+                </div>
+              </section>
+            ) : null}
+
+            {activeTab === "memory" ? (
+              <section style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
+                  <div>
+                    <div style={{ fontWeight: 500 }}>Claude 式分层记忆系统</div>
+                    <div style={{ fontSize: 12.5, color: "var(--text-muted)" }}>
+                      自动发现祖先/项目 CLAUDE.md 与 AGENTS.md，并维护全局/项目 MEMORY.md 长期主题档案
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    className="v-ghost-btn"
+                    style={{ padding: "4px 9px", fontSize: 12 }}
+                    disabled={memoryLoading}
+                    onClick={() => void refreshMemories()}
+                  >
+                    <RefreshIcon size={13} />
+                    <span>刷新</span>
+                  </button>
+                </div>
+
+                {/* 1. 已发现 CLAUDE.md / AGENTS.md 规则层次 */}
+                <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                  <div style={{ fontSize: 12.5, fontWeight: 500 }}>已注入上下文规范文件（{ruleFiles.length}）</div>
+                  {ruleFiles.length > 0 ? (
+                    <div className="v-grouped-panel">
+                      {ruleFiles.map((rf) => (
+                        <div key={rf.filePath} className="v-grouped-row">
+                          <div style={{ minWidth: 0 }}>
+                            <div style={{ fontSize: 13, fontWeight: 500 }}>{rf.label}</div>
+                            <div style={{ fontSize: 11.5, color: "var(--text-muted)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                              {rf.filePath}
+                            </div>
+                          </div>
+                          <span className="v-usage-conn-tag v-tabular">{rf.charCount} 字</span>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="v-grouped-panel" style={{ padding: "12px 14px", fontSize: 12.5, color: "var(--text-muted)" }}>
+                      暂未检测到 ~/.vatre/CLAUDE.md 或工作区 CLAUDE.md / AGENTS.md 规范文件
+                    </div>
+                  )}
+                </div>
+
+                {/* 2. 全局 / 当前项目记忆条目 */}
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+                  <div className="v-segmented" role="group" aria-label="记忆作用域">
+                    <button
+                      type="button"
+                      className="v-segmented-item"
+                      data-active={memoryScope === "global" ? "true" : "false"}
+                      onClick={() => setMemoryScope("global")}
+                    >
+                      全局记忆 ({globalMemories.length})
+                    </button>
+                    <button
+                      type="button"
+                      className="v-segmented-item"
+                      data-active={memoryScope === "project" ? "true" : "false"}
+                      onClick={() => setMemoryScope("project")}
+                    >
+                      项目记忆 ({projectMemories.length})
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    className="v-ghost-btn"
+                    style={{ padding: "4px 9px", fontSize: 12, color: "var(--accent)" }}
+                    onClick={() => {
+                      setMemSlug("");
+                      setMemName("");
+                      setMemDesc("");
+                      setMemContent("");
+                      setMemNotice(null);
+                    }}
+                  >
+                    <PlusIcon size={13} />
+                    <span>新增条目</span>
+                  </button>
+                </div>
+
+                <div style={{ display: "grid", gridTemplateColumns: "210px 1fr", gap: 12, alignItems: "start" }}>
+                  <div className="v-memory-list v-scroll">
+                    {(memoryScope === "global" ? globalMemories : projectMemories).length === 0 ? (
+                      <div style={{ padding: "14px 10px", fontSize: 12, color: "var(--text-muted)" }}>
+                        当前作用域暂无记忆条目
+                      </div>
+                    ) : (
+                      (memoryScope === "global" ? globalMemories : projectMemories).map((item) => (
+                        <div key={item.id} className="v-memory-item" data-active={memSlug === item.slug ? "true" : "false"}>
+                          <button
+                            type="button"
+                            className="v-ghost-btn v-memory-pick"
+                            onClick={() => {
+                              setMemSlug(item.slug);
+                              setMemType(item.type);
+                              setMemName(item.name);
+                              setMemDesc(item.description);
+                              setMemContent(item.content);
+                              setMemNotice(null);
+                            }}
+                          >
+                            <span style={{ fontWeight: 500, fontSize: 12.5 }}>{item.name}</span>
+                            <span style={{ fontSize: 11, color: "var(--text-muted)" }}>
+                              [{item.type}] {item.description}
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            className="v-ghost-btn v-icon-btn"
+                            style={{ width: 22, height: 22 }}
+                            data-tip="删除此记忆"
+                            aria-label="删除记忆"
+                            onClick={async () => {
+                              const next = await onDeleteMemory({
+                                scope: item.scope,
+                                slug: item.slug,
+                                workspaceDir,
+                                projectId,
+                              });
+                              setGlobalMemories(next.globalEntries);
+                              setProjectMemories(next.projectEntries);
+                              if (memSlug === item.slug) {
+                                setMemSlug("");
+                                setMemName("");
+                                setMemDesc("");
+                                setMemContent("");
+                              }
+                            }}
+                          >
+                            <CloseIcon size={11} />
+                          </button>
+                        </div>
+                      ))
+                    )}
+                  </div>
+
+                  <div className="v-grouped-panel" style={{ padding: 12, display: "flex", flexDirection: "column", gap: 9 }}>
+                    <div style={{ display: "grid", gridTemplateColumns: "1fr 120px", gap: 8 }}>
+                      <input
+                        className="v-input"
+                        placeholder="记忆标题（例如：数学解答格式偏好）"
+                        value={memName}
+                        onChange={(e) => setMemName(e.target.value)}
+                      />
+                      <select
+                        className="v-select-inline"
+                        value={memType}
+                        onChange={(e) => setMemType(e.target.value as MemoryEntryType)}
+                      >
+                        <option value="feedback">feedback 纠偏</option>
+                        <option value="user">user 习惯</option>
+                        <option value="project">project 项目</option>
+                        <option value="reference">reference 参考</option>
+                      </select>
+                    </div>
+                    <input
+                      className="v-input"
+                      placeholder="一行索引说明（供 MEMORY.md 快速召回）"
+                      value={memDesc}
+                      onChange={(e) => setMemDesc(e.target.value)}
+                    />
+                    <textarea
+                      className="v-textarea"
+                      style={{ minHeight: 96, border: "1px solid var(--border-hairline)", borderRadius: 8, padding: 8, fontSize: 13 }}
+                      placeholder="记忆详细正文（Markdown）…"
+                      value={memContent}
+                      onChange={(e) => setMemContent(e.target.value)}
+                    />
+                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+                      <span style={{ fontSize: 12, color: memNotice ? "var(--accent)" : "var(--text-muted)" }}>
+                        {memNotice ?? (memoryScope === "project" && !workspaceDir && !projectId ? "当前未绑定目录或项目，建议改用全局记忆" : "自动维护对应作用域 MEMORY.md 索引")}
+                      </span>
+                      <button
+                        type="button"
+                        className="v-primary-btn"
+                        disabled={memSaving || !memName.trim() || !memContent.trim()}
+                        onClick={async () => {
+                          setMemSaving(true);
+                          setMemNotice(null);
+                          try {
+                            const res = await onSaveMemory({
+                              scope: memoryScope,
+                              workspaceDir,
+                              projectId,
+                              slug: memSlug || undefined,
+                              type: memType,
+                              name: memName.trim(),
+                              description: memDesc.trim(),
+                              content: memContent.trim(),
+                            });
+                            setGlobalMemories(res.globalEntries);
+                            setProjectMemories(res.projectEntries);
+                            setMemSlug(res.entry.slug);
+                            setMemNotice(`已写入 ${res.entry.slug}.md 并更新 MEMORY.md`);
+                          } catch (err) {
+                            setMemNotice(err instanceof Error ? err.message : "保存失败");
+                          } finally {
+                            setMemSaving(false);
+                          }
+                        }}
+                      >
+                        {memSaving ? "保存中…" : "保存记忆"}
+                      </button>
+                    </div>
                   </div>
                 </div>
               </section>

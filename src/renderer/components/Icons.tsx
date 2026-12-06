@@ -444,6 +444,13 @@ export const DiffSplitIcon: React.FC<IconProps> = ({ size = 14 }) => (
   </svg>
 );
 
+export const MemoryBrainIcon: React.FC<IconProps> = ({ size = 14 }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.65} strokeLinecap="round" strokeLinejoin="round">
+    <path d="M9.5 4.5a3.5 3.5 0 0 0-3.5 3.5c0 .7.2 1.3.6 1.9A3.3 3.3 0 0 0 5 12.8c0 1.4.8 2.6 2 3.1.2 2 1.8 3.6 3.8 3.6h.7V4.5h-2Z" />
+    <path d="M14.5 4.5a3.5 3.5 0 0 1 3.5 3.5c0 .7-.2 1.3-.6 1.9A3.3 3.3 0 0 1 19 12.8c0 1.4-.8 2.6-2 3.1-.2 2-1.8 3.6-3.8 3.6h-.7V4.5h2Z" />
+  </svg>
+);
+
 export const OpenInPanelIcon: React.FC<IconProps> = ({ size = 13 }) => (
   <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.65} strokeLinecap="round" strokeLinejoin="round">
     <rect x="3.5" y="4.5" width="17" height="15" rx="2.6" />

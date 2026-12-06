@@ -54,6 +54,7 @@ interface MessageListProps {
   checkpoints: WorkspaceCheckpoint[];
   artifacts: WorkbenchArtifact[];
   workspaceDir?: string | null;
+  contextSummary?: string | null;
   pendingApproval: PendingToolApproval | null;
   pendingQuestion: PendingUserQuestion | null;
   modelLabel?: string;
@@ -218,7 +219,6 @@ const LivePreviewBox: React.FC<{
 
   return (
     <div className="v-codex-live-preview">
-      <span className="v-live-shimmer-bar" aria-hidden="true" />
       <div
         ref={viewportRef}
         className="v-codex-live-scroll v-scroll"
@@ -439,8 +439,16 @@ const ToolCallsBlock: React.FC<{ toolCalls: ToolCallRecord[] }> = ({ toolCalls }
             <div key={tc.id} className="v-tool-item">
               <div className="v-tool-item-head">
                 <span style={{ display: "inline-flex", alignItems: "center", gap: 6, minWidth: 0 }}>
-                  {tc.name === "run_command" ? <TerminalIcon size={12} /> : <FileTextIcon size={12} />}
-                  <span style={{ fontWeight: 500, color: "var(--text-primary)" }}>{tc.title}</span>
+                  {tc.status === "running" ? (
+                    <AsymmetricInfinityMark size={13} active />
+                  ) : tc.name === "run_command" ? (
+                    <TerminalIcon size={12} />
+                  ) : (
+                    <FileTextIcon size={12} />
+                  )}
+                  <span style={{ fontWeight: 500, color: "var(--text-primary)" }} data-tip={tc.target || tc.title}>
+                    {tc.title}
+                  </span>
                 </span>
                 <span
                   className="v-tool-status"
@@ -502,7 +510,7 @@ const TaskStepsBlock: React.FC<{
         <ChevronRightIcon size={11} className={expanded ? "v-steps-chev is-open" : "v-steps-chev"} />
         <span className="v-steps-head-progress" data-running={isRunningStep ? "true" : "false"}>
           {isRunningStep ? (
-            <span className="v-step-ring is-running" aria-hidden="true" />
+            <AsymmetricInfinityMark size={13} active />
           ) : doneCount === total ? (
             <StepDoneCircleIcon size={13} />
           ) : (
@@ -521,13 +529,13 @@ const TaskStepsBlock: React.FC<{
               key={step.id}
               className="v-steps-row"
               data-status={step.status}
-              title={step.title}
+              data-tip={step.title}
             >
               <span className="v-steps-icon" aria-hidden="true">
                 {step.status === "done" ? (
                   <StepDoneCircleIcon size={15} />
                 ) : step.status === "in_progress" ? (
-                  <span className="v-step-ring is-running" />
+                  <AsymmetricInfinityMark size={14} active />
                 ) : step.status === "failed" ? (
                   <StepFailedCircleIcon size={15} />
                 ) : step.status === "skipped" ? (
@@ -1145,30 +1153,13 @@ const AssistantMessageItem: React.FC<{
       ) : null}
 
       {message.content ? (
-        message.status === "streaming" ? (
-          <div className="v-streaming-output-frame">
-            <span className="v-streaming-shimmer-bar" aria-hidden="true" />
-            <div
-              ref={proseRef}
-              className="v-prose v-prose-streaming"
-              onClick={(e) => void handleProseClick(e)}
-              onErrorCapture={handleProseImageError}
-              dangerouslySetInnerHTML={{ __html: renderedHtml }}
-            />
-            <span className="v-streaming-foot-indicator" aria-hidden="true">
-              <AsymmetricInfinityMark size={14} active />
-              <span className="v-shimmer-text" style={{ fontSize: 11.5 }}>正在实时输出</span>
-            </span>
-          </div>
-        ) : (
-          <div
-            ref={proseRef}
-            className="v-prose"
-            onClick={(e) => void handleProseClick(e)}
-            onErrorCapture={handleProseImageError}
-            dangerouslySetInnerHTML={{ __html: renderedHtml }}
-          />
-        )
+        <div
+          ref={proseRef}
+          className={message.status === "streaming" ? "v-prose v-prose-streaming" : "v-prose"}
+          onClick={(e) => void handleProseClick(e)}
+          onErrorCapture={handleProseImageError}
+          dangerouslySetInnerHTML={{ __html: renderedHtml }}
+        />
       ) : message.status === "streaming" &&
         (message.planHandoffs?.length ?? 0) === 0 &&
         message.thinkingSegments.length === 0 &&
@@ -1176,12 +1167,9 @@ const AssistantMessageItem: React.FC<{
         (message.toolCalls?.length ?? 0) === 0 &&
         !showApprovalHere &&
         !showQuestionHere ? (
-        <div className="v-streaming-output-frame is-waiting">
-          <span className="v-streaming-shimmer-bar" aria-hidden="true" />
-          <div style={{ display: "flex", alignItems: "center", gap: 8, color: "var(--text-muted)", fontSize: 13 }}>
-            <AsymmetricInfinityMark size={17} active />
-            <span className="v-shimmer-text">正在组织回答</span>
-          </div>
+        <div className="v-waiting-inline">
+          <AsymmetricInfinityMark size={16} active />
+          <span className="v-shimmer-text">正在组织回答</span>
         </div>
       ) : null}
 
@@ -1442,6 +1430,7 @@ export const MessageList: React.FC<MessageListProps> = ({
   checkpoints,
   artifacts,
   workspaceDir,
+  contextSummary,
   pendingApproval,
   pendingQuestion,
   modelLabel,
@@ -1474,6 +1463,7 @@ export const MessageList: React.FC<MessageListProps> = ({
     y: number;
   } | null>(null);
   const [lightbox, setLightbox] = useState<{ src: string; alt: string; localFile?: string } | null>(null);
+  const [summaryExpanded, setSummaryExpanded] = useState(false);
 
   useEffect(() => {
     if (!lightbox) return;
@@ -1646,13 +1636,12 @@ export const MessageList: React.FC<MessageListProps> = ({
               type="button"
               className="v-turn-tick"
               data-active={idx === activeTurnIdx ? "true" : "false"}
-              title={turn.content.slice(0, 48)}
               aria-label={`跳至第 ${idx + 1} 轮提问`}
               onClick={() => scrollToTurn(turn.id, idx)}
             >
-              <span className="v-turn-line" />
+              <span className="v-turn-dot" />
               <span className="v-turn-tooltip">
-                {turn.content.replace(/\s+/gu, " ").slice(0, 32)}
+                第 {idx + 1} 轮 {turn.content.replace(/\s+/gu, " ").slice(0, 30)}
               </span>
             </button>
           ))}
@@ -1661,6 +1650,24 @@ export const MessageList: React.FC<MessageListProps> = ({
 
       <div ref={scrollRef} className="v-messages-scroll v-scroll" onScroll={handleScroll}>
         <div className="v-messages-inner">
+          {contextSummary ? (
+            <div className="v-compact-summary-bar">
+              <button
+                type="button"
+                className="v-ghost-btn v-thinking-toggle"
+                onClick={() => setSummaryExpanded((o) => !o)}
+              >
+                <ChevronIcon size={12} rotated={summaryExpanded} />
+                <span>已压缩早期对话记忆摘要</span>
+              </button>
+              {summaryExpanded ? (
+                <div
+                  className="v-thinking-body"
+                  dangerouslySetInnerHTML={{ __html: renderMarkdownHtml(contextSummary, { workspaceDir }) }}
+                />
+              ) : null}
+            </div>
+          ) : null}
           {messages.map((msg) =>
             msg.role === "user" ? (
               <UserMessageItem

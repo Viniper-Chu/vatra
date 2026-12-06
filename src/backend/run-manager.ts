@@ -40,18 +40,29 @@ import type { SecretStore } from "./keychain";
 import { probeConnectionStatus, resolveLocalPolicy, type ResolvedLocalPolicy } from "./local-qwen-probe";
 import { executeMathSympySolve, MATH_SYMPY_SOLVE_TOOL_DEF } from "./math-solver";
 import { callExternalMcpTool, MCP_CALL_TOOL_DEF } from "./mcp-client";
+import {
+  buildClaudeStyleMemoryPrompt,
+  executeMemoryManageTool,
+  MEMORY_MANAGE_TOOL_DEF,
+} from "./memory-store";
 import { getProtocolAdapter } from "./providers";
 import type { ToolSchemaDef } from "./providers/types";
 import { SEARCH_QUESTION_BANK_TOOL_DEF, searchLocalQuestionBank } from "./question-bank";
 import {
+  executeWebFetch,
+  executeWebSearch,
+  WEB_FETCH_TOOL_DEF,
+  WEB_SEARCH_TOOL_DEF,
+} from "./web-tools";
+import {
   ASK_USER_QUESTION_TOOL_DEF,
   describeToolCall,
+  ensureDefaultAgentWorkspace,
   ENTER_PLAN_MODE_TOOL_DEF,
   executeWorkspaceTool,
   EXIT_PLAN_MODE_TOOL_DEF,
   extractReferencedFiles,
   isHardBlockedDestructiveCommand,
-  loadWorkspaceInstructions,
   needsUserApproval,
   PUBLISH_ARTIFACT_TOOL_DEF,
   READ_ONLY_WORKSPACE_TOOL_DEFS,
@@ -1529,7 +1540,9 @@ export class RunManager {
   }
 
   private buildStage4RuntimeContext(
-    workspaceRoot: string | null,
+    boundWorkspaceRoot: string | null,
+    agentCwd: string,
+    projectId?: string | null,
     projectCustomInstructions?: string,
   ): {
     extraSystemPrompt?: string;
@@ -1538,28 +1551,41 @@ export class RunManager {
     mcpServers: McpServerConfig[];
   } {
     const promptBlocks: string[] = [];
-    const baseInstr = loadWorkspaceInstructions(workspaceRoot, projectCustomInstructions);
-    if (baseInstr) promptBlocks.push(baseInstr);
+    const memoryAndRules = buildClaudeStyleMemoryPrompt({
+      dataDir: this.db.dataDir,
+      workspaceRoot: boundWorkspaceRoot,
+      projectId,
+      projectCustomInstructions,
+    });
+    if (memoryAndRules) promptBlocks.push(memoryAndRules);
 
-    const enabledSkills = scanDiscoveredSkills(this.db, workspaceRoot)
+    promptBlocks.push(
+      boundWorkspaceRoot
+        ? `[当前工作环境]\n已绑定工作目录：${boundWorkspaceRoot}\n可执行文件读写搜索（list_files / search_text / read_file / write_file / edit_file）与 zsh 终端命令（run_command）。`
+        : `[当前默认 Agent 工作目录]\n尚未绑定指定项目目录，默认终端与文件工作区位于：${agentCwd}\n你依然具备完整通用 Agent 能力：可读取本机文件/技能（read_file）、执行截屏/脚本/CLI 等命令（run_command）、联网搜索与抓网页（web_search / web_fetch），并在权限网关授权下完成各类非数学与日常桌面任务。`,
+    );
+
+    const enabledSkills = scanDiscoveredSkills(this.db, boundWorkspaceRoot)
       .filter((s) => s.enabled)
       .sort((a, b) => {
         const rank = { workspace: 0, builtin: 1, user: 2 } as const;
         return rank[a.scope] - rank[b.scope];
       })
-      .slice(0, 16);
+      .slice(0, 18);
 
     if (enabledSkills.length > 0) {
       const skillLines = enabledSkills.map(
-        (s) => `- **${s.name}** (${s.scope}): ${s.description.slice(0, 140)}`,
+        (s) => `- **${s.name}** (${s.scope}) [SKILL.md: ${s.filePath}]: ${s.description.slice(0, 140)}`,
       );
-      promptBlocks.push(`[已激活技能清单]\n${skillLines.join("\n")}`);
+      promptBlocks.push(
+        `[已激活技能清单（遇对应场景可直接用 read_file 读取 SKILL.md 按指引执行）]\n${skillLines.join("\n")}`,
+      );
     }
 
     const settings = this.db.getSettings();
     const mcpServers = this.db.listMcpServers();
-    const stage4ReadOnlyTools: ToolSchemaDef[] = [];
-    const stage4AllTools: ToolSchemaDef[] = [];
+    const stage4ReadOnlyTools: ToolSchemaDef[] = [WEB_SEARCH_TOOL_DEF, WEB_FETCH_TOOL_DEF];
+    const stage4AllTools: ToolSchemaDef[] = [WEB_SEARCH_TOOL_DEF, WEB_FETCH_TOOL_DEF];
 
     const mathSolverOn = mcpServers.some(
       (s) => s.builtinId === "vatre-math-solver" && s.enabled,
@@ -1572,7 +1598,7 @@ export class RunManager {
     const questionBankOn = mcpServers.some(
       (s) => s.builtinId === "vatre-question-bank" && s.enabled,
     );
-    const hasSearchDirs = settings.questionBankDirs.length > 0 || Boolean(workspaceRoot);
+    const hasSearchDirs = settings.questionBankDirs.length > 0 || Boolean(boundWorkspaceRoot);
     if (questionBankOn && hasSearchDirs) {
       stage4ReadOnlyTools.push(SEARCH_QUESTION_BANK_TOOL_DEF);
       stage4AllTools.push(SEARCH_QUESTION_BANK_TOOL_DEF);
@@ -1591,9 +1617,10 @@ export class RunManager {
 
     promptBlocks.push(
       [
-        "[自适应分步规划准则]",
+        "[自适应分步规划与长输出落地准则]",
         "- 1～2 步即可直接解答的简单提问或寒暄，直接给出答案，不要调用 update_steps；",
-        "- 遇到需要 3 步及以上的复杂任务（如多步数学推导与 SymPy 验算、跨文件阅读编辑、图像/题库对照、多工具协同），无需等待用户开启规划模式，请主动调用 update_steps 列出清晰简短的步骤并在推进时同步状态（in_progress -> done）；",
+        "- 遇到需要 3 步及以上的复杂任务（如多步数学推导与 SymPy 验算、跨文件阅读编辑、图像/题库对照、系统脚本或联网调研协同），无需等待用户开启规划模式，请主动调用 update_steps 列出清晰简短的步骤并在推进时同步状态（in_progress -> done）；",
+        "- 参考 DSH 分段落地实践：编写长文档、讲义或长脚本时优先分段写入并读回末尾核对，防止单步截断；",
         "- 若回答涉及工作区生成或保存的图片与文件，请在正文中给出合法 Markdown 链接或图片语法（如 `![图注](相对路径或绝对路径)`、`[文件名](相对路径或绝对路径)`），前端将自动提供内嵌浏览、点击放大、工作台预览与访达定位。",
       ].join("\n"),
     );
@@ -1622,7 +1649,11 @@ export class RunManager {
         ? `SymPy 符号验算（${String(args.operation ?? "simplify")}）`
         : call.name === "search_question_bank"
           ? `检索本地题库「${String(args.query ?? "").slice(0, 24)}」`
-          : `调用 MCP 工具 ${String(args.toolName ?? "")}`;
+          : call.name === "web_search"
+            ? `联网搜索「${String(args.query ?? "").slice(0, 24)}」`
+            : call.name === "web_fetch"
+              ? `抓取网页 ${String(args.url ?? "").slice(0, 42)}`
+              : `调用 MCP 工具 ${String(args.toolName ?? "")}`;
 
     const record: ToolCallRecord = {
       id: call.id,
@@ -1632,9 +1663,11 @@ export class RunManager {
       target:
         call.name === "math_sympy_solve"
           ? String(args.expression ?? "").slice(0, 60)
-          : call.name === "search_question_bank"
+          : call.name === "search_question_bank" || call.name === "web_search"
             ? String(args.query ?? "").slice(0, 60)
-            : `${String(args.serverId ?? "")}:${String(args.toolName ?? "")}`,
+            : call.name === "web_fetch"
+              ? String(args.url ?? "").slice(0, 80)
+              : `${String(args.serverId ?? "")}:${String(args.toolName ?? "")}`,
       riskLevel: isExternalMcp ? "command" : "read",
       status: "running",
       startedAt: Date.now(),
@@ -1723,6 +1756,10 @@ export class RunManager {
       execRes = {
         output: JSON.stringify(searchRes, null, 2),
       };
+    } else if (call.name === "web_search") {
+      execRes = await executeWebSearch(args, controller.signal);
+    } else if (call.name === "web_fetch") {
+      execRes = await executeWebFetch(args, controller.signal);
     } else {
       const serverId = String(args.serverId ?? "").trim();
       const toolName = String(args.toolName ?? "").trim();
@@ -1764,7 +1801,10 @@ export class RunManager {
   private async executeStage3OrWorkspaceCall(opts: {
     sessionId: string;
     assistantMessage: ChatMessage;
-    workspaceRoot: string | null;
+    workspaceRoot: string;
+    hasBoundWorkspace: boolean;
+    boundWorkspaceRoot: string | null;
+    projectId?: string | null;
     readOnlyWorkspace?: boolean;
     workflowMode: WorkflowMode;
     collector?: TurnCheckpointCollector;
@@ -1779,6 +1819,9 @@ export class RunManager {
       sessionId,
       assistantMessage,
       workspaceRoot,
+      hasBoundWorkspace,
+      boundWorkspaceRoot,
+      projectId,
       readOnlyWorkspace,
       workflowMode,
       collector,
@@ -1824,15 +1867,62 @@ export class RunManager {
         onGoalChange,
       });
     }
+    if (call.name === "memory_manage") {
+      const memArgs = safeParseToolJson(call.argsJson);
+      const memAction = String(memArgs.action ?? "list");
+      const memRecord: ToolCallRecord = {
+        id: call.id,
+        name: "memory_manage",
+        argsJson: call.argsJson,
+        title: `整理持久记忆 (${memAction})`,
+        target: String(memArgs.slug ?? memArgs.name ?? memArgs.scope ?? "global").slice(0, 50),
+        riskLevel: memAction === "save" || memAction === "delete" ? "write" : "read",
+        status: "running",
+        startedAt: Date.now(),
+      };
+      assistantMessage.toolCalls.push(memRecord);
+      this.emit({
+        type: "tool.started",
+        sessionId,
+        messageId: assistantMessage.id,
+        toolCall: { ...memRecord },
+      });
+      const res = executeMemoryManageTool({
+        dataDir: this.db.dataDir,
+        workspaceRoot: boundWorkspaceRoot,
+        projectId,
+        args: memArgs,
+      });
+      memRecord.status = res.isError ? "error" : "completed";
+      memRecord.isError = res.isError;
+      memRecord.output = res.output;
+      memRecord.endedAt = Date.now();
+      this.emit({
+        type: "tool.completed",
+        sessionId,
+        messageId: assistantMessage.id,
+        toolCall: { ...memRecord },
+      });
+      maybeFlush();
+      return {
+        id: call.id,
+        name: call.name,
+        argsJson: call.argsJson,
+        output: res.output,
+        ...(res.isError ? { isError: true } : {}),
+      };
+    }
     if (
       call.name === "math_sympy_solve" ||
       call.name === "search_question_bank" ||
-      call.name === "mcp_call_tool"
+      call.name === "mcp_call_tool" ||
+      call.name === "web_search" ||
+      call.name === "web_fetch"
     ) {
       return this.executeStage4ToolCall({
         sessionId,
         assistantMessage,
-        workspaceRoot,
+        workspaceRoot: boundWorkspaceRoot,
         call: { id: call.id, name: call.name, argsJson: call.argsJson },
         controller,
         maybeFlush,
@@ -1850,20 +1940,12 @@ export class RunManager {
         isError: true,
       };
     }
-    if (!workspaceRoot) {
-      return {
-        id: call.id,
-        name: call.name,
-        argsJson: call.argsJson,
-        output: `当前对话尚未绑定本地工作目录，无法执行工作区工具 ${call.name}。`,
-        isError: true,
-      };
-    }
     return this.executeWorkspaceToolCall({
       sessionId,
       assistantMessage,
       workspaceRoot,
-      collector,
+      hasBoundWorkspace,
+      collector: hasBoundWorkspace ? collector : undefined,
       call,
       controller,
       maybeFlush,
@@ -1874,12 +1956,14 @@ export class RunManager {
     sessionId: string;
     assistantMessage: ChatMessage;
     workspaceRoot: string;
+    hasBoundWorkspace: boolean;
     collector?: TurnCheckpointCollector;
     call: { id: string; name: AgentToolName; argsJson: string };
     controller: AbortController;
     maybeFlush: (force?: boolean) => void;
   }): Promise<AgentStepRecord["toolCalls"][number]> {
-    const { sessionId, assistantMessage, workspaceRoot, collector, call, controller, maybeFlush } = opts;
+    const { sessionId, assistantMessage, workspaceRoot, hasBoundWorkspace, collector, call, controller, maybeFlush } =
+      opts;
     if (!WORKSPACE_TOOL_NAMES.has(call.name)) {
       return {
         id: call.id,
@@ -1891,7 +1975,7 @@ export class RunManager {
     }
 
     const wsName = call.name as WorkspaceToolName;
-    const meta = describeToolCall(workspaceRoot, wsName, call.argsJson);
+    const meta = describeToolCall(workspaceRoot, wsName, call.argsJson, hasBoundWorkspace);
     const record: ToolCallRecord = {
       id: call.id,
       name: wsName,
@@ -2081,21 +2165,95 @@ export class RunManager {
     let lastFlushAt = Date.now();
     let completedNormally = false;
 
-    const workspaceRoot =
+    const boundWorkspaceRoot =
       session.effectiveWorkspaceDir && existsSync(session.effectiveWorkspaceDir)
         ? session.effectiveWorkspaceDir
         : null;
+    const agentCwd = boundWorkspaceRoot ?? ensureDefaultAgentWorkspace(this.db.dataDir);
+    const hasBoundWorkspace = Boolean(boundWorkspaceRoot);
     const project = session.projectId ? this.db.getProject(session.projectId) : undefined;
     const { extraSystemPrompt, stage4ReadOnlyTools, stage4AllTools, mcpServers } =
-      this.buildStage4RuntimeContext(workspaceRoot, project?.customInstructions);
-    const collector = workspaceRoot
-      ? new TurnCheckpointCollector(this.db, sessionId, assistantMessage.id, workspaceRoot)
+      this.buildStage4RuntimeContext(
+        boundWorkspaceRoot,
+        agentCwd,
+        session.projectId,
+        project?.customInstructions,
+      );
+    const collector = boundWorkspaceRoot
+      ? new TurnCheckpointCollector(this.db, sessionId, assistantMessage.id, boundWorkspaceRoot)
       : undefined;
 
+    // 读取历史上下文压缩摘要，并在总估算超过上下文窗口 75% 时自动折叠较早轮次
+    const sessionSnap = this.db.getSessionDetail(sessionId, this.runningSessionIds());
+    let compactedHistory = historyForProvider;
+    if (sessionSnap?.contextSummary && sessionSnap.compactedUntilMessageId) {
+      const cutIdx = compactedHistory.findIndex((m) => m.id === sessionSnap.compactedUntilMessageId);
+      const tail =
+        cutIdx >= 0 && cutIdx < compactedHistory.length - 1
+          ? compactedHistory.slice(cutIdx + 1)
+          : compactedHistory.slice(-2);
+      const summaryMsg: ChatMessage = {
+        id: `ctx_sum_${sessionId}`,
+        sessionId,
+        parentId: null,
+        role: "user",
+        content: `[已压缩的历史对话记忆摘要]\n${sessionSnap.contextSummary}`,
+        thinkingSegments: [],
+        toolCalls: [],
+        status: "completed",
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+      };
+      compactedHistory = [summaryMsg, ...tail];
+    }
+
+    const activeModelTokens =
+      connection.models.find((m) => m.id === modelId)?.contextTokens ??
+      localPolicy?.contextTokens ??
+      65536;
+    const estHistoryTokens = compactedHistory.reduce(
+      (sum, m) => sum + estimateTokens(m.content) + 16,
+      0,
+    );
+    if (
+      compactedHistory.length > 6 &&
+      estHistoryTokens > Math.floor(activeModelTokens * 0.75)
+    ) {
+      try {
+        const autoRes = await this.compactMessagesInternal({
+          sessionId,
+          messages: compactedHistory,
+          keepTail: 4,
+          connection,
+          apiKey,
+          modelId,
+        });
+        if (autoRes.summaryText && autoRes.tailMessages.length > 0) {
+          compactedHistory = [
+            {
+              id: `ctx_sum_${sessionId}`,
+              sessionId,
+              parentId: null,
+              role: "user",
+              content: `[已自动压缩的历史对话记忆摘要]\n${autoRes.summaryText}`,
+              thinkingSegments: [],
+              toolCalls: [],
+              status: "completed",
+              createdAt: Date.now(),
+              updatedAt: Date.now(),
+            },
+            ...autoRes.tailMessages,
+          ];
+        }
+      } catch {
+        // 自动压缩失败不影响正常执行
+      }
+    }
+
     // 在多步循环开始前一次性解析尾条用户消息的 @文件 引用，确保同轮多步前缀缓存稳定命中
-    const frozenHistory = historyForProvider.map((msg, idx) => {
-      if (idx === historyForProvider.length - 1 && msg.role === "user" && workspaceRoot) {
-        const extracted = extractReferencedFiles(workspaceRoot, msg.content);
+    const frozenHistory = compactedHistory.map((msg, idx) => {
+      if (idx === compactedHistory.length - 1 && msg.role === "user" && boundWorkspaceRoot) {
+        const extracted = extractReferencedFiles(boundWorkspaceRoot, msg.content);
         if (extracted.contextBlock) {
           return {
             ...msg,
@@ -2310,8 +2468,9 @@ export class RunManager {
         const useLocal = session.dualModelEnabled ? plannerLocalPolicy : localPolicy;
 
         const planTools: ToolSchemaDef[] = [
-          ...(workspaceRoot ? READ_ONLY_WORKSPACE_TOOL_DEFS : []),
+          ...READ_ONLY_WORKSPACE_TOOL_DEFS,
           ...stage4ReadOnlyTools,
+          MEMORY_MANAGE_TOOL_DEF,
           UPDATE_STEPS_TOOL_DEF,
           ASK_USER_QUESTION_TOOL_DEF,
           PUBLISH_ARTIFACT_TOOL_DEF,
@@ -2319,7 +2478,7 @@ export class RunManager {
         ];
         const planPrompt = [
           extraSystemPrompt,
-          `[规划模式 /plan]\n当前处于只读调研与方案制定阶段，严禁修改文件或执行写入命令。${workspaceRoot ? "请使用 list_files / search_text / read_file 只读查探现场；" : ""}如有关键需求或设计取舍需对齐，可调用 ask_user_question 向用户展示单选/多选问询卡；最后请调用 publish_artifact（kind: "plan", awaitApproval: true）产出清晰可执行的分步方案，供用户在右侧「计划」面板确认后再执行。`,
+          `[规划模式 /plan]\n当前处于只读调研与方案制定阶段，严禁修改文件或执行写入命令。请按需使用 list_files / search_text / read_file / web_search 只读查探现场；如有关键需求或设计取舍需对齐，可调用 ask_user_question 向用户展示单选/多选问询卡；最后请调用 publish_artifact（kind: "plan", awaitApproval: true）产出清晰可执行的分步方案，供用户在右侧「计划」面板确认后再执行。`,
         ]
           .filter(Boolean)
           .join("\n\n");
@@ -2380,7 +2539,10 @@ export class RunManager {
               await this.executeStage3OrWorkspaceCall({
                 sessionId,
                 assistantMessage,
-                workspaceRoot,
+                workspaceRoot: agentCwd,
+                hasBoundWorkspace,
+                boundWorkspaceRoot,
+                projectId: session.projectId,
                 readOnlyWorkspace: true,
                 workflowMode: "plan",
                 collector,
@@ -2460,15 +2622,16 @@ export class RunManager {
         const useLocal = session.dualModelEnabled ? plannerLocalPolicy : localPolicy;
 
         const grillTools: ToolSchemaDef[] = [
-          ...(workspaceRoot ? READ_ONLY_WORKSPACE_TOOL_DEFS : []),
+          ...READ_ONLY_WORKSPACE_TOOL_DEFS,
           ...stage4ReadOnlyTools,
+          MEMORY_MANAGE_TOOL_DEF,
           UPDATE_STEPS_TOOL_DEF,
           ASK_USER_QUESTION_TOOL_DEF,
           PUBLISH_ARTIFACT_TOOL_DEF,
         ];
         const grillPrompt = [
           extraSystemPrompt,
-          `[问询模式 /grill-me]\n在动手前，通过多轮结构化提问逐项厘清用户的真实意图、约束条件、范围取舍与验收标准。\n- 请调用 ask_user_question 每轮提出 1 至 3 个高质量选择题（每题 2 至 4 个有区分度的选项，优先推荐项标 recommended: true，不要发无意义的是/否）；\n- 根据用户回答${workspaceRoot ? "必要时只读核查代码与文档，" : ""}继续追问或收敛结论；\n- 完全对齐后调用 publish_artifact（kind: "markdown"）保存清晰的需求与决策纪要至工作台，并给出简洁总结。`,
+          `[问询模式 /grill-me]\n在动手前，通过多轮结构化提问逐项厘清用户的真实意图、约束条件、范围取舍与验收标准。\n- 请调用 ask_user_question 每轮提出 1 至 3 个高质量选择题（每题 2 至 4 个有区分度的选项，优先推荐项标 recommended: true，不要发无意义的是/否）；\n- 根据用户回答必要时只读核查代码、文件与网页资料，继续追问或收敛结论；\n- 完全对齐后调用 publish_artifact（kind: "markdown"）保存清晰的需求与决策纪要至工作台，并给出简洁总结。`,
         ]
           .filter(Boolean)
           .join("\n\n");
@@ -2526,7 +2689,10 @@ export class RunManager {
               await this.executeStage3OrWorkspaceCall({
                 sessionId,
                 assistantMessage,
-                workspaceRoot,
+                workspaceRoot: agentCwd,
+                hasBoundWorkspace,
+                boundWorkspaceRoot,
+                projectId: session.projectId,
                 readOnlyWorkspace: true,
                 workflowMode: "grill",
                 collector,
@@ -2571,8 +2737,9 @@ export class RunManager {
         });
 
         const goalTools: ToolSchemaDef[] = [
-          ...(workspaceRoot ? WORKSPACE_TOOL_DEFS : []),
+          ...WORKSPACE_TOOL_DEFS,
           ...stage4AllTools,
+          MEMORY_MANAGE_TOOL_DEF,
           UPDATE_STEPS_TOOL_DEF,
           UPDATE_GOAL_STATE_TOOL_DEF,
           ASK_USER_QUESTION_TOOL_DEF,
@@ -2643,7 +2810,10 @@ export class RunManager {
                 await this.executeStage3OrWorkspaceCall({
                   sessionId,
                   assistantMessage,
-                  workspaceRoot,
+                  workspaceRoot: agentCwd,
+                  hasBoundWorkspace,
+                  boundWorkspaceRoot,
+                  projectId: session.projectId,
                   workflowMode: "goal",
                   collector,
                   call,
@@ -2700,10 +2870,11 @@ export class RunManager {
           resetSessionWorkflowToDefault();
         }
       } else if (!session.dualModelEnabled || approvedPlanArtifact) {
-        // 保持同一会话多轮间的工具清单结构恒定，既便于自适应调用 update_steps，也守护本地/云端 KV 前缀缓存
+        // 保持同一会话多轮间的工具清单结构恒定，既便于自适应调用 update_steps、通用执行与长期记忆管理，也守护本地/云端 KV 前缀缓存
         const baseTools: ToolSchemaDef[] = [
-          ...(workspaceRoot ? WORKSPACE_TOOL_DEFS : []),
+          ...WORKSPACE_TOOL_DEFS,
           ...stage4AllTools,
+          MEMORY_MANAGE_TOOL_DEF,
           UPDATE_STEPS_TOOL_DEF,
           ASK_USER_QUESTION_TOOL_DEF,
           PUBLISH_ARTIFACT_TOOL_DEF,
@@ -2783,7 +2954,10 @@ export class RunManager {
               await this.executeStage3OrWorkspaceCall({
                 sessionId,
                 assistantMessage,
-                workspaceRoot,
+                workspaceRoot: agentCwd,
+                hasBoundWorkspace,
+                boundWorkspaceRoot,
+                projectId: session.projectId,
                 workflowMode: "default",
                 collector,
                 call,
@@ -2847,12 +3021,13 @@ export class RunManager {
 
           const basePlanNotice =
             outerIdx === 0
-              ? `[协同模式：规划阶段]\n当前由「规划模型（${plannerLabel}）」负责制定方案，稍后将交由「执行模型（${executorLabel}）」落地执行并生成完整回答。${workspaceRoot ? "如需查探文件现状，可使用只读工具（list_files / search_text / read_file）。" : ""}\n- 仅当问题是纯寒暄或一句简短常识可直接回复时，才无需调用 exit_plan_mode 而直接回答；\n- 凡涉及数学求解推导、文档/代码修改或复杂分析，请整理分步方案后调用 exit_plan_mode({ plan }) 正式移交执行模型，不要在此阶段代写终稿。`
+              ? `[协同模式：规划阶段]\n当前由「规划模型（${plannerLabel}）」负责制定方案，稍后将交由「执行模型（${executorLabel}）」落地执行并生成完整回答。如需查探文件或网页现状，可使用只读工具（list_files / search_text / read_file / web_search / web_fetch）。\n- 仅当问题是纯寒暄或一句简短常识可直接回复时，才无需调用 exit_plan_mode 而直接回答；\n- 凡涉及数学求解推导、文档/代码修改或复杂桌面分析，请整理分步方案后调用 exit_plan_mode({ plan }) 正式移交执行模型，不要在此阶段代写终稿。`
               : `[协同模式：重审再规划]\n执行模型基于现场情况退回方案，原因：\n${pendingReplanReason}\n\n请修订方案后再次调用 exit_plan_mode({ plan }) 移交执行。`;
 
           const planTools: ToolSchemaDef[] = [
-            ...(workspaceRoot ? READ_ONLY_WORKSPACE_TOOL_DEFS : []),
+            ...READ_ONLY_WORKSPACE_TOOL_DEFS,
             ...stage4ReadOnlyTools,
+            MEMORY_MANAGE_TOOL_DEF,
             UPDATE_STEPS_TOOL_DEF,
             ASK_USER_QUESTION_TOOL_DEF,
             PUBLISH_ARTIFACT_TOOL_DEF,
@@ -2902,7 +3077,10 @@ export class RunManager {
                   await this.executeStage3OrWorkspaceCall({
                     sessionId,
                     assistantMessage,
-                    workspaceRoot,
+                    workspaceRoot: agentCwd,
+                    hasBoundWorkspace,
+                    boundWorkspaceRoot,
+                    projectId: session.projectId,
                     readOnlyWorkspace: true,
                     workflowMode: "default",
                     collector,
@@ -2972,8 +3150,9 @@ export class RunManager {
 
           // 进入阶段二：执行模型按方案落实执行
           const execBaseTools: ToolSchemaDef[] = [
-            ...(workspaceRoot ? WORKSPACE_TOOL_DEFS : []),
+            ...WORKSPACE_TOOL_DEFS,
             ...stage4AllTools,
+            MEMORY_MANAGE_TOOL_DEF,
             UPDATE_STEPS_TOOL_DEF,
             ASK_USER_QUESTION_TOOL_DEF,
             PUBLISH_ARTIFACT_TOOL_DEF,
@@ -2981,7 +3160,7 @@ export class RunManager {
           ];
           const execPrompt = [
             extraSystemPrompt,
-            `[协同模式：执行阶段]\n当前由「执行模型（${executorLabel}）」按下方规划方案向用户呈现最终完整解答${workspaceRoot ? "或执行工作区修改与验证" : ""}。${replanCount < 1 ? "仅在原方案前提完全失效无法继续时，方可调用 enter_plan_mode({ reason }) 退回规划模型重审。" : ""}\n\n<execution_plan>\n${handoff.plan}\n</execution_plan>`,
+            `[协同模式：执行阶段]\n当前由「执行模型（${executorLabel}）」按下方规划方案向用户呈现最终完整解答或执行工作区与桌面操作核验。${replanCount < 1 ? "仅在原方案前提完全失效无法继续时，方可调用 enter_plan_mode({ reason }) 退回规划模型重审。" : ""}\n\n<execution_plan>\n${handoff.plan}\n</execution_plan>`,
           ]
             .filter(Boolean)
             .join("\n\n");
@@ -3077,7 +3256,10 @@ export class RunManager {
                 await this.executeStage3OrWorkspaceCall({
                   sessionId,
                   assistantMessage,
-                  workspaceRoot,
+                  workspaceRoot: agentCwd,
+                  hasBoundWorkspace,
+                  boundWorkspaceRoot,
+                  projectId: session.projectId,
                   workflowMode: "default",
                   collector,
                   call,
@@ -3492,6 +3674,136 @@ export class RunManager {
     }
 
     return record;
+  }
+
+  private async compactMessagesInternal(params: {
+    sessionId: string;
+    messages: ChatMessage[];
+    keepTail: number;
+    focusHint?: string;
+    connection?: ConnectionConfig;
+    apiKey?: string;
+    modelId?: string;
+  }): Promise<{ summaryText: string; compactedCount: number; tailMessages: ChatMessage[] }> {
+    const { sessionId, messages, keepTail, focusHint, connection, apiKey, modelId } = params;
+    const cutCount = Math.max(0, messages.length - keepTail);
+    const toCompact = cutCount > 0 ? messages.slice(0, cutCount) : messages;
+    const tailMessages = cutCount > 0 ? messages.slice(cutCount) : [];
+
+    const transcript = toCompact
+      .map((m) => {
+        const who = m.role === "user" ? "用户" : "助手";
+        const tools = (m.toolCalls ?? []).map((t) => `${t.title}(${t.status})`).join("、");
+        return `[${who}] ${m.content.slice(0, 1200)}${tools ? `\n  工具记录：${tools}` : ""}`;
+      })
+      .join("\n\n")
+      .slice(0, 18000);
+
+    let summaryText = "";
+    if (connection && modelId) {
+      try {
+        const ctrl = new AbortController();
+        const timer = setTimeout(() => ctrl.abort(), 16000);
+        try {
+          const adapter = getProtocolAdapter(connection.protocol);
+          const syntheticUser: ChatMessage = {
+            id: `compact_req_${Date.now()}`,
+            sessionId,
+            parentId: null,
+            role: "user",
+            content:
+              `请将以下历史对话浓缩成结构化上下文记忆摘要（保留核心目标、确认决策、关键公式与结论、文件/工具路径、报错与待办${focusHint ? `；重点关注：${focusHint}` : ""}，1200 字以内）：\n\n` +
+              transcript,
+            thinkingSegments: [],
+            toolCalls: [],
+            status: "completed",
+            createdAt: Date.now(),
+            updatedAt: Date.now(),
+          };
+          for await (const ev of adapter.stream({
+            connection,
+            apiKey,
+            modelId,
+            reasoningEffort: "off",
+            messages: [syntheticUser],
+            extraSystemPrompt: "[上下文压缩助手] 只输出精炼的中文摘要正文，不寒暄，不使用工具。",
+            signal: ctrl.signal,
+          })) {
+            if (ev.type === "text-delta") summaryText += ev.text;
+          }
+        } finally {
+          clearTimeout(timer);
+        }
+      } catch {
+        summaryText = "";
+      }
+    }
+
+    summaryText = summaryText.trim();
+    if (!summaryText) {
+      const userGoals = toCompact
+        .filter((m) => m.role === "user")
+        .map((m) => `- ${m.content.replace(/\s+/gu, " ").slice(0, 140)}`);
+      const assistantConclusions = toCompact
+        .filter((m) => m.role === "assistant" && m.content.trim())
+        .map((m) => `- ${m.content.replace(/\s+/gu, " ").slice(0, 180)}`);
+      const touchedTools = toCompact
+        .flatMap((m) => m.toolCalls ?? [])
+        .map((t) => `${t.title}${t.target ? ` [${t.target}]` : ""}`);
+      summaryText = [
+        focusHint ? `重点聚焦：${focusHint}` : "",
+        userGoals.length ? `核心诉求（${userGoals.length} 条）：\n${userGoals.slice(-5).join("\n")}` : "",
+        assistantConclusions.length
+          ? `阶段结论（${assistantConclusions.length} 条）：\n${assistantConclusions.slice(-5).join("\n")}`
+          : "",
+        touchedTools.length ? `已调用工具与文件：${[...new Set(touchedTools)].slice(-8).join("；")}` : "",
+      ]
+        .filter(Boolean)
+        .join("\n\n") || "已完成前期多轮上下文归纳。";
+    }
+
+    const lastCompacted = toCompact.at(-1);
+    this.db.saveSessionCompaction(sessionId, summaryText, lastCompacted?.id ?? null);
+    return { summaryText, compactedCount: toCompact.length, tailMessages };
+  }
+
+  async compactSession(
+    sessionId: string,
+    focusHint?: string,
+  ): Promise<{
+    ok: boolean;
+    summaryText: string;
+    compactedCount: number;
+    session: NonNullable<ReturnType<VatreDatabase["getSessionDetail"]>>;
+  }> {
+    if (this.activeRuns.has(sessionId)) {
+      throw new Error("当前会话正在生成中，请先停止或等待完成后再压缩上下文。");
+    }
+    const detail = this.db.getSessionDetail(sessionId, this.runningSessionIds());
+    if (!detail) throw new Error("会话不存在。");
+    const visible = detail.messages.filter((m) => !m.id.startsWith("ctx_sum_"));
+    if (visible.length === 0) {
+      throw new Error("当前对话尚无历史消息，无需压缩。");
+    }
+    const conn = this.db.getConnection(detail.summary.connectionId);
+    const apiKey = conn ? (await this.secrets.get(conn.id)) ?? undefined : undefined;
+    const keepTail = visible.length > 4 ? 4 : Math.max(1, visible.length - 1);
+    const res = await this.compactMessagesInternal({
+      sessionId,
+      messages: visible,
+      keepTail,
+      focusHint,
+      connection: conn ?? undefined,
+      apiKey,
+      modelId: detail.summary.modelId,
+    });
+    const updated = this.db.getSessionDetail(sessionId, this.runningSessionIds())!;
+    return {
+      ok: true,
+      summaryText: res.summaryText,
+      compactedCount: res.compactedCount,
+      session: updated,
+    };
   }
 }
 

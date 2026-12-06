@@ -39,7 +39,10 @@ export type WorkspaceToolName =
 export type MathAndMcpToolName =
   | "math_sympy_solve"
   | "search_question_bank"
-  | "mcp_call_tool";
+  | "mcp_call_tool"
+  | "web_search"
+  | "web_fetch"
+  | "memory_manage";
 
 export type ExecutableToolName = WorkspaceToolName | MathAndMcpToolName;
 
@@ -586,6 +589,29 @@ export interface ChatMessage {
   updatedAt: number;
 }
 
+export type MemoryScope = "global" | "project";
+export type MemoryEntryType = "user" | "feedback" | "project" | "reference";
+
+export interface MemoryEntryItem {
+  id: string;
+  slug: string;
+  scope: MemoryScope;
+  type: MemoryEntryType;
+  name: string;
+  description: string;
+  content: string;
+  filePath: string;
+  updatedAt: number;
+}
+
+export interface DiscoveredContextRuleItem {
+  scope: "global" | "ancestor" | "workspace" | "local";
+  label: string;
+  filePath: string;
+  preview: string;
+  charCount: number;
+}
+
 export interface SessionSummary {
   id: string;
   title: string;
@@ -616,6 +642,7 @@ export interface SessionSummary {
   activeLeafId: string | null;
   queuedCount: number;
   hasInterrupted: boolean;
+  hasContextSummary?: boolean;
   isRunning: boolean;
   createdAt: number;
   updatedAt: number;
@@ -630,6 +657,8 @@ export interface SessionDetail {
   artifacts: WorkbenchArtifact[];
   pendingApproval: PendingToolApproval | null;
   pendingQuestion: PendingUserQuestion | null;
+  contextSummary?: string | null;
+  compactedUntilMessageId?: string | null;
 }
 
 export interface ConnectionTestResult {
@@ -657,6 +686,9 @@ export const RPC_METHODS = [
   "mcp.probe",
   "attachments.ingest",
   "questionBank.search",
+  "memory.list",
+  "memory.save",
+  "memory.delete",
   "connections.save",
   "connections.delete",
   "connections.test",
@@ -696,6 +728,7 @@ export const RPC_METHODS = [
   "chat.switchBranch",
   "chat.resumeInterrupted",
   "chat.blindVerify",
+  "chat.compact",
 ] as const;
 
 export type RpcMethod = (typeof RPC_METHODS)[number];
@@ -833,6 +866,46 @@ export interface VatreRpcMap {
     result: {
       hits: QuestionBankHit[];
       searchedDirs: string[];
+    };
+  };
+  "memory.list": {
+    params: { workspaceDir?: string | null; projectId?: string | null };
+    result: {
+      globalEntries: MemoryEntryItem[];
+      projectEntries: MemoryEntryItem[];
+      ruleFiles: DiscoveredContextRuleItem[];
+      memoryRootDir: string;
+      projectMemoryDir: string | null;
+    };
+  };
+  "memory.save": {
+    params: {
+      scope: MemoryScope;
+      workspaceDir?: string | null;
+      projectId?: string | null;
+      slug?: string;
+      type: MemoryEntryType;
+      name: string;
+      description: string;
+      content: string;
+    };
+    result: {
+      entry: MemoryEntryItem;
+      globalEntries: MemoryEntryItem[];
+      projectEntries: MemoryEntryItem[];
+    };
+  };
+  "memory.delete": {
+    params: {
+      scope: MemoryScope;
+      slug: string;
+      workspaceDir?: string | null;
+      projectId?: string | null;
+    };
+    result: {
+      deletedSlug: string;
+      globalEntries: MemoryEntryItem[];
+      projectEntries: MemoryEntryItem[];
     };
   };
   "connections.save": {
@@ -1161,6 +1234,15 @@ export interface VatreRpcMap {
   "chat.blindVerify": {
     params: { sessionId: string; assistantMessageId: string };
     result: BlindVerificationRecord;
+  };
+  "chat.compact": {
+    params: { sessionId: string; focusHint?: string };
+    result: {
+      ok: boolean;
+      summaryText: string;
+      compactedCount: number;
+      session: SessionDetail;
+    };
   };
 }
 

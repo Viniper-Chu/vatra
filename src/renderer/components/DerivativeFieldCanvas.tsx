@@ -352,7 +352,9 @@ export const DerivativeFieldCanvas: React.FC<DerivativeFieldCanvasProps> = ({ sl
     };
 
     const onPointerMove = (e: PointerEvent) => {
-      if (!width || e.pointerType === "touch") return;
+      if (!width || e.pointerType === "touch" || document.body.hasAttribute("data-col-resizing") || e.buttons !== 0) {
+        return;
+      }
       const targetEl = e.target as HTMLElement | null;
       if (targetEl?.closest("button, input, a, .v-composer-shell")) {
         lens.targetStrength = 0;
@@ -372,7 +374,7 @@ export const DerivativeFieldCanvas: React.FC<DerivativeFieldCanvasProps> = ({ sl
     };
 
     const onPointerDown = (e: PointerEvent) => {
-      if (e.pointerType !== "touch" || !width) return;
+      if (e.pointerType !== "touch" || !width || document.body.hasAttribute("data-col-resizing")) return;
       const targetEl = e.target as HTMLElement | null;
       if (targetEl?.closest("button, input, a, .v-composer-shell")) return;
       const rect = canvas.getBoundingClientRect();

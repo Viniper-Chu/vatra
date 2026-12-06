@@ -13,10 +13,14 @@ html[data-resolved-theme="light"] {
   --bg-hover: rgba(15, 23, 42, 0.048);
   --bg-active: rgba(37, 75, 133, 0.088);
   --bg-user: #EEF2F8;
-  --bg-code: #F3F6FA;
+  --bg-code: #F7F9FC;
+  --bg-tool-card: #F8FAFD;
+  --border-tool-card: rgba(15, 23, 42, 0.055);
   --border-hairline: rgba(15, 23, 42, 0.068);
   --border-stage: rgba(15, 23, 42, 0.09);
   --shadow-stage: 0 1px 3px rgba(15, 23, 42, 0.035), 0 10px 28px -14px rgba(15, 23, 42, 0.07);
+  --chat-prose-size: 14px;
+  --chat-prose-lh: 1.72;
   --border-composer: rgba(15, 23, 42, 0.11);
   --border-popover: rgba(15, 23, 42, 0.09);
   --text-primary: #0F172A;
@@ -61,7 +65,9 @@ html[data-resolved-theme="dark"] {
   --bg-hover: rgba(255, 255, 255, 0.055);
   --bg-active: rgba(99, 149, 245, 0.14);
   --bg-user: #1E2536;
-  --bg-code: #161B26;
+  --bg-code: rgba(255, 255, 255, 0.032);
+  --bg-tool-card: rgba(255, 255, 255, 0.026);
+  --border-tool-card: rgba(255, 255, 255, 0.058);
   --border-hairline: rgba(255, 255, 255, 0.07);
   --border-stage: rgba(255, 255, 255, 0.088);
   --shadow-stage: 0 2px 10px rgba(0, 0, 0, 0.32);
@@ -257,6 +263,9 @@ body[data-col-resizing="true"] * {
   overflow: hidden;
   transition: border-color 160ms var(--ease-out-quart);
 }
+.v-stage-wrap[data-resizing="true"] .v-stage-sheet {
+  transition: none !important;
+}
 .v-stage-wrap[data-sidebar-collapsed="true"] .v-stage-sheet {
   border-radius: 0;
   border-color: transparent;
@@ -301,10 +310,10 @@ body[data-col-resizing="true"] * {
   height: 28px;
   border-radius: 999px;
   background: var(--accent);
-  transform: translateY(-50%) scaleY(0.72);
+  transform: translateY(-50%);
   opacity: 0;
   pointer-events: none;
-  transition: opacity 150ms var(--ease-out-quart), transform 180ms var(--ease-spring);
+  transition: opacity 150ms var(--ease-out-quart);
 }
 .v-sidebar-resizer:hover::before,
 .v-sidebar-resizer:focus-visible::before,
@@ -317,7 +326,7 @@ body[data-col-resizing="true"] * {
 .v-sidebar-resizer[data-dragging="true"]::after,
 .v-sidebar-resizer[data-hover-preview="true"]::after {
   opacity: 0.95;
-  transform: translateY(-50%) scaleY(1);
+  transform: translateY(-50%);
 }
 
 .v-sidebar-top {
@@ -511,8 +520,8 @@ body[data-col-resizing="true"] * {
   border-bottom-right-radius: 6px;
   background: var(--bg-user);
   color: var(--text-primary);
-  font-size: 14.5px;
-  line-height: 1.62;
+  font-size: var(--chat-prose-size);
+  line-height: var(--chat-prose-lh);
   white-space: pre-wrap;
   word-break: break-word;
 }
@@ -540,11 +549,11 @@ body[data-col-resizing="true"] * {
   color: var(--text-secondary);
 }
 .v-thinking-body {
-  margin-left: 4px;
+  margin-left: 5px;
   padding-left: 12px;
-  border-left: 2px solid var(--border-hairline);
-  font-size: 13px;
-  line-height: 1.68;
+  border-left: 1.5px solid var(--border-hairline);
+  font-size: var(--chat-prose-size);
+  line-height: var(--chat-prose-lh);
   color: var(--text-secondary);
   display: flex;
   flex-direction: column;
@@ -556,14 +565,16 @@ body[data-col-resizing="true"] * {
   margin-bottom: 2px;
 }
 .v-thinking-seg-text {
+  font-size: var(--chat-prose-size);
+  line-height: var(--chat-prose-lh);
   white-space: pre-wrap;
   word-break: break-word;
 }
 
-/* Markdown & KaTeX 光学阅读级正文 */
+/* Markdown & KaTeX 光学阅读级正文（与 Codex 一致，流式与完成零字号跳变） */
 .v-prose {
-  font-size: 14.5px;
-  line-height: 1.76;
+  font-size: var(--chat-prose-size);
+  line-height: var(--chat-prose-lh);
   color: var(--text-primary);
   word-break: break-word;
 }
@@ -618,11 +629,12 @@ body[data-col-resizing="true"] * {
   padding: 4px 0;
 }
 
-/* 代码块 */
+/* 代码块（轻量柔和底色与微边） */
 .v-code-wrap {
-  margin: 0.8em 0;
+  margin: 0.75em 0;
   border-radius: 12px;
   background: var(--bg-code);
+  border: 1px solid var(--border-tool-card);
   overflow: hidden;
 }
 .v-code-head {
@@ -737,7 +749,7 @@ body[data-col-resizing="true"] * {
   outline: none;
   background: transparent;
   color: var(--text-primary);
-  font-size: 14.5px;
+  font-size: var(--chat-prose-size);
   line-height: 1.56;
 }
 .v-textarea::placeholder {
@@ -1123,7 +1135,7 @@ body[data-col-resizing="true"] * {
   .v-segmented-item,
   .v-primary-btn,
   .v-danger-btn,
-  .v-turn-line,
+  .v-turn-dot,
   .v-turn-tooltip,
   .v-telemetry-bar-fill,
   .v-theme-card,
@@ -1502,24 +1514,26 @@ html[data-resolved-theme="dark"] .v-level-slider::-webkit-slider-runnable-track 
   align-items: center;
   cursor: pointer;
 }
-.v-turn-line {
+.v-turn-dot {
   display: block;
-  width: 8px;
-  height: 2px;
+  width: 6px;
+  height: 6px;
   border-radius: 999px;
   background: var(--text-muted);
-  opacity: 0.35;
-  transition: width 160ms var(--ease-out-quart), background-color 160ms ease, opacity 160ms ease;
+  opacity: 0.36;
+  transition: transform 150ms var(--ease-spring), background-color 150ms ease, opacity 150ms ease, box-shadow 150ms ease;
 }
-.v-turn-tick:hover .v-turn-line {
-  width: 15px;
-  opacity: 0.85;
+.v-turn-tick:hover .v-turn-dot {
+  transform: scale(1.38);
+  opacity: 0.9;
   background: var(--text-secondary);
 }
-.v-turn-tick[data-active="true"] .v-turn-line {
-  width: 18px;
+.v-turn-tick[data-active="true"] .v-turn-dot {
+  width: 7px;
+  height: 7px;
   opacity: 1;
   background: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
 }
 .v-turn-tooltip {
   position: absolute;
@@ -1960,9 +1974,11 @@ html[data-resolved-theme="dark"] .v-level-slider::-webkit-slider-runnable-track 
   gap: 5px;
 }
 .v-tools-body {
-  margin-left: 4px;
-  padding-left: 12px;
-  border-left: 2px solid var(--border-hairline);
+  margin-left: 5px;
+  padding: 9px 11px;
+  border-radius: 12px;
+  background: var(--bg-tool-card);
+  border: 1px solid var(--border-tool-card);
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -2002,12 +2018,13 @@ html[data-resolved-theme="dark"] .v-level-slider::-webkit-slider-runnable-track 
 }
 .v-tool-output {
   margin: 0;
-  padding: 6px 9px;
-  border-radius: 8px;
+  padding: 7px 10px;
+  border-radius: 9px;
   background: var(--bg-code);
+  border: 1px solid var(--border-tool-card);
   font-family: ui-monospace, "SF Mono", Menlo, monospace;
   font-size: 11.5px;
-  line-height: 1.48;
+  line-height: 1.5;
   max-height: 150px;
   white-space: pre-wrap;
   word-break: break-word;
@@ -2488,22 +2505,14 @@ html[data-resolved-theme="dark"] .v-popover .v-segmented-item[data-active="true"
 
 /* ---- 第一板块 7 项精修：主导航、三分区项目管理、独立外观设置、非对称无穷闪烁与 Codex 流式视窗 ---- */
 
-/* 1. 对话阅读字号档位 */
-html[data-font-scale="compact"] .v-prose {
-  font-size: 13.5px;
-  line-height: 1.66;
+/* 1. 对话阅读字号档位（全局统一变量，思考与正文绝对一致） */
+html[data-font-scale="compact"] {
+  --chat-prose-size: 13.5px;
+  --chat-prose-lh: 1.66;
 }
-html[data-font-scale="compact"] .v-msg-user,
-html[data-font-scale="compact"] .v-textarea {
-  font-size: 13.5px;
-}
-html[data-font-scale="comfortable"] .v-prose {
-  font-size: 15.5px;
-  line-height: 1.82;
-}
-html[data-font-scale="comfortable"] .v-msg-user,
-html[data-font-scale="comfortable"] .v-textarea {
-  font-size: 15.5px;
+html[data-font-scale="comfortable"] {
+  --chat-prose-size: 15px;
+  --chat-prose-lh: 1.78;
 }
 
 /* 2. 左上角工作区主导航与三分区强化 */
@@ -2892,30 +2901,29 @@ html[data-font-scale="comfortable"] .v-textarea {
   100% { background-position: -100% 0; }
 }
 
-/* 6. Codex 式默认全透明无框实时预览与流式输出，鼠标悬停显现柔和边界 */
+/* 6. Codex / Claude Code 式无框透明思考预览与稳定字号直排流式输出 */
 .v-codex-live-preview {
   position: relative;
+  margin-left: 5px;
   margin-top: 2px;
-  border-radius: 12px;
+  padding-left: 12px;
+  border-left: 1.5px solid var(--border-hairline);
+  border-radius: 0;
   background: transparent;
-  border: 1px solid transparent;
+  border-top: none;
+  border-right: none;
+  border-bottom: none;
   box-shadow: none;
   overflow: hidden;
-  transition: background-color 160ms var(--ease-out-quart), border-color 160ms var(--ease-out-quart), box-shadow 160ms var(--ease-out-quart);
-}
-.v-codex-live-preview:hover {
-  background: var(--bg-hover);
-  border-color: var(--border-composer);
-  box-shadow: var(--shadow-segment);
 }
 .v-codex-live-scroll {
-  max-height: 108px;
-  padding: 6px 12px 8px;
-  mask-image: linear-gradient(to bottom, transparent 0%, #000 12%, #000 88%, transparent 100%);
-  -webkit-mask-image: linear-gradient(to bottom, transparent 0%, #000 12%, #000 88%, transparent 100%);
+  max-height: 124px;
+  padding: 2px 0;
+  mask-image: linear-gradient(to bottom, transparent 0%, #000 10%, #000 90%, transparent 100%);
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0%, #000 10%, #000 90%, transparent 100%);
 }
 .v-codex-live-tag {
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 500;
   color: var(--text-muted);
   margin-bottom: 3px;
@@ -2923,63 +2931,28 @@ html[data-font-scale="comfortable"] .v-textarea {
 .v-codex-live-text {
   margin: 0;
   font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", sans-serif;
-  font-size: 12.5px;
-  line-height: 1.56;
+  font-size: var(--chat-prose-size);
+  line-height: var(--chat-prose-lh);
   color: var(--text-secondary);
   white-space: pre-wrap;
   word-break: break-word;
 }
 .v-codex-live-prose {
-  font-size: 12.5px;
-  line-height: 1.58;
+  font-size: var(--chat-prose-size);
+  line-height: var(--chat-prose-lh);
   color: var(--text-secondary);
 }
 .v-codex-live-prose p {
-  margin: 0.3em 0;
+  margin: 0.35em 0;
 }
-
-.v-streaming-output-frame {
-  position: relative;
-  padding: 10px 14px 8px;
-  border-radius: 14px;
-  background: transparent;
-  border: 1px solid transparent;
-  box-shadow: none;
-  overflow: hidden;
-  transition: background-color 160ms var(--ease-out-quart), border-color 160ms var(--ease-out-quart), box-shadow 160ms var(--ease-out-quart);
-}
-.v-streaming-output-frame:hover {
-  background: var(--bg-hover);
-  border-color: var(--border-composer);
-  box-shadow: var(--shadow-segment);
-}
-.v-streaming-output-frame.is-waiting {
-  padding: 8px 12px;
-}
-.v-live-shimmer-bar,
-.v-streaming-shimmer-bar {
-  position: absolute;
-  top: 0;
-  left: -45%;
-  width: 45%;
-  height: 2px;
-  background: linear-gradient(90deg, transparent, var(--accent), transparent);
-  opacity: 0;
-  pointer-events: none;
-  animation: v-bar-sweep 1.85s ease-in-out infinite;
-  transition: opacity 160ms var(--ease-out-quart);
-}
-.v-codex-live-preview:hover .v-live-shimmer-bar,
-.v-streaming-output-frame:hover .v-streaming-shimmer-bar {
-  opacity: 0.72;
-}
-.v-streaming-foot-indicator {
-  margin-top: 8px;
-  padding-top: 6px;
-  border-top: 1px solid var(--border-hairline);
-  display: flex;
+.v-waiting-inline {
+  display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
+  padding: 2px 0;
+  font-size: var(--chat-prose-size);
+  line-height: var(--chat-prose-lh);
+  color: var(--text-muted);
 }
 .v-stream-cursor {
   display: inline-block;
@@ -4067,9 +4040,9 @@ html[data-resolved-theme="dark"] .v-question-option[data-selected="true"] {
   margin-top: 6px;
   padding: 8px 12px;
   border-radius: 14px;
-  background: var(--bg-elevated);
-  border: 1px solid var(--border-hairline);
-  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.03);
+  background: var(--bg-tool-card);
+  border: 1px solid var(--border-tool-card);
+  box-shadow: none;
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -4401,6 +4374,118 @@ html[data-resolved-theme="dark"] .v-question-option[data-selected="true"] {
   .v-step-ring.is-running {
     animation: none !important;
   }
+}
+
+/* 左侧运行无穷标、上下文压缩摘要条、Claude 记忆列表、Codex 全局悬浮气泡 */
+.v-session-infinity {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: var(--accent);
+}
+.v-compact-summary-bar {
+  margin-bottom: 6px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  background: var(--bg-tool-card);
+  border: 1px solid var(--border-tool-card);
+}
+.v-memory-list {
+  max-height: 290px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 11px;
+  background: var(--bg-tool-card);
+  border: 1px solid var(--border-tool-card);
+}
+.v-memory-item {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 4px;
+  border-radius: 8px;
+}
+.v-memory-item[data-active="true"] {
+  background: var(--bg-active);
+}
+.v-memory-pick {
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 4px 6px;
+  text-align: left;
+}
+.v-memory-pick > span {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@keyframes v-tooltip-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+.v-hover-tooltip {
+  position: fixed;
+  z-index: 1200;
+  max-width: 280px;
+  padding: 6px 9px;
+  border-radius: 9px;
+  background: var(--bg-popover);
+  backdrop-filter: saturate(180%) blur(18px);
+  -webkit-backdrop-filter: saturate(180%) blur(18px);
+  border: 1px solid var(--border-popover);
+  box-shadow: var(--shadow-popover);
+  color: var(--text-primary);
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  animation: v-tooltip-fade-in 120ms var(--ease-out-quart);
+}
+.v-hover-tooltip[data-place="above"] {
+  transform: translate(-50%, -100%);
+}
+.v-hover-tooltip[data-place="below"] {
+  transform: translate(-50%, 0);
+}
+.v-hover-tooltip[data-place="right"] {
+  transform: translate(0, -50%);
+}
+.v-hover-tooltip-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.32;
+}
+.v-hover-tooltip-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.v-hover-tooltip-kbd {
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  font-size: 10.5px;
+  line-height: 1;
+  padding: 2px 5px;
+  border-radius: 5px;
+  background: var(--bg-segment);
+  border: 1px solid var(--border-hairline);
+  color: var(--text-secondary);
+  flex-shrink: 0;
+}
+.v-hover-tooltip-sub {
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--text-muted);
+  word-break: break-all;
 }
 
 
