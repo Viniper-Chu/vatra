@@ -67,11 +67,11 @@ export const App: React.FC = () => {
     defaultPermissionMode: "ask",
     defaultDualModelEnabled: false,
     defaultComboId: null,
-    defaultPlannerConnectionId: "conn-local-qwen4",
-    defaultPlannerModelId: "qwen4-35b-a3b",
+    defaultPlannerConnectionId: "conn-deepseek",
+    defaultPlannerModelId: "deepseek-flash",
     defaultPlannerEffort: "high",
-    defaultExecutorConnectionId: "conn-local-qwen4",
-    defaultExecutorModelId: "qwen4-35b-a3b",
+    defaultExecutorConnectionId: "conn-deepseek",
+    defaultExecutorModelId: "deepseek-flash",
     defaultExecutorEffort: "low",
     questionBankDirs: [],
     updateRepo: "Viniper-Chu/vatra",
@@ -102,15 +102,15 @@ export const App: React.FC = () => {
 
   const [draftSelection, setDraftSelection] = useState<DraftModelConfig>({
     comboId: null,
-    connectionId: "conn-local-qwen4",
-    modelId: "qwen4-35b-a3b",
-    reasoningEffort: "low",
+    connectionId: "conn-deepseek",
+    modelId: "deepseek-flash",
+    reasoningEffort: "high",
     dualModelEnabled: false,
-    plannerConnectionId: "conn-local-qwen4",
-    plannerModelId: "qwen4-35b-a3b",
+    plannerConnectionId: "conn-deepseek",
+    plannerModelId: "deepseek-flash",
     plannerReasoningEffort: "high",
-    executorConnectionId: "conn-local-qwen4",
-    executorModelId: "qwen4-35b-a3b",
+    executorConnectionId: "conn-deepseek",
+    executorModelId: "deepseek-flash",
     executorReasoningEffort: "low",
   });
   const [draftPermissionMode, setDraftPermissionMode] = useState<PermissionMode>("ask");
@@ -213,7 +213,7 @@ export const App: React.FC = () => {
         const initGlobal = data.settings.newSessionDraft ?? "";
         setDraftText(initGlobal);
         latestDraftRef.current = { sessionId: null, text: initGlobal };
-        const c = data.connections[0];
+        const c = data.connections.find((x) => x.enabled) ?? data.connections[0];
         const m = c ? c.models.find((x) => x.id === c.defaultModelId) ?? c.models[0] : undefined;
         const combos = data.modelCombos ?? [];
         const defaultCombo =
@@ -224,13 +224,13 @@ export const App: React.FC = () => {
               : undefined;
         setDraftSelection({
           comboId: defaultCombo?.id ?? null,
-          connectionId: defaultCombo ? defaultCombo.plannerConnectionId : c?.id ?? "conn-local-qwen4",
-          modelId: defaultCombo ? defaultCombo.plannerModelId : m?.id ?? "qwen4-35b-a3b",
+          connectionId: defaultCombo ? defaultCombo.plannerConnectionId : c?.id ?? "conn-deepseek",
+          modelId: defaultCombo ? defaultCombo.plannerModelId : m?.id ?? "deepseek-flash",
           reasoningEffort: defaultCombo
             ? defaultCombo.plannerEffort
             : m
-              ? (m.supportedEfforts.includes("low") ? "low" : m.supportedEfforts[0])
-              : "low",
+              ? (m.supportedEfforts.includes("high") ? "high" : m.supportedEfforts.includes("low") ? "low" : m.supportedEfforts[0])
+              : "high",
           dualModelEnabled: Boolean(defaultCombo) || data.settings.defaultDualModelEnabled,
           plannerConnectionId: defaultCombo?.plannerConnectionId ?? data.settings.defaultPlannerConnectionId,
           plannerModelId: defaultCombo?.plannerModelId ?? data.settings.defaultPlannerModelId,
@@ -775,6 +775,9 @@ export const App: React.FC = () => {
     handleDeleteMcp,
     handleProbeMcp,
     handleSearchQuestionBank,
+    handleRecordTelemetry,
+    handleQueryTelemetrySummary,
+    handleMessageFeedback,
   } = useVatraDomainActions({
     ready,
     mainSurface,
@@ -1006,6 +1009,12 @@ export const App: React.FC = () => {
               onResolveImagePreview={handleResolveImagePreview}
               onPreviewCheckpoint={handlePreviewCheckpoint}
               onRestoreCheckpoint={handleRestoreCheckpoint}
+              onOpenWorkbenchDiff={() => {
+                setWorkbenchTab("diff");
+                setWorkbenchOpen(true);
+              }}
+              onMessageFeedback={handleMessageFeedback}
+              onRecordTelemetry={handleRecordTelemetry}
               onExportSessionPdf={
                 activeSession
                   ? () => handleExportSessionPdf(activeSession.summary.id)
@@ -1130,6 +1139,7 @@ export const App: React.FC = () => {
         onDeleteConnection={handleDeleteConnection}
         onTestConnection={(params) => callRpc("connections.test", params)}
         onQueryUsage={(range) => callRpc("usage.query", { range })}
+        onQueryTelemetry={handleQueryTelemetrySummary}
         onListMemories={(params) => callRpc("memory.list", params)}
         onSaveMemory={(params) => callRpc("memory.save", params)}
         onDeleteMemory={(params) => callRpc("memory.delete", params)}

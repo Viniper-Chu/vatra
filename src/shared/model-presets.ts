@@ -44,7 +44,7 @@ export function modelSupportsVision(modelId: string, modelMeta?: ModelDescriptor
     return modelMeta.supportsVision;
   }
   const lower = modelId.toLowerCase();
-  return /gpt-4o|gpt-4\.1|gpt-5|o4-mini|o3|claude-3|claude-sonnet-4|claude-opus-4|gemini-|grok-4|qwen4|qwen.*vl/u.test(
+  return /gpt-4o|gpt-4\.1|gpt-5|o4-mini|o3|claude-3|claude-sonnet-4|claude-opus-4|gemini-|grok-4|qwen4|qwen.*vl|deepseek-flash|deepseek-v4-flash/u.test(
     lower,
   );
 }
@@ -72,7 +72,7 @@ export const VENDOR_PRESETS: Record<VendorPresetId, VendorPreset> = {
     isLocal: true,
     defaultModelId: "qwen4-35b-a3b",
     defaultEffort: "low",
-    description: "本机 OpenAI 兼容端点（外部手动启停，自动探测部署配置与 KV 缓存）",
+    description: "本机可选预设（127.0.0.1:18080，默认未激活；外部手动启动后可在模型连接中一键启用或改端口）",
     defaultModels: [
       {
         id: "qwen4-35b-a3b",
@@ -88,22 +88,42 @@ export const VENDOR_PRESETS: Record<VendorPresetId, VendorPreset> = {
     id: "deepseek",
     displayName: "DeepSeek",
     protocol: "openai-chat",
-    defaultBaseUrl: "https://api.deepseek.com/v1",
+    defaultBaseUrl: "https://api.deepseek.com",
     requiresApiKey: true,
     isLocal: false,
-    defaultModelId: "deepseek-chat",
+    defaultModelId: "deepseek-flash",
     defaultEffort: "high",
-    description: "DeepSeek 官方 OpenAI 兼容接口",
+    description: "DeepSeek 官方接口（2026 模型系列：V4.1 Flash / V4 Pro，支持 OpenAI 与 Anthropic 双协议）",
     defaultModels: [
       {
-        id: "deepseek-chat",
-        label: "DeepSeek Chat / V3+",
+        id: "deepseek-flash",
+        label: "DeepSeek V4.1 Flash",
         supportedEfforts: ["off", "low", "high", "max"],
+        contextTokens: 1048576,
+        maxOutputTokens: 393216,
+        supportsVision: true,
+      },
+      {
+        id: "deepseek-v4-pro",
+        label: "DeepSeek V4 Pro",
+        supportedEfforts: ["off", "low", "high", "max"],
+        contextTokens: 1048576,
+        maxOutputTokens: 393216,
+        supportsVision: false,
+      },
+      {
+        id: "deepseek-chat",
+        label: "DeepSeek Chat (兼容)",
+        supportedEfforts: ["off", "low", "high", "max"],
+        contextTokens: 131072,
+        maxOutputTokens: 8192,
       },
       {
         id: "deepseek-reasoner",
-        label: "DeepSeek Reasoner",
+        label: "DeepSeek Reasoner (兼容)",
         supportedEfforts: ["low", "high", "max"],
+        contextTokens: 131072,
+        maxOutputTokens: 32768,
       },
     ],
   },

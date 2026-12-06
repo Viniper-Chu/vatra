@@ -31,6 +31,25 @@ export function handleWorkspaceSearchFiles(
   return { workspaceRoot, files };
 }
 
+export function stripFileLocationSuffix(rawPath: string): { cleanPath: string; focusLineRange?: string } {
+  const trimmed = rawPath.trim();
+  const hashLine = /^(.+?)#L?(\d+(?:-L?\d+)?)$/u.exec(trimmed);
+  if (hashLine) {
+    return {
+      cleanPath: hashLine[1],
+      focusLineRange: `L${hashLine[2].replace(/-L/gu, "-")}`,
+    };
+  }
+  const colonLine = /^(.+?):(\d+)(?::\d+)?$/u.exec(trimmed);
+  if (colonLine && !/^[A-Za-z]:$/u.test(colonLine[1])) {
+    return {
+      cleanPath: colonLine[1],
+      focusLineRange: `L${colonLine[2]}`,
+    };
+  }
+  return { cleanPath: trimmed };
+}
+
 export async function handleWorkspaceFileAction(
   db: VatraDatabase,
   runningIds: ReadonlySet<string>,
@@ -42,7 +61,8 @@ export async function handleWorkspaceFileAction(
       ? summary.effectiveWorkspaceDir
       : null;
   const workspaceRoot = boundWorkspaceRoot ?? (p.sessionId ? ensureDefaultAgentWorkspace(db.dataDir) : null);
-  const rawInput = (p.filePath ?? "").trim().replace(/^@/u, "");
+  const { cleanPath, focusLineRange } = stripFileLocationSuffix((p.filePath ?? "").trim().replace(/^@/u, ""));
+  const rawInput = cleanPath;
   if (!rawInput) {
     throw new Error("文件路径不能为空。");
   }
@@ -128,6 +148,7 @@ export async function handleWorkspaceFileAction(
   return {
     ok: true,
     absPath,
+    ...(focusLineRange ? { focusLineRange } : {}),
     ...preview,
   };
 }

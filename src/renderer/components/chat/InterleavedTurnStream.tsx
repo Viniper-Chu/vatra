@@ -1,0 +1,670 @@
+import React, { useMemo, useState } from "react";
+import { baseFileName, safeJsonParseObj } from "../../../shared/path-utils";
+import type {
+  AgentStepRecord,
+  ChatMessage,
+  InteractionTelemetryInput,
+  ToolCallRecord,
+} from "../../../shared/protocol";
+import { renderMarkdownHtml } from "../../lib/markdown";
+import { openContextMenu, type ContextMenuItem } from "../ContextMenu";
+import {
+  AsymmetricInfinityMark,
+  CheckIcon,
+  ChevronIcon,
+  CloseIcon,
+  CopyIcon,
+  ExternalOpenIcon,
+  FolderOpenIcon,
+  OpenInPanelIcon,
+  TerminalIcon,
+  ToolCreateSparkIcon,
+  ToolDirTreeIcon,
+  ToolEditDiffIcon,
+  ToolMcpCubeIcon,
+  ToolMemoryPinIcon,
+  ToolReadEyeIcon,
+  ToolSearchRadarIcon,
+  ToolShellBoxIcon,
+  ToolShellFailIcon,
+  ToolWebGlobeIcon,
+} from "../Icons";
+import { formatDuration, formatStepElapsed, useLiveElapsedMs } from "./ToolCallsTimeline";
+import { UnifiedDiffView } from "./UnifiedDiffView";
+
+export interface InterleavedTurnStreamProps {
+  message: ChatMessage;
+  workspaceDir?: string | null;
+  userImageCount?: number;
+  onFileAction: (filePath: string, action: "preview" | "open" | "reveal", messageId?: string) => void;
+  onRecordTelemetry?: (input: InteractionTelemetryInput) => void;
+}
+
+export interface StreamSplitResult {
+  interleavedSteps: Array<{
+    stepIndex: number;
+    narration?: string;
+    toolCalls: ToolCallRecord[];
+  }>;
+  trailingToolCalls: ToolCallRecord[];
+  concludingMarkdown: string;
+}
+
+const EXPLORATION_TOOLS = new Set(["read_file", "search_text", "list_files", "search_question_bank"]);
+const FILE_MUTATE_TOOLS = new Set(["write_file", "edit_file"]);
+const SHELL_TOOLS = new Set(["run_command", "job_start", "job_status", "job_kill"]);
+
+function normalizeSpacePrefixSearch(content: string, consumed: number, snippet: string): number | null {
+  const needle = snippet.trim();
+  if (!needle) return null;
+  const idx = content.indexOf(needle, consumed);
+  if (idx !== -1 && idx - consumed <= 12) {
+    return idx + needle.length;
+  }
+  return null;
+}
+
+export function splitMessageForInterleaving(message: ChatMessage): StreamSplitResult {
+  const toolCalls = message.toolCalls ?? [];
+  const toolById = new Map(toolCalls.map((t) => [t.id, t]));
+  const rawSteps: AgentStepRecord[] = message.agentSteps ?? [];
+
+  if (rawSteps.length === 0) {
+    return {
+      interleavedSteps: [],
+      trailingToolCalls: toolCalls,
+      concludingMarkdown: message.content,
+    };
+  }
+
+  let lastToolStepIdx = -1;
+  for (let i = 0; i < rawSteps.length; i++) {
+    if (rawSteps[i]!.toolCalls.length > 0) {
+      lastToolStepIdx = i;
+    }
+  }
+
+  if (lastToolStepIdx < 0) {
+    return {
+      interleavedSteps: [],
+      trailingToolCalls: toolCalls,
+      concludingMarkdown: message.content,
+    };
+  }
+
+  const intermediateSteps = rawSteps.slice(0, lastToolStepIdx + 1);
+  let consumed = 0;
+  const resolvedNarrations: Array<string | undefined> = [];
+  for (const st of intermediateSteps) {
+    const rawNar = st.content?.trim() ?? "";
+    if (!rawNar) {
+      resolvedNarrations.push(undefined);
+      continue;
+    }
+    const nextPos = normalizeSpacePrefixSearch(message.content, consumed, rawNar);
+    if (nextPos !== null) {
+      consumed = nextPos;
+      resolvedNarrations.push(rawNar);
+    } else {
+      resolvedNarrations.push(undefined);
+    }
+  }
+
+  const coveredToolIds = new Set<string>();
+  const interleavedSteps = intermediateSteps.map((st, idx) => {
+    const mappedTools: ToolCallRecord[] = st.toolCalls.map((stc) => {
+      const full = toolById.get(stc.id);
+      if (full) {
+        coveredToolIds.add(full.id);
+        return full;
+      }
+      coveredToolIds.add(stc.id);
+      const parsedArgs = safeJsonParseObj(stc.argsJson);
+      const target = String(parsedArgs.path ?? parsedArgs.command ?? parsedArgs.query ?? "");
+      return {
+        id: stc.id,
+        name: stc.name as ToolCallRecord["name"],
+        argsJson: stc.argsJson,
+        title: stc.name,
+        target,
+        ...(typeof parsedArgs.path === "string" ? { filePath: parsedArgs.path } : {}),
+        riskLevel: stc.name === "run_command" ? "command" : FILE_MUTATE_TOOLS.has(stc.name) ? "write" : "read",
+        status: stc.isError ? "error" : "completed",
+        output: stc.output,
+        isError: stc.isError,
+        startedAt: message.createdAt,
+        endedAt: message.updatedAt,
+      };
+    });
+    return {
+      stepIndex: st.stepIndex,
+      ...(resolvedNarrations[idx] ? { narration: resolvedNarrations[idx] } : {}),
+      toolCalls: mappedTools,
+    };
+  });
+
+  const trailingToolCalls = toolCalls.filter((tc) => !coveredToolIds.has(tc.id));
+  const concludingMarkdown = consumed > 0 ? message.content.slice(consumed).replace(/^\s+/u, "") : message.content;
+
+  return {
+    interleavedSteps,
+    trailingToolCalls,
+    concludingMarkdown,
+  };
+}
+
+function renderToolIcon(tc: ToolCallRecord): React.ReactNode {
+  if (tc.name === "write_file") {
+    return tc.fileActionKind === "created" ? <ToolCreateSparkIcon size={13} /> : <ToolEditDiffIcon size={13} />;
+  }
+  if (tc.name === "edit_file") {
+    return <ToolEditDiffIcon size={13} />;
+  }
+  if (SHELL_TOOLS.has(tc.name)) {
+    return tc.status === "error" || tc.isError ? (
+      <ToolShellFailIcon size={13} />
+    ) : (
+      <ToolShellBoxIcon size={13} />
+    );
+  }
+  if (tc.name === "read_file") return <ToolReadEyeIcon size={13} />;
+  if (tc.name === "list_files") return <ToolDirTreeIcon size={13} />;
+  if (tc.name === "search_text" || tc.name === "search_question_bank") return <ToolSearchRadarIcon size={13} />;
+  if (tc.name === "web_search" || tc.name === "web_fetch") return <ToolWebGlobeIcon size={13} />;
+  if (tc.name === "memory_manage") return <ToolMemoryPinIcon size={13} />;
+  return <ToolMcpCubeIcon size={13} />;
+}
+
+function extractShellCommand(tc: ToolCallRecord): string {
+  const args = safeJsonParseObj(tc.argsJson);
+  const cmd = String(args.command ?? tc.target ?? tc.title ?? "").trim();
+  return cmd || tc.name;
+}
+
+function summarizeExploreBatch(items: ToolCallRecord[]): string {
+  const reads = items.filter((t) => t.name === "read_file").length;
+  const searches = items.filter((t) => t.name === "search_text" || t.name === "search_question_bank").length;
+  const lists = items.filter((t) => t.name === "list_files").length;
+  const parts: string[] = [];
+  if (reads > 0) parts.push(`已读取 ${reads} 个文件`);
+  if (searches > 0) parts.push(`检索 ${searches} 次`);
+  if (lists > 0) parts.push(`列出 ${lists} 个目录`);
+  return parts.join(" ");
+}
+
+type ToolRenderSegment =
+  | { kind: "explore_group"; items: ToolCallRecord[] }
+  | { kind: "single"; item: ToolCallRecord };
+
+function segmentToolsChronologically(items: ToolCallRecord[]): ToolRenderSegment[] {
+  const out: ToolRenderSegment[] = [];
+  let exploreBuf: ToolCallRecord[] = [];
+  const flushExplore = () => {
+    if (exploreBuf.length === 0) return;
+    if (exploreBuf.length >= 2) {
+      out.push({ kind: "explore_group", items: exploreBuf });
+    } else {
+      out.push({ kind: "single", item: exploreBuf[0]! });
+    }
+    exploreBuf = [];
+  };
+
+  for (const tc of items) {
+    if (EXPLORATION_TOOLS.has(tc.name)) {
+      exploreBuf.push(tc);
+    } else {
+      flushExplore();
+      out.push({ kind: "single", item: tc });
+    }
+  }
+  flushExplore();
+  return out;
+}
+
+export const InterleavedTurnStream: React.FC<InterleavedTurnStreamProps> = ({
+  message,
+  workspaceDir,
+  userImageCount = 0,
+  onFileAction,
+  onRecordTelemetry,
+}) => {
+  const [thinkingOpen, setThinkingOpen] = useState(false);
+  const [expandedToolIds, setExpandedToolIds] = useState<Record<string, boolean>>({});
+  const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({});
+
+  const thinkingSegments = message.thinkingSegments;
+  const activeSeg = thinkingSegments.find((s) => !s.endedAt);
+  const activeElapsedMs = useLiveElapsedMs(activeSeg ? activeSeg.startedAt : null);
+
+  const thinkingTitle = useMemo(() => {
+    if (thinkingSegments.length === 0) return "";
+    const finishedMs = thinkingSegments.reduce(
+      (sum, seg) => (seg.endedAt ? sum + Math.max(0, seg.endedAt - seg.startedAt) : sum),
+      0,
+    );
+    const totalMs = finishedMs + (activeElapsedMs ?? 0);
+    if (activeSeg) {
+      return `正在思考 ${formatStepElapsed(totalMs || 1000)}`;
+    }
+    return `用时 ${formatDuration(totalMs)}`;
+  }, [thinkingSegments, activeSeg, activeElapsedMs]);
+
+  const split = useMemo(() => splitMessageForInterleaving(message), [message]);
+  const isStreaming = message.status === "streaming";
+  const allThinkingText = thinkingSegments.map((s) => s.text).filter(Boolean).join("\n\n");
+
+  const toggleThinking = () => {
+    const next = !thinkingOpen;
+    setThinkingOpen(next);
+    onRecordTelemetry?.({
+      eventType: "thinking_toggle",
+      sessionId: message.sessionId,
+      messageId: message.id,
+      detail: { expanded: next },
+    });
+  };
+
+  const toggleDiffOrOutput = (tc: ToolCallRecord, isDiffRow: boolean) => {
+    const currentlyOpen = expandedToolIds[tc.id] ?? (tc.isError && SHELL_TOOLS.has(tc.name));
+    const next = !currentlyOpen;
+    setExpandedToolIds((prev) => ({ ...prev, [tc.id]: next }));
+    if (isDiffRow) {
+      onRecordTelemetry?.({
+        eventType: "inline_diff_toggle",
+        sessionId: message.sessionId,
+        messageId: message.id,
+        detail: { toolId: tc.id, filePath: tc.filePath ?? tc.target, expanded: next },
+      });
+    }
+  };
+
+  const openRowMenu = (e: React.MouseEvent, tc: ToolCallRecord) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const args = safeJsonParseObj(tc.argsJson);
+    const fp = tc.filePath || (typeof args.path === "string" ? args.path : "");
+    const items: ContextMenuItem[] = [];
+    if (fp && (tc.name === "read_file" || FILE_MUTATE_TOOLS.has(tc.name))) {
+      items.push(
+        {
+          id: "it-preview",
+          label: "在右侧工作台预览",
+          icon: <OpenInPanelIcon size={13} />,
+          onSelect: () => onFileAction(fp, "preview", message.id),
+        },
+        {
+          id: "it-open",
+          label: "用系统默认应用打开",
+          icon: <ExternalOpenIcon size={13} />,
+          onSelect: () => onFileAction(fp, "open", message.id),
+        },
+        {
+          id: "it-reveal",
+          label: "在访达中显示",
+          icon: <FolderOpenIcon size={13} />,
+          onSelect: () => onFileAction(fp, "reveal", message.id),
+        },
+        {
+          id: "it-copy-fp",
+          label: "复制文件路径",
+          icon: <CopyIcon size={13} />,
+          onSelect: () => navigator.clipboard.writeText(fp),
+        },
+      );
+    } else if (SHELL_TOOLS.has(tc.name)) {
+      const cmd = extractShellCommand(tc);
+      items.push({
+        id: "it-copy-cmd",
+        label: "复制命令",
+        icon: <TerminalIcon size={13} />,
+        onSelect: () => navigator.clipboard.writeText(cmd),
+      });
+    }
+    if (tc.output?.trim()) {
+      if (items.length > 0) items.push({ id: "it-sep", separator: true });
+      items.push({
+        id: "it-copy-out",
+        label: "复制工具输出",
+        icon: <CopyIcon size={13} />,
+        onSelect: () => navigator.clipboard.writeText(tc.output!),
+      });
+    }
+    if (items.length > 0) openContextMenu(e.clientX, e.clientY, items);
+  };
+
+  const renderSingleTool = (tc: ToolCallRecord) => {
+    const args = safeJsonParseObj(tc.argsJson);
+    const filePath = tc.filePath || (typeof args.path === "string" ? args.path : tc.target || "");
+    const displayFile = filePath ? baseFileName(filePath) : tc.target;
+    const isFileEdit = FILE_MUTATE_TOOLS.has(tc.name);
+    const isShell = SHELL_TOOLS.has(tc.name);
+
+    if (isShell) {
+      const cmd = extractShellCommand(tc);
+      const failed = tc.status === "error" || Boolean(tc.isError);
+      const running = tc.status === "running";
+      const expanded = expandedToolIds[tc.id] ?? failed;
+      const elapsedStr =
+        tc.endedAt && tc.startedAt ? formatDuration(Math.max(100, tc.endedAt - tc.startedAt)) : "";
+
+      return (
+        <div key={tc.id} className="v-shell-card" data-status={failed ? "error" : running ? "running" : "ok"} onContextMenu={(e) => openRowMenu(e, tc)}>
+          <button
+            type="button"
+            className="v-shell-head"
+            onClick={() => toggleDiffOrOutput(tc, false)}
+            aria-expanded={expanded}
+          >
+            <span className="v-trace-tool-badge" data-kind={failed ? "error" : "shell"}>
+              {renderToolIcon(tc)}
+            </span>
+            <code className="v-shell-cmd">$ {cmd}</code>
+            <span className="v-shell-meta v-tabular">
+              {running ? (
+                <span className="v-shell-pill" data-tone="running">运行中…</span>
+              ) : failed ? (
+                <span className="v-shell-pill" data-tone="error">
+                  <CloseIcon size={10} />
+                  <span>执行失败</span>
+                </span>
+              ) : (
+                <span className="v-shell-pill" data-tone="ok">
+                  <CheckIcon size={10} />
+                  <span>{elapsedStr || "成功"}</span>
+                </span>
+              )}
+              {tc.output?.trim() ? <ChevronIcon size={12} rotated={expanded} /> : null}
+            </span>
+          </button>
+          {expanded && tc.output?.trim() ? (
+            <pre className="v-shell-out v-scroll">{tc.output}</pre>
+          ) : null}
+        </div>
+      );
+    }
+
+    if (isFileEdit) {
+      const hasDiffContent = Boolean(tc.diffPatch || tc.output?.trim());
+      const expanded = Boolean(expandedToolIds[tc.id]);
+      const verb =
+        tc.status === "running"
+          ? tc.name === "write_file"
+            ? "正在写入"
+            : "正在编辑"
+          : tc.fileActionKind === "created"
+            ? "已新建"
+            : tc.name === "write_file"
+              ? "已更新"
+              : "已编辑";
+
+      return (
+        <div key={tc.id} className="v-edit-trace-item" onContextMenu={(e) => openRowMenu(e, tc)}>
+          <div className="v-edit-trace-row">
+            <span className="v-trace-tool-badge" data-kind={tc.fileActionKind === "created" ? "create" : "edit"}>
+              {renderToolIcon(tc)}
+            </span>
+            <span className="v-trace-verb">{verb}</span>
+            {filePath ? (
+              <button
+                type="button"
+                className="v-trace-file-btn"
+                title={`点击在工作台预览：${filePath}`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onFileAction(filePath, "preview", message.id);
+                }}
+              >
+                {displayFile}
+              </button>
+            ) : (
+              <span className="v-trace-target-name">{displayFile}</span>
+            )}
+            {tc.diffStat && (tc.diffStat.added > 0 || tc.diffStat.removed > 0) ? (
+              <span className="v-trace-diff v-tabular">
+                {tc.diffStat.added > 0 ? <span className="v-diff-add">+{tc.diffStat.added}</span> : null}
+                {tc.diffStat.removed > 0 ? <span className="v-diff-del">-{tc.diffStat.removed}</span> : null}
+              </span>
+            ) : null}
+            {hasDiffContent ? (
+              <button
+                type="button"
+                className="v-edit-diff-toggle"
+                aria-expanded={expanded}
+                title={expanded ? "收起行级变更" : "展开查看 +/- 变更"}
+                onClick={() => toggleDiffOrOutput(tc, true)}
+              >
+                <ChevronIcon size={12} rotated={expanded} />
+              </button>
+            ) : null}
+          </div>
+          {expanded ? (
+            <div className="v-inline-diff-panel">
+              {tc.diffPatch ? (
+                <UnifiedDiffView diffPatch={tc.diffPatch} filePath={filePath} maxHeight={260} />
+              ) : tc.output ? (
+                <pre className="v-trace-output v-scroll">{tc.output}</pre>
+              ) : null}
+            </div>
+          ) : null}
+        </div>
+      );
+    }
+
+    const canJumpFile = Boolean(filePath) && (tc.name === "read_file" || tc.name === "search_text");
+    const expanded = Boolean(expandedToolIds[tc.id]);
+    const hasOut = Boolean(tc.output?.trim());
+
+    const labelNode = (() => {
+      if (tc.name === "read_file") {
+        return (
+          <>
+            <span className="v-trace-verb">{tc.status === "running" ? "正在分析" : "已分析"}</span>
+            {canJumpFile ? (
+              <button
+                type="button"
+                className="v-trace-file-btn"
+                title={filePath}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onFileAction(filePath, "preview", message.id);
+                }}
+              >
+                {displayFile}
+              </button>
+            ) : (
+              <span>{displayFile}</span>
+            )}
+            {tc.lineRange ? <span className="v-trace-range v-tabular">#{tc.lineRange}</span> : null}
+          </>
+        );
+      }
+      if (tc.name === "search_text") {
+        const q = tc.searchQuery || (typeof args.query === "string" ? args.query : "");
+        return (
+          <>
+            <span className="v-trace-verb">已在</span>
+            {canJumpFile ? (
+              <button
+                type="button"
+                className="v-trace-file-btn"
+                title={filePath}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onFileAction(filePath, "preview", message.id);
+                }}
+              >
+                {displayFile || "工作区"}
+              </button>
+            ) : (
+              <span className="v-trace-target-name">{displayFile || "工作区"}</span>
+            )}
+            <span className="v-trace-verb">中搜索</span>
+            {q ? <code className="v-trace-query">{q.slice(0, 44)}</code> : null}
+          </>
+        );
+      }
+      if (tc.name === "list_files") {
+        return (
+          <>
+            <span className="v-trace-verb">已列出</span>
+            <span className="v-trace-target-name">{displayFile || "根目录"}</span>
+            <span className="v-trace-verb">中的文件</span>
+          </>
+        );
+      }
+      if (tc.name === "web_search" || tc.name === "web_fetch") {
+        const targetText = String(args.query ?? args.url ?? tc.target ?? "").slice(0, 60);
+        return (
+          <>
+            <span className="v-trace-verb">{tc.name === "web_search" ? "已联网检索" : "已读取网页"}</span>
+            <span className="v-trace-target-name">{targetText}</span>
+          </>
+        );
+      }
+      if (tc.name === "memory_manage") {
+        const op = String(args.action ?? "list");
+        return (
+          <>
+            <span className="v-trace-verb">
+              {op === "save" ? "已写入长期记忆" : op === "delete" ? "已删除记忆" : "已检索长期记忆"}
+            </span>
+            {args.name ? <span className="v-trace-target-name">{String(args.name)}</span> : null}
+          </>
+        );
+      }
+      return (
+        <>
+          <span className="v-trace-verb">{tc.title}</span>
+          {tc.target ? <span className="v-trace-target-name">{tc.target.slice(0, 56)}</span> : null}
+        </>
+      );
+    })();
+
+    return (
+      <div key={tc.id} className="v-trace-row" data-status={tc.status} onContextMenu={(e) => openRowMenu(e, tc)}>
+        <div
+          className="v-trace-row-head"
+          role={hasOut ? "button" : undefined}
+          tabIndex={hasOut ? 0 : undefined}
+          onClick={() => {
+            if (hasOut) toggleDiffOrOutput(tc, false);
+          }}
+        >
+          <span className="v-trace-tool-badge" data-kind={tc.isError ? "error" : "info"}>
+            {renderToolIcon(tc)}
+          </span>
+          <span className="v-trace-content">{labelNode}</span>
+          {tc.status === "running" ? <span className="v-trace-spinner" /> : null}
+          {hasOut && tc.status !== "running" ? (
+            <span className="v-trace-row-chevron">
+              <ChevronIcon size={11} rotated={expanded} />
+            </span>
+          ) : null}
+        </div>
+        {expanded && hasOut ? <pre className="v-trace-output v-scroll">{tc.output}</pre> : null}
+      </div>
+    );
+  };
+
+  const renderToolList = (items: ToolCallRecord[], keyPrefix: string) => {
+    if (items.length === 0) return null;
+    const segs = segmentToolsChronologically(items);
+    return (
+      <div className="v-interleaved-tools">
+        {segs.map((seg, idx) => {
+          if (seg.kind === "single") {
+            return renderSingleTool(seg.item);
+          }
+          const gk = `${keyPrefix}-${idx}`;
+          const open = Boolean(expandedGroups[gk]) || seg.items.some((i) => i.status === "running" || i.isError);
+          return (
+            <div key={gk} className="v-explore-group">
+              <button
+                type="button"
+                className="v-explore-group-head"
+                aria-expanded={open}
+                onClick={() => setExpandedGroups((prev) => ({ ...prev, [gk]: !open }))}
+              >
+                <span className="v-trace-tool-badge" data-kind="info">
+                  <ToolReadEyeIcon size={12} />
+                </span>
+                <span>{summarizeExploreBatch(seg.items)}</span>
+                <ChevronIcon size={12} rotated={open} />
+              </button>
+              {open ? (
+                <div className="v-explore-group-body">{seg.items.map(renderSingleTool)}</div>
+              ) : null}
+            </div>
+          );
+        })}
+      </div>
+    );
+  };
+
+  const hasContent =
+    thinkingSegments.length > 0 ||
+    userImageCount > 0 ||
+    split.interleavedSteps.length > 0 ||
+    split.trailingToolCalls.length > 0;
+
+  if (!hasContent) return null;
+
+  return (
+    <div className="v-interleaved-stream">
+      {userImageCount > 0 ? (
+        <div className="v-trace-row">
+          <div className="v-trace-row-head">
+            <span className="v-trace-tool-badge" data-kind="info">
+              <ToolReadEyeIcon size={12} />
+            </span>
+            <span className="v-trace-content">
+              <span className="v-trace-verb">已读取 {userImageCount} 张图像</span>
+            </span>
+          </div>
+        </div>
+      ) : null}
+
+      {thinkingSegments.length > 0 ? (
+        <div className="v-thinking">
+          <button
+            type="button"
+            className="v-ghost-btn v-thinking-toggle"
+            aria-expanded={thinkingOpen}
+            onClick={toggleThinking}
+          >
+            {activeSeg ? (
+              <AsymmetricInfinityMark size={13} active />
+            ) : (
+              <ChevronIcon size={12} rotated={thinkingOpen} />
+            )}
+            <span>{thinkingTitle}</span>
+          </button>
+          {thinkingOpen && allThinkingText ? (
+            <div
+              className="v-thinking-body"
+              dangerouslySetInnerHTML={{
+                __html: renderMarkdownHtml(allThinkingText, { workspaceDir }),
+              }}
+            />
+          ) : null}
+        </div>
+      ) : null}
+
+      {split.interleavedSteps.map((st) => (
+        <div key={st.stepIndex} className="v-interleaved-step">
+          {st.narration ? (
+            <div
+              className="v-prose v-interleaved-prose"
+              dangerouslySetInnerHTML={{
+                __html: renderMarkdownHtml(st.narration, { workspaceDir }),
+              }}
+            />
+          ) : null}
+          {renderToolList(st.toolCalls, `s-${st.stepIndex}`)}
+        </div>
+      ))}
+
+      {renderToolList(split.trailingToolCalls, isStreaming ? "tail-live" : "tail")}
+    </div>
+  );
+};

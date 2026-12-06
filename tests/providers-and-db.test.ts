@@ -148,8 +148,10 @@ async function waitForTerminalEvent(sessionId: string, action: () => Promise<voi
 
 test("三大协议、钥匙串隔离、思考分段计时、中断停止与持久化", async () => {
   const boot = await dispatchRpc({ db: backend.db, secrets, runs: backend.runs }, "bootstrap.load", {});
-  assert.equal(boot.connections.length, 1);
-  assert.equal(boot.connections[0].presetId, "local-qwen4");
+  const dsConn = boot.connections.find((c) => c.presetId === "deepseek");
+  const localConn = boot.connections.find((c) => c.presetId === "local-qwen4");
+  assert.ok(dsConn && dsConn.enabled === true, "应预置并默认启用 DeepSeek 预设");
+  assert.ok(localConn && localConn.enabled === false, "本机 Qwen4 预设首次启动应默认未激活");
 
   // 1. 保存并测试三大协议连接，确认明文密钥绝不出现在配置返回中
   const openaiSaved = await dispatchRpc({ db: backend.db, secrets, runs: backend.runs }, "connections.save", {

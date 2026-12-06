@@ -1,9 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import type { BranchSiblingInfo } from "../../shared/branch-tree";
 import { baseFileName, fileExtBadge, isImagePath } from "../../shared/path-utils";
-import type { ApprovalDecision, ChatMessage, PendingToolApproval, PendingUserQuestion, UserQuestionAnswer, WorkbenchArtifact, WorkspaceCheckpoint } from "../../shared/protocol";
+import type { ApprovalDecision, ChatMessage, InteractionTelemetryInput, PendingToolApproval, PendingUserQuestion, UserQuestionAnswer, WorkbenchArtifact, WorkspaceCheckpoint } from "../../shared/protocol";
 import { renderMarkdownHtml } from "../lib/markdown";
 import { AskUserQuestionCard, CompletedQuestionStrip } from "./AskUserQuestionCard";
+import { AssistantTurnFooter } from "./chat/AssistantTurnFooter";
+import { InterleavedTurnStream, splitMessageForInterleaving } from "./chat/InterleavedTurnStream";
+import { TurnChangesReviewBar } from "./chat/TurnChangesReviewBar";
 import { BlindVerificationsBlock, UserMessageItem } from "./chat/UserAndBlindBlocks";
 import {
   AgentTopologyBar,
@@ -12,10 +15,10 @@ import {
   QualityLoopBlock,
   ReActTimelineView,
 } from "./chat/AgentPatternTrace";
-import { ApprovalCard, BranchSwitcher, CheckpointBar, extractSelectionWithLatex, PlanHandoffsBlock, resolveDeliverableImageUrl, SubagentBoard, TaskStepsBlock, ThinkingBlock, ToolCallsBlock } from "./chat/ToolCallsTimeline";
+import { ApprovalCard, CheckpointBar, extractSelectionWithLatex, PlanHandoffsBlock, resolveDeliverableImageUrl, SubagentBoard, TaskStepsBlock } from "./chat/ToolCallsTimeline";
 import { openContextMenu, type ContextMenuItem } from "./ContextMenu";
 import { DerivativeFieldCanvas, STARTER_DERIVATIVE_PROMPT } from "./DerivativeFieldCanvas";
-import { ArrowRightMiniIcon, AsymmetricInfinityMark, BlindVerifyIcon, CheckIcon, ChevronIcon, CloseIcon, CompassPlanIcon, CopyIcon, ExternalOpenIcon, FilePdfIcon, FileTextIcon, FolderOpenIcon, ImageFileIcon, MathCurveIcon, OpenInPanelIcon, QuoteAskIcon, RefreshIcon, VatraMark, ZoomExpandIcon } from "./Icons";
+import { ArrowRightMiniIcon, AsymmetricInfinityMark, BlindVerifyIcon, ChevronIcon, CloseIcon, CompassPlanIcon, CopyIcon, ExternalOpenIcon, FilePdfIcon, FileTextIcon, FolderOpenIcon, ImageFileIcon, MathCurveIcon, OpenInPanelIcon, QuoteAskIcon, RefreshIcon, VatraMark, ZoomExpandIcon } from "./Icons";
 
 interface MessageListProps {
   messages: ChatMessage[];
@@ -46,6 +49,9 @@ interface MessageListProps {
   onResolveImagePreview?: (filePath: string) => Promise<string | null>;
   onPreviewCheckpoint: (checkpointId: string) => Promise<void>;
   onRestoreCheckpoint: (checkpointId: string) => Promise<void>;
+  onOpenWorkbenchDiff: () => void;
+  onMessageFeedback: (messageId: string, vote: "up" | "down") => Promise<void>;
+  onRecordTelemetry: (input: InteractionTelemetryInput) => Promise<unknown>;
   onQuoteSelection: (quotedText: string) => void;
   onExportSessionPdf?: () => Promise<void>;
   onFillStarterPrompt?: (promptText: string) => void;
@@ -81,6 +87,9 @@ const AssistantMessageItem: React.FC<{
   onOpenLightbox: (img: { src: string; alt: string; localFile?: string }) => void;
   onPreviewCheckpoint: (checkpointId: string) => Promise<void>;
   onRestoreCheckpoint: (checkpointId: string) => Promise<void>;
+  onOpenWorkbenchDiff: () => void;
+  onMessageFeedback: (messageId: string, vote: "up" | "down") => Promise<void>;
+  onRecordTelemetry: (input: InteractionTelemetryInput) => Promise<unknown>;
   onQuoteSelection: (quotedText: string) => void;
   onExportSessionPdf?: () => Promise<void>;
 }> = ({
@@ -108,6 +117,9 @@ const AssistantMessageItem: React.FC<{
   onOpenLightbox,
   onPreviewCheckpoint,
   onRestoreCheckpoint,
+  onOpenWorkbenchDiff,
+  onMessageFeedback,
+  onRecordTelemetry,
   onQuoteSelection,
   onExportSessionPdf,
 }) => {
@@ -118,10 +130,31 @@ const AssistantMessageItem: React.FC<{
   const proseRef = useRef<HTMLDivElement>(null);
   const msgRootRef = useRef<HTMLDivElement>(null);
 
+  const streamSplit = useMemo(() => splitMessageForInterleaving(message), [message]);
   const renderedHtml = useMemo(
-    () => renderMarkdownHtml(message.content, { workspaceDir }),
-    [message.content, workspaceDir],
+    () => renderMarkdownHtml(streamSplit.concludingMarkdown, { workspaceDir }),
+    [streamSplit.concludingMarkdown, workspaceDir],
   );
+  const fileModInfo = useMemo(() => {
+    let lastTs: number | null = null;
+    for (const cp of messageCheckpoints) {
+      if (cp.files.length > 0) {
+        lastTs = Math.max(lastTs ?? 0, cp.createdAt);
+      }
+    }
+    for (const tc of message.toolCalls ?? []) {
+      if (
+        tc.status === "completed" &&
+        (tc.name === "write_file" || tc.name === "edit_file" || Boolean(tc.diffStat))
+      ) {
+        lastTs = Math.max(lastTs ?? 0, tc.endedAt ?? message.updatedAt);
+      }
+    }
+    return {
+      hasFileModifications: lastTs !== null,
+      lastModifiedAt: lastTs,
+    };
+  }, [messageCheckpoints, message.toolCalls, message.updatedAt]);
 
   // 汇总本轮助手产出或修改的工作区图片与文件（供回答下方 Codex 式画廊与打开/访达交互）
   const deliverables = useMemo(() => {
@@ -219,7 +252,17 @@ const AssistantMessageItem: React.FC<{
     if (fileLinkTarget) {
       e.preventDefault();
       const fp = fileLinkTarget.getAttribute("data-local-file");
-      if (fp) await onFileAction(fp, "preview", message.id);
+      if (fp) {
+        const jumpAction: "preview" | "open" | "reveal" =
+          e.metaKey || e.ctrlKey ? "open" : e.altKey ? "reveal" : "preview";
+        void onRecordTelemetry({
+          eventType: "file_link_jump",
+          sessionId: message.sessionId,
+          messageId: message.id,
+          detail: { action: jumpAction, filePath: fp },
+        }).catch(() => undefined);
+        await onFileAction(fp, jumpAction, message.id);
+      }
       return;
     }
 
@@ -258,23 +301,6 @@ const AssistantMessageItem: React.FC<{
       .catch(() => undefined);
   };
 
-  const usageParts: string[] = [];
-  if (message.usage) {
-    if (message.usage.outputTokens > 0) usageParts.push(`${message.usage.outputTokens} tokens`);
-    if (message.usage.cacheHitRate !== null) {
-      usageParts.push(`缓存 ${(message.usage.cacheHitRate * 100).toFixed(1)}%`);
-    }
-    if (message.usage.tokensPerSecond !== null) {
-      usageParts.push(`${message.usage.tokensPerSecond} tok/s`);
-    }
-  }
-
-  const alwaysShowFoot =
-    message.status === "stopped" ||
-    message.status === "interrupted" ||
-    Boolean(branchInfo) ||
-    Boolean(message.steered) ||
-    Boolean(message.blindVerifications?.length);
   const hasRunningBlind =
     blindTriggering || Boolean(message.blindVerifications?.some((b) => b.status === "running"));
 
@@ -437,9 +463,14 @@ const AssistantMessageItem: React.FC<{
         isStreaming={message.status === "streaming"}
       />
 
-      <ThinkingBlock
-        segments={message.thinkingSegments}
-        isStreaming={message.status === "streaming"}
+      <InterleavedTurnStream
+        message={message}
+        workspaceDir={workspaceDir}
+        userImageCount={userImageCount}
+        onFileAction={(filePath, action) => onFileAction(filePath, action, message.id)}
+        onRecordTelemetry={(input) => {
+          void onRecordTelemetry(input).catch(() => undefined);
+        }}
       />
 
       <ReActTimelineView steps={message.agentSteps ?? []} expanded={reactExpanded} />
@@ -463,12 +494,6 @@ const AssistantMessageItem: React.FC<{
         isStreaming={message.status === "streaming"}
       />
 
-      <ToolCallsBlock
-        toolCalls={message.toolCalls ?? []}
-        userImageCount={userImageCount}
-        onFileAction={(filePath, action) => onFileAction(filePath, action, message.id)}
-      />
-
       <CompletedQuestionStrip records={message.questionRecords ?? []} />
 
       {showApprovalHere ? (
@@ -479,7 +504,7 @@ const AssistantMessageItem: React.FC<{
         <AskUserQuestionCard question={pendingQuestion} onRespond={onRespondQuestion} />
       ) : null}
 
-      {message.content ? (
+      {streamSplit.concludingMarkdown ? (
         <div
           ref={proseRef}
           className={message.status === "streaming" ? "v-prose v-prose-streaming" : "v-prose"}
@@ -493,6 +518,7 @@ const AssistantMessageItem: React.FC<{
         (message.taskSteps?.length ?? 0) === 0 &&
         (message.subagentRuns?.length ?? 0) === 0 &&
         (message.toolCalls?.length ?? 0) === 0 &&
+        streamSplit.interleavedSteps.length === 0 &&
         !showApprovalHere &&
         !showQuestionHere ? (
         <div className="v-waiting-inline">
@@ -654,15 +680,18 @@ const AssistantMessageItem: React.FC<{
         </div>
       ) : null}
 
-      {messageCheckpoints.map((cp) => (
-        <CheckpointBar
-          key={cp.id}
-          checkpoint={cp}
-          isRunning={isRunning}
-          onPreview={onPreviewCheckpoint}
-          onRestore={onRestoreCheckpoint}
-        />
-      ))}
+      <TurnChangesReviewBar
+        message={message}
+        messageCheckpoints={messageCheckpoints}
+        isRunning={isRunning}
+        onPreviewCheckpoint={onPreviewCheckpoint}
+        onRestoreCheckpoint={onRestoreCheckpoint}
+        onOpenWorkbenchDiff={onOpenWorkbenchDiff}
+        onFileAction={(filePath, action) => onFileAction(filePath, action, message.id)}
+        onRecordTelemetry={(input) => {
+          void onRecordTelemetry(input).catch(() => undefined);
+        }}
+      />
 
       <QualityLoopBlock
         loop={message.patternTrace?.qualityLoop}
@@ -693,72 +722,28 @@ const AssistantMessageItem: React.FC<{
         </div>
       ) : null}
 
-      {message.status !== "streaming" ? (
-        <div className="v-msg-foot v-tabular" data-always={alwaysShowFoot ? "true" : "false"}>
-          {message.content ? (
-            <button
-              type="button"
-              className="v-ghost-btn v-icon-btn"
-              style={{ width: 26, height: 26 }}
-              title="复制回答"
-              aria-label="复制回答"
-              onClick={() => void handleCopyReply()}
-            >
-              {copiedReply ? <CheckIcon size={13} /> : <CopyIcon size={13} />}
-            </button>
-          ) : null}
-
-          {message.content ? (
-            <button
-              type="button"
-              className="v-ghost-btn v-blind-trigger"
-              disabled={isRunning || hasRunningBlind}
-              title="剥离原答案上下文独立盲算重解并比对结论"
-              aria-label="盲算复核"
-              onClick={async () => {
-                setBlindTriggering(true);
-                try {
-                  await onBlindVerify(message.id);
-                } finally {
-                  setBlindTriggering(false);
-                }
-              }}
-            >
-              <BlindVerifyIcon size={13} />
-              <span>{hasRunningBlind ? "盲算中…" : "盲算复核"}</span>
-            </button>
-          ) : null}
-
-          {isLastAssistant && message.status !== "interrupted" ? (
-            <button
-              type="button"
-              className="v-ghost-btn v-icon-btn"
-              style={{ width: 26, height: 26 }}
-              disabled={isRunning}
-              title="重新生成回答"
-              aria-label="重新生成"
-              onClick={() => void onRegenerate(message.id)}
-            >
-              <RefreshIcon size={13} />
-            </button>
-          ) : null}
-
-          {branchInfo ? (
-            <BranchSwitcher
-              info={branchInfo}
-              disabled={isRunning}
-              onSwitch={(id) => void onSwitchBranch(id)}
-            />
-          ) : null}
-
-          {message.steered ? <span className="v-steered-tag">已按新指令转向</span> : null}
-          {message.status === "stopped" && !message.steered ? <span>已停止生成</span> : null}
-
-          {usageParts.map((part, idx) => (
-            <span key={idx}>{part}</span>
-          ))}
-        </div>
-      ) : null}
+      <AssistantTurnFooter
+        message={message}
+        branchInfo={branchInfo}
+        hasFileModifications={fileModInfo.hasFileModifications}
+        lastModifiedAt={fileModInfo.lastModifiedAt}
+        isLastAssistant={isLastAssistant}
+        isRunning={isRunning}
+        copiedReply={copiedReply}
+        hasRunningBlind={hasRunningBlind}
+        onCopyReply={handleCopyReply}
+        onBlindVerify={async () => {
+          setBlindTriggering(true);
+          try {
+            await onBlindVerify(message.id);
+          } finally {
+            setBlindTriggering(false);
+          }
+        }}
+        onRegenerate={onRegenerate}
+        onSwitchBranch={onSwitchBranch}
+        onFeedback={(vote) => onMessageFeedback(message.id, vote)}
+      />
     </div>
   );
 };
@@ -788,6 +773,9 @@ export const MessageList: React.FC<MessageListProps> = ({
   onResolveImagePreview,
   onPreviewCheckpoint,
   onRestoreCheckpoint,
+  onOpenWorkbenchDiff,
+  onMessageFeedback,
+  onRecordTelemetry,
   onQuoteSelection,
   onExportSessionPdf,
   onFillStarterPrompt,
@@ -863,6 +851,9 @@ export const MessageList: React.FC<MessageListProps> = ({
       updateActiveTurnFromScroll();
     });
     ro.observe(el);
+    if (el.firstElementChild) {
+      ro.observe(el.firstElementChild);
+    }
     return () => ro.disconnect();
   }, [messages.length]);
 
@@ -1052,6 +1043,9 @@ export const MessageList: React.FC<MessageListProps> = ({
                 onOpenLightbox={setLightbox}
                 onPreviewCheckpoint={onPreviewCheckpoint}
                 onRestoreCheckpoint={onRestoreCheckpoint}
+                onOpenWorkbenchDiff={onOpenWorkbenchDiff}
+                onMessageFeedback={onMessageFeedback}
+                onRecordTelemetry={onRecordTelemetry}
                 onQuoteSelection={onQuoteSelection}
                 onExportSessionPdf={onExportSessionPdf}
               />

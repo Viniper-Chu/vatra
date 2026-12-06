@@ -19,6 +19,7 @@ import {
   RefreshIcon,
   TerminalIcon,
 } from "../Icons";
+import { UnifiedDiffView } from "../chat/UnifiedDiffView";
 
 const PLAN_APPROVAL_LABELS: Record<string, string> = {
   draft: "草稿方案",
@@ -310,9 +311,12 @@ export const WorkbenchDiffPane: React.FC<WorkbenchDiffPaneProps> = ({
                         <span style={{ color: "var(--danger)" }}>-{d.removedLines}</span>
                       </span>
                     </div>
-                    <pre className="v-diff-code v-scroll">
-                      {d.afterText ? d.afterText.slice(0, 2000) : d.beforeText.slice(0, 2000)}
-                    </pre>
+                    <UnifiedDiffView
+                      beforeText={d.beforeText}
+                      afterText={d.afterText}
+                      filePath={d.relativePath}
+                      maxHeight={340}
+                    />
                   </div>
                 ))}
               </div>

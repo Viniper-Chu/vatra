@@ -472,7 +472,7 @@ body[data-col-resizing="true"] * {
 .v-messages-scroll {
   flex: 1;
   min-height: 0;
-  padding: 64px 24px 22px;
+  padding: 64px 24px 36px;
 }
 .v-messages-inner {
   max-width: 740px;

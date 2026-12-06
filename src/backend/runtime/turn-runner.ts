@@ -602,6 +602,26 @@ args: {
     assistantMessage.updatedAt = Date.now();
     host.db.updateMessage(assistantMessage);
     completedNormally = true;
+    try {
+      const changedFileCount = (assistantMessage.toolCalls ?? []).filter(
+        (tc) =>
+          tc.status === "completed" &&
+          (tc.name === "write_file" || tc.name === "edit_file" || Boolean(tc.diffStat)),
+      ).length;
+      host.db.recordInteractionTelemetry({
+        eventType: "turn_completed",
+        sessionId,
+        messageId: assistantMessage.id,
+        detail: {
+          durationMs: Math.max(0, assistantMessage.updatedAt - assistantMessage.createdAt),
+          toolCount: (assistantMessage.toolCalls ?? []).length,
+          changedFileCount,
+          modelId: assistantMessage.modelId ?? "",
+        },
+      });
+    } catch {
+      // 遥测失败不影响主流程完成
+    }
     if (approvedPlanArtifact) {
       const doneArtifact = host.db.upsertArtifact({
         id: approvedPlanArtifact.id,

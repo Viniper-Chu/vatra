@@ -1027,6 +1027,8 @@ async function executeWorkspaceCall(
   if (execRes.meta?.filePath) record.filePath = execRes.meta.filePath;
   if (execRes.meta?.lineRange) record.lineRange = execRes.meta.lineRange;
   if (execRes.meta?.diffStat) record.diffStat = execRes.meta.diffStat;
+  if (execRes.meta?.fileActionKind) record.fileActionKind = execRes.meta.fileActionKind;
+  if (execRes.meta?.diffPatch) record.diffPatch = execRes.meta.diffPatch;
   record.endedAt = Date.now();
   if (execRes.checkpointUpdate) {
     record.checkpointId = execRes.checkpointUpdate.checkpoint.id;

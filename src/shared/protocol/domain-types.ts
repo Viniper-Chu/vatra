@@ -288,6 +288,8 @@ export interface ToolCallRecord {
   lineRange?: string;
   searchQuery?: string;
   diffStat?: { added: number; removed: number };
+  fileActionKind?: "created" | "modified";
+  diffPatch?: string;
   riskLevel: "read" | "write" | "command" | "sensitive";
   status: "running" | "awaiting_approval" | "completed" | "denied" | "error";
   output?: string;
@@ -809,6 +811,7 @@ export interface ChatMessage {
   reasoningEffort?: ReasoningEffort;
   status: "streaming" | "completed" | "stopped" | "interrupted" | "error";
   steered?: boolean;
+  feedback?: "up" | "down" | null;
   errorText?: string;
   createdAt: number;
   updatedAt: number;
@@ -972,5 +975,44 @@ export interface DraftModelConfig {
   executorConnectionId: string;
   executorModelId: string;
   executorReasoningEffort: ReasoningEffort;
+}
+
+export type InteractionTelemetryType =
+  | "turn_completed"
+  | "file_link_jump"
+  | "inline_diff_toggle"
+  | "review_panel_open"
+  | "thinking_toggle"
+  | "feedback_up"
+  | "feedback_down";
+
+export interface InteractionTelemetryInput {
+  eventType: InteractionTelemetryType;
+  sessionId?: string | null;
+  messageId?: string | null;
+  detail?: Record<string, unknown>;
+}
+
+export interface InteractionTelemetrySummary {
+  rangeDays: number;
+  totalEvents: number;
+  completedTurns: number;
+  avgTurnDurationMs: number | null;
+  thinkingToggles: number;
+  thinkingExpandRate: number | null;
+  inlineDiffToggles: number;
+  reviewPanelOpens: number;
+  fileLinkJumps: number;
+  feedbackUpCount: number;
+  feedbackDownCount: number;
+  eventsByType: Array<{ eventType: InteractionTelemetryType; count: number }>;
+  recentEvents: Array<{
+    id: string;
+    eventType: InteractionTelemetryType;
+    sessionId: string | null;
+    messageId: string | null;
+    detail: Record<string, unknown>;
+    createdAt: number;
+  }>;
 }
 

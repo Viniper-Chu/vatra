@@ -11,6 +11,7 @@ import { isLoopbackUrl } from "../net-policy";
 import { readSseFrames } from "./sse-reader";
 import {
   extractMultimodalPayload,
+  formatDeepSeekAuthDiagnostic,
   readHttpErrorText,
   resolveModelSupportsVision,
   trimBaseUrl,
@@ -70,6 +71,7 @@ function buildOpenAIMessages(
   isDeepSeek: boolean,
   includeTools: boolean,
   supportsVision: boolean,
+  includeEmptyToolReasoning: boolean,
 ): Array<Record<string, unknown>> {
   const out: Array<Record<string, unknown>> = [{ role: "system", content: systemPrompt }];
   for (const msg of history) {
@@ -96,10 +98,13 @@ function buildOpenAIMessages(
       for (const step of msg.agentSteps) {
         const stepContent = step.content ?? "";
         const stepReasoning = step.reasoning?.trim();
+        const shouldAttachReasoning =
+          preserveReasoning &&
+          (Boolean(stepReasoning) || (includeEmptyToolReasoning && step.toolCalls.length > 0));
         out.push({
           role: "assistant",
           content: stepContent,
-          ...(preserveReasoning && stepReasoning ? { reasoning_content: stepReasoning } : {}),
+          ...(shouldAttachReasoning ? { reasoning_content: stepReasoning ?? "" } : {}),
           ...(step.toolCalls.length > 0
             ? {
                 tool_calls: step.toolCalls.map((tc) => ({
@@ -243,11 +248,19 @@ export const openAICompatibleAdapter: ProtocolAdapter = {
     } = options;
     const isLocal = connection.isLocal || isLoopbackUrl(connection.baseUrl);
     const isDeepSeek = connection.presetId === "deepseek" || connection.baseUrl.includes("api.deepseek.com");
-    const preserveReasoning = isLocal ? (localPolicy?.preserveReasoningHistory ?? true) : isDeepSeek;
+    const hasTools = Boolean(tools && tools.length > 0);
+    const preserveReasoning = isLocal ? (localPolicy?.preserveReasoningHistory ?? true) : isDeepSeek ? hasTools : false;
+    const includeEmptyToolReasoning = isDeepSeek && hasTools && reasoningEffort !== "off";
     const systemPrompt = buildSystemPrompt(localPolicy, extraSystemPrompt);
     const selectedModel = connection.models.find((m) => m.id === modelId);
-    const hasTools = Boolean(tools && tools.length > 0);
     const supportsVision = resolveModelSupportsVision(connection, modelId, localPolicy);
+    const effectiveMaxTokens =
+      localPolicy?.outputLimit ??
+      (selectedModel?.maxOutputTokens
+        ? isLocal
+          ? selectedModel.maxOutputTokens
+          : Math.min(selectedModel.maxOutputTokens, 32768)
+        : undefined);
 
     const body: Record<string, unknown> = {
       model: modelId,
@@ -258,6 +271,7 @@ export const openAICompatibleAdapter: ProtocolAdapter = {
         isDeepSeek,
         hasTools,
         supportsVision,
+        includeEmptyToolReasoning,
       ),
       stream: true,
       stream_options: { include_usage: true },
@@ -276,9 +290,7 @@ export const openAICompatibleAdapter: ProtocolAdapter = {
             ...(isLocal && localPolicy ? { parallel_tool_calls: localPolicy.parallelToolCalls } : {}),
           }
         : {}),
-      ...(localPolicy?.outputLimit || selectedModel?.maxOutputTokens
-        ? { max_tokens: localPolicy?.outputLimit ?? selectedModel?.maxOutputTokens }
-        : {}),
+      ...(effectiveMaxTokens ? { max_tokens: effectiveMaxTokens } : {}),
     };
 
     applyReasoningParams(body, connection, modelId, reasoningEffort, localPolicy);
@@ -319,7 +331,8 @@ export const openAICompatibleAdapter: ProtocolAdapter = {
     }
 
     if (!res.ok) {
-      throw new Error(await readHttpErrorText(res));
+      const dsDiag = formatDeepSeekAuthDiagnostic(res.status, apiKey, connection.baseUrl, connection.presetId);
+      throw new Error(dsDiag ?? (await readHttpErrorText(res)));
     }
     if (!res.body) {
       throw new Error("服务端未返回流式响应体。");
@@ -415,7 +428,8 @@ export const openAICompatibleAdapter: ProtocolAdapter = {
         };
       }
       if (res.status === 401 || res.status === 403) {
-        return { ok: false, latencyMs, message: "鉴权失败，请检查 API Key 是否正确。" };
+        const dsDiag = formatDeepSeekAuthDiagnostic(res.status, apiKey, connection.baseUrl, connection.presetId);
+        return { ok: false, latencyMs, message: dsDiag ?? "鉴权失败，请检查 API Key 是否正确。" };
       }
       return { ok: false, latencyMs, message: await readHttpErrorText(res) };
     } catch (error) {

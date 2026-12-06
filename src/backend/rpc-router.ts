@@ -86,9 +86,9 @@ function pickDefaultSelection(
 } {
   const first = connections.find((c) => c.enabled) ?? connections[0];
   if (!first) {
-    const preset = VENDOR_PRESETS["local-qwen4"];
+    const preset = VENDOR_PRESETS.deepseek;
     return {
-      connectionId: "conn-local-qwen4",
+      connectionId: "conn-deepseek",
       modelId: preset.defaultModelId,
       reasoningEffort: preset.defaultEffort,
     };
@@ -96,7 +96,13 @@ function pickDefaultSelection(
   const merged = mergeLocalPolicyIntoConnection(first, modelStatuses[first.id]);
   const model = merged.models.find((m) => m.id === merged.defaultModelId) ?? merged.models[0];
   const efforts = model?.supportedEfforts ?? ["low"];
-  const effort: ReasoningEffort = efforts.includes("low") ? "low" : efforts[0];
+  const presetDefault = VENDOR_PRESETS[first.presetId]?.defaultEffort;
+  const effort: ReasoningEffort =
+    presetDefault && efforts.includes(presetDefault)
+      ? presetDefault
+      : efforts.includes("low")
+        ? "low"
+        : efforts[0];
   return {
     connectionId: merged.id,
     modelId: model?.id ?? merged.defaultModelId,
@@ -1199,6 +1205,16 @@ export async function dispatchRpc<M extends RpcMethod>(
         targetVersion: p.targetVersion,
         dryRun: p.dryRun,
       })) as VatraRpcMap[M]["result"];
+    }
+
+    case "telemetry.record": {
+      const p = params as VatraRpcMap["telemetry.record"]["params"];
+      return ctx.db.recordInteractionTelemetry(p) as VatraRpcMap[M]["result"];
+    }
+
+    case "telemetry.summary": {
+      const p = (params ?? {}) as VatraRpcMap["telemetry.summary"]["params"];
+      return ctx.db.queryInteractionTelemetrySummary(p.rangeDays) as VatraRpcMap[M]["result"];
     }
 
     default: {

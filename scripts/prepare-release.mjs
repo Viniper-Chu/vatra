@@ -111,14 +111,13 @@ runOrThrow("/usr/bin/ditto", ["-c", "-k", "--keepParent", manifest.appPath, zipP
 const releaseNotes = [
   `# Vatra v${expectedVersion}`,
   "",
-  "- **通用办公文档原生生成**：新增 `create_pdf`（XeLaTeX 数学排版 + PyMuPDF CJK Story 双引擎及工作台逐页预览）与 `create_pptx`（16:9 OOXML 演示文稿）。",
-  "- **桌面操控常驻 MCP**：升级 stdio MCP 会话池，自动探测并注册本机 `cua-driver`（保留无障碍快照状态与只读/写级四档权限审查）。",
-  "- **Codex 式更新体验**：顶栏自适应更新胶囊、设置页仓库配置与三段式签名校验更新动画。",
-  "- **全应用原生右键菜单**：支持会话/项目/空白侧栏、气泡文字与公式选区、代码块、交付文件与辅助工作台多级毛玻璃菜单，以及输入框原生中文编辑菜单。",
-  "- **上下文与稳定性**：工具输出微压缩、Anthropic 断点缓存与最高 32 步复杂 Agent 执行上限。",
+  "- **DeepSeek 2026 模型接入与开箱即用**：默认启用 `DeepSeek`（`deepseek-flash` V4.1 Flash 支持视觉识图，配合 `deepseek-v4-pro` 1M/384K 工具+思考链 `reasoning_content` 精准对齐），本机 `Qwen4`（`127.0.0.1:18080`）与 `数研桥 MCP` 保留为可一键启用的可选预设。",
+  "- **Codex 式真实路径跳转与多页预览**：修复含空格目录（如 `Application Support`）及 `#L10-L20`/`:line` 行锚点跳转；支持点击工作台预览（`.pdf` 最多渲染前 6 页逐页浏览）、`⌘+点击` 默认应用打开、`⌥+点击` 访达定位。",
+  "- **交错思考过程、行内 `+/-` Diff 与体验诊断**：融合多 Agent 交互呈现——区分读/写/新建/搜索/终端/网页/记忆等前置小图标、Shell `$` 命令执行卡片、文件改动行内展开双栏行号红绿差异、底部「N 个文件已更改 +X -Y > [审查]」汇总结算卡、完成时刻与动态距今修改时间、👍/👎 反馈及本地 SQLite 体验诊断 JSON 导出。",
+  "- **非对称灶火锋感 `V` 标志与签名安装**：重绘同源三态 `V` 矢量图标、内置 `create_pdf`/`create_pptx` 办公输出、`cua-driver` 桌面操控、Codex 式应用更新与全应用原生右键菜单。",
   "",
   "### 安装说明（Apple Silicon macOS）",
-  `下载 \`${zipName}\` 解压后将 \`Vatra.app\` 拖入 \`/Applications\` 即可使用。`,
+  `下载 \`${zipName}\` 解压后将 \`Vatra.app\` 拖入 \`/Applications\` 即可使用；首次使用云端模型请在设置 → 模型连接中填入有效 DeepSeek API Key。`,
   "",
 ].join("\n");
 

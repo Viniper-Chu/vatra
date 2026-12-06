@@ -266,9 +266,22 @@ test(
 
     try {
       const boot = await dispatchRpc({ db: backend.db, secrets, runs: backend.runs }, "bootstrap.load", {});
-      const localConn = boot.connections.find((c) => c.isLocal);
-      assert.ok(localConn, "应预置本地 Qwen4 连接");
-      const status = boot.modelStatuses[localConn.id];
+      const initialLocal = boot.connections.find((c) => c.isLocal);
+      assert.ok(initialLocal, "应预置本地 Qwen4 连接");
+      assert.equal(initialLocal.enabled, false, "新库本地 Qwen4 默认未激活，避免未启动服务报错");
+      const enabledRes = await dispatchRpc({ db: backend.db, secrets, runs: backend.runs }, "connections.save", {
+        id: initialLocal.id,
+        name: initialLocal.name,
+        presetId: initialLocal.presetId,
+        protocol: initialLocal.protocol,
+        baseUrl: initialLocal.baseUrl,
+        models: initialLocal.models,
+        defaultModelId: initialLocal.defaultModelId,
+        requiresApiKey: initialLocal.requiresApiKey,
+        enabled: true,
+      });
+      const localConn = enabledRes.connection;
+      const status = enabledRes.modelStatus;
       assert.equal(status?.online, true, `本地模型未在线：${status?.message ?? "unknown"}`);
 
       const testConn = await dispatchRpc({ db: backend.db, secrets, runs: backend.runs }, "connections.test", {
@@ -348,7 +361,22 @@ test(
 
     try {
       const boot = await dispatchRpc({ db: backend.db, secrets, runs: backend.runs }, "bootstrap.load", {});
-      const localConn = boot.connections.find((c) => c.isLocal)!;
+      const initialLocal = boot.connections.find((c) => c.isLocal)!;
+      const { connection: localConn } = await dispatchRpc(
+        { db: backend.db, secrets, runs: backend.runs },
+        "connections.save",
+        {
+          id: initialLocal.id,
+          name: initialLocal.name,
+          presetId: initialLocal.presetId,
+          protocol: initialLocal.protocol,
+          baseUrl: initialLocal.baseUrl,
+          models: initialLocal.models,
+          defaultModelId: initialLocal.defaultModelId,
+          requiresApiKey: initialLocal.requiresApiKey,
+          enabled: true,
+        },
+      );
       const session = await dispatchRpc({ db: backend.db, secrets, runs: backend.runs }, "sessions.create", {
         connectionId: localConn.id,
         modelId: localConn.defaultModelId,
@@ -422,7 +450,22 @@ test(
 
     try {
       const boot = await dispatchRpc({ db: backend.db, secrets, runs: backend.runs }, "bootstrap.load", {});
-      const localConn = boot.connections.find((c) => c.isLocal)!;
+      const initialLocal = boot.connections.find((c) => c.isLocal)!;
+      const { connection: localConn } = await dispatchRpc(
+        { db: backend.db, secrets, runs: backend.runs },
+        "connections.save",
+        {
+          id: initialLocal.id,
+          name: initialLocal.name,
+          presetId: initialLocal.presetId,
+          protocol: initialLocal.protocol,
+          baseUrl: initialLocal.baseUrl,
+          models: initialLocal.models,
+          defaultModelId: initialLocal.defaultModelId,
+          requiresApiKey: initialLocal.requiresApiKey,
+          enabled: true,
+        },
+      );
 
       // 1. 思考档位 off 应抑制思考过程并快速直出结论
       const offSess = await dispatchRpc({ db: backend.db, secrets, runs: backend.runs }, "sessions.create", {

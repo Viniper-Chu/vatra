@@ -214,6 +214,21 @@ export async function probeConnectionStatus(connection: ConnectionConfig): Promi
     };
   }
 
+  if (!connection.enabled) {
+    return {
+      connectionId: connection.id,
+      isLocal: true,
+      online: false,
+      modelDisplay: policy?.modelDisplay ?? connection.name,
+      contextTokens: policy?.contextTokens,
+      outputLimit: policy?.outputLimit,
+      supportedEfforts: policy?.supportedEfforts,
+      defaultEffort: policy?.defaultEffort,
+      checkedAt,
+      message: "本机可选预设（默认未激活，可在模型连接一键启用）",
+    };
+  }
+
   // 只读状态探测，严禁执行任何启动、重启或休眠命令
   const probeUrls = [
     `${origin}/health`,

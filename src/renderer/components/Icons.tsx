@@ -6,13 +6,16 @@ interface IconProps {
 }
 
 const VATRA_MAIN_WING_PATH =
-  "M 6.8 16.2 C 6.3 14.9, 9.4 12.1, 11.4 12.4 C 13.8 12.8, 15.6 15.8, 18.2 21.0 C 21.8 28.4, 25.6 35.8, 29.8 41.8 C 30.6 42.9, 31.6 42.9, 32.4 41.6 C 36.8 34.4, 42.6 25.0, 50.8 14.8 C 52.8 12.3, 54.5 10.4, 55.9 9.7 C 56.9 9.2, 58.3 10.2, 57.9 11.3 C 57.1 13.5, 54.6 17.5, 51.4 22.8 C 45.2 33.1, 39.2 43.4, 33.4 51.8 C 31.8 54.1, 29.8 54.9, 27.9 54.3 C 26.2 53.7, 24.8 51.8, 23.1 48.6 C 18.4 39.6, 13.2 29.0, 7.6 18.2 C 7.1 17.2, 7.0 16.7, 6.8 16.2 Z";
+  "M 7.8 15.2 C 7.5 13.8, 10.6 11.4, 12.6 11.8 C 14.6 12.2, 16.5 15.0, 19.3 20.8 C 22.8 28.1, 26.2 35.4, 29.6 40.9 C 30.3 42.0, 31.4 42.0, 32.2 40.7 C 37.0 32.9, 43.4 22.4, 51.8 11.9 C 53.5 9.8, 55.3 8.9, 56.8 9.6 C 58.0 10.2, 58.6 11.6, 57.6 13.3 C 53.4 20.6, 44.2 35.8, 34.4 50.6 C 32.2 53.9, 29.9 55.3, 27.6 54.7 C 25.4 54.1, 23.6 51.9, 21.7 48.2 C 16.9 38.7, 11.8 26.4, 7.8 15.2 Z";
 
 const VATRA_ECHO_WING_PATH =
-  "M 21.2 13.4 C 21.0 12.1, 23.5 10.6, 25.2 11.2 C 26.8 11.8, 28.0 14.2, 29.5 17.8 C 30.8 20.9, 31.8 24.4, 32.4 27.6 C 32.6 28.9, 31.6 29.8, 30.5 29.3 C 29.2 28.7, 27.8 26.8, 26.0 23.4 C 24.1 19.8, 22.2 16.2, 21.4 14.3 C 21.3 13.9, 21.2 13.6, 21.2 13.4 Z";
+  "M 20.6 14.0 C 20.3 12.6, 22.6 10.9, 24.5 11.5 C 26.2 12.1, 27.6 14.8, 29.1 18.6 C 30.4 22.0, 31.3 25.3, 31.8 28.4 C 32.0 29.6, 30.9 30.4, 29.8 29.8 C 28.5 29.0, 27.0 26.9, 25.1 23.2 C 23.2 19.6, 21.4 16.1, 20.6 14.0 Z";
 
 const VATRA_WAKE_WING_PATH =
-  "M 35.2 27.9 C 35.8 25.6, 37.8 21.3, 40.1 17.1 C 41.9 13.8, 43.6 11.5, 44.8 10.8 C 45.6 10.4, 46.6 11.1, 46.2 12.1 C 45.5 13.8, 43.9 16.7, 42.0 20.0 C 39.9 23.5, 38.0 26.7, 36.7 28.7 C 35.9 29.7, 34.8 29.1, 35.2 27.9 Z";
+  "M 35.0 28.6 C 35.6 26.0, 38.0 21.0, 40.9 16.1 C 43.0 12.6, 44.8 10.1, 46.2 9.4 C 47.1 9.0, 48.1 9.8, 47.5 11.0 C 46.6 12.9, 44.6 16.2, 42.3 20.1 C 39.9 24.0, 37.8 27.4, 36.4 29.3 C 35.6 30.2, 34.6 29.6, 35.0 28.6 Z";
+
+const VATRA_SPARK_PATH =
+  "M 32.6 31.6 C 33.4 33.0, 34.4 34.1, 35.4 34.9 C 34.2 35.7, 33.2 36.9, 32.5 38.4 C 31.8 36.9, 30.9 35.7, 29.8 34.9 C 30.9 34.0, 31.8 32.9, 32.6 31.6 Z";
 
 const INFINITY_CENTER_PATH =
   "M 12.40 8.15 C 12.90 8.57,13.54 9.10,14.11 9.54 C 14.68 9.98,15.24 10.43,15.80 10.81 C 16.36 11.18,16.91 11.54,17.45 11.82 C 17.98 12.10,18.51 12.33,19.02 12.48 C 19.53 12.63,20.02 12.71,20.48 12.71 C 20.94 12.71,21.38 12.63,21.78 12.47 C 22.18 12.31,22.56 12.06,22.88 11.76 C 23.20 11.45,23.48 11.06,23.70 10.63 C 23.93 10.20,24.11 9.70,24.22 9.20 C 24.34 8.69,24.40 8.14,24.40 7.61 C 24.40 7.08,24.34 6.53,24.22 6.04 C 24.11 5.55,23.93 5.06,23.70 4.65 C 23.48 4.25,23.20 3.88,22.88 3.60 C 22.56 3.32,22.18 3.11,21.78 2.99 C 21.38 2.86,20.94 2.82,20.48 2.86 C 20.02 2.90,19.53 3.03,19.02 3.22 C 18.51 3.42,17.98 3.70,17.45 4.03 C 16.91 4.35,16.36 4.76,15.80 5.19 C 15.24 5.62,14.68 6.11,14.11 6.60 C 13.54 7.10,12.90 7.69,12.40 8.15 C 11.90 8.61,11.52 8.99,11.09 9.38 C 10.65 9.77,10.22 10.17,9.79 10.51 C 9.37 10.85,8.94 11.17,8.53 11.43 C 8.12 11.70,7.71 11.92,7.32 12.07 C 6.94 12.23,6.56 12.33,6.20 12.36 C 5.85 12.39,5.51 12.36,5.21 12.26 C 4.90 12.16,4.61 11.99,4.37 11.77 C 4.12 11.54,3.91 11.25,3.73 10.93 C 3.56 10.60,3.42 10.21,3.34 9.82 C 3.25 9.43,3.20 8.98,3.20 8.56 C 3.20 8.14,3.25 7.70,3.34 7.30 C 3.42 6.90,3.56 6.49,3.73 6.15 C 3.91 5.81,4.12 5.50,4.37 5.26 C 4.61 5.01,4.90 4.82,5.21 4.69 C 5.51 4.56,5.85 4.50,6.20 4.50 C 6.56 4.50,6.94 4.56,7.32 4.68 C 7.71 4.80,8.12 4.99,8.53 5.21 C 8.94 5.44,9.37 5.72,9.79 6.03 C 10.22 6.33,10.65 6.68,11.09 7.04 C 11.52 7.39,11.90 7.73,12.40 8.15 Z";
@@ -52,6 +55,13 @@ export const VatraMark: React.FC<IconProps & { animated?: boolean }> = ({
       d={VATRA_WAKE_WING_PATH}
       fill="currentColor"
       fillOpacity={0.68}
+      fillRule="nonzero"
+    />
+    <path
+      className="v-vatra-spark"
+      d={VATRA_SPARK_PATH}
+      fill="var(--gold, #E09132)"
+      fillOpacity={0.94}
       fillRule="nonzero"
     />
   </svg>
@@ -610,5 +620,104 @@ export const SlashCommandIcon: React.FC<IconProps> = ({ size = 14 }) => (
   <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.7} strokeLinecap="round" strokeLinejoin="round">
     <rect x="4" y="4.5" width="16" height="15" rx="3" />
     <path d="m14.2 8.2-4.4 7.6" />
+  </svg>
+);
+
+export const ToolReadEyeIcon: React.FC<IconProps> = ({ size = 13 }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round">
+    <path d="M2.5 12s3.6-6 9.5-6 9.5 6 9.5 6-3.6 6-9.5 6-9.5-6-9.5-6Z" />
+    <circle cx="12" cy="12" r="2.7" />
+  </svg>
+);
+
+export const ToolEditDiffIcon: React.FC<IconProps> = ({ size = 13 }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round">
+    <path d="M12.5 5H6.6A2.1 2.1 0 0 0 4.5 7.1v10.3a2.1 2.1 0 0 0 2.1 2.1h10.3a2.1 2.1 0 0 0 2.1-2.1v-5.9" />
+    <path d="M18.4 3.9a1.8 1.8 0 0 1 2.5 2.5L12.7 14.6l-3.4.9.9-3.4 8.2-8.2Z" />
+  </svg>
+);
+
+export const ToolCreateSparkIcon: React.FC<IconProps> = ({ size = 13 }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round">
+    <path d="M13.5 3.8H6.8A2 2 0 0 0 4.8 5.8v12.4a2 2 0 0 0 2 2h10.4a2 2 0 0 0 2-2V9.5L13.5 3.8Z" />
+    <path d="M13.5 4v5.5H19" />
+    <path d="M12 12.2v4.8M9.6 14.6h4.8" />
+  </svg>
+);
+
+export const ToolDirTreeIcon: React.FC<IconProps> = ({ size = 13 }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round">
+    <path d="M3.5 6.8A1.8 1.8 0 0 1 5.3 5h4.2l1.8 2.2h7.4a1.8 1.8 0 0 1 1.8 1.8v8.4a1.8 1.8 0 0 1-1.8 1.8H5.3a1.8 1.8 0 0 1-1.8-1.8V6.8Z" />
+    <path d="M8 12h8M8 15.2h5.2" />
+  </svg>
+);
+
+export const ToolSearchRadarIcon: React.FC<IconProps> = ({ size = 13 }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round">
+    <circle cx="10.8" cy="10.8" r="6.3" />
+    <path d="m15.6 15.6 4.6 4.6" />
+    <circle cx="10.8" cy="10.8" r="2.2" />
+  </svg>
+);
+
+export const ToolShellBoxIcon: React.FC<IconProps> = ({ size = 13 }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round">
+    <rect x="3.2" y="4.5" width="17.6" height="15" rx="3" />
+    <path d="m7.6 9.5 3.1 2.7-3.1 2.7M12.5 14.9h3.9" />
+  </svg>
+);
+
+export const ToolShellFailIcon: React.FC<IconProps> = ({ size = 13 }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round">
+    <rect x="3.2" y="4.5" width="17.6" height="15" rx="3" />
+    <path d="m8.2 9.4 3.2 2.8-3.2 2.8M13.5 9.8l3.5 3.5m0-3.5-3.5 3.5" />
+  </svg>
+);
+
+export const ToolWebGlobeIcon: React.FC<IconProps> = ({ size = 13 }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.7} strokeLinecap="round" strokeLinejoin="round">
+    <circle cx="12" cy="12" r="8.5" />
+    <ellipse cx="12" cy="12" rx="3.8" ry="8.5" />
+    <path d="M4 12h16M5.5 7.6h13M5.5 16.4h13" />
+  </svg>
+);
+
+export const ToolMemoryPinIcon: React.FC<IconProps> = ({ size = 13 }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round">
+    <path d="M6.8 4.2h10.4a1.6 1.6 0 0 1 1.6 1.6v14.2l-6.8-4.1-6.8 4.1V5.8a1.6 1.6 0 0 1 1.6-1.6Z" />
+  </svg>
+);
+
+export const ToolMcpCubeIcon: React.FC<IconProps> = ({ size = 13 }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.7} strokeLinecap="round" strokeLinejoin="round">
+    <path d="M12 3.2 19.6 7.6v8.8L12 20.8l-7.6-4.4V7.6L12 3.2Z" />
+    <path d="M12 12v8.8M12 12l7.6-4.4M12 12 4.4 7.6" />
+  </svg>
+);
+
+export const ThumbUpIcon: React.FC<IconProps> = ({ size = 13 }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round">
+    <path d="M7 10.8V20H4.5A1.5 1.5 0 0 1 3 18.5v-6.2a1.5 1.5 0 0 1 1.5-1.5H7Zm0 0 3.7-6.6A1.8 1.8 0 0 1 14 5.1V9.5h4.7a2 2 0 0 1 1.9 2.5l-1.4 5.8a2 2 0 0 1-1.9 1.5H7" />
+  </svg>
+);
+
+export const ThumbDownIcon: React.FC<IconProps> = ({ size = 13 }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round">
+    <path d="M7 13.2V4H4.5A1.5 1.5 0 0 0 3 5.5v6.2a1.5 1.5 0 0 0 1.5 1.5H7Zm0 0 3.7 6.6a1.8 1.8 0 0 0 3.3-.9V14.5h4.7a2 2 0 0 0 1.9-2.5l-1.4-5.8a2 2 0 0 0-1.9-1.5H7" />
+  </svg>
+);
+
+export const FileReviewDiffIcon: React.FC<IconProps> = ({ size = 13 }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round">
+    <path d="M8.5 3.8h7.4L19.5 7.4v10.8a1.6 1.6 0 0 1-1.6 1.6H8.5a1.6 1.6 0 0 1-1.6-1.6V5.4a1.6 1.6 0 0 1 1.6-1.6Z" />
+    <path d="M4.5 8v10.8a2 2 0 0 0 2 2h8.2" />
+    <path d="M13.2 9.4v3.4M11.5 11.1h3.4M11.5 15.2h3.4" />
+  </svg>
+);
+
+export const ClockMiniIcon: React.FC<IconProps> = ({ size = 12 }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round">
+    <circle cx="12" cy="12" r="8.6" />
+    <path d="M12 7.4V12l3.1 2" />
   </svg>
 );

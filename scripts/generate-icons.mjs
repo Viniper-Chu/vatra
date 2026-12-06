@@ -105,6 +105,8 @@ func renderIcon(size: Int, outPath: String) throws {
   let indigoEnd = CGColor(srgbRed: 0x3E / 255.0, green: 0x74 / 255.0, blue: 0xEA / 255.0, alpha: 1.0)
   let accentStart = CGColor(srgbRed: 0x2B / 255.0, green: 0x5A / 255.0, blue: 0xA8 / 255.0, alpha: 1.0)
   let accentEnd = CGColor(srgbRed: 0x60 / 255.0, green: 0x94 / 255.0, blue: 0xF6 / 255.0, alpha: 1.0)
+  let emberStart = CGColor(srgbRed: 0xF2 / 255.0, green: 0xA4 / 255.0, blue: 0x44 / 255.0, alpha: 1.0)
+  let emberEnd = CGColor(srgbRed: 0xD9 / 255.0, green: 0x77 / 255.0, blue: 0x36 / 255.0, alpha: 1.0)
 
   func fillGradientSvgPath(_ d: String, colors: [CGColor], locs: [CGFloat], startPt: CGPoint, endPt: CGPoint) {
     let filled = CGMutablePath()
@@ -168,13 +170,15 @@ func renderIcon(size: Int, outPath: String) throws {
     ctx.restoreGState()
   }
 
-  let mainWing = "M 6.8 16.2 C 6.3 14.9, 9.4 12.1, 11.4 12.4 C 13.8 12.8, 15.6 15.8, 18.2 21.0 C 21.8 28.4, 25.6 35.8, 29.8 41.8 C 30.6 42.9, 31.6 42.9, 32.4 41.6 C 36.8 34.4, 42.6 25.0, 50.8 14.8 C 52.8 12.3, 54.5 10.4, 55.9 9.7 C 56.9 9.2, 58.3 10.2, 57.9 11.3 C 57.1 13.5, 54.6 17.5, 51.4 22.8 C 45.2 33.1, 39.2 43.4, 33.4 51.8 C 31.8 54.1, 29.8 54.9, 27.9 54.3 C 26.2 53.7, 24.8 51.8, 23.1 48.6 C 18.4 39.6, 13.2 29.0, 7.6 18.2 C 7.1 17.2, 7.0 16.7, 6.8 16.2 Z"
-  let echoWing = "M 21.2 13.4 C 21.0 12.1, 23.5 10.6, 25.2 11.2 C 26.8 11.8, 28.0 14.2, 29.5 17.8 C 30.8 20.9, 31.8 24.4, 32.4 27.6 C 32.6 28.9, 31.6 29.8, 30.5 29.3 C 29.2 28.7, 27.8 26.8, 26.0 23.4 C 24.1 19.8, 22.2 16.2, 21.4 14.3 C 21.3 13.9, 21.2 13.6, 21.2 13.4 Z"
-  let wakeWing = "M 35.2 27.9 C 35.8 25.6, 37.8 21.3, 40.1 17.1 C 41.9 13.8, 43.6 11.5, 44.8 10.8 C 45.6 10.4, 46.6 11.1, 46.2 12.1 C 45.5 13.8, 43.9 16.7, 42.0 20.0 C 39.9 23.5, 38.0 26.7, 36.7 28.7 C 35.9 29.7, 34.8 29.1, 35.2 27.9 Z"
+  let mainWing = "M 7.8 15.2 C 7.5 13.8, 10.6 11.4, 12.6 11.8 C 14.6 12.2, 16.5 15.0, 19.3 20.8 C 22.8 28.1, 26.2 35.4, 29.6 40.9 C 30.3 42.0, 31.4 42.0, 32.2 40.7 C 37.0 32.9, 43.4 22.4, 51.8 11.9 C 53.5 9.8, 55.3 8.9, 56.8 9.6 C 58.0 10.2, 58.6 11.6, 57.6 13.3 C 53.4 20.6, 44.2 35.8, 34.4 50.6 C 32.2 53.9, 29.9 55.3, 27.6 54.7 C 25.4 54.1, 23.6 51.9, 21.7 48.2 C 16.9 38.7, 11.8 26.4, 7.8 15.2 Z"
+  let echoWing = "M 20.6 14.0 C 20.3 12.6, 22.6 10.9, 24.5 11.5 C 26.2 12.1, 27.6 14.8, 29.1 18.6 C 30.4 22.0, 31.3 25.3, 31.8 28.4 C 32.0 29.6, 30.9 30.4, 29.8 29.8 C 28.5 29.0, 27.0 26.9, 25.1 23.2 C 23.2 19.6, 21.4 16.1, 20.6 14.0 Z"
+  let wakeWing = "M 35.0 28.6 C 35.6 26.0, 38.0 21.0, 40.9 16.1 C 43.0 12.6, 44.8 10.1, 46.2 9.4 C 47.1 9.0, 48.1 9.8, 47.5 11.0 C 46.6 12.9, 44.6 16.2, 42.3 20.1 C 39.9 24.0, 37.8 27.4, 36.4 29.3 C 35.6 30.2, 34.6 29.6, 35.0 28.6 Z"
+  let emberSpark = "M 32.6 31.6 C 33.4 33.0, 34.4 34.1, 35.4 34.9 C 34.2 35.7, 33.2 36.9, 32.5 38.4 C 31.8 36.9, 30.9 35.7, 29.8 34.9 C 30.9 34.0, 31.8 32.9, 32.6 31.6 Z"
 
   fillGradientSvgPath(mainWing, colors: [indigoStart, indigoMid, indigoEnd], locs: [0.0, 0.52, 1.0], startPt: mapPt(8.0, 12.0), endPt: mapPt(56.0, 52.0))
   fillGradientSvgPath(echoWing, colors: [accentStart, accentEnd], locs: [0.0, 1.0], startPt: mapPt(22.0, 11.0), endPt: mapPt(46.0, 29.0))
-  fillGradientSvgPath(wakeWing, colors: [accentStart, accentEnd], locs: [0.0, 1.0], startPt: mapPt(22.0, 11.0), endPt: mapPt(46.0, 29.0))
+  fillGradientSvgPath(wakeWing, colors: [accentStart, accentEnd], locs: [0.0, 1.0], startPt: mapPt(35.0, 29.0), endPt: mapPt(47.0, 10.0))
+  fillGradientSvgPath(emberSpark, colors: [emberStart, emberEnd], locs: [0.0, 1.0], startPt: mapPt(30.0, 32.0), endPt: mapPt(35.0, 38.0))
 
   guard let cgImg = ctx.makeImage() else {
     fputs("Failed to make CGImage\\n", stderr)

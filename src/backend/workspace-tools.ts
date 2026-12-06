@@ -9,6 +9,7 @@ import type {
   WorkspaceToolName,
 } from "../shared/protocol";
 import { computeLineDelta, type TurnCheckpointCollector } from "./checkpoint-store";
+import { buildUnifiedDiff } from "../shared/unified-diff";
 import { hydrateMacGuiPath } from "./macos-env";
 import type { ToolSchemaDef } from "./providers/types";
 
@@ -611,6 +612,8 @@ export async function executeWorkspaceTool(args: {
     filePath?: string;
     lineRange?: string;
     diffStat?: { added: number; removed: number };
+    fileActionKind?: "created" | "modified";
+    diffPatch?: string;
   };
 }> {
   const { workspaceRoot, name, parsedArgs, collector, signal } = args;
@@ -751,8 +754,9 @@ export async function executeWorkspaceTool(args: {
       if (!rawPath) return { output: "缺少文件路径参数 path。", isError: true };
       const target = resolveWorkspaceTarget(workspaceRoot, rawPath);
       const displayPath = target.insideWorkspace ? target.relativePath : target.absPath;
+      const existedBefore = existsSync(target.absPath);
       let prevContent = "";
-      if (existsSync(target.absPath)) {
+      if (existedBefore) {
         try {
           if (statSync(target.absPath).isFile()) {
             prevContent = readFileSync(target.absPath, "utf8");
@@ -770,12 +774,19 @@ export async function executeWorkspaceTool(args: {
         ? collector?.recordAfter(target.absPath, target.relativePath, false)
         : undefined;
       const diffDelta = computeLineDelta(prevContent, content);
+      const unified = buildUnifiedDiff(prevContent, content, 3);
+      const diffPatch =
+        unified.patchText.length > 12000
+          ? `${unified.patchText.slice(0, 12000)}\n...（Diff 已截断，完整内容请在右侧工作台查看）`
+          : unified.patchText;
       return {
         output: `已写入 ${displayPath}（${content.split(/\r?\n/u).length} 行）`,
         checkpointUpdate,
         meta: {
           filePath: displayPath,
           diffStat: { added: diffDelta.addedLines, removed: diffDelta.removedLines },
+          fileActionKind: existedBefore ? "modified" : "created",
+          ...(diffPatch ? { diffPatch } : {}),
         },
       };
     }
@@ -815,12 +826,19 @@ export async function executeWorkspaceTool(args: {
         ? collector?.recordAfter(target.absPath, target.relativePath, false)
         : undefined;
       const diffDelta = computeLineDelta(current, updated);
+      const unified = buildUnifiedDiff(current, updated, 3);
+      const diffPatch =
+        unified.patchText.length > 12000
+          ? `${unified.patchText.slice(0, 12000)}\n...（Diff 已截断，完整内容请在右侧工作台查看）`
+          : unified.patchText;
       return {
         output: `已修改 ${displayPath}（替换 ${replaceAll ? count : 1} 处）`,
         checkpointUpdate,
         meta: {
           filePath: displayPath,
           diffStat: { added: diffDelta.addedLines, removed: diffDelta.removedLines },
+          fileActionKind: "modified",
+          ...(diffPatch ? { diffPatch } : {}),
         },
       };
     }

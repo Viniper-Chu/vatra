@@ -84,18 +84,26 @@ try:
             texts.append(f"[第 {idx + 1} 页]\n{t}")
     joined = "\n\n".join(texts)
     preview_url = None
+    preview_pages = []
     always_preview = bool(raw.get("alwaysPreviewPage1"))
-    # 若前两页文本过少（常见于扫描试题或数学配图页）或预览请求要求首页缩略图，自动渲染第 1 页
+    render_limit = int(raw.get("renderMaxPages") or (6 if always_preview else 1))
+    # 若前两页文本过少（扫描件/配图页）或预览请求要求页面缩略图，渲染可视化页图
     if page_count > 0 and (always_preview or len(joined.replace("\n", "").strip()) < 80):
-        pix = doc[0].get_pixmap(dpi=150)
-        b64 = base64.b64encode(pix.tobytes("png")).decode("ascii")
-        preview_url = f"data:image/png;base64,{b64}"
+        max_render = min(page_count, max(1, render_limit))
+        for p_idx in range(max_render):
+            pix = doc[p_idx].get_pixmap(dpi=150)
+            b64 = base64.b64encode(pix.tobytes("png")).decode("ascii")
+            url = f"data:image/png;base64,{b64}"
+            if p_idx == 0:
+                preview_url = url
+            preview_pages.append({"page": p_idx + 1, "dataUrl": url})
     doc.close()
     print(json.dumps({
         "ok": True,
         "pageCount": page_count,
         "extractedText": joined[:24000],
         "previewDataUrl": preview_url,
+        "previewPages": preview_pages,
     }, ensure_ascii=False))
 except Exception as exc:
     try:
@@ -326,6 +334,7 @@ export async function previewWorkspaceOrLocalFile(absPath: string): Promise<{
   sizeBytes: number;
   fileKind: "image" | "svg" | "markdown" | "latex" | "code" | "pdf" | "docx" | "binary";
   previewDataUrl?: string;
+  previewPages?: Array<{ page: number; dataUrl: string }>;
   textContent?: string;
   pageCount?: number;
 }> {
@@ -389,7 +398,8 @@ export async function previewWorkspaceOrLocalFile(absPath: string): Promise<{
       pageCount?: number;
       extractedText?: string;
       previewDataUrl?: string | null;
-    }>(PDF_PARSE_SCRIPT, { filePath: absPath, alwaysPreviewPage1: true });
+      previewPages?: Array<{ page: number; dataUrl: string }>;
+    }>(PDF_PARSE_SCRIPT, { filePath: absPath, alwaysPreviewPage1: true, renderMaxPages: 6 });
     return {
       name,
       ext,
@@ -397,6 +407,9 @@ export async function previewWorkspaceOrLocalFile(absPath: string): Promise<{
       fileKind: "pdf",
       ...(pdfRes.data?.pageCount ? { pageCount: pdfRes.data.pageCount } : {}),
       ...(pdfRes.data?.previewDataUrl ? { previewDataUrl: pdfRes.data.previewDataUrl } : {}),
+      ...(Array.isArray(pdfRes.data?.previewPages) && pdfRes.data.previewPages.length > 0
+        ? { previewPages: pdfRes.data.previewPages }
+        : {}),
       textContent:
         pdfRes.ok && pdfRes.data?.extractedText
           ? pdfRes.data.extractedText

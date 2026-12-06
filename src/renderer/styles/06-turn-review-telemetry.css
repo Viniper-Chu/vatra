@@ -1,0 +1,537 @@
+/* Step 3: 交错过程流、Shell 卡片、行内 +/- Diff、底部审查汇总卡与体验诊断 */
+
+.v-interleaved-stream {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.v-interleaved-step {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.v-interleaved-prose {
+  font-size: calc(var(--chat-prose-size) * 0.96);
+  color: var(--text-primary);
+}
+
+.v-interleaved-tools {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.v-trace-tool-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+  background: var(--bg-segment);
+  color: var(--text-secondary);
+  flex-shrink: 0;
+}
+
+.v-trace-tool-badge[data-kind="create"] {
+  background: var(--success-soft);
+  color: var(--success);
+}
+
+.v-trace-tool-badge[data-kind="edit"] {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.v-trace-tool-badge[data-kind="shell"] {
+  background: var(--bg-segment);
+  color: var(--text-primary);
+}
+
+.v-trace-tool-badge[data-kind="error"] {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.v-explore-group {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border-tool-card);
+  border-radius: 9px;
+  background: var(--bg-tool-card);
+  overflow: hidden;
+}
+
+.v-explore-group-head {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 10px;
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  text-align: left;
+}
+
+.v-explore-group-head:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.v-explore-group-body {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 3px 10px 8px 18px;
+  border-top: 1px solid var(--border-hairline);
+}
+
+/* DSH / Codex 式 Shell 命令卡片 */
+.v-shell-card {
+  border: 1px solid var(--border-tool-card);
+  border-radius: 9px;
+  background: var(--bg-tool-card);
+  overflow: hidden;
+}
+
+.v-shell-card[data-status="error"] {
+  border-color: rgba(220, 38, 38, 0.34);
+}
+
+.v-shell-head {
+  appearance: none;
+  border: none;
+  background: transparent;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6.5px 10px;
+  cursor: pointer;
+  color: var(--text-primary);
+  text-align: left;
+}
+
+.v-shell-head:hover {
+  background: var(--bg-hover);
+}
+
+.v-shell-cmd {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: ui-monospace, "SF Mono", Menlo, Monaco, monospace;
+  font-size: 12px;
+  color: var(--text-primary);
+  background: transparent;
+}
+
+.v-shell-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.v-shell-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  font-weight: 500;
+  padding: 1.5px 7px;
+  border-radius: 999px;
+}
+
+.v-shell-pill[data-tone="ok"] {
+  background: var(--success-soft);
+  color: var(--success);
+}
+
+.v-shell-pill[data-tone="error"] {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.v-shell-pill[data-tone="running"] {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.v-shell-out {
+  margin: 0;
+  padding: 8px 12px;
+  max-height: 220px;
+  overflow: auto;
+  border-top: 1px solid var(--border-hairline);
+  background: var(--bg-code);
+  font-family: ui-monospace, "SF Mono", Menlo, Monaco, monospace;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+/* 文件编辑行与行内 +/- Diff 面板 */
+.v-edit-trace-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.v-edit-trace-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 2px 4px;
+  font-size: 13px;
+  min-height: 24px;
+}
+
+.v-trace-file-btn {
+  appearance: none;
+  border: none;
+  background: transparent;
+  padding: 1px 4px;
+  border-radius: 5px;
+  color: var(--text-primary);
+  font-weight: 500;
+  font-size: 12.5px;
+  cursor: pointer;
+  text-decoration: underline;
+  text-decoration-color: rgba(128, 128, 128, 0.35);
+  text-underline-offset: 2px;
+}
+
+.v-trace-file-btn:hover {
+  background: var(--bg-hover);
+  color: var(--accent);
+  text-decoration-color: var(--accent);
+}
+
+.v-edit-diff-toggle {
+  appearance: none;
+  border: 1px solid var(--border-composer);
+  background: var(--bg-segment);
+  color: var(--text-primary);
+  border-radius: 5px;
+  width: 21px;
+  height: 21px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  margin-left: 3px;
+  transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.v-edit-diff-toggle:hover {
+  background: var(--accent-soft);
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+.v-ans-file-link.v-codex-code-link {
+  padding: 0 4px;
+  margin: 0 1px;
+}
+
+.v-ans-file-link.v-codex-code-link code {
+  padding: 0;
+  background: transparent;
+  color: inherit;
+}
+
+.v-inline-diff-panel {
+  margin: 2px 0 4px 26px;
+}
+
+.v-udiff-wrap {
+  border: 1px solid var(--border-tool-card);
+  border-radius: 8px;
+  background: var(--bg-code);
+  overflow: auto;
+  font-family: ui-monospace, "SF Mono", Menlo, Monaco, monospace;
+  font-size: 11.5px;
+  line-height: 1.52;
+}
+
+.v-udiff-row {
+  display: grid;
+  grid-template-columns: 36px 36px 16px minmax(0, 1fr);
+  align-items: baseline;
+  min-width: max-content;
+}
+
+.v-udiff-row[data-kind="hunk"] {
+  display: block;
+  padding: 2px 10px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 11px;
+}
+
+.v-udiff-row[data-kind="add"] {
+  background: rgba(21, 128, 61, 0.11);
+}
+
+.v-udiff-row[data-kind="del"] {
+  background: rgba(220, 38, 38, 0.11);
+}
+
+html[data-resolved-theme="dark"] .v-udiff-row[data-kind="add"] {
+  background: rgba(74, 222, 128, 0.12);
+}
+
+html[data-resolved-theme="dark"] .v-udiff-row[data-kind="del"] {
+  background: rgba(248, 113, 113, 0.13);
+}
+
+.v-udiff-ln {
+  padding: 0 5px;
+  text-align: right;
+  color: var(--text-muted);
+  user-select: none;
+  font-size: 10.5px;
+}
+
+.v-udiff-sign {
+  text-align: center;
+  font-weight: 600;
+  user-select: none;
+}
+
+.v-udiff-row[data-kind="add"] .v-udiff-sign,
+.v-udiff-row[data-kind="add"] .v-udiff-code {
+  color: var(--success);
+}
+
+.v-udiff-row[data-kind="del"] .v-udiff-sign,
+.v-udiff-row[data-kind="del"] .v-udiff-code {
+  color: var(--danger);
+}
+
+.v-udiff-code {
+  white-space: pre;
+  padding-right: 12px;
+  color: var(--text-primary);
+}
+
+.v-udiff-empty {
+  padding: 10px 12px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+/* 底部「N 个文件已更改 +X -Y > [📄+ 审查]」汇总结算卡 */
+.v-turn-changes-card {
+  margin-top: 8px;
+  border: 1px solid var(--border-stage);
+  border-radius: 12px;
+  background: var(--bg-tool-card);
+  overflow: hidden;
+}
+
+.v-turn-changes-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px 8px 13px;
+}
+
+.v-turn-changes-summary {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--text-primary);
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  padding: 2px 4px;
+  border-radius: 6px;
+}
+
+.v-turn-changes-summary:hover {
+  background: var(--bg-hover);
+}
+
+.v-turn-changes-stats {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-weight: 600;
+}
+
+.v-turn-review-btn {
+  appearance: none;
+  border: 1px solid var(--border-composer);
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  border-radius: 8px;
+  padding: 4.5px 10px;
+  font-size: 12.5px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  transition: background 140ms var(--ease-out-quart), border-color 140ms var(--ease-out-quart);
+}
+
+.v-turn-review-btn:hover {
+  background: var(--bg-hover);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.v-turn-changes-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 12px 10px;
+  border-top: 1px solid var(--border-hairline);
+}
+
+.v-turn-change-entry {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.v-turn-change-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+}
+
+.v-turn-change-badge {
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+
+.v-turn-change-badge[data-action="created"] {
+  background: var(--success-soft);
+  color: var(--success);
+}
+
+.v-turn-change-badge[data-action="modified"] {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.v-turn-change-badge[data-action="deleted"] {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.v-turn-change-path {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-muted);
+  font-size: 11.5px;
+}
+
+/* 回答底部时刻、距今修改时间与反馈按钮 */
+.v-msg-foot-always {
+  opacity: 1 !important;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.v-msg-time-pill,
+.v-msg-modified-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.v-msg-modified-pill {
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--bg-segment);
+  color: var(--text-secondary);
+}
+
+.v-msg-foot-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.v-feedback-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: 2px;
+}
+
+.v-feedback-btn[data-active="true"] {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.v-msg-usage-item {
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+/* 设置页交互体验诊断面板 */
+.v-telemetry-diag-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border-radius: 11px;
+  border: 1px solid var(--border-stage);
+  background: var(--bg-tool-card);
+}
+
+.v-telemetry-diag-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(118px, 1fr));
+  gap: 8px;
+}
+
+.v-telemetry-diag-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-hairline);
+}
+
+.v-telemetry-diag-k {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.v-telemetry-diag-v {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text-primary);
+}

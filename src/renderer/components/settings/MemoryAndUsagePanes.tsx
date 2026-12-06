@@ -1,13 +1,14 @@
 import React, { useCallback, useEffect, useState } from "react";
 import type {
   DiscoveredContextRuleItem,
+  InteractionTelemetrySummary,
   MemoryEntryItem,
   MemoryEntryType,
   MemoryScope,
   UsageAnalyticsSummary,
   UsageRangeKey,
 } from "../../../shared/protocol";
-import { ArrowRightMiniIcon, CloseIcon, PlusIcon, RefreshIcon } from "../Icons";
+import { ArrowRightMiniIcon, CloseIcon, DownloadExportIcon, PlusIcon, RefreshIcon } from "../Icons";
 
 export interface MemorySettingsCallbacks {
   onListMemories: (params: { workspaceDir?: string | null; projectId?: string | null }) => Promise<{
@@ -325,28 +326,37 @@ export interface UsageSettingsPaneProps {
   open: boolean;
   active: boolean;
   onQueryUsage: (range: UsageRangeKey) => Promise<UsageAnalyticsSummary>;
+  onQueryTelemetry?: (rangeDays?: number) => Promise<InteractionTelemetrySummary>;
 }
 
 export const UsageSettingsPane: React.FC<UsageSettingsPaneProps> = ({
   open,
   active,
   onQueryUsage,
+  onQueryTelemetry,
 }) => {
   const [usageRange, setUsageRange] = useState<UsageRangeKey>("7d");
   const [usageData, setUsageData] = useState<UsageAnalyticsSummary | null>(null);
   const [usageLoading, setUsageLoading] = useState(false);
+  const [telemetryData, setTelemetryData] = useState<InteractionTelemetrySummary | null>(null);
+  const [exportCopied, setExportCopied] = useState(false);
 
   const fetchUsage = useCallback(
     async (range: UsageRangeKey) => {
       setUsageLoading(true);
       try {
-        const res = await onQueryUsage(range);
-        setUsageData(res);
+        const days = range === "1d" ? 1 : range === "30d" ? 30 : range === "all" ? 365 : 7;
+        const [usageRes, telemetryRes] = await Promise.all([
+          onQueryUsage(range),
+          onQueryTelemetry ? onQueryTelemetry(days).catch(() => null) : Promise.resolve(null),
+        ]);
+        setUsageData(usageRes);
+        if (telemetryRes) setTelemetryData(telemetryRes);
       } finally {
         setUsageLoading(false);
       }
     },
-    [onQueryUsage],
+    [onQueryUsage, onQueryTelemetry],
   );
 
   useEffect(() => {
@@ -591,6 +601,84 @@ export const UsageSettingsPane: React.FC<UsageSettingsPaneProps> = ({
           </div>
         )}
       </div>
+
+      {/* 本地交互体验诊断与优化导出 */}
+      {onQueryTelemetry ? (
+        <div className="v-telemetry-diag-card">
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, flexWrap: "wrap" }}>
+            <div>
+              <div style={{ fontWeight: 500, fontSize: 13 }}>交互体验诊断摘要</div>
+              <div style={{ fontSize: 11.5, color: "var(--text-muted)" }}>
+                记录于本机 SQLite（绝不上传云端），供日常使用后定位输出排版与交互瓶颈
+              </div>
+            </div>
+            <button
+              type="button"
+              className="v-ghost-btn"
+              style={{ padding: "4px 10px", fontSize: 12 }}
+              disabled={!telemetryData}
+              onClick={() => {
+                if (!telemetryData) return;
+                const payload = JSON.stringify(
+                  { exportedAt: new Date().toISOString(), usageRange, usageData, telemetryData },
+                  null,
+                  2,
+                );
+                void navigator.clipboard.writeText(payload);
+                const blob = new Blob([payload], { type: "application/json" });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement("a");
+                a.href = url;
+                a.download = `vatra-diagnostics-${new Date().toISOString().slice(0, 10)}.json`;
+                a.click();
+                window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+                setExportCopied(true);
+                window.setTimeout(() => setExportCopied(false), 1800);
+              }}
+            >
+              <DownloadExportIcon size={13} />
+              <span>{exportCopied ? "已导出并复制 JSON" : "导出优化分析 JSON"}</span>
+            </button>
+          </div>
+
+          <div className="v-telemetry-diag-grid v-tabular">
+            <div className="v-telemetry-diag-stat">
+              <span className="v-telemetry-diag-k">完成输出轮次</span>
+              <span className="v-telemetry-diag-v">{telemetryData ? telemetryData.completedTurns : "--"}</span>
+            </div>
+            <div className="v-telemetry-diag-stat">
+              <span className="v-telemetry-diag-k">平均轮次耗时</span>
+              <span className="v-telemetry-diag-v">
+                {telemetryData?.avgTurnDurationMs !== null && telemetryData?.avgTurnDurationMs !== undefined
+                  ? `${(telemetryData.avgTurnDurationMs / 1000).toFixed(1)}s`
+                  : "--"}
+              </span>
+            </div>
+            <div className="v-telemetry-diag-stat">
+              <span className="v-telemetry-diag-k">思考展开率</span>
+              <span className="v-telemetry-diag-v">
+                {telemetryData?.thinkingExpandRate !== null && telemetryData?.thinkingExpandRate !== undefined
+                  ? `${Math.round(telemetryData.thinkingExpandRate * 100)}%`
+                  : "--"}
+              </span>
+            </div>
+            <div className="v-telemetry-diag-stat">
+              <span className="v-telemetry-diag-k">Diff / 审查查看</span>
+              <span className="v-telemetry-diag-v">
+                {telemetryData ? telemetryData.inlineDiffToggles + telemetryData.reviewPanelOpens : "--"}
+              </span>
+            </div>
+            <div className="v-telemetry-diag-stat">
+              <span className="v-telemetry-diag-k">路径跳转 / 满意率</span>
+              <span className="v-telemetry-diag-v">
+                {telemetryData
+                  ? `${telemetryData.fileLinkJumps} 次 / +${telemetryData.feedbackUpCount} -${telemetryData.feedbackDownCount}`
+                  : "--"}
+              </span>
+            </div>
+          </div>
+        </div>
+      ) : null}
     </section>
 );
 };

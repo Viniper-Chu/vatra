@@ -14,6 +14,8 @@ import {
   type ChatMessage,
   type ConnectionConfig,
   type ConnectionSaveInput,
+  type InteractionTelemetryInput,
+  type InteractionTelemetrySummary,
   type McpServerConfig,
   type ModelCombo,
   type PermissionMode,
@@ -73,6 +75,7 @@ import {
   rowToSessionSummary,
 } from "./db/row-mappers";
 import { ensureDatabaseDefaults, migrateSchema } from "./db/schema-migrations";
+import { queryInteractionTelemetrySummarySql, recordInteractionTelemetrySql } from "./telemetry-store";
 import {
   getCheckpointDetailSql,
   listCheckpointsSql,
@@ -140,11 +143,11 @@ export class VatraDatabase {
       defaultPermissionMode: normalizePermissionMode(row?.default_permission_mode),
       defaultDualModelEnabled: Boolean(row?.default_dual_model_enabled),
       defaultComboId: row?.default_combo_id == null ? null : String(row.default_combo_id),
-      defaultPlannerConnectionId: String(row?.default_planner_connection_id || "conn-local-qwen4"),
-      defaultPlannerModelId: String(row?.default_planner_model_id || "qwen4-35b-a3b"),
+      defaultPlannerConnectionId: String(row?.default_planner_connection_id || "conn-deepseek"),
+      defaultPlannerModelId: String(row?.default_planner_model_id || "deepseek-flash"),
       defaultPlannerEffort: normalizeEffort(row?.default_planner_effort, "high"),
-      defaultExecutorConnectionId: String(row?.default_executor_connection_id || "conn-local-qwen4"),
-      defaultExecutorModelId: String(row?.default_executor_model_id || "qwen4-35b-a3b"),
+      defaultExecutorConnectionId: String(row?.default_executor_connection_id || "conn-deepseek"),
+      defaultExecutorModelId: String(row?.default_executor_model_id || "deepseek-flash"),
       defaultExecutorEffort: normalizeEffort(row?.default_executor_effort, "low"),
       questionBankDirs: safeJsonParse<string[]>(row?.question_bank_dirs_json, []).filter(
         (x) => typeof x === "string" && x.trim().length > 0,
@@ -977,9 +980,9 @@ export class VatraDatabase {
           reasoning_raw, thinking_segments_json, tool_calls_json, plan_handoffs_json, agent_steps_json,
           workflow_mode, task_steps_json, question_records_json, artifact_ids_json, blind_verifications_json,
           subagent_runs_json, pattern_trace_json,
-          usage_json, connection_id, model_id, reasoning_effort, status, steered, error_text,
+          usage_json, connection_id, model_id, reasoning_effort, status, steered, feedback, error_text,
           created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `)
       .run(
         msg.id,
@@ -1009,6 +1012,7 @@ export class VatraDatabase {
         msg.reasoningEffort ?? null,
         msg.status,
         msg.steered ? 1 : 0,
+        msg.feedback ?? null,
         msg.errorText ?? null,
         msg.createdAt,
         msg.updatedAt,
@@ -1024,7 +1028,7 @@ export class VatraDatabase {
           tool_calls_json = ?, plan_handoffs_json = ?, agent_steps_json = ?,
           workflow_mode = ?, task_steps_json = ?, question_records_json = ?, artifact_ids_json = ?,
           blind_verifications_json = ?, subagent_runs_json = ?, pattern_trace_json = ?,
-          usage_json = ?, status = ?, steered = ?, error_text = ?, updated_at = ?
+          usage_json = ?, status = ?, steered = ?, feedback = ?, error_text = ?, updated_at = ?
         WHERE id = ?
       `)
       .run(
@@ -1044,6 +1048,7 @@ export class VatraDatabase {
         msg.usage ? JSON.stringify(msg.usage) : null,
         msg.status,
         msg.steered ? 1 : 0,
+        msg.feedback ?? null,
         msg.errorText ?? null,
         msg.updatedAt,
         msg.id,
@@ -1092,6 +1097,12 @@ export class VatraDatabase {
   }
   queryUsageAnalytics(range: UsageRangeKey, nowMs = Date.now()): UsageAnalyticsSummary {
     return queryUsageAnalyticsSql(this.db, this.listConnections(), range, nowMs);
+  }
+  recordInteractionTelemetry(input: InteractionTelemetryInput): { ok: true; feedback?: "up" | "down" | null } {
+    return recordInteractionTelemetrySql(this.db, input);
+  }
+  queryInteractionTelemetrySummary(rangeDays = 14, nowMs = Date.now()): InteractionTelemetrySummary {
+    return queryInteractionTelemetrySummarySql(this.db, rangeDays, nowMs);
   }
   upsertCheckpoint(record: Parameters<typeof upsertCheckpointSql>[1]): WorkspaceCheckpoint {
     return upsertCheckpointSql(this.db, record);

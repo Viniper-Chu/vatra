@@ -231,6 +231,15 @@ export function migrateSchema(db: DatabaseSync, interruptedOnBoot: Array<{ sessi
       tokens_per_second REAL,
       created_at INTEGER NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS interaction_events (
+      id TEXT PRIMARY KEY,
+      event_type TEXT NOT NULL,
+      session_id TEXT,
+      message_id TEXT,
+      detail_json TEXT NOT NULL DEFAULT '{}',
+      created_at INTEGER NOT NULL
+    );
   `);
 
   // 幂等补齐增量结构列
@@ -307,6 +316,7 @@ export function migrateSchema(db: DatabaseSync, interruptedOnBoot: Array<{ sessi
   ensureColumn(db, "messages", "subagent_runs_json", "TEXT NOT NULL DEFAULT '[]'");
   ensureColumn(db, "messages", "pattern_trace_json", "TEXT");
   ensureColumn(db, "messages", "steered", "INTEGER NOT NULL DEFAULT 0");
+  ensureColumn(db, "messages", "feedback", "TEXT");
 
   ensureColumn(db, "automations", "last_run_at", "INTEGER");
   ensureColumn(db, "automations", "next_run_at", "INTEGER");
@@ -333,6 +343,8 @@ export function migrateSchema(db: DatabaseSync, interruptedOnBoot: Array<{ sessi
       ON usage_events(created_at ASC);
     CREATE INDEX IF NOT EXISTS idx_automation_runs_started
       ON automation_runs(started_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_interaction_events_created
+      ON interaction_events(created_at DESC);
   `);
 
   reconcileInterruptedStreaming(db, interruptedOnBoot);
@@ -472,7 +484,7 @@ export function ensureDatabaseDefaults(db: DatabaseSync): void {
           id, theme_mode, sidebar_collapsed, sidebar_sort_mode, new_session_draft, default_permission_mode,
           default_dual_model_enabled, default_planner_connection_id, default_planner_model_id, default_planner_effort,
           default_executor_connection_id, default_executor_model_id, default_executor_effort
-        ) VALUES (1, 'system', 0, 'project', '', 'ask', 0, 'conn-local-qwen4', 'qwen4-35b-a3b', 'high', 'conn-local-qwen4', 'qwen4-35b-a3b', 'low')`,
+        ) VALUES (1, 'system', 0, 'project', '', 'ask', 0, 'conn-deepseek', 'deepseek-flash', 'high', 'conn-deepseek', 'deepseek-flash', 'low')`,
       )
       .run();
   }
@@ -480,53 +492,79 @@ export function ensureDatabaseDefaults(db: DatabaseSync): void {
   const connCountRow = db.prepare("SELECT COUNT(*) AS cnt FROM connections").get() as { cnt: number };
   if (connCountRow.cnt === 0) {
     const now = Date.now();
-    const preset = VENDOR_PRESETS["local-qwen4"];
-    db
-      .prepare(`
-        INSERT INTO connections (
-          id, name, preset_id, protocol, base_url, models_json, default_model_id,
-          requires_api_key, has_api_key, is_local, enabled, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `)
-      .run(
-        "conn-local-qwen4",
-        preset.displayName,
-        preset.id,
-        preset.protocol,
-        preset.defaultBaseUrl,
-        JSON.stringify(preset.defaultModels),
-        preset.defaultModelId,
-        0,
-        0,
-        1,
-        1,
-        now,
-        now,
-      );
+    const insertConn = db.prepare(`
+      INSERT INTO connections (
+        id, name, preset_id, protocol, base_url, models_json, default_model_id,
+        requires_api_key, has_api_key, is_local, enabled, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+    const dsPreset = VENDOR_PRESETS.deepseek;
+    insertConn.run(
+      "conn-deepseek",
+      dsPreset.displayName,
+      dsPreset.id,
+      dsPreset.protocol,
+      dsPreset.defaultBaseUrl,
+      JSON.stringify(dsPreset.defaultModels),
+      dsPreset.defaultModelId,
+      1,
+      0,
+      0,
+      1,
+      now,
+      now,
+    );
+    const localPreset = VENDOR_PRESETS["local-qwen4"];
+    insertConn.run(
+      "conn-local-qwen4",
+      `${localPreset.displayName}（本机可选）`,
+      localPreset.id,
+      localPreset.protocol,
+      localPreset.defaultBaseUrl,
+      JSON.stringify(localPreset.defaultModels),
+      localPreset.defaultModelId,
+      0,
+      0,
+      1,
+      0,
+      now + 1,
+      now + 1,
+    );
   }
 
   const comboCountRow = db.prepare("SELECT COUNT(*) AS cnt FROM model_combos").get() as { cnt: number };
   if (comboCountRow.cnt === 0) {
     const now = Date.now();
-    db
-      .prepare(`
-        INSERT INTO model_combos (
-          id, name, planner_connection_id, planner_model_id, planner_effort,
-          executor_connection_id, executor_model_id, executor_effort, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `)
-      .run(
-        "combo-default-qwen4",
-        "深思规划与高速执行",
-        "conn-local-qwen4",
-        "qwen4-35b-a3b",
-        "high",
-        "conn-local-qwen4",
-        "qwen4-35b-a3b",
-        "low",
-        now,
-        now,
-      );
+    const insertCombo = db.prepare(`
+      INSERT INTO model_combos (
+        id, name, planner_connection_id, planner_model_id, planner_effort,
+        executor_connection_id, executor_model_id, executor_effort, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+    insertCombo.run(
+      "combo-default-deepseek",
+      "DeepSeek 深思规划 + 闪速执行",
+      "conn-deepseek",
+      "deepseek-flash",
+      "high",
+      "conn-deepseek",
+      "deepseek-flash",
+      "low",
+      now,
+      now,
+    );
+    insertCombo.run(
+      "combo-local-qwen4",
+      "本地 Qwen4 深思规划 + 高速执行",
+      "conn-local-qwen4",
+      "qwen4-35b-a3b",
+      "high",
+      "conn-local-qwen4",
+      "qwen4-35b-a3b",
+      "low",
+      now + 1,
+      now + 1,
+    );
   }
 
   const nowMcp = Date.now();
@@ -611,15 +649,15 @@ export function ensureDatabaseDefaults(db: DatabaseSync): void {
         INSERT INTO mcp_servers (
           id, name, description, transport, builtin_id, command, args_json, url, enabled,
           tool_names_json, last_status, last_message, updated_at
-        ) VALUES (?, ?, ?, 'builtin', 'vatra-shuyanqiao', NULL, '[]', ?, 1, ?, 'ready', ?, ?)
+        ) VALUES (?, ?, ?, 'builtin', 'vatra-shuyanqiao', NULL, '[]', ?, 0, ?, 'ready', ?, ?)
       `)
       .run(
         "builtin-shuyanqiao",
         "vatra-shuyanqiao (数研桥 18765 对照修复)",
-        "直连本机 18765 OCR 与排版规整服务（绕过系统代理），支持原页裁图对照、公式修复与文件/SQLite 写回。",
+        "本机可选预设（默认未激活，启动 18765 服务后可在此一键开启）：直连本机 18765 OCR 与排版规整服务（绕过系统代理），支持原页裁图对照、公式修复与文件/SQLite 写回。",
         "http://127.0.0.1:18765",
         JSON.stringify(["shuyanqiao_ocr_repair"]),
-        "数研桥直连与离线修复桥接就绪",
+        "本机 18765 默认未激活（启动服务后可在此一键启用）",
         nowMcp,
       );
   }

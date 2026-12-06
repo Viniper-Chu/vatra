@@ -47,6 +47,8 @@ import type {
   AppUpdateInstallResult,
   SessionSearchHit,
   GitWorkspaceStatus,
+  InteractionTelemetryInput,
+  InteractionTelemetrySummary,
   CustomSlashCommandItem,
   VoiceTranscribeResult,
 } from "./domain-types";
@@ -130,6 +132,8 @@ export const RPC_METHODS = [
   "automations.deleteRun",
   "app.checkUpdate",
   "app.installUpdate",
+  "telemetry.record",
+  "telemetry.summary",
 ] as const;
 
 export type RpcMethod = (typeof RPC_METHODS)[number];
@@ -466,7 +470,9 @@ export interface VatraRpcMap {
       ext: string;
       sizeBytes: number;
       fileKind: "image" | "svg" | "markdown" | "latex" | "code" | "pdf" | "docx" | "binary";
+      focusLineRange?: string;
       previewDataUrl?: string;
+      previewPages?: Array<{ page: number; dataUrl: string }>;
       textContent?: string;
       pageCount?: number;
     };
@@ -763,6 +769,14 @@ export interface VatraRpcMap {
   "app.installUpdate": {
     params: { downloadUrl: string; targetVersion: string; dryRun?: boolean };
     result: AppUpdateInstallResult;
+  };
+  "telemetry.record": {
+    params: InteractionTelemetryInput;
+    result: { ok: true; feedback?: "up" | "down" | null };
+  };
+  "telemetry.summary": {
+    params: { rangeDays?: number };
+    result: InteractionTelemetrySummary;
   };
 }
 

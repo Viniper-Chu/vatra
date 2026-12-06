@@ -9,6 +9,7 @@ import type {
 import { readSseFrames } from "./sse-reader";
 import {
   extractMultimodalPayload,
+  formatDeepSeekAuthDiagnostic,
   readHttpErrorText,
   resolveModelSupportsVision,
   trimBaseUrl,
@@ -189,7 +190,21 @@ export const anthropicAdapter: ProtocolAdapter = {
         : {}),
     };
 
-    if (reasoningEffort !== "off") {
+    const isDeepSeekAnthropic = connection.baseUrl.includes("api.deepseek.com");
+    if (isDeepSeekAnthropic) {
+      if (reasoningEffort === "off") {
+        body.thinking = { type: "disabled" };
+      } else {
+        const mapped =
+          reasoningEffort === "minimal"
+            ? "low"
+            : reasoningEffort === "medium" || reasoningEffort === "xhigh"
+              ? "high"
+              : reasoningEffort;
+        body.thinking = { type: "enabled" };
+        body.output_config = { effort: mapped };
+      }
+    } else if (reasoningEffort !== "off") {
       const mapped = reasoningEffort === "minimal" ? "low" : reasoningEffort === "xhigh" ? "max" : reasoningEffort;
       body.thinking = { type: "adaptive" };
       body.output_config = { effort: mapped };
@@ -207,7 +222,8 @@ export const anthropicAdapter: ProtocolAdapter = {
     });
 
     if (!res.ok) {
-      throw new Error(await readHttpErrorText(res));
+      const dsDiag = formatDeepSeekAuthDiagnostic(res.status, apiKey, connection.baseUrl, connection.presetId);
+      throw new Error(dsDiag ?? (await readHttpErrorText(res)));
     }
     if (!res.body) {
       throw new Error("Anthropic 端点未返回流式响应体。");
@@ -311,7 +327,8 @@ export const anthropicAdapter: ProtocolAdapter = {
         return { ok: true, latencyMs, message: "Anthropic 连接测试通过" };
       }
       if (res.status === 401 || res.status === 403) {
-        return { ok: false, latencyMs, message: "API Key 无效或无访问权限。" };
+        const dsDiag = formatDeepSeekAuthDiagnostic(res.status, apiKey, connection.baseUrl, connection.presetId);
+        return { ok: false, latencyMs, message: dsDiag ?? "API Key 无效或无访问权限。" };
       }
       return { ok: false, latencyMs, message: await readHttpErrorText(res) };
     } catch (error) {

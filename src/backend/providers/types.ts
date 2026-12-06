@@ -128,6 +128,24 @@ export function extractMultimodalPayload(
   };
 }
 
+export function formatDeepSeekAuthDiagnostic(
+  status: number,
+  apiKey?: string,
+  baseUrl?: string,
+  presetId?: string,
+): string | null {
+  if (status !== 401 && status !== 403) return null;
+  const isOfficialDs = presetId === "deepseek" || (baseUrl ?? "").includes("api.deepseek.com");
+  const trimmed = (apiKey ?? "").trim();
+  if (
+    isOfficialDs &&
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu.test(trimmed)
+  ) {
+    return "DeepSeek 官方接口鉴权失败（HTTP 401）：官方 API Key 通常以 sk- 开头，当前密钥为 UUID 格式（常见于控制台 Key ID 或火山方舟等第三方托管平台）。若使用 DeepSeek 官方平台请填入 sk- 密钥；若使用火山方舟等平台请同步修改接口地址与模型 ID。";
+  }
+  return null;
+}
+
 export async function readHttpErrorText(res: Response): Promise<string> {
   const raw = await res.text().catch(() => "");
   if (!raw) return `HTTP ${res.status} ${res.statusText}`;

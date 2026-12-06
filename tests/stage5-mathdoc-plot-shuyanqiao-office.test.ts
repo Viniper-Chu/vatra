@@ -566,6 +566,18 @@ test("4. vatra-shuyanqiao 代理免疫直连 18765、OCR 对照规整与文件/S
   process.env.HTTP_PROXY = "http://127.0.0.1:9";
   process.env.HTTPS_PROXY = "http://127.0.0.1:9";
 
+  // 默认初始化的 builtin-shuyanqiao 处于未激活态，测试直连工具环路前显式一键开启
+  const shuyanBefore = db.listMcpServers().find((s) => s.id === "builtin-shuyanqiao");
+  assert.equal(shuyanBefore?.enabled, false, "新库数研桥 18765 预设应默认未激活");
+  await dispatchRpc(ctx, "mcp.save", {
+    id: "builtin-shuyanqiao",
+    name: shuyanBefore!.name,
+    description: shuyanBefore!.description,
+    transport: "builtin",
+    url: shuyanBefore!.url,
+    enabled: true,
+  });
+
   try {
     const endpoint = `http://127.0.0.1:${mockPort}`;
     const health = await probeShuyanqiaoHealth(endpoint);

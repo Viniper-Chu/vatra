@@ -462,6 +462,7 @@ export function rowToMessage(row: Record<string, unknown>): ChatMessage {
     reasoningEffort: row.reasoning_effort == null ? undefined : (String(row.reasoning_effort) as ReasoningEffort),
     status: String(row.status) as ChatMessage["status"],
     steered: Boolean(row.steered),
+    feedback: row.feedback === "up" || row.feedback === "down" ? row.feedback : null,
     errorText: row.error_text == null ? undefined : String(row.error_text),
     createdAt: Number(row.created_at),
     updatedAt: Number(row.updated_at),

@@ -165,32 +165,91 @@ function toFileUrl(absPath: string): string {
   return `file://${encodeURI(prefixed)}`;
 }
 
-function resolveLocalHrefTarget(
+export function normalizeMarkdownLocalLinks(source: string): string {
+  // 将含空格或特殊字符的本机路径 Markdown 链接自动包入 <...>，避免因空格中断链接识别
+  const segments = source.split(/(```[\s\S]*?```|~~~[\s\S]*?~~~|\$\$[\s\S]*?\$\$)/gu);
+  return segments
+    .map((seg, idx) => {
+      if (idx % 2 === 1) return seg;
+      return seg.replace(
+        /\[([^\]]+)\]\(((?:\/(?:Users|Applications|tmp|var|opt|Library|System|Volumes)\/|~\/|file:\/\/|\.\.?\/)[^)\r\n]+)\)/gu,
+        (_m, label: string, target: string) => {
+          const trimmed = target.trim();
+          if (trimmed.startsWith("<") && trimmed.endsWith(">")) {
+            return `[${label}](${trimmed})`;
+          }
+          if (/[\s\u3000()（）]/u.test(trimmed)) {
+            return `[${label}](<${trimmed}>)`;
+          }
+          return `[${label}](${trimmed})`;
+        },
+      );
+    })
+    .join("");
+}
+
+function stripLocalLineAnchor(rawPath: string): { cleanPath: string; lineRange?: string } {
+  const hashMatch = /^(.+?)#L?(\d+(?:-L?\d+)?)$/u.exec(rawPath);
+  if (hashMatch) {
+    return { cleanPath: hashMatch[1], lineRange: `L${hashMatch[2].replace(/-L/gu, "-")}` };
+  }
+  const colonMatch = /^(.+?):(\d+)(?::\d+)?$/u.exec(rawPath);
+  if (colonMatch && !/^[A-Za-z]:$/u.test(colonMatch[1])) {
+    return { cleanPath: colonMatch[1], lineRange: `L${colonMatch[2]}` };
+  }
+  return { cleanPath: rawPath };
+}
+
+export function resolveLocalHrefTarget(
   rawHref: string,
   workspaceDir?: string | null,
-): { localPath: string; fileUrl: string } | null {
-  const trimmed = rawHref.trim();
+): { localPath: string; lineRange?: string; fileUrl: string } | null {
+  let trimmed = rawHref.trim().replace(/^<|>$/gu, "");
   if (!trimmed || trimmed.startsWith("#") || trimmed.startsWith("data:")) return null;
   if (/^(https?|mailto|tel|blob):/iu.test(trimmed)) return null;
+  if (/%[0-9A-Fa-f]{2}/u.test(trimmed)) {
+    try {
+      trimmed = decodeURI(trimmed);
+    } catch {
+      // 保留含字面百分号但非合法百分号编码的路径
+    }
+  }
   if (trimmed.startsWith("file://")) {
-    return { localPath: trimmed, fileUrl: trimmed };
+    const noProto = trimmed.replace(/^file:\/\//u, "");
+    const { cleanPath, lineRange } = stripLocalLineAnchor(noProto);
+    return { localPath: cleanPath, lineRange, fileUrl: toFileUrl(cleanPath) };
   }
   if (/^[a-z][a-z0-9+.-]*:/iu.test(trimmed)) return null;
-  if (trimmed.startsWith("/")) {
-    return { localPath: trimmed, fileUrl: toFileUrl(trimmed) };
+  const { cleanPath: unwrappedPath, lineRange } = stripLocalLineAnchor(trimmed);
+  if (unwrappedPath.startsWith("/") || unwrappedPath.startsWith("~/")) {
+    return { localPath: unwrappedPath, lineRange, fileUrl: toFileUrl(unwrappedPath) };
   }
-  const cleanRel = trimmed.replace(/^\.\//u, "");
+  const cleanRel = unwrappedPath.replace(/^\.\//u, "");
   if (workspaceDir) {
     const base = workspaceDir.replace(/[/\\]+$/u, "");
     return {
       localPath: cleanRel,
+      lineRange,
       fileUrl: toFileUrl(`${base}/${cleanRel}`),
     };
   }
   return {
     localPath: cleanRel,
+    lineRange,
     fileUrl: cleanRel,
   };
+}
+
+function isLikelyInlineFileToken(tokenText: string): boolean {
+  const trimmed = tokenText.trim();
+  if (!trimmed || trimmed.length > 260) return false;
+  if (/[\r\n|`$;<>]/u.test(trimmed)) return false;
+  if (/^(?:https?|mailto|file):\/\//iu.test(trimmed)) return trimmed.startsWith("file://");
+  if (/^(?:\/(?:Users|Applications|tmp|var|opt|Library)\/|~\/)/u.test(trimmed)) return true;
+  if (/\s/u.test(trimmed)) return false;
+  return /^(?:\.\.?\/)?[A-Za-z0-9_.\-/]+\.(?:ts|tsx|js|jsx|mjs|cjs|css|scss|py|md|tex|json|yaml|yml|pdf|docx|xlsx|pptx|png|jpg|jpeg|webp|svg)(?:(?:#L?\d+(?:-L?\d+)?)|(?::\d+(?::\d+)?))?$/iu.test(
+    trimmed,
+  );
 }
 
 const md = new MarkdownIt({
@@ -210,15 +269,34 @@ md.renderer.rules.link_open = (tokens, idx, options, env, self) => {
   const href = String(tokens[idx].attrGet("href") ?? "");
   const local = resolveLocalHrefTarget(href, (env as RenderMarkdownOptions | undefined)?.workspaceDir);
   if (local) {
+    const displayTarget = local.lineRange ? `${local.localPath}#${local.lineRange}` : local.localPath;
     tokens[idx].attrSet("href", "#");
-    tokens[idx].attrSet("class", "v-ans-file-link");
-    tokens[idx].attrSet("data-local-file", local.localPath);
-    tokens[idx].attrSet("title", `点击预览本地文件：${local.localPath}`);
+    tokens[idx].attrSet("class", "v-ans-file-link v-codex-file-pill");
+    tokens[idx].attrSet("data-local-file", displayTarget);
+    if (local.lineRange) {
+      tokens[idx].attrSet("data-line-range", local.lineRange);
+    }
+    tokens[idx].attrSet(
+      "title",
+      `点击在工作台预览 / ⌘点击系统打开 / ⌥点击在访达显示：${displayTarget}`,
+    );
   } else {
     tokens[idx].attrSet("target", "_blank");
     tokens[idx].attrSet("rel", "noopener noreferrer");
   }
   return self.renderToken(tokens, idx, options);
+};
+
+md.renderer.rules.code_inline = (tokens, idx, _options, env) => {
+  const raw = tokens[idx].content;
+  if (isLikelyInlineFileToken(raw)) {
+    const local = resolveLocalHrefTarget(raw, (env as RenderMarkdownOptions | undefined)?.workspaceDir);
+    if (local) {
+      const displayTarget = local.lineRange ? `${local.localPath}#${local.lineRange}` : local.localPath;
+      return `<a href="#" class="v-ans-file-link v-codex-code-link" data-local-file="${escapeAttr(displayTarget)}" title="点击在工作台预览 / ⌘点击系统打开 / ⌥点击在访达显示：${escapeAttr(displayTarget)}"><code>${escapeHtml(raw)}</code></a>`;
+    }
+  }
+  return `<code>${escapeHtml(raw)}</code>`;
 };
 
 md.renderer.rules.image = (tokens, idx, _options, env) => {
@@ -279,5 +357,6 @@ export function sanitizeSvgHtml(raw: string): string {
 }
 
 export function renderMarkdownHtml(source: string, options?: RenderMarkdownOptions): string {
-  return md.render(source || "", options ? { workspaceDir: options.workspaceDir } : undefined);
+  const normalized = normalizeMarkdownLocalLinks(source || "");
+  return md.render(normalized, options ? { workspaceDir: options.workspaceDir } : undefined);
 }

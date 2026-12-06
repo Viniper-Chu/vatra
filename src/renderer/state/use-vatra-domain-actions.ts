@@ -13,6 +13,7 @@ import type {
   CustomSlashCommandItem,
   DiscoveredSkillItem,
   GitWorkspaceStatus,
+  InteractionTelemetryInput,
   LocalModelStatus,
   McpServerConfig,
   McpTransport,
@@ -345,6 +346,35 @@ export function useVatraDomainActions({
     });
     if (action !== "preview" || !activeSession) return;
 
+    if (res.fileKind === "pdf" && res.previewPages && res.previewPages.length > 0) {
+      const existing = activeSession.artifacts.find((a) => a.meta?.filePath === res.absPath);
+      await handleSaveArtifact({
+        ...(existing ? { id: existing.id } : {}),
+        messageId: messageId ?? existing?.messageId ?? null,
+        kind: "doc-bundle",
+        title: res.name,
+        content: res.textContent ?? "",
+        meta: {
+          language: "pdf",
+          filePath: res.absPath,
+          ...(res.previewDataUrl ? { previewDataUrl: res.previewDataUrl } : {}),
+          docBundle: {
+            editions: [
+              {
+                id: "single",
+                label: `${res.name} (${res.pageCount ?? res.previewPages.length} 页)`,
+                pdfPath: res.absPath,
+                pageCount: res.pageCount ?? res.previewPages.length,
+                pagePreviews: res.previewPages,
+              },
+            ],
+            tableMarkdown: res.textContent ?? "",
+          },
+        },
+      });
+      return;
+    }
+
     const kind: ArtifactKind =
       res.fileKind === "image"
         ? "image"
@@ -353,6 +383,8 @@ export function useVatraDomainActions({
           : res.fileKind === "latex"
             ? "latex"
             : "markdown";
+    const lineComment =
+      res.focusLineRange && res.fileKind === "code" ? `// 定位行区：#${res.focusLineRange}\n` : "";
     const content =
       res.fileKind === "svg"
         ? res.textContent ?? ""
@@ -361,7 +393,7 @@ export function useVatraDomainActions({
           : res.fileKind === "pdf" || res.fileKind === "docx"
             ? `### ${res.name}${res.pageCount ? `（${res.pageCount} 页）` : ""}\n\n${res.textContent ?? ""}`
             : res.fileKind === "code"
-              ? `\`\`\`${res.ext.replace(/^\./u, "") || "text"}\n${res.textContent ?? ""}\n\`\`\``
+              ? `\`\`\`${res.ext.replace(/^\./u, "") || "text"}\n${lineComment}${res.textContent ?? ""}\n\`\`\``
               : res.fileKind === "binary"
                 ? `文件 \`${res.name}\`（${Math.max(1, Math.round(res.sizeBytes / 1024))} KB）为二进制格式，可通过工具栏按钮用系统默认应用打开或在访达中定位。`
                 : res.textContent ?? "";
@@ -371,7 +403,7 @@ export function useVatraDomainActions({
       ...(existing ? { id: existing.id } : {}),
       messageId: messageId ?? existing?.messageId ?? null,
       kind,
-      title: res.name,
+      title: res.focusLineRange ? `${res.name} #${res.focusLineRange}` : res.name,
       content,
       meta: {
         language: res.ext.replace(/^\./u, ""),
@@ -681,6 +713,42 @@ export function useVatraDomainActions({
     });
   };
 
+  const handleRecordTelemetry = useCallback(async (input: InteractionTelemetryInput) => {
+    return callRpc("telemetry.record", input);
+  }, []);
+
+  const handleQueryTelemetrySummary = useCallback(async (rangeDays = 14) => {
+    return callRpc("telemetry.summary", { rangeDays });
+  }, []);
+
+  const handleMessageFeedback = useCallback(
+    async (messageId: string, vote: "up" | "down") => {
+      const current = activeSession?.messages.find((m) => m.id === messageId)?.feedback ?? null;
+      const clear = current === vote;
+      const res = await callRpc("telemetry.record", {
+        eventType: vote === "up" ? "feedback_up" : "feedback_down",
+        sessionId: activeSession?.summary.id ?? null,
+        messageId,
+        detail: clear ? { clear: true } : {},
+      });
+      const nextFeedback = res.feedback !== undefined ? res.feedback : clear ? null : vote;
+      setActiveSession((prev) =>
+        prev
+          ? {
+              ...prev,
+              messages: prev.messages.map((m) =>
+                m.id === messageId ? { ...m, feedback: nextFeedback } : m,
+              ),
+              allMessages: prev.allMessages.map((m) =>
+                m.id === messageId ? { ...m, feedback: nextFeedback } : m,
+              ),
+            }
+          : null,
+      );
+    },
+    [activeSession, setActiveSession],
+  );
+
   useEffect(() => {
     if (!ready || mainSurface !== "extensions") return;
     void refreshExtensions(effectiveWorkspaceDir);
@@ -731,5 +799,8 @@ export function useVatraDomainActions({
     handleDeleteMcp,
     handleProbeMcp,
     handleSearchQuestionBank,
+    handleRecordTelemetry,
+    handleQueryTelemetrySummary,
+    handleMessageFeedback,
   };
 }

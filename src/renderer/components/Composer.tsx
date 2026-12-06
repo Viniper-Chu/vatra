@@ -917,7 +917,10 @@ export const Composer: React.FC<ComposerProps> = ({
                     )}
                   </div>
 
-                  {connections.map((conn) => {
+                  {(connections.some((c) => c.enabled)
+                    ? connections.filter((c) => c.enabled || c.id === modelConfig.connectionId)
+                    : connections
+                  ).map((conn) => {
                     const st = modelStatuses[conn.id];
                     return (
                       <div key={conn.id} style={{ padding: "4px 0" }}>
@@ -1035,7 +1038,7 @@ export const Composer: React.FC<ComposerProps> = ({
                         onOpenSettings("connections");
                       }}
                     >
-                      配置模型连接…
+                      管理模型连接（含本机 Qwen4 启用）…
                     </button>
                   </div>
                 </div>
