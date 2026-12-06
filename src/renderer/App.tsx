@@ -3,6 +3,8 @@ import { resolveBranchView } from "../shared/branch-tree";
 import type { ReasoningEffort } from "../shared/model-presets";
 import type {
   AppSettings,
+  AppUpdateCheckResult,
+  AppUpdateInstallResult,
   ApprovalDecision,
   ArtifactKind,
   AutomationItem,
@@ -42,6 +44,7 @@ import type {
 } from "../shared/protocol";
 import { AutomationsView } from "./components/AutomationsView";
 import { Composer, type DraftModelConfig } from "./components/Composer";
+import { GlobalContextMenuLayer } from "./components/ContextMenu";
 import { ExtensionsView } from "./components/ExtensionsView";
 import { GoalBanner } from "./components/GoalBanner";
 import { GlobalTooltipLayer } from "./components/HoverTooltip";
@@ -56,6 +59,7 @@ import { MessageList } from "./components/MessageList";
 import { ProjectSettingsModal } from "./components/ProjectSettingsModal";
 import { SettingsModal, type SettingsTab } from "./components/SettingsModal";
 import { Sidebar, type MainSurface } from "./components/Sidebar";
+import { CodexUpdatePill, UpdateModalAndAnimation } from "./components/UpdateControl";
 import { WorkbenchPanel, type WorkbenchTab } from "./components/WorkbenchPanel";
 import {
   callRpc,
@@ -357,6 +361,7 @@ export const App: React.FC = () => {
     defaultExecutorModelId: "qwen4-35b-a3b",
     defaultExecutorEffort: "low",
     questionBankDirs: [],
+    updateRepo: "Viniper-Chu/vatre",
   });
   const [connections, setConnections] = useState<ConnectionConfig[]>([]);
   const [modelStatuses, setModelStatuses] = useState<Record<string, LocalModelStatus>>({});
@@ -411,6 +416,11 @@ export const App: React.FC = () => {
   const [sandboxError, setSandboxError] = useState<string | null>(null);
 
   const [ready, setReady] = useState(false);
+  const [updateInfo, setUpdateInfo] = useState<AppUpdateCheckResult | null>(null);
+  const [updateChecking, setUpdateChecking] = useState(false);
+  const [updateModalOpen, setUpdateModalOpen] = useState(false);
+  const [updateRehearsal, setUpdateRehearsal] = useState(false);
+  const initialUpdateCheckedRef = useRef(false);
 
   const workspaceMenuRef = useRef<HTMLDivElement>(null);
   const draftTimerRef = useRef<number | null>(null);
@@ -962,6 +972,45 @@ export const App: React.FC = () => {
     setSettings(updated);
     await setDesktopTheme(themeMode);
   };
+
+  const handleCheckUpdate = useCallback(
+    async (opts?: { simulateVersion?: string; openModal?: boolean }) => {
+      setUpdateChecking(true);
+      try {
+        const res = await callRpc("app.checkUpdate", {
+          ...(opts?.simulateVersion ? { simulateVersion: opts.simulateVersion } : {}),
+        });
+        setUpdateInfo(res);
+        setUpdateRehearsal(Boolean(res.simulated));
+        if (opts?.openModal) {
+          setUpdateModalOpen(true);
+        }
+      } finally {
+        setUpdateChecking(false);
+      }
+    },
+    [],
+  );
+
+  const handleInstallUpdate = useCallback(
+    async (opts: { downloadUrl: string; targetVersion: string; dryRun: boolean }) => {
+      return callRpc("app.installUpdate", opts);
+    },
+    [],
+  );
+
+  useEffect(() => {
+    if (!ready || initialUpdateCheckedRef.current) return;
+    initialUpdateCheckedRef.current = true;
+    const timer = window.setTimeout(() => {
+      void callRpc("app.checkUpdate", {})
+        .then((res) => {
+          setUpdateInfo((prev) => (prev ? prev : res));
+        })
+        .catch(() => undefined);
+    }, 1400);
+    return () => window.clearTimeout(timer);
+  }, [ready]);
 
   const handleUpdateDefaultPermission = async (defaultPermissionMode: PermissionMode) => {
     const updated = await callRpc("settings.update", { defaultPermissionMode });
@@ -1566,6 +1615,27 @@ export const App: React.FC = () => {
     setActiveSession(res.session);
   };
 
+  const handleExportSessionMarkdown = async (sessionId: string) => {
+    const res = await callRpc("sessions.exportMarkdown", { sessionId });
+    if (activeSession?.summary.id !== sessionId) {
+      await handleSelectSession(sessionId);
+    } else {
+      setActiveSession((prev) =>
+        prev
+          ? {
+              ...prev,
+              artifacts: upsertArtifact(prev.artifacts, res.artifact),
+              summary: { ...prev.summary, artifactCount: prev.artifacts.length + 1 },
+            }
+          : null,
+      );
+    }
+    setSelectedArtifactId(res.artifact.id);
+    setMainSurface("chat");
+    setWorkbenchTab("preview");
+    setWorkbenchOpen(true);
+  };
+
   const handleFileAction = async (
     filePath: string,
     action: "preview" | "open" | "reveal",
@@ -1890,6 +1960,10 @@ export const App: React.FC = () => {
           onOpenProjectSettings={(proj) => setEditingProject(proj)}
           onPickDirectory={pickProjectDirectory}
           onOpenSettings={() => openSettingsAt("general")}
+          onExportSessionMarkdown={handleExportSessionMarkdown}
+          onRevealDirectory={async (dirPath) => {
+            await handleFileAction(dirPath, "reveal");
+          }}
         />
       ) : null}
 
@@ -2113,6 +2187,14 @@ export const App: React.FC = () => {
               </>
             ) : null}
 
+            <CodexUpdatePill
+              updateInfo={updateInfo}
+              onOpenUpdateModal={() => {
+                setUpdateRehearsal(Boolean(updateInfo?.simulated));
+                setUpdateModalOpen(true);
+              }}
+            />
+
             <button
               type="button"
               className="v-ghost-btn v-icon-btn"
@@ -2314,6 +2396,13 @@ export const App: React.FC = () => {
         onListMemories={(params) => callRpc("memory.list", params)}
         onSaveMemory={(params) => callRpc("memory.save", params)}
         onDeleteMemory={(params) => callRpc("memory.delete", params)}
+        updateInfo={updateInfo}
+        updateChecking={updateChecking}
+        onCheckUpdate={handleCheckUpdate}
+        onPreviewUpdateAnimation={async () => {
+          setSettingsOpen(false);
+          await handleCheckUpdate({ simulateVersion: "0.0.2", openModal: true });
+        }}
       />
 
       <ProjectSettingsModal
@@ -2323,6 +2412,18 @@ export const App: React.FC = () => {
         onSave={handleUpdateProject}
       />
 
+      <UpdateModalAndAnimation
+        open={updateModalOpen}
+        updateInfo={updateInfo}
+        checking={updateChecking}
+        rehearsalMode={updateRehearsal}
+        onClose={() => setUpdateModalOpen(false)}
+        onCheckAgain={() => handleCheckUpdate({ openModal: true })}
+        onPreviewAnimation={() => handleCheckUpdate({ simulateVersion: "0.0.2", openModal: true })}
+        onExecuteInstall={handleInstallUpdate}
+      />
+
+      <GlobalContextMenuLayer />
       <GlobalTooltipLayer />
     </div>
   );

@@ -1,10 +1,10 @@
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, extname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { resolveLatestDescendantLeafId } from "../shared/branch-tree";
+import { resolveBranchView, resolveLatestDescendantLeafId } from "../shared/branch-tree";
 import { VENDOR_PRESETS, type ReasoningEffort } from "../shared/model-presets";
 import type {
   ConnectionConfig,
@@ -19,7 +19,7 @@ import type { VatreDatabase } from "./db";
 import { readWorkspaceRuleFile, saveWorkspaceRuleOrSkill, scanDiscoveredSkills } from "./extensions-store";
 import type { SecretStore } from "./keychain";
 import { isLoopbackUrl, probeConnectionStatus, resolveLocalPolicy } from "./local-qwen-probe";
-import { probeMcpServer } from "./mcp-client";
+import { closeStdioMcpSession, probeMcpServer } from "./mcp-client";
 import {
   deleteMemoryEntry,
   discoverContextRuleFiles,
@@ -31,6 +31,7 @@ import { getProtocolAdapter } from "./providers";
 import { searchLocalQuestionBank } from "./question-bank";
 import type { RunManager } from "./run-manager";
 import { applyShuyanqiaoRepair, normalizeWithShuyanqiao } from "./shuyanqiao-bridge";
+import { checkAppUpdate, installAppUpdate } from "./updater";
 import {
   ensureDefaultAgentWorkspace,
   isCredentialSecretPath,
@@ -310,6 +311,9 @@ export async function dispatchRpc<M extends RpcMethod>(
       if (!name) throw new Error("请填写 MCP 服务名称。");
       const id = p.id?.trim() || `mcp_${randomUUID().slice(0, 8)}`;
       const existing = ctx.db.getMcpServer(id);
+      if (existing) {
+        closeStdioMcpSession(id);
+      }
       const server = ctx.db.upsertMcpServer({
         id,
         name,
@@ -328,6 +332,7 @@ export async function dispatchRpc<M extends RpcMethod>(
 
     case "mcp.delete": {
       const p = params as VatreRpcMap["mcp.delete"]["params"];
+      closeStdioMcpSession(p.id);
       const deleted = ctx.db.deleteMcpServer(p.id);
       if (!deleted) throw new Error("无法删除内置 MCP 服务或目标不存在。");
       return {
@@ -856,8 +861,11 @@ export async function dispatchRpc<M extends RpcMethod>(
         throw new Error(`找不到目标文件：${candidate}`);
       }
       const st = statSync(absPath);
-      if (!st.isFile()) {
+      if (p.action === "preview" && !st.isFile()) {
         throw new Error(`目标路径不是普通文件：${basename(absPath)}`);
+      }
+      if (!st.isFile() && !st.isDirectory()) {
+        throw new Error(`不支持的路径类型：${basename(absPath)}`);
       }
 
       if (p.action === "reveal") {
@@ -1215,6 +1223,79 @@ export async function dispatchRpc<M extends RpcMethod>(
         deletedId: p.runId,
         automationRuns: ctx.db.listAutomationRuns(),
       } as VatreRpcMap[M]["result"];
+    }
+
+    case "sessions.exportMarkdown": {
+      const p = params as VatreRpcMap["sessions.exportMarkdown"]["params"];
+      const detail = ctx.db.getSessionDetail(p.sessionId, runningIds);
+      if (!detail) throw new Error("会话不存在。");
+      const branch = resolveBranchView(detail.allMessages, detail.summary.activeLeafId);
+      const safeSlug =
+        detail.summary.title
+          .replace(/[^\p{L}\p{N}_-]+/gu, "-")
+          .replace(/^-+|-+$/gu, "")
+          .slice(0, 48) || "session";
+      const baseDir =
+        detail.summary.effectiveWorkspaceDir && existsSync(detail.summary.effectiveWorkspaceDir)
+          ? detail.summary.effectiveWorkspaceDir
+          : ensureDefaultAgentWorkspace(ctx.db.dataDir);
+      const exportDir = join(baseDir, "exports");
+      mkdirSync(exportDir, { recursive: true });
+      const filePath = join(exportDir, `${safeSlug}-${Date.now()}.md`);
+      const sections: string[] = [
+        `# ${detail.summary.title}`,
+        "",
+        `- 导出时间：${new Date().toLocaleString("zh-CN")}`,
+        `- 模型：${detail.summary.modelId}`,
+        ...(detail.summary.effectiveWorkspaceDir ? [`- 工作目录：${detail.summary.effectiveWorkspaceDir}`] : []),
+        "",
+      ];
+      for (const msg of branch.visibleMessages) {
+        sections.push(msg.role === "user" ? "## 用户" : "## Vatre 助手", "", msg.content.trim() || "（空内容）", "");
+        if (msg.role === "assistant" && msg.toolCalls.length > 0) {
+          sections.push("### 执行工具轨迹", "");
+          for (const tc of msg.toolCalls) {
+            sections.push(`- ${tc.title} (${tc.status})`);
+          }
+          sections.push("");
+        }
+      }
+      const markdown = sections.join("\n");
+      writeFileSync(filePath, markdown, "utf8");
+      const artifact = ctx.db.upsertArtifact({
+        sessionId: p.sessionId,
+        messageId: null,
+        kind: "markdown",
+        title: `${detail.summary.title}（导出）`,
+        content: markdown,
+        meta: { filePath },
+      });
+      ctx.runs.emit({
+        type: "artifact.upserted",
+        sessionId: p.sessionId,
+        messageId: null,
+        artifact,
+      });
+      return { ok: true, filePath, markdown, artifact } as VatreRpcMap[M]["result"];
+    }
+
+    case "app.checkUpdate": {
+      const p = (params ?? {}) as VatreRpcMap["app.checkUpdate"]["params"];
+      const repo = ctx.db.getSettings().updateRepo;
+      return (await checkAppUpdate({
+        repo,
+        simulateVersion: p.simulateVersion,
+        apiBaseUrl: p.apiBaseUrl,
+      })) as VatreRpcMap[M]["result"];
+    }
+
+    case "app.installUpdate": {
+      const p = params as VatreRpcMap["app.installUpdate"]["params"];
+      return (await installAppUpdate({
+        downloadUrl: p.downloadUrl,
+        targetVersion: p.targetVersion,
+        dryRun: p.dryRun,
+      })) as VatreRpcMap[M]["result"];
     }
 
     default: {

@@ -10,6 +10,9 @@ import {
   CodeClosedIcon,
   CodeOpenIcon,
   ComposeNewIcon,
+  CopyIcon,
+  DownloadExportIcon,
+  EditPencilIcon,
   ExtensionsPuzzleIcon,
   FolderClosedIcon,
   FolderIcon,
@@ -22,8 +25,11 @@ import {
   PlusIcon,
   SettingsGearIcon,
   SidebarToggleIcon,
+  SlidersIcon,
   SortModeIcon,
+  TrashDeleteIcon,
 } from "./Icons";
+import { openContextMenu, type ContextMenuItem } from "./ContextMenu";
 
 export type MainSurface = "chat" | "automations" | "extensions";
 
@@ -59,6 +65,8 @@ interface SidebarProps {
   onOpenProjectSettings: (project: ProjectSummary) => void;
   onPickDirectory: () => Promise<string | null>;
   onOpenSettings: () => void;
+  onExportSessionMarkdown?: (sessionId: string) => Promise<void>;
+  onRevealDirectory?: (dirPath: string) => Promise<void>;
 }
 
 type DropTarget =
@@ -133,6 +141,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onOpenProjectSettings,
   onPickDirectory,
   onOpenSettings,
+  onExportSessionMarkdown,
+  onRevealDirectory,
 }) => {
   const [sortMenuOpen, setSortMenuOpen] = useState(false);
   const [creatingProject, setCreatingProject] = useState(false);
@@ -381,6 +391,248 @@ export const Sidebar: React.FC<SidebarProps> = ({
     window.addEventListener("pointercancel", onUp);
   };
 
+  const openSessionContextMenu = (e: React.MouseEvent, s: SessionSummary) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setMenuSessionId(null);
+    setMenuProjectId(null);
+    setSortMenuOpen(false);
+    const projectSubmenu: ContextMenuItem[] = [
+      ...orderedProjects.map((proj) => ({
+        id: `ctx-move-${proj.id}`,
+        label: proj.name,
+        checked: s.projectId === proj.id,
+        onSelect: () => onOrganizeSessions({ sessionId: s.id, projectId: proj.id }),
+      })),
+      ...(s.projectId !== null
+        ? [
+            { id: "ctx-move-sep", separator: true },
+            {
+              id: "ctx-move-none",
+              label: "移出项目（未归类）",
+              onSelect: () => onOrganizeSessions({ sessionId: s.id, projectId: null }),
+            },
+          ]
+        : []),
+    ];
+
+    const items: ContextMenuItem[] = [
+      {
+        id: "pin",
+        label: s.pinned ? "取消置顶" : "置顶对话",
+        icon: <PinIcon size={13} />,
+        onSelect: () => onOrganizeSessions({ sessionId: s.id, pinned: !s.pinned }),
+      },
+      {
+        id: "rename",
+        label: "重命名对话",
+        icon: <EditPencilIcon size={13} />,
+        onSelect: () => {
+          setEditingId(s.id);
+          setEditingTitle(s.title);
+        },
+      },
+      ...(orderedProjects.length > 0
+        ? [
+            {
+              id: "move-project",
+              label: "归入项目",
+              icon: <FolderIcon size={13} />,
+              submenu: projectSubmenu,
+            },
+          ]
+        : []),
+      { id: "sep-1", separator: true },
+      {
+        id: "copy-title",
+        label: "复制对话标题",
+        icon: <CopyIcon size={13} />,
+        onSelect: () => navigator.clipboard.writeText(s.title),
+      },
+      ...(onExportSessionMarkdown
+        ? [
+            {
+              id: "export-md",
+              label: "导出为 Markdown",
+              icon: <DownloadExportIcon size={13} />,
+              onSelect: () => onExportSessionMarkdown(s.id),
+            },
+          ]
+        : []),
+      ...(s.effectiveWorkspaceDir && onRevealDirectory
+        ? [
+            {
+              id: "reveal-dir",
+              label: "在访达中显示工作目录",
+              icon: <FolderOpenIcon size={13} />,
+              onSelect: () => onRevealDirectory(s.effectiveWorkspaceDir!),
+            },
+          ]
+        : []),
+      { id: "sep-2", separator: true },
+      {
+        id: "delete-sess",
+        label: s.isRunning ? "生成中不可删除" : "删除对话",
+        icon: <TrashDeleteIcon size={13} />,
+        danger: true,
+        disabled: s.isRunning,
+        onSelect: () => onDeleteSession(s.id),
+      },
+    ];
+    openContextMenu(e.clientX, e.clientY, items);
+  };
+
+  const openProjectContextMenu = (e: React.MouseEvent, proj: ProjectSummary) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setMenuSessionId(null);
+    setMenuProjectId(null);
+    const items: ContextMenuItem[] = [
+      {
+        id: "proj-new-chat",
+        label: "在此项目新建对话",
+        icon: <ComposeNewIcon size={13} />,
+        onSelect: () => {
+          onChangeMainSurface("chat");
+          if (proj.collapsed) void onUpdateProject(proj.id, { collapsed: false });
+          onNewSession(proj.id);
+        },
+      },
+      {
+        id: "proj-toggle",
+        label: proj.collapsed ? "展开项目分组" : "收起项目分组",
+        icon: renderProjectGlyph(proj.iconKind ?? "folder", !proj.collapsed),
+        onSelect: () => onUpdateProject(proj.id, { collapsed: !proj.collapsed }),
+      },
+      {
+        id: "proj-icons",
+        label: "切换项目图标",
+        icon: renderProjectGlyph(proj.iconKind ?? "folder", false),
+        submenu: PROJECT_ICON_OPTIONS.map((opt) => ({
+          id: `icon-${opt.id}`,
+          label: opt.label,
+          checked: (proj.iconKind ?? "folder") === opt.id,
+          icon: renderProjectGlyph(opt.id, false),
+          onSelect: () => onUpdateProject(proj.id, { iconKind: opt.id }),
+        })),
+      },
+      { id: "proj-sep-1", separator: true },
+      {
+        id: "proj-settings",
+        label: "项目规范与目录设置…",
+        icon: <SlidersIcon size={13} />,
+        onSelect: () => onOpenProjectSettings(proj),
+      },
+      {
+        id: "proj-rename",
+        label: "重命名项目",
+        icon: <EditPencilIcon size={13} />,
+        onSelect: () => {
+          setEditingProjectId(proj.id);
+          setEditingProjectName(proj.name);
+        },
+      },
+      {
+        id: "proj-bind-dir",
+        label: proj.folderPath ? "更换绑定目录…" : "绑定本地目录…",
+        icon: <FolderIcon size={13} />,
+        onSelect: async () => {
+          const dir = await onPickDirectory();
+          if (dir) await onUpdateProject(proj.id, { folderPath: dir });
+        },
+      },
+      ...(proj.folderPath && onRevealDirectory
+        ? [
+            {
+              id: "proj-reveal",
+              label: "在访达中显示目录",
+              icon: <FolderOpenIcon size={13} />,
+              onSelect: () => onRevealDirectory(proj.folderPath!),
+            },
+          ]
+        : []),
+      ...(proj.folderPath
+        ? [
+            {
+              id: "proj-unbind",
+              label: "解除目录绑定",
+              onSelect: () => onUpdateProject(proj.id, { folderPath: null }),
+            },
+          ]
+        : []),
+      { id: "proj-sep-2", separator: true },
+      {
+        id: "proj-delete",
+        label: "删除项目（保留对话）",
+        icon: <TrashDeleteIcon size={13} />,
+        danger: true,
+        onSelect: () => onDeleteProject(proj.id),
+      },
+    ];
+    openContextMenu(e.clientX, e.clientY, items);
+  };
+
+  const openSidebarBlankContextMenu = (e: React.MouseEvent) => {
+    const target = e.target as HTMLElement;
+    if (target.closest(".v-session-row, .v-project-head, .v-project-creator, input")) return;
+    e.preventDefault();
+    e.stopPropagation();
+    openContextMenu(e.clientX, e.clientY, [
+      {
+        id: "sb-new-chat",
+        label: "发起新对话",
+        icon: <ComposeNewIcon size={13} />,
+        shortcut: "⌘N",
+        onSelect: () => {
+          onChangeMainSurface("chat");
+          onNewSession(null);
+        },
+      },
+      {
+        id: "sb-new-proj",
+        label: "新建项目分组",
+        icon: <FolderPlusIcon size={13} />,
+        onSelect: () => {
+          setCreatingProject(true);
+          setNewProjectName("");
+          setNewProjectFolder(null);
+          setNewProjectIconKind("folder");
+        },
+      },
+      {
+        id: "sb-sort",
+        label: "会话排列方式",
+        icon: <SortModeIcon size={13} />,
+        submenu: SORT_LABELS.map((item) => ({
+          id: `sb-sort-${item.id}`,
+          label: item.label,
+          checked: sortMode === item.id,
+          onSelect: () => onChangeSortMode(item.id),
+        })),
+      },
+      { id: "sb-sep", separator: true },
+      {
+        id: "sb-auto",
+        label: "打开自动化收件箱",
+        icon: <AutomationClockIcon size={13} />,
+        onSelect: () => onChangeMainSurface("automations"),
+      },
+      {
+        id: "sb-ext",
+        label: "管理技能与插件",
+        icon: <ExtensionsPuzzleIcon size={13} />,
+        onSelect: () => onChangeMainSurface("extensions"),
+      },
+      {
+        id: "sb-settings",
+        label: "打开应用设置",
+        icon: <SettingsGearIcon size={13} />,
+        shortcut: "⌘,",
+        onSelect: onOpenSettings,
+      },
+    ]);
+  };
+
   const renderSessionRow = (s: SessionSummary) => {
     const isActive = mainSurface === "chat" && s.id === activeSessionId;
     const isEditing = editingId === s.id;
@@ -403,6 +655,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         className="v-session-row"
         data-active={isActive ? "true" : "false"}
         onPointerDown={(e) => handleDragStart(e, "session", s.id, s.title)}
+        onContextMenu={(e) => openSessionContextMenu(e, s)}
         onClick={() => {
           if (Date.now() < justDraggedUntilRef.current) return;
           if (!isEditing) {
@@ -583,7 +836,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       </div>
 
       {/* 左上角全局入口：新对话、自动化、技能与插件 */}
-      <nav className="v-sidebar-nav" aria-label="工作区主导航">
+      <nav className="v-sidebar-nav" aria-label="工作区主导航" onContextMenu={openSidebarBlankContextMenu}>
         <button
           type="button"
           className="v-ghost-btn v-nav-item"
@@ -634,7 +887,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         </button>
       </nav>
 
-      <div className="v-sidebar-list v-scroll">
+      <div className="v-sidebar-list v-scroll" onContextMenu={openSidebarBlankContextMenu}>
         {/* 1. 置顶区（清晰分区隔离） */}
         {pinnedSessions.length > 0 || dragVisual?.kind === "session" ? (
           <div className="v-sidebar-section" data-drop-pinned-zone="true">
@@ -793,6 +1046,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   className="v-project-head"
                   data-drop-project-head={proj.id}
                   onPointerDown={(e) => handleDragStart(e, "project", proj.id, proj.name)}
+                  onContextMenu={(e) => openProjectContextMenu(e, proj)}
                   onClick={() => {
                     if (Date.now() < justDraggedUntilRef.current || isEditingProj) return;
                     void onUpdateProject(proj.id, { collapsed: !proj.collapsed });

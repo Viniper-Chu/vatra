@@ -14,7 +14,9 @@ import {
   PERMISSION_MODES,
   PERMISSION_MODE_DESCRIPTIONS,
   PERMISSION_MODE_LABELS,
+  VATRE_APP_VERSION,
   type AppSettings,
+  type AppUpdateCheckResult,
   type ChatFontScale,
   type ConnectionConfig,
   type ConnectionSaveInput,
@@ -33,6 +35,7 @@ import {
 import { FullAccessConfirmModal } from "./FullAccessConfirmModal";
 import {
   ArrowRightMiniIcon,
+  ArrowUpCircleIcon,
   ChartBarIcon,
   CheckIcon,
   CloseIcon,
@@ -43,6 +46,7 @@ import {
   RefreshIcon,
   SlidersIcon,
   SplitModelIcon,
+  VatreMark,
 } from "./Icons";
 
 export type SettingsTab = "general" | "appearance" | "memory" | "combos" | "connections" | "usage";
@@ -96,6 +100,10 @@ interface SettingsModalProps {
     globalEntries: MemoryEntryItem[];
     projectEntries: MemoryEntryItem[];
   }>;
+  updateInfo?: AppUpdateCheckResult | null;
+  updateChecking?: boolean;
+  onCheckUpdate?: (opts?: { simulateVersion?: string; openModal?: boolean }) => Promise<void>;
+  onPreviewUpdateAnimation?: () => Promise<void>;
 }
 
 const THEME_OPTIONS: Array<{ id: ThemeMode; label: string; desc: string }> = [
@@ -224,8 +232,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onListMemories,
   onSaveMemory,
   onDeleteMemory,
+  updateInfo = null,
+  updateChecking = false,
+  onCheckUpdate,
+  onPreviewUpdateAnimation,
 }) => {
   const [activeTab, setActiveTab] = useState<SettingsTab>(initialTab);
+  const [repoDraft, setRepoDraft] = useState(settings.updateRepo || "Viniper-Chu/vatre");
+
+  useEffect(() => {
+    setRepoDraft(settings.updateRepo || "Viniper-Chu/vatre");
+  }, [settings.updateRepo]);
 
   // 规划与执行自定义组合编辑态
   const [comboSelectedId, setComboSelectedId] = useState<string | "new">(
@@ -578,6 +595,84 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           <div className="v-settings-pane v-scroll">
             {activeTab === "general" ? (
               <>
+                <section style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+                  <div className="v-grouped-panel">
+                    <div className="v-grouped-row">
+                      <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
+                        <span style={{ color: "var(--accent)", display: "inline-flex", flexShrink: 0 }}>
+                          <VatreMark size={24} animated={Boolean(updateInfo?.hasUpdate)} />
+                        </span>
+                        <div style={{ minWidth: 0 }}>
+                          <div style={{ display: "flex", alignItems: "center", gap: 7, flexWrap: "wrap" }}>
+                            <span style={{ fontWeight: 600 }}>Vatre Desktop</span>
+                            <span className="v-update-ver-pill v-tabular">v{VATRE_APP_VERSION}</span>
+                          </div>
+                          <div style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 2 }}>
+                            {updateInfo?.statusText || `当前版本 v${VATRE_APP_VERSION}，支持 GitHub Releases 检查更新`}
+                          </div>
+                        </div>
+                      </div>
+                      <div style={{ display: "flex", alignItems: "center", gap: 6, flexShrink: 0 }}>
+                        {onPreviewUpdateAnimation ? (
+                          <button
+                            type="button"
+                            className="v-ghost-btn"
+                            style={{ padding: "5px 9px", fontSize: 12 }}
+                            onClick={() => void onPreviewUpdateAnimation()}
+                          >
+                            预览更新动画
+                          </button>
+                        ) : null}
+                        {onCheckUpdate ? (
+                          <button
+                            type="button"
+                            className="v-primary-btn"
+                            style={{ padding: "5px 11px", fontSize: 12, display: "inline-flex", alignItems: "center", gap: 5 }}
+                            disabled={updateChecking}
+                            onClick={() => void onCheckUpdate({ openModal: true })}
+                          >
+                            <ArrowUpCircleIcon size={13} />
+                            <span>{updateChecking ? "检查中…" : "检查更新"}</span>
+                          </button>
+                        ) : null}
+                      </div>
+                    </div>
+
+                    <div className="v-grouped-row">
+                      <div>
+                        <div style={{ fontWeight: 500, fontSize: 13 }}>GitHub 发布仓库</div>
+                        <div style={{ fontSize: 12, color: "var(--text-muted)" }}>
+                          用于检查 Release 新版本与下载 Apple Silicon 签名包（owner/repo）
+                        </div>
+                      </div>
+                      <input
+                        className="v-input"
+                        style={{ width: 200, fontSize: 12.5 }}
+                        aria-label="GitHub 发布仓库"
+                        placeholder="Viniper-Chu/vatre"
+                        value={repoDraft}
+                        onChange={(e) => setRepoDraft(e.target.value)}
+                        onBlur={() => {
+                          const clean = repoDraft.trim() || "Viniper-Chu/vatre";
+                          if (clean !== settings.updateRepo) {
+                            void onUpdateSettings({ updateRepo: clean });
+                          }
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") {
+                            const clean = repoDraft.trim() || "Viniper-Chu/vatre";
+                            if (clean !== settings.updateRepo) {
+                              void onUpdateSettings({ updateRepo: clean });
+                            }
+                          }
+                        }}
+                      />
+                    </div>
+                  </div>
+                </section>
+
+                <div style={{ borderTop: "1px solid var(--border-hairline)" }} />
+
                 <section style={{ display: "flex", flexDirection: "column", gap: 8 }}>
                   <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
                     <div>

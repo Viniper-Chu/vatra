@@ -1,13 +1,22 @@
-import { spawn } from "node:child_process";
-import type { McpServerConfig } from "../shared/protocol";
+import { spawn, type ChildProcess } from "node:child_process";
+import { existsSync, statSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { VATRE_APP_VERSION, type McpServerConfig } from "../shared/protocol";
 import type { ToolSchemaDef } from "./providers/types";
-import { runPythonJson, resolveXelatexBinary } from "./python-runner";
+import { resolveXelatexBinary, runPythonJson } from "./python-runner";
 import { DEFAULT_SHUYANQIAO_ENDPOINT, probeShuyanqiaoHealth } from "./shuyanqiao-bridge";
+
+export interface McpToolSchemaSummary {
+  name: string;
+  description?: string;
+  inputSchema?: Record<string, unknown>;
+}
 
 export const MCP_CALL_TOOL_DEF: ToolSchemaDef = {
   name: "mcp_call_tool",
   description:
-    "调用已在「技能与插件 -> MCP 工具服务」中启用且探测就绪的外部 MCP 工具（stdio 或 http 协议）。",
+    "调用已在「技能与插件 -> MCP 工具服务」中启用且探测就绪的外部 MCP 工具（stdio 或 http 协议）。stdio MCP 采用常驻长连接以跨步保持内部快照状态（如 cua-driver 无障碍元素树与窗口状态）；调用前如不确定参数名或类型，可设 inspectSchema: true 仅查参而不实际执行。",
   inputSchema: {
     type: "object",
     properties: {
@@ -17,16 +26,49 @@ export const MCP_CALL_TOOL_DEF: ToolSchemaDef = {
       },
       toolName: {
         type: "string",
-        description: "目标 MCP 服务暴露的工具名称",
+        description: "目标 MCP 服务暴露的工具名称（inspectSchema 为 true 时可用 '*' 查看全部工具）",
       },
       arguments: {
         type: "object",
         description: "传给该 MCP 工具的参数对象",
       },
+      inspectSchema: {
+        type: "boolean",
+        description: "设为 true 时仅读取该工具或全部工具('*')的完整参数 JSON Schema 与说明，不执行实际操作",
+      },
     },
     required: ["serverId", "toolName"],
   },
 };
+
+export function resolveLocalCuaDriverBinary(): string | null {
+  const candidates: string[] = [];
+  const home = homedir();
+  if (home) {
+    candidates.push(join(home, ".local", "bin", "cua-driver"));
+  }
+  candidates.push("/Applications/CuaDriver.app/Contents/MacOS/cua-driver");
+  for (const dir of (process.env.PATH ?? "").split(":").filter(Boolean)) {
+    candidates.push(join(dir, "cua-driver"));
+  }
+  for (const cand of candidates) {
+    try {
+      if (cand && existsSync(cand) && statSync(cand).isFile()) {
+        return cand;
+      }
+    } catch {
+      // ignore
+    }
+  }
+  return null;
+}
+
+export function isReadOnlyExternalMcpTool(toolName: string, inspectSchema = false): boolean {
+  if (inspectSchema) return true;
+  return /^(?:list_|get_|verify_|check_|health_|clipboard_read|parse_visual|zoom|page$)/iu.test(
+    toolName.trim(),
+  );
+}
 
 interface JsonRpcResponse {
   id?: number | string;
@@ -51,98 +93,293 @@ function formatMcpContent(result: Record<string, unknown> | undefined): string {
   return JSON.stringify(result, null, 2);
 }
 
-async function runStdioRpcSequence(
-  command: string,
-  args: string[],
-  requests: Array<{ id?: number; method: string; params?: Record<string, unknown> }>,
-  timeoutMs = 10000,
-  signal?: AbortSignal,
-): Promise<{ ok: boolean; responses: Map<number, JsonRpcResponse>; error?: string }> {
-  return new Promise((resolve) => {
-    const child = spawn(command, args, {
+interface PooledPendingReq {
+  resolve: (resp: JsonRpcResponse) => void;
+  reject: (err: Error) => void;
+  timer: ReturnType<typeof setTimeout>;
+}
+
+interface PooledStdioSession {
+  serverId: string;
+  key: string;
+  child: ChildProcess;
+  nextId: number;
+  pending: Map<number, PooledPendingReq>;
+  tools: McpToolSchemaSummary[];
+  initPromise: Promise<void>;
+  buffer: string;
+  stderrTail: string;
+  lastUsedAt: number;
+  closed: boolean;
+}
+
+class StdioMcpSessionPool {
+  private readonly sessions = new Map<string, PooledStdioSession>();
+  private readonly reaper: ReturnType<typeof setInterval>;
+
+  constructor() {
+    this.reaper = setInterval(() => {
+      const cutoff = Date.now() - 5 * 60 * 1000;
+      for (const [id, sess] of this.sessions.entries()) {
+        if (sess.lastUsedAt < cutoff && sess.pending.size === 0) {
+          this.close(id);
+        }
+      }
+    }, 60 * 1000);
+    this.reaper.unref?.();
+  }
+
+  private keyFor(server: McpServerConfig): string {
+    return `${server.id}\u0000${server.command?.trim() ?? ""}\u0000${JSON.stringify(server.args ?? [])}`;
+  }
+
+  private sendRawRequest(
+    sess: PooledStdioSession,
+    method: string,
+    params: Record<string, unknown>,
+    timeoutMs: number,
+    signal?: AbortSignal,
+  ): Promise<JsonRpcResponse> {
+    if (sess.closed || sess.child.exitCode !== null) {
+      return Promise.reject(new Error(`MCP stdio 进程（${sess.serverId}）已关闭。`));
+    }
+    const id = sess.nextId++;
+    return new Promise<JsonRpcResponse>((resolve, reject) => {
+      const cleanup = () => {
+        clearTimeout(timer);
+        signal?.removeEventListener("abort", onAbort);
+      };
+      const onAbort = () => {
+        sess.pending.delete(id);
+        cleanup();
+        reject(new Error("MCP stdio 调用已中断。"));
+      };
+      if (signal?.aborted) {
+        onAbort();
+        return;
+      }
+      signal?.addEventListener("abort", onAbort, { once: true });
+
+      const timer = setTimeout(() => {
+        sess.pending.delete(id);
+        cleanup();
+        reject(
+          new Error(
+            `MCP stdio 服务响应超时（>${timeoutMs}ms）${sess.stderrTail ? `：${sess.stderrTail.slice(-240)}` : ""}`,
+          ),
+        );
+      }, timeoutMs);
+      timer.unref?.();
+
+      sess.pending.set(id, {
+        resolve: (resp) => {
+          cleanup();
+          resolve(resp);
+        },
+        reject: (err) => {
+          cleanup();
+          reject(err);
+        },
+        timer,
+      });
+
+      try {
+        sess.child.stdin?.write(`${JSON.stringify({ jsonrpc: "2.0", id, method, params })}\n`);
+      } catch (err) {
+        sess.pending.delete(id);
+        cleanup();
+        reject(err instanceof Error ? err : new Error(String(err)));
+      }
+    });
+  }
+
+  async ensureSession(server: McpServerConfig, signal?: AbortSignal): Promise<PooledStdioSession> {
+    const command = server.command?.trim() ?? "";
+    if (!command) {
+      throw new Error("stdio 命令路径不能为空。");
+    }
+    const key = this.keyFor(server);
+    const existing = this.sessions.get(server.id);
+    if (existing && !existing.closed && existing.key === key && existing.child.exitCode === null && !existing.child.killed) {
+      await existing.initPromise;
+      existing.lastUsedAt = Date.now();
+      return existing;
+    }
+    if (existing) {
+      this.close(server.id);
+    }
+
+    const child = spawn(command, server.args ?? [], {
       stdio: ["pipe", "pipe", "pipe"],
       env: process.env,
     });
 
-    const expectedIds = requests.filter((r) => r.id != null).map((r) => r.id!);
-    const responses = new Map<number, JsonRpcResponse>();
-    let buffer = "";
-    let stderrBuf = "";
-    let settled = false;
-
-    const finish = (ok: boolean, error?: string) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      signal?.removeEventListener("abort", onAbort);
-      try {
-        child.kill("SIGTERM");
-      } catch {
-        // ignore
-      }
-      resolve({ ok, responses, ...(error ? { error } : {}) });
+    const sess: PooledStdioSession = {
+      serverId: server.id,
+      key,
+      child,
+      nextId: 1,
+      pending: new Map(),
+      tools: [],
+      initPromise: Promise.resolve(),
+      buffer: "",
+      stderrTail: "",
+      lastUsedAt: Date.now(),
+      closed: false,
     };
 
-    const onAbort = () => finish(false, "MCP stdio 调用已中断。");
-    if (signal) {
-      if (signal.aborted) {
-        onAbort();
-        return;
+    const failAllPending = (reason: string) => {
+      if (sess.closed) return;
+      sess.closed = true;
+      if (this.sessions.get(server.id) === sess) {
+        this.sessions.delete(server.id);
       }
-      signal.addEventListener("abort", onAbort, { once: true });
-    }
-
-    const timer = setTimeout(() => {
-      finish(false, `MCP stdio 服务响应超时（>${timeoutMs}ms）${stderrBuf ? `：${stderrBuf.slice(0, 180)}` : ""}`);
-    }, timeoutMs);
+      for (const [reqId, p] of sess.pending.entries()) {
+        clearTimeout(p.timer);
+        sess.pending.delete(reqId);
+        p.reject(new Error(reason));
+      }
+    };
 
     child.stderr?.on("data", (chunk: Buffer) => {
-      stderrBuf += chunk.toString("utf8");
+      sess.stderrTail = (sess.stderrTail + chunk.toString("utf8")).slice(-1200);
     });
 
     child.stdout?.on("data", (chunk: Buffer) => {
-      buffer += chunk.toString("utf8");
-      const lines = buffer.split(/\r?\n/u);
-      buffer = lines.pop() ?? "";
+      sess.buffer += chunk.toString("utf8");
+      const lines = sess.buffer.split(/\r?\n/u);
+      sess.buffer = lines.pop() ?? "";
       for (const line of lines) {
-        const t = line.trim();
-        if (!t) continue;
+        const trimmed = line.trim();
+        if (!trimmed) continue;
         try {
-          const parsed = JSON.parse(t) as JsonRpcResponse;
+          const parsed = JSON.parse(trimmed) as JsonRpcResponse;
           if (parsed.id != null) {
             const numId = Number(parsed.id);
-            responses.set(numId, parsed);
+            const hit = sess.pending.get(numId);
+            if (hit) {
+              sess.pending.delete(numId);
+              hit.resolve(parsed);
+            }
           }
         } catch {
-          // 忽略非 JSON 日志行
+          // 忽略非 JSON 标准输出
         }
-      }
-      if (expectedIds.every((id) => responses.has(id))) {
-        finish(true);
       }
     });
 
-    child.on("error", (err) => finish(false, `无法启动 MCP 命令 ${command}: ${err.message}`));
+    child.on("error", (err) => {
+      failAllPending(`无法启动 MCP 命令 ${command}: ${err.message}`);
+    });
+
     child.on("close", (code) => {
-      if (!settled) {
-        if (expectedIds.every((id) => responses.has(id))) {
-          finish(true);
-        } else {
-          finish(false, `MCP 进程退出（退出码 ${code ?? "null"}）${stderrBuf ? `：${stderrBuf.slice(0, 200)}` : ""}`);
-        }
-      }
+      failAllPending(
+        `MCP 进程已退出（退出码 ${code ?? "null"}）${sess.stderrTail ? `：${sess.stderrTail.slice(-240)}` : ""}`,
+      );
     });
 
-    for (const req of requests) {
-      const payload = {
-        jsonrpc: "2.0",
-        ...(req.id != null ? { id: req.id } : {}),
-        method: req.method,
-        ...(req.params ? { params: req.params } : {}),
+    this.sessions.set(server.id, sess);
+
+    sess.initPromise = (async () => {
+      const initResp = await this.sendRawRequest(
+        sess,
+        "initialize",
+        {
+          protocolVersion: "2024-11-05",
+          capabilities: {},
+          clientInfo: { name: "Vatre", version: VATRE_APP_VERSION },
+        },
+        10000,
+        signal,
+      );
+      if (initResp.error) {
+        throw new Error(initResp.error.message || "MCP initialize 返回错误");
+      }
+      sess.child.stdin?.write(`${JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized", params: {} })}\n`);
+      const listResp = await this.sendRawRequest(sess, "tools/list", {}, 10000, signal);
+      if (listResp.error) {
+        throw new Error(listResp.error.message || "MCP tools/list 返回错误");
+      }
+      const rawTools = Array.isArray(listResp.result?.tools)
+        ? (listResp.result!.tools as Array<{ name?: string; description?: string; inputSchema?: Record<string, unknown> }>)
+        : [];
+      sess.tools = rawTools
+        .filter((t) => typeof t?.name === "string" && t.name.trim().length > 0)
+        .map((t) => ({
+          name: String(t.name).trim(),
+          ...(typeof t.description === "string" ? { description: t.description } : {}),
+          ...(t.inputSchema && typeof t.inputSchema === "object" ? { inputSchema: t.inputSchema } : {}),
+        }));
+      sess.lastUsedAt = Date.now();
+    })().catch((err) => {
+      this.close(server.id);
+      throw err;
+    });
+
+    await sess.initPromise;
+    return sess;
+  }
+
+  async callTool(
+    server: McpServerConfig,
+    toolName: string,
+    toolArgs: Record<string, unknown>,
+    signal?: AbortSignal,
+  ): Promise<{ output: string; isError?: boolean }> {
+    const sess = await this.ensureSession(server, signal);
+    sess.lastUsedAt = Date.now();
+    const resp = await this.sendRawRequest(
+      sess,
+      "tools/call",
+      { name: toolName, arguments: toolArgs },
+      20000,
+      signal,
+    );
+    sess.lastUsedAt = Date.now();
+    const schemaHint = () => {
+      const meta = sess.tools.find((t) => t.name === toolName);
+      return meta?.inputSchema
+        ? `\n\n[工具 ${toolName} 参数 Schema 参考]\n${JSON.stringify(meta.inputSchema, null, 2)}`
+        : "";
+    };
+    if (resp.error) {
+      return {
+        output: `${resp.error.message || "MCP tools/call 返回错误。"}${schemaHint()}`,
+        isError: true,
       };
-      child.stdin?.write(`${JSON.stringify(payload)}\n`);
     }
-  });
+    const isErr = Boolean(resp.result?.isError);
+    return {
+      output: `${formatMcpContent(resp.result)}${isErr ? schemaHint() : ""}`,
+      ...(isErr ? { isError: true } : {}),
+    };
+  }
+
+  close(serverId?: string): void {
+    const targetIds = serverId ? [serverId] : [...this.sessions.keys()];
+    for (const id of targetIds) {
+      const sess = this.sessions.get(id);
+      if (!sess) continue;
+      this.sessions.delete(id);
+      sess.closed = true;
+      for (const [reqId, p] of sess.pending.entries()) {
+        clearTimeout(p.timer);
+        sess.pending.delete(reqId);
+        p.reject(new Error(`MCP stdio 会话 ${id} 已关闭。`));
+      }
+      try {
+        sess.child.kill("SIGTERM");
+      } catch {
+        // ignore
+      }
+    }
+  }
+}
+
+const stdioSessionPool = new StdioMcpSessionPool();
+
+export function closeStdioMcpSession(serverId?: string): void {
+  stdioSessionPool.close(serverId);
 }
 
 async function runHttpJsonRpc(
@@ -266,43 +503,21 @@ export async function probeMcpServer(
   }
 
   if (server.transport === "stdio") {
-    if (!server.command?.trim()) {
-      return { ok: false, toolNames: [], message: "stdio 命令路径不能为空。" };
+    try {
+      const sess = await stdioSessionPool.ensureSession(server);
+      const toolNames = sess.tools.map((t) => t.name);
+      return {
+        ok: true,
+        toolNames,
+        message: `stdio 常驻会话就绪，发现 ${toolNames.length} 个工具`,
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        toolNames: [],
+        message: err instanceof Error ? err.message : "stdio MCP 探测失败。",
+      };
     }
-    const seq = await runStdioRpcSequence(
-      server.command.trim(),
-      server.args ?? [],
-      [
-        {
-          id: 1,
-          method: "initialize",
-          params: {
-            protocolVersion: "2024-11-05",
-            capabilities: {},
-            clientInfo: { name: "Vatre", version: "1.0.0" },
-          },
-        },
-        { method: "notifications/initialized", params: {} },
-        { id: 2, method: "tools/list", params: {} },
-      ],
-      10000,
-    );
-    if (!seq.ok) {
-      return { ok: false, toolNames: [], message: seq.error || "stdio MCP 探测失败。" };
-    }
-    const toolsResp = seq.responses.get(2);
-    if (toolsResp?.error) {
-      return { ok: false, toolNames: [], message: toolsResp.error.message || "tools/list 报错" };
-    }
-    const rawTools = Array.isArray(toolsResp?.result?.tools)
-      ? (toolsResp!.result!.tools as Array<{ name?: string }>)
-      : [];
-    const toolNames = rawTools.map((t) => String(t.name ?? "").trim()).filter(Boolean);
-    return {
-      ok: true,
-      toolNames,
-      message: `stdio 探测成功，发现 ${toolNames.length} 个工具`,
-    };
   }
 
   if (!server.url?.trim()) {
@@ -314,7 +529,7 @@ export async function probeMcpServer(
     {
       protocolVersion: "2024-11-05",
       capabilities: {},
-      clientInfo: { name: "Vatre", version: "1.0.0" },
+      clientInfo: { name: "Vatre", version: VATRE_APP_VERSION },
     },
     1,
   );
@@ -340,48 +555,95 @@ export async function probeMcpServer(
   };
 }
 
+export async function inspectExternalMcpSchema(
+  server: McpServerConfig,
+  toolName: string,
+  signal?: AbortSignal,
+): Promise<{ output: string; isError?: boolean }> {
+  let tools: McpToolSchemaSummary[] = [];
+  try {
+    if (server.transport === "stdio") {
+      const sess = await stdioSessionPool.ensureSession(server, signal);
+      tools = sess.tools;
+    } else if (server.transport === "http") {
+      if (!server.url?.trim()) {
+        return { output: `MCP 服务「${server.name}」未配置 URL。`, isError: true };
+      }
+      await runHttpJsonRpc(
+        server.url.trim(),
+        "initialize",
+        {
+          protocolVersion: "2024-11-05",
+          capabilities: {},
+          clientInfo: { name: "Vatre", version: VATRE_APP_VERSION },
+        },
+        1,
+        signal,
+      );
+      const listRes = await runHttpJsonRpc(server.url.trim(), "tools/list", {}, 2, signal);
+      if (!listRes.ok || listRes.response?.error) {
+        return {
+          output: listRes.response?.error?.message || listRes.error || "获取 HTTP MCP tools/list 失败。",
+          isError: true,
+        };
+      }
+      const rawTools = Array.isArray(listRes.response?.result?.tools)
+        ? (listRes.response!.result!.tools as McpToolSchemaSummary[])
+        : [];
+      tools = rawTools.filter((t) => typeof t?.name === "string");
+    } else {
+      return { output: `请直接查看内置工具定义（${server.name}）。`, isError: true };
+    }
+  } catch (err) {
+    return { output: err instanceof Error ? err.message : String(err), isError: true };
+  }
+
+  const targetName = toolName.trim();
+  if (!targetName || targetName === "*") {
+    return {
+      output: JSON.stringify(
+        tools.map((t) => ({
+          name: t.name,
+          description: t.description?.slice(0, 160),
+          required: Array.isArray((t.inputSchema as { required?: unknown })?.required)
+            ? (t.inputSchema as { required: string[] }).required
+            : [],
+          properties: Object.keys(((t.inputSchema as { properties?: Record<string, unknown> })?.properties ?? {})),
+        })),
+        null,
+        2,
+      ),
+    };
+  }
+  const hit = tools.find((t) => t.name === targetName);
+  if (!hit) {
+    return {
+      output: `未在服务「${server.name}」找到工具「${targetName}」。可用工具：${tools.map((t) => t.name).join("、")}`,
+      isError: true,
+    };
+  }
+  return { output: JSON.stringify(hit, null, 2) };
+}
+
 export async function callExternalMcpTool(
   server: McpServerConfig,
   toolName: string,
   toolArgs: Record<string, unknown>,
   signal?: AbortSignal,
+  inspectSchema = false,
 ): Promise<{ output: string; isError?: boolean }> {
+  if (inspectSchema) {
+    return inspectExternalMcpSchema(server, toolName, signal);
+  }
   if (server.transport === "stdio") {
-    if (!server.command?.trim()) {
-      return { output: `MCP 服务「${server.name}」未配置有效命令。`, isError: true };
+    try {
+      return await stdioSessionPool.callTool(server, toolName, toolArgs, signal);
+    } catch (err) {
+      return {
+        output: err instanceof Error ? err.message : "MCP stdio 调用失败。",
+        isError: true,
+      };
     }
-    const seq = await runStdioRpcSequence(
-      server.command.trim(),
-      server.args ?? [],
-      [
-        {
-          id: 1,
-          method: "initialize",
-          params: {
-            protocolVersion: "2024-11-05",
-            capabilities: {},
-            clientInfo: { name: "Vatre", version: "1.0.0" },
-          },
-        },
-        { method: "notifications/initialized", params: {} },
-        {
-          id: 2,
-          method: "tools/call",
-          params: { name: toolName, arguments: toolArgs },
-        },
-      ],
-      15000,
-      signal,
-    );
-    if (!seq.ok) {
-      return { output: seq.error || "MCP stdio 调用失败。", isError: true };
-    }
-    const resp = seq.responses.get(2);
-    if (resp?.error) {
-      return { output: resp.error.message || "MCP tools/call 返回错误。", isError: true };
-    }
-    const isErr = Boolean(resp?.result?.isError);
-    return { output: formatMcpContent(resp?.result), ...(isErr ? { isError: true } : {}) };
   }
 
   if (server.transport === "http") {

@@ -17,6 +17,7 @@ import type {
 } from "../../shared/protocol";
 import { renderMarkdownHtml } from "../lib/markdown";
 import { AskUserQuestionCard, CompletedQuestionStrip } from "./AskUserQuestionCard";
+import { openContextMenu, type ContextMenuItem } from "./ContextMenu";
 import { DerivativeFieldCanvas, STARTER_DERIVATIVE_PROMPT } from "./DerivativeFieldCanvas";
 import {
   ArrowRightMiniIcon,
@@ -638,7 +639,61 @@ const ToolCallsBlock: React.FC<{
               );
 
             return (
-              <div key={tc.id} className="v-trace-row" data-status={tc.status}>
+              <div
+                key={tc.id}
+                className="v-trace-row"
+                data-status={tc.status}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  const items: ContextMenuItem[] = [];
+                  if (canPreviewFile && onFileAction) {
+                    items.push(
+                      {
+                        id: "trace-preview",
+                        label: "在右侧工作台预览",
+                        icon: <OpenInPanelIcon size={13} />,
+                        onSelect: () => onFileAction(filePath, "preview"),
+                      },
+                      {
+                        id: "trace-open",
+                        label: "用默认应用打开",
+                        icon: <ExternalOpenIcon size={13} />,
+                        onSelect: () => onFileAction(filePath, "open"),
+                      },
+                      {
+                        id: "trace-reveal",
+                        label: "在访达中显示",
+                        icon: <FolderOpenIcon size={13} />,
+                        onSelect: () => onFileAction(filePath, "reveal"),
+                      },
+                      {
+                        id: "trace-copy-path",
+                        label: "复制文件路径",
+                        icon: <CopyIcon size={13} />,
+                        onSelect: () => navigator.clipboard.writeText(filePath),
+                      },
+                    );
+                  } else if (tc.target) {
+                    items.push({
+                      id: "trace-copy-cmd",
+                      label: tc.name === "run_command" || tc.name === "job_start" ? "复制命令" : "复制目标文本",
+                      icon: <TerminalIcon size={13} />,
+                      onSelect: () => navigator.clipboard.writeText(tc.target || tc.title),
+                    });
+                  }
+                  if (tc.output?.trim()) {
+                    if (items.length > 0) items.push({ id: "trace-sep", separator: true });
+                    items.push({
+                      id: "trace-copy-out",
+                      label: "复制工具输出",
+                      icon: <CopyIcon size={13} />,
+                      onSelect: () => navigator.clipboard.writeText(tc.output!),
+                    });
+                  }
+                  openContextMenu(e.clientX, e.clientY, items);
+                }}
+              >
                 <div
                   className="v-trace-row-head"
                   role={hasOutput ? "button" : undefined}
@@ -1082,7 +1137,8 @@ const UserMessageItem: React.FC<{
   isRunning: boolean;
   onEditAndResend: (userMessageId: string, newContent: string) => Promise<void>;
   onSwitchBranch: (targetMessageId: string) => Promise<void>;
-}> = ({ message, branchInfo, isRunning, onEditAndResend, onSwitchBranch }) => {
+  onQuoteSelection: (quotedText: string) => void;
+}> = ({ message, branchInfo, isRunning, onEditAndResend, onSwitchBranch, onQuoteSelection }) => {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(message.content);
   const [copied, setCopied] = useState(false);
@@ -1154,8 +1210,63 @@ const UserMessageItem: React.FC<{
     );
   }
 
+  const userGroupRef = useRef<HTMLDivElement>(null);
+
+  const handleUserContextMenu = (e: React.MouseEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const selExtracted = userGroupRef.current ? extractSelectionWithLatex(userGroupRef.current) : null;
+    const rawSel = window.getSelection()?.toString().trim() ?? "";
+    const selectedText = selExtracted?.text || rawSel;
+    const items: ContextMenuItem[] = [];
+    if (selectedText) {
+      items.push(
+        {
+          id: "u-quote-sel",
+          label: "引用选中内容追问",
+          icon: <QuoteAskIcon size={13} />,
+          onSelect: () => {
+            onQuoteSelection(selectedText);
+            window.getSelection()?.removeAllRanges();
+          },
+        },
+        {
+          id: "u-copy-sel",
+          label: "复制选中内容",
+          icon: <CopyIcon size={13} />,
+          onSelect: () => navigator.clipboard.writeText(selectedText),
+        },
+        { id: "u-sep-sel", separator: true },
+      );
+    }
+    items.push(
+      {
+        id: "u-copy-all",
+        label: "复制提问全文",
+        icon: <CopyIcon size={13} />,
+        onSelect: () => navigator.clipboard.writeText(message.content),
+      },
+      {
+        id: "u-edit-resend",
+        label: "编辑并分叉重发",
+        icon: <EditPencilIcon size={13} />,
+        disabled: isRunning,
+        onSelect: () => {
+          setDraft(message.content);
+          setEditing(true);
+        },
+      },
+    );
+    openContextMenu(e.clientX, e.clientY, items);
+  };
+
   return (
-    <div className="v-msg-user-group" data-turn-anchor={message.id}>
+    <div
+      ref={userGroupRef}
+      className="v-msg-user-group"
+      data-turn-anchor={message.id}
+      onContextMenu={handleUserContextMenu}
+    >
       {message.quotedText ? (
         <div className="v-msg-quote" title={message.quotedText}>
           <QuoteAskIcon size={11} />
@@ -1333,6 +1444,7 @@ const AssistantMessageItem: React.FC<{
   onOpenLightbox: (img: { src: string; alt: string; localFile?: string }) => void;
   onPreviewCheckpoint: (checkpointId: string) => Promise<void>;
   onRestoreCheckpoint: (checkpointId: string) => Promise<void>;
+  onQuoteSelection: (quotedText: string) => void;
 }> = ({
   message,
   userImageCount = 0,
@@ -1358,11 +1470,13 @@ const AssistantMessageItem: React.FC<{
   onOpenLightbox,
   onPreviewCheckpoint,
   onRestoreCheckpoint,
+  onQuoteSelection,
 }) => {
   const [copiedReply, setCopiedReply] = useState(false);
   const [blindTriggering, setBlindTriggering] = useState(false);
   const [resolvedThumbMap, setResolvedThumbMap] = useState<Record<string, string>>({});
   const proseRef = useRef<HTMLDivElement>(null);
+  const msgRootRef = useRef<HTMLDivElement>(null);
 
   const renderedHtml = useMemo(
     () => renderMarkdownHtml(message.content, { workspaceDir }),
@@ -1385,12 +1499,21 @@ const AssistantMessageItem: React.FC<{
       }
     }
     for (const tc of message.toolCalls ?? []) {
-      if ((tc.name === "write_file" || tc.name === "edit_file") && tc.status === "completed") {
+      if (
+        (tc.name === "write_file" || tc.name === "edit_file" || tc.name === "office_document_tool") &&
+        tc.status === "completed"
+      ) {
         try {
-          const parsed = JSON.parse(tc.argsJson || "{}") as { path?: unknown };
-          if (typeof parsed.path === "string") pushPath(parsed.path);
+          const parsed = JSON.parse(tc.argsJson || "{}") as { path?: unknown; outputPath?: unknown };
+          const targetPath =
+            typeof parsed.path === "string"
+              ? parsed.path
+              : typeof parsed.outputPath === "string"
+                ? parsed.outputPath
+                : tc.filePath;
+          if (typeof targetPath === "string" && targetPath.trim()) pushPath(targetPath);
         } catch {
-          // 忽略参数解析失败
+          if (tc.filePath) pushPath(tc.filePath);
         }
       }
     }
@@ -1518,8 +1641,141 @@ const AssistantMessageItem: React.FC<{
   const showApprovalHere = pendingApproval && pendingApproval.messageId === message.id;
   const showQuestionHere = pendingQuestion && pendingQuestion.messageId === message.id;
 
+  const handleAssistantContextMenu = (e: React.MouseEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const target = e.target as HTMLElement | null;
+    const items: ContextMenuItem[] = [];
+
+    // 1. 命中的代码块上下文
+    const codeWrap = target?.closest<HTMLElement>(".v-code-wrap");
+    if (codeWrap) {
+      const wbBtn = codeWrap.querySelector<HTMLButtonElement>("[data-open-workbench]");
+      const copyBtn = codeWrap.querySelector<HTMLButtonElement>("[data-copy-code]");
+      const rawCode =
+        wbBtn?.getAttribute("data-open-workbench") ??
+        copyBtn?.getAttribute("data-copy-code") ??
+        codeWrap.querySelector("pre")?.textContent ??
+        "";
+      const codeLang = wbBtn?.getAttribute("data-code-lang") ?? "code";
+      if (rawCode) {
+        items.push(
+          {
+            id: "a-code-copy",
+            label: "复制代码块",
+            icon: <CopyIcon size={13} />,
+            onSelect: () => navigator.clipboard.writeText(rawCode),
+          },
+          {
+            id: "a-code-wb",
+            label: "发送到工作台预览",
+            icon: <OpenInPanelIcon size={13} />,
+            onSelect: () => onSaveCodeToWorkbench(rawCode, codeLang, message.id),
+          },
+          { id: "a-sep-code", separator: true },
+        );
+      }
+    }
+
+    // 2. 命中的本地文件 / 交付图片或文件卡片上下文
+    const localEl = target?.closest<HTMLElement>("[data-local-file]");
+    const localCard = target?.closest<HTMLElement>("[data-deliverable-path]");
+    const targetFile = localEl?.getAttribute("data-local-file") || localCard?.getAttribute("data-deliverable-path");
+    if (targetFile) {
+      items.push(
+        {
+          id: "a-file-preview",
+          label: "在右侧工作台预览",
+          icon: <OpenInPanelIcon size={13} />,
+          onSelect: () => onFileAction(targetFile, "preview", message.id),
+        },
+        {
+          id: "a-file-open",
+          label: "用系统默认应用打开",
+          icon: <ExternalOpenIcon size={13} />,
+          onSelect: () => onFileAction(targetFile, "open", message.id),
+        },
+        {
+          id: "a-file-reveal",
+          label: "在访达中显示",
+          icon: <FolderOpenIcon size={13} />,
+          onSelect: () => onFileAction(targetFile, "reveal", message.id),
+        },
+        {
+          id: "a-file-copy-path",
+          label: "复制文件路径",
+          icon: <CopyIcon size={13} />,
+          onSelect: () => navigator.clipboard.writeText(targetFile),
+        },
+        { id: "a-sep-file", separator: true },
+      );
+    }
+
+    // 3. 选中文本或 KaTeX 公式选区
+    const extracted = msgRootRef.current ? extractSelectionWithLatex(msgRootRef.current) : null;
+    const plainSel = window.getSelection()?.toString().trim() ?? "";
+    const selText = extracted?.text || plainSel;
+    if (selText && selText.length >= 1) {
+      items.push(
+        {
+          id: "a-sel-quote",
+          label: "引用选中内容追问",
+          icon: <QuoteAskIcon size={13} />,
+          onSelect: () => {
+            onQuoteSelection(selText);
+            window.getSelection()?.removeAllRanges();
+          },
+        },
+        {
+          id: "a-sel-copy",
+          label: extracted ? "复制选中内容（保留 LaTeX 公式）" : "复制选中文本",
+          icon: <CopyIcon size={13} />,
+          onSelect: () => navigator.clipboard.writeText(selText),
+        },
+        { id: "a-sep-sel", separator: true },
+      );
+    }
+
+    // 4. 整条助手回答通用操作
+    if (message.content) {
+      items.push({
+        id: "a-copy-md",
+        label: "复制回答（Markdown 原文）",
+        icon: <CopyIcon size={13} />,
+        onSelect: () => handleCopyReply(),
+      });
+      if (proseRef.current?.innerText) {
+        items.push({
+          id: "a-copy-plain",
+          label: "复制纯文本内容",
+          icon: <FileTextIcon size={13} />,
+          onSelect: () => navigator.clipboard.writeText(proseRef.current?.innerText ?? message.content),
+        });
+      }
+      items.push({
+        id: "a-blind-verify",
+        label: hasRunningBlind ? "正在盲算复核…" : "独立盲算复核",
+        icon: <BlindVerifyIcon size={13} />,
+        disabled: isRunning || hasRunningBlind,
+        onSelect: () => onBlindVerify(message.id),
+      });
+    }
+
+    if (isLastAssistant && message.status !== "streaming" && message.status !== "interrupted") {
+      items.push({
+        id: "a-regen",
+        label: "重新生成回答",
+        icon: <RefreshIcon size={13} />,
+        disabled: isRunning,
+        onSelect: () => onRegenerate(message.id),
+      });
+    }
+
+    openContextMenu(e.clientX, e.clientY, items);
+  };
+
   return (
-    <div className="v-msg-assistant">
+    <div ref={msgRootRef} className="v-msg-assistant" onContextMenu={handleAssistantContextMenu}>
       <PlanHandoffsBlock
         handoffs={message.planHandoffs ?? []}
         isStreaming={message.status === "streaming"}
@@ -1586,7 +1842,7 @@ const AssistantMessageItem: React.FC<{
             const imgSrc = resolvedThumbMap[imgItem.path] || resolveDeliverableImageUrl(imgItem.path, workspaceDir);
             const fname = baseFileName(imgItem.path);
             return (
-              <div key={imgItem.path} className="v-deliverable-img-card">
+              <div key={imgItem.path} className="v-deliverable-img-card" data-deliverable-path={imgItem.path}>
                 <button
                   type="button"
                   className="v-deliverable-img-thumb-btn"
@@ -1639,7 +1895,7 @@ const AssistantMessageItem: React.FC<{
           {deliverableFiles.map((fileItem) => {
             const fname = baseFileName(fileItem.path);
             return (
-              <div key={fileItem.path} className="v-deliverable-file-card">
+              <div key={fileItem.path} className="v-deliverable-file-card" data-deliverable-path={fileItem.path}>
                 <button
                   type="button"
                   className="v-ghost-btn v-deliverable-file-main"
@@ -2088,6 +2344,7 @@ export const MessageList: React.FC<MessageListProps> = ({
                 isRunning={isRunning}
                 onEditAndResend={onEditAndResend}
                 onSwitchBranch={onSwitchBranch}
+                onQuoteSelection={onQuoteSelection}
               />
             ) : (
                 <AssistantMessageItem
@@ -2122,6 +2379,7 @@ export const MessageList: React.FC<MessageListProps> = ({
                 onOpenLightbox={setLightbox}
                 onPreviewCheckpoint={onPreviewCheckpoint}
                 onRestoreCheckpoint={onRestoreCheckpoint}
+                onQuoteSelection={onQuoteSelection}
               />
             ),
           )}

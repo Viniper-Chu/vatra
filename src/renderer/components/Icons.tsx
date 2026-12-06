@@ -556,3 +556,24 @@ export const StepFailedCircleIcon: React.FC<IconProps> = ({ size = 16 }) => (
     <path d="m9.5 9.5 5 5M14.5 9.5l-5 5" />
   </svg>
 );
+
+export const ArrowUpCircleIcon: React.FC<IconProps> = ({ size = 14 }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round">
+    <circle cx="12" cy="12" r="8.5" />
+    <path d="M12 15.8V8.4M8.8 11.4 12 8.2l3.2 3.2" />
+  </svg>
+);
+
+export const DownloadExportIcon: React.FC<IconProps> = ({ size = 14 }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.65} strokeLinecap="round" strokeLinejoin="round">
+    <path d="M12 4.5v10.5M8.2 11.6 12 15.3l3.8-3.7" />
+    <path d="M5 16.5v2.2a1.8 1.8 0 0 0 1.8 1.8h10.4a1.8 1.8 0 0 0 1.8-1.8v-2.2" />
+  </svg>
+);
+
+export const TrashDeleteIcon: React.FC<IconProps> = ({ size = 14 }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.65} strokeLinecap="round" strokeLinejoin="round">
+    <path d="M4.5 7h15M9.5 7V5.2A1.2 1.2 0 0 1 10.7 4h2.6a1.2 1.2 0 0 1 1.2 1.2V7" />
+    <path d="M6.8 7l.9 11.4a1.8 1.8 0 0 0 1.8 1.6h5a1.8 1.8 0 0 0 1.8-1.6L17.2 7" />
+  </svg>
+);

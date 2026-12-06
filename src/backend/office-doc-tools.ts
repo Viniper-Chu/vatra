@@ -1,24 +1,40 @@
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
-import { basename, dirname, extname, resolve } from "node:path";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { basename, dirname, extname, join, resolve } from "node:path";
 import type { DocBundleMeta } from "../shared/protocol";
 import type { ToolSchemaDef } from "./providers/types";
-import { runPythonJson } from "./python-runner";
+import { resolveXelatexBinary, runPythonJson, runXelatex } from "./python-runner";
+import { resolveWorkspaceTarget } from "./workspace-tools";
 
 export const OFFICE_DOCUMENT_TOOL_DEF: ToolSchemaDef = {
   name: "office_document_tool",
   description:
-    "通用办公文档与电子表格生成、解析与版式渲染工具：1) inspect 检视 PDF/DOCX/XLSX/PPTX/CSV 结构与正文；2) create_docx 生成结构化 Word 文档；3) create_xlsx / read_xlsx 创建或读取多工作表 Excel 表格（含 SUM 等公式）；4) render_pdf_pages 将 PDF 渲染为 150 DPI 页面图片推送工作台视觉审校。",
+    "通用办公文档与电子表格生成、解析与版式渲染工具：1) inspect 检视 PDF/DOCX/XLSX/PPTX/CSV 结构与正文；2) create_pdf 生成支持中文、Markdown、表格、代码块与 LaTeX 公式的 PDF 文档并推送工作台审校；3) create_docx 生成结构化 Word 文档；4) create_xlsx / read_xlsx 创建或读取多工作表 Excel 表格（含 SUM 等公式）；5) create_pptx 生成 16:9 PowerPoint 演示文稿；6) render_pdf_pages 将 PDF 渲染为 150 DPI 页面图片推送工作台视觉审校。",
   inputSchema: {
     type: "object",
     properties: {
       action: {
         type: "string",
-        enum: ["inspect", "create_docx", "create_xlsx", "read_xlsx", "render_pdf_pages"],
+        enum: [
+          "inspect",
+          "create_pdf",
+          "create_docx",
+          "create_xlsx",
+          "create_pptx",
+          "read_xlsx",
+          "render_pdf_pages",
+        ],
       },
       filePath: { type: "string", description: "输入文件路径（inspect / read_xlsx / render_pdf_pages）" },
-      outputPath: { type: "string", description: "输出文件路径（create_docx / create_xlsx）" },
-      title: { type: "string", description: "DOCX 标题" },
-      paragraphs: { type: "array", items: { type: "string" }, description: "DOCX 段落数组（支持 # 标题、- 列表）" },
+      outputPath: { type: "string", description: "输出文件路径（create_pdf / create_docx / create_xlsx / create_pptx）" },
+      title: { type: "string", description: "文档标题（create_pdf / create_docx）" },
+      subtitle: { type: "string", description: "create_pdf 可选副标题" },
+      author: { type: "string", description: "create_pdf 可选作者署名" },
+      markdown: {
+        type: "string",
+        description: "create_pdf 正文 Markdown（支持 # 标题、列表、表格、代码块及 $...$/$$...$$ 公式）",
+      },
+      paragraphs: { type: "array", items: { type: "string" }, description: "DOCX 段落数组（也可作 create_pdf 段落兼容输入）" },
       sheets: {
         type: "array",
         description: "create_xlsx 的工作表数组",
@@ -37,11 +53,315 @@ export const OFFICE_DOCUMENT_TOOL_DEF: ToolSchemaDef = {
           required: ["name", "rows"],
         },
       },
+      slides: {
+        type: "array",
+        description: "create_pptx 幻灯片列表",
+        items: {
+          type: "object",
+          properties: {
+            title: { type: "string" },
+            bullets: { type: "array", items: { type: "string" } },
+            notes: { type: "string" },
+          },
+          required: ["title"],
+        },
+      },
       pages: { type: "string", description: "render_pdf_pages 页码范围如 '1-4'（默认前 6 页）" },
     },
     required: ["action"],
   },
 };
+
+function escapeHtml(raw: string): string {
+  return raw
+    .replace(/&/gu, "&amp;")
+    .replace(/</gu, "&lt;")
+    .replace(/>/gu, "&gt;")
+    .replace(/"/gu, "&quot;");
+}
+
+function renderInlineMarkdownHtml(raw: string): string {
+  let out = escapeHtml(raw);
+  out = out.replace(/`([^`\n]+)`/gu, "<code>$1</code>");
+  out = out.replace(/\*\*([^*\n]+)\*\*/gu, "<strong>$1</strong>");
+  out = out.replace(/\*([^*\n]+)\*/gu, "<em>$1</em>");
+  out = out.replace(/\[([^\]]+)\]\(([^)]+)\)/gu, "$1 ($2)");
+  return out;
+}
+
+function markdownToPdfHtml(
+  markdown: string,
+  title: string,
+  subtitle: string,
+  author: string,
+): string {
+  const lines = markdown.replace(/\r\n/gu, "\n").split("\n");
+  const chunks: string[] = [];
+  let i = 0;
+
+  while (i < lines.length) {
+    const line = lines[i]!;
+    const trimmed = line.trim();
+    if (!trimmed) {
+      i += 1;
+      continue;
+    }
+
+    if (trimmed.startsWith("```")) {
+      const codeLines: string[] = [];
+      i += 1;
+      while (i < lines.length && !lines[i]!.trim().startsWith("```")) {
+        codeLines.push(escapeHtml(lines[i]!));
+        i += 1;
+      }
+      if (i < lines.length) i += 1;
+      chunks.push(`<pre><code>${codeLines.join("\n")}</code></pre>`);
+      continue;
+    }
+
+    const headingMatch = /^(#{1,4})\s+(.+)$/u.exec(trimmed);
+    if (headingMatch) {
+      const level = Math.min(4, headingMatch[1]!.length);
+      chunks.push(`<h${level}>${renderInlineMarkdownHtml(headingMatch[2]!)}</h${level}>`);
+      i += 1;
+      continue;
+    }
+
+    if (/^([-*_]){3,}$/u.test(trimmed)) {
+      chunks.push("<hr/>");
+      i += 1;
+      continue;
+    }
+
+    if (
+      trimmed.startsWith("|") &&
+      i + 1 < lines.length &&
+      /^\s*\|?[\s:-]+\|/u.test(lines[i + 1]!)
+    ) {
+      const parseCells = (rowStr: string) =>
+        rowStr
+          .trim()
+          .replace(/^\|/u, "")
+          .replace(/\|$/u, "")
+          .split("|")
+          .map((c) => renderInlineMarkdownHtml(c.trim()));
+      const headers = parseCells(trimmed);
+      i += 2;
+      const bodyRows: string[][] = [];
+      while (i < lines.length && lines[i]!.trim().startsWith("|")) {
+        bodyRows.push(parseCells(lines[i]!));
+        i += 1;
+      }
+      chunks.push(
+        `<table><thead><tr>${headers.map((h) => `<th>${h}</th>`).join("")}</tr></thead><tbody>${bodyRows
+          .map((r) => `<tr>${r.map((c) => `<td>${c}</td>`).join("")}</tr>`)
+          .join("")}</tbody></table>`,
+      );
+      continue;
+    }
+
+    if (/^[-*+]\s+/u.test(trimmed)) {
+      const items: string[] = [];
+      while (i < lines.length && /^\s*[-*+]\s+/u.test(lines[i]!)) {
+        items.push(`<li>${renderInlineMarkdownHtml(lines[i]!.replace(/^\s*[-*+]\s+/u, ""))}</li>`);
+        i += 1;
+      }
+      chunks.push(`<ul>${items.join("")}</ul>`);
+      continue;
+    }
+
+    if (/^\d+[.)]\s+/u.test(trimmed)) {
+      const items: string[] = [];
+      while (i < lines.length && /^\s*\d+[.)]\s+/u.test(lines[i]!)) {
+        items.push(`<li>${renderInlineMarkdownHtml(lines[i]!.replace(/^\s*\d+[.)]\s+/u, ""))}</li>`);
+        i += 1;
+      }
+      chunks.push(`<ol>${items.join("")}</ol>`);
+      continue;
+    }
+
+    if (trimmed.startsWith(">")) {
+      const quotes: string[] = [];
+      while (i < lines.length && lines[i]!.trim().startsWith(">")) {
+        quotes.push(renderInlineMarkdownHtml(lines[i]!.trim().replace(/^>\s?/u, "")));
+        i += 1;
+      }
+      chunks.push(`<blockquote>${quotes.join("<br/>")}</blockquote>`);
+      continue;
+    }
+
+    const paraLines: string[] = [];
+    while (
+      i < lines.length &&
+      lines[i]!.trim() !== "" &&
+      !/^(?:#{1,4}\s+|```|[-*+]\s+|\d+[.)]\s+|>\s?|([-*_]){3,}$)/u.test(lines[i]!.trim()) &&
+      !lines[i]!.trim().startsWith("|")
+    ) {
+      paraLines.push(renderInlineMarkdownHtml(lines[i]!.trim()));
+      i += 1;
+    }
+    if (paraLines.length > 0) {
+      chunks.push(`<p>${paraLines.join(" ")}</p>`);
+    } else {
+      i += 1;
+    }
+  }
+
+  const metaBits = [subtitle ? escapeHtml(subtitle) : "", author ? escapeHtml(author) : ""].filter(Boolean);
+  return `<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<style>
+  body {
+    font-family: "PingFang SC", "Hiragino Sans GB", "Songti SC", "Helvetica Neue", sans-serif;
+    font-size: 10.5pt;
+    line-height: 1.65;
+    color: #0f172a;
+  }
+  .doc-title {
+    font-size: 18pt;
+    font-weight: bold;
+    color: #162b4d;
+    margin: 0 0 4pt 0;
+  }
+  .doc-meta {
+    font-size: 9.5pt;
+    color: #526075;
+    margin: 0 0 12pt 0;
+    padding-bottom: 8pt;
+    border-bottom: 1pt solid #cbd5e1;
+  }
+  h1 { font-size: 15pt; color: #162b4d; margin: 14pt 0 6pt 0; }
+  h2 { font-size: 12.5pt; color: #254b85; margin: 12pt 0 5pt 0; }
+  h3, h4 { font-size: 11pt; color: #1e293b; margin: 10pt 0 4pt 0; }
+  p { margin: 0 0 7pt 0; }
+  ul, ol { margin: 0 0 8pt 16pt; padding: 0; }
+  li { margin: 2pt 0; }
+  blockquote {
+    margin: 6pt 0 8pt 0;
+    padding: 5pt 9pt;
+    border-left: 2.5pt solid #254b85;
+    background-color: #f8fafc;
+    color: #334155;
+  }
+  pre {
+    background-color: #f1f5f9;
+    padding: 7pt 9pt;
+    margin: 6pt 0 9pt 0;
+    font-family: "Menlo", "Courier New", monospace;
+    font-size: 8.8pt;
+    line-height: 1.45;
+  }
+  code {
+    font-family: "Menlo", "Courier New", monospace;
+    font-size: 9pt;
+    background-color: #f1f5f9;
+    padding: 1pt 3pt;
+  }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    margin: 7pt 0 10pt 0;
+    font-size: 9.5pt;
+  }
+  th, td {
+    border: 0.6pt solid #cbd5e1;
+    padding: 4.5pt 7pt;
+    text-align: left;
+  }
+  th {
+    background-color: #f1f5f9;
+    font-weight: bold;
+    color: #0f172a;
+  }
+  hr { border: none; border-top: 0.75pt solid #cbd5e1; margin: 10pt 0; }
+</style>
+</head>
+<body>
+  <div class="doc-title">${escapeHtml(title)}</div>
+  ${metaBits.length > 0 ? `<div class="doc-meta">${metaBits.join(" | ")}</div>` : ""}
+  ${chunks.join("\n")}
+</body>
+</html>`;
+}
+
+function escapeTexText(raw: string): string {
+  const parts = raw.split(/(\$\$[\s\S]+?\$\$|\$[^$\n]+?\$)/gu);
+  return parts
+    .map((part) => {
+      if ((part.startsWith("$$") && part.endsWith("$$")) || (part.startsWith("$") && part.endsWith("$"))) {
+        return part;
+      }
+      return part
+        .replace(/\\/gu, "\\textbackslash{}")
+        .replace(/([&%$#_{}])/gu, "\\$1")
+        .replace(/~/gu, "\\textasciitilde{}")
+        .replace(/\^/gu, "\\textasciicircum{}");
+    })
+    .join("");
+}
+
+function markdownToSimpleTex(markdown: string, title: string, subtitle: string, author: string): string {
+  const lines = markdown.replace(/\r\n/gu, "\n").split("\n");
+  const out: string[] = [];
+  let i = 0;
+
+  while (i < lines.length) {
+    const trimmed = lines[i]!.trim();
+    if (!trimmed) {
+      out.push("");
+      i += 1;
+      continue;
+    }
+    if (trimmed.startsWith("```")) {
+      out.push("\\begin{verbatim}");
+      i += 1;
+      while (i < lines.length && !lines[i]!.trim().startsWith("```")) {
+        out.push(lines[i]!);
+        i += 1;
+      }
+      if (i < lines.length) i += 1;
+      out.push("\\end{verbatim}");
+      continue;
+    }
+    const h = /^(#{1,3})\s+(.+)$/u.exec(trimmed);
+    if (h) {
+      const cmd = h[1]!.length === 1 ? "section*" : h[1]!.length === 2 ? "subsection*" : "subsubsection*";
+      out.push(`\\${cmd}{${escapeTexText(h[2]!)}}`);
+      i += 1;
+      continue;
+    }
+    if (/^[-*+]\s+/u.test(trimmed)) {
+      out.push("\\begin{itemize}");
+      while (i < lines.length && /^\s*[-*+]\s+/u.test(lines[i]!)) {
+        out.push(`\\item ${escapeTexText(lines[i]!.replace(/^\s*[-*+]\s+/u, ""))}`);
+        i += 1;
+      }
+      out.push("\\end{itemize}");
+      continue;
+    }
+    out.push(escapeTexText(lines[i]!));
+    i += 1;
+  }
+
+  return [
+    "\\documentclass[11pt,a4paper]{article}",
+    "\\usepackage[margin=2.2cm]{geometry}",
+    "\\usepackage{amsmath,amssymb}",
+    "\\usepackage{fontspec}",
+    "\\usepackage{xeCJK}",
+    "\\setCJKmainfont{PingFang SC}",
+    "\\linespread{1.35}",
+    `\\title{${escapeTexText(title)}${subtitle ? `\\\\\\large ${escapeTexText(subtitle)}` : ""}}`,
+    `\\author{${escapeTexText(author)}}`,
+    "\\date{}",
+    "\\begin{document}",
+    "\\maketitle",
+    out.join("\n"),
+    "\\end{document}",
+  ].join("\n");
+}
 
 export interface OfficeToolResult {
   ok: boolean;
@@ -61,7 +381,7 @@ export async function executeOfficeDocumentTool(params: {
   if (action === "inspect" || action === "read_xlsx") {
     const fp = String(args.filePath ?? "").trim();
     if (!fp) return { ok: false, output: "缺少 filePath。" };
-    const absPath = resolve(workspaceRoot, fp);
+    const absPath = resolveWorkspaceTarget(workspaceRoot, fp).absPath;
     if (!existsSync(absPath)) return { ok: false, output: `文件不存在：${absPath}` };
 
     const ext = extname(absPath).toLowerCase();
@@ -230,9 +550,215 @@ else:
     return { ok: true, output: py.data.summary };
   }
 
+  if (action === "create_pdf") {
+    const outRel = String(args.outputPath ?? "document.pdf").trim() || "document.pdf";
+    const absOut = resolveWorkspaceTarget(workspaceRoot, outRel).absPath;
+    mkdirSync(dirname(absOut), { recursive: true });
+    const title = String(args.title ?? "文档").trim() || "文档";
+    const subtitle = String(args.subtitle ?? "").trim();
+    const author = String(args.author ?? "").trim();
+    const rawMd =
+      typeof args.markdown === "string" && args.markdown.trim()
+        ? args.markdown
+        : Array.isArray(args.paragraphs) && args.paragraphs.length > 0
+          ? args.paragraphs.map(String).join("\n\n")
+          : typeof args.content === "string" && args.content.trim()
+            ? args.content
+            : title;
+
+    let compiledByTex = false;
+    const hasFormula = /\$[^$\n]+\$|\$\$[\s\S]+?\$\$|\\(?:frac|dfrac|int|sum|sqrt|begin\{)/u.test(rawMd);
+    if (hasFormula && resolveXelatexBinary()) {
+      const tmpBuildDir = mkdtempSync(join(tmpdir(), "vatre-pdf-"));
+      try {
+        const texFile = join(tmpBuildDir, "doc.tex");
+        writeFileSync(texFile, markdownToSimpleTex(rawMd, title, subtitle, author), "utf8");
+        const texRes = await runXelatex(texFile, tmpBuildDir, 25000, signal);
+        const builtPdf = join(tmpBuildDir, "doc.pdf");
+        if (texRes.ok && existsSync(builtPdf)) {
+          copyFileSync(builtPdf, absOut);
+          compiledByTex = true;
+        }
+      } finally {
+        rmSync(tmpBuildDir, { recursive: true, force: true });
+      }
+    }
+
+    if (!compiledByTex) {
+      const html = markdownToPdfHtml(rawMd, title, subtitle, author);
+      const pyWrite = await runPythonJson<{ ok: boolean }>(
+        `
+import sys, json, pymupdf
+payload = json.load(sys.stdin)
+mediabox = pymupdf.paper_rect("a4")
+where = mediabox + (52, 52, -52, -52)
+story = pymupdf.Story(html=payload["html"])
+writer = pymupdf.DocumentWriter(payload["out"])
+more = 1
+pages = 0
+while more and pages < 80:
+    device = writer.begin_page(mediabox)
+    more, _ = story.place(where)
+    story.draw(device)
+    writer.end_page()
+    pages += 1
+writer.close()
+print(json.dumps({"ok": True}))
+        `,
+        { html, out: absOut },
+        20000,
+        signal,
+      );
+      if (!pyWrite.ok) return { ok: false, output: pyWrite.error || "PDF 生成失败。" };
+    }
+
+    const pyPreview = await runPythonJson<{
+      ok: boolean;
+      pageCount: number;
+      previews: Array<{ page: number; dataUrl: string }>;
+    }>(
+      `
+import sys, json, base64, pymupdf
+payload = json.load(sys.stdin)
+doc = pymupdf.open(payload["pdf"])
+total = len(doc)
+previews = []
+for i in range(min(total, 6)):
+    pix = doc[i].get_pixmap(dpi=150, alpha=False)
+    previews.append({"page": i + 1, "dataUrl": "data:image/png;base64," + base64.b64encode(pix.tobytes("png")).decode("ascii")})
+doc.close()
+print(json.dumps({"ok": True, "pageCount": total, "previews": previews}))
+      `,
+      { pdf: absOut },
+      15000,
+      signal,
+    );
+    const pageCount = pyPreview.ok && pyPreview.data ? pyPreview.data.pageCount : 1;
+    const previews = pyPreview.ok && pyPreview.data ? pyPreview.data.previews : [];
+    return {
+      ok: true,
+      output: `已生成 PDF 文档 [${basename(absOut)}](${absOut})（${compiledByTex ? "XeLaTeX 公式精排" : "中文矢量排版"}，共 ${pageCount} 页，已推送右侧工作台预览）。`,
+      bundleTitle: basename(absOut),
+      docBundle: {
+        editions: [
+          {
+            id: "single",
+            label: "PDF 预览",
+            pdfPath: absOut,
+            pageCount,
+            pagePreviews: previews,
+          },
+        ],
+      },
+    };
+  }
+
+  if (action === "create_pptx") {
+    const outRel = String(args.outputPath ?? "presentation.pptx").trim() || "presentation.pptx";
+    const absOut = resolveWorkspaceTarget(workspaceRoot, outRel).absPath;
+    mkdirSync(dirname(absOut), { recursive: true });
+    const rawSlides = Array.isArray(args.slides) ? (args.slides as Array<Record<string, unknown>>) : [];
+    if (rawSlides.length === 0) return { ok: false, output: "create_pptx 至少需要一张幻灯片（slides 数组）。" };
+    const slides = rawSlides.map((s, idx) => ({
+      title: String(s?.title ?? `第 ${idx + 1} 页`).trim() || `第 ${idx + 1} 页`,
+      bullets: Array.isArray(s?.bullets) ? s.bullets.map(String) : [],
+      notes: typeof s?.notes === "string" ? s.notes.trim() : "",
+    }));
+
+    const py = await runPythonJson<{ ok: boolean; outlineMarkdown: string }>(
+      `
+import sys, json, zipfile
+from xml.sax.saxutils import escape
+
+P = "http://schemas.openxmlformats.org/presentationml/2006/main"
+A = "http://schemas.openxmlformats.org/drawingml/2006/main"
+R = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+PKG_R = "http://schemas.openxmlformats.org/package/2006/relationships"
+
+def make_slide_xml(title, bullets):
+    bullet_paras = []
+    for b in bullets[:12]:
+        bullet_paras.append(
+            f'<a:p><a:pPr lvl="0"><a:buChar char="•"/></a:pPr>'
+            f'<a:r><a:rPr lang="zh-CN" sz="2000"/><a:t>{escape(b)}</a:t></a:r></a:p>'
+        )
+    if not bullet_paras:
+        bullet_paras.append('<a:p><a:endParaRPr lang="zh-CN" sz="2000"/></a:p>')
+    return (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        f'<p:sld xmlns:a="{A}" xmlns:r="{R}" xmlns:p="{P}">'
+        '<p:cSld><p:spTree>'
+        '<p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>'
+        '<p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/><a:chOff x="0" y="0"/><a:chExt cx="0" cy="0"/></a:xfrm></p:grpSpPr>'
+        '<p:sp><p:nvSpPr><p:cNvPr id="2" name="Title"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr/></p:nvSpPr>'
+        '<p:spPr><a:xfrm><a:off x="685800" y="457200"/><a:ext cx="10820400" cy="1143000"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr>'
+        f'<p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang="zh-CN" sz="3200" b="1"/><a:t>{escape(title)}</a:t></a:r></a:p></p:txBody></p:sp>'
+        '<p:sp><p:nvSpPr><p:cNvPr id="3" name="Content"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr/></p:nvSpPr>'
+        '<p:spPr><a:xfrm><a:off x="685800" y="1752600"/><a:ext cx="10820400" cy="4419600"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr>'
+        f'<p:txBody><a:bodyPr/><a:lstStyle/>{"".join(bullet_paras)}</p:txBody></p:sp>'
+        '</p:spTree></p:cSld></p:sld>'
+    )
+
+payload = json.load(sys.stdin)
+slides = payload["slides"]
+ct_overrides = [
+    '<Override PartName="/ppt/presentation.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml"/>',
+    '<Override PartName="/ppt/slideMasters/slideMaster1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slideMaster+xml"/>',
+    '<Override PartName="/ppt/slideLayouts/slideLayout1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slideLayout+xml"/>',
+]
+pres_rels = [
+    f'<Relationship Id="rIdMaster" Type="{R}/slideMaster" Target="slideMasters/slideMaster1.xml"/>'
+]
+sld_ids = []
+outline = []
+
+with zipfile.ZipFile(payload["out"], "w", zipfile.ZIP_DEFLATED) as zf:
+    for idx, s in enumerate(slides, start=1):
+        ct_overrides.append(f'<Override PartName="/ppt/slides/slide{idx}.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slide+xml"/>')
+        pres_rels.append(f'<Relationship Id="rIdSlide{idx}" Type="{R}/slide" Target="slides/slide{idx}.xml"/>')
+        sld_ids.append(f'<p:sldId id="{255 + idx}" r:id="rIdSlide{idx}"/>')
+        zf.writestr(f"ppt/slides/slide{idx}.xml", make_slide_xml(s["title"], s["bullets"]))
+        zf.writestr(f"ppt/slides/_rels/slide{idx}.xml.rels", f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="{PKG_R}"><Relationship Id="rId1" Type="{R}/slideLayout" Target="../slideLayouts/slideLayout1.xml"/></Relationships>')
+        blk = [f"### 幻灯片 {idx}：{s['title']}"] + [f"- {b}" for b in s["bullets"]]
+        outline.append("\\n".join(blk))
+
+    zf.writestr("[Content_Types].xml", f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>{"".join(ct_overrides)}</Types>')
+    zf.writestr("_rels/.rels", f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="{PKG_R}"><Relationship Id="rId1" Type="{R}/officeDocument" Target="ppt/presentation.xml"/></Relationships>')
+    zf.writestr("ppt/presentation.xml", f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><p:presentation xmlns:a="{A}" xmlns:r="{R}" xmlns:p="{P}"><p:sldMasterIdLst><p:sldMasterId id="2147483648" r:id="rIdMaster"/></p:sldMasterIdLst><p:sldIdLst>{"".join(sld_ids)}</p:sldIdLst><p:sldSz cx="12192000" cy="6858000" type="screen16x9"/><p:notesSz cx="6858000" cy="9144000"/></p:presentation>')
+    zf.writestr("ppt/_rels/presentation.xml.rels", f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="{PKG_R}">{"".join(pres_rels)}</Relationships>')
+    zf.writestr("ppt/slideMasters/slideMaster1.xml", f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><p:sldMaster xmlns:a="{A}" xmlns:r="{R}" xmlns:p="{P}"><p:cSld><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/></p:spTree></p:cSld><p:clrMap bg1="lt1" tx1="dk1" bg2="lt2" tx2="dk2" accent1="accent1" accent2="accent2" accent3="accent3" accent4="accent4" accent5="accent5" accent6="accent6" hlink="hlink" folHlink="folHlink"/><p:sldLayoutIdLst><p:sldLayoutId id="2147483649" r:id="rIdLayout1"/></p:sldLayoutIdLst></p:sldMaster>')
+    zf.writestr("ppt/slideMasters/_rels/slideMaster1.xml.rels", f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="{PKG_R}"><Relationship Id="rIdLayout1" Type="{R}/slideLayout" Target="../slideLayouts/slideLayout1.xml"/></Relationships>')
+    zf.writestr("ppt/slideLayouts/slideLayout1.xml", f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><p:sldLayout xmlns:a="{A}" xmlns:r="{R}" xmlns:p="{P}" type="blank"><p:cSld><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/></p:spTree></p:cSld></p:sldLayout>')
+    zf.writestr("ppt/slideLayouts/_rels/slideLayout1.xml.rels", f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="{PKG_R}"><Relationship Id="rId1" Type="{R}/slideMaster" Target="../slideMasters/slideMaster1.xml"/></Relationships>')
+
+print(json.dumps({"ok": True, "outlineMarkdown": "\\n\\n".join(outline)}))
+      `,
+      { out: absOut, slides },
+      15000,
+      signal,
+    );
+    if (!py.ok || !py.data) return { ok: false, output: py.error || "PPTX 生成失败。" };
+    return {
+      ok: true,
+      output: `已生成 PowerPoint 演示文稿 [${basename(absOut)}](${absOut})（共 ${slides.length} 页）。`,
+      bundleTitle: basename(absOut),
+      docBundle: {
+        editions: [
+          {
+            id: "single",
+            label: "幻灯片大纲",
+            pageCount: slides.length,
+            pagePreviews: [],
+          },
+        ],
+        tableMarkdown: py.data.outlineMarkdown,
+      },
+    };
+  }
+
   if (action === "create_docx") {
     const outRel = String(args.outputPath ?? "document.docx").trim();
-    const absOut = resolve(workspaceRoot, outRel);
+    const absOut = resolveWorkspaceTarget(workspaceRoot, outRel).absPath;
     mkdirSync(dirname(absOut), { recursive: true });
     const title = String(args.title ?? "文档文稿").trim();
     const paragraphs = Array.isArray(args.paragraphs) ? args.paragraphs.map(String) : [];
@@ -296,7 +822,7 @@ print(json.dumps({"ok": True}))
 
   if (action === "create_xlsx") {
     const outRel = String(args.outputPath ?? "workbook.xlsx").trim();
-    const absOut = resolve(workspaceRoot, outRel);
+    const absOut = resolveWorkspaceTarget(workspaceRoot, outRel).absPath;
     mkdirSync(dirname(absOut), { recursive: true });
     const sheets = Array.isArray(args.sheets) ? (args.sheets as Array<{ name: string; rows: unknown[][] }>) : [];
     if (sheets.length === 0) return { ok: false, output: "create_xlsx 至少需要一张工作表。" };
@@ -402,7 +928,7 @@ print(json.dumps({"ok": True, "tableMarkdown": "\\n\\n".join(md_blocks)}))
   if (action === "render_pdf_pages") {
     const fp = String(args.filePath ?? "").trim();
     if (!fp) return { ok: false, output: "缺少 filePath。" };
-    const absPdf = resolve(workspaceRoot, fp);
+    const absPdf = resolveWorkspaceTarget(workspaceRoot, fp).absPath;
     if (!existsSync(absPdf)) return { ok: false, output: `PDF 不存在：${absPdf}` };
     const outDir = resolve(workspaceRoot, "pdf-renders");
     mkdirSync(outDir, { recursive: true });

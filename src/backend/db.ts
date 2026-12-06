@@ -50,6 +50,7 @@ import {
   type WorkspaceCheckpoint,
 } from "../shared/protocol";
 import { REASONING_EFFORTS } from "../shared/model-presets";
+import { resolveLocalCuaDriverBinary } from "./mcp-client";
 
 export interface VatreDatabaseOptions {
   dbPath: string;
@@ -349,6 +350,7 @@ export class VatreDatabase {
     this.ensureColumn("settings", "default_executor_effort", "TEXT NOT NULL DEFAULT 'low'");
     this.ensureColumn("settings", "disabled_skill_paths_json", "TEXT NOT NULL DEFAULT '[]'");
     this.ensureColumn("settings", "question_bank_dirs_json", "TEXT NOT NULL DEFAULT '[]'");
+    this.ensureColumn("settings", "update_repo", "TEXT NOT NULL DEFAULT 'Viniper-Chu/vatre'");
 
     this.ensureColumn("projects", "custom_instructions", "TEXT NOT NULL DEFAULT ''");
     this.ensureColumn("projects", "icon_kind", "TEXT NOT NULL DEFAULT 'folder'");
@@ -697,6 +699,57 @@ export class VatreDatabase {
           nowMcp,
         );
     }
+
+    const cuaBin = resolveLocalCuaDriverBinary();
+    const hasCua = this.db
+      .prepare("SELECT id FROM mcp_servers WHERE id = 'local-cua-driver'")
+      .get();
+    if (cuaBin && !hasCua) {
+      const cuaToolNames = [
+        "list_apps",
+        "list_windows",
+        "get_window_state",
+        "verify_state",
+        "launch_app",
+        "kill_app",
+        "agent_display",
+        "bring_to_front",
+        "set_window_frame",
+        "invoke_menu",
+        "click",
+        "double_click",
+        "right_click",
+        "drag",
+        "type_text",
+        "press_key",
+        "hotkey",
+        "set_value",
+        "scroll",
+        "clipboard_read",
+        "clipboard_write",
+        "get_screen_size",
+        "get_desktop_state",
+        "get_accessibility_tree",
+        "parse_visual_regions",
+      ];
+      this.db
+        .prepare(`
+          INSERT INTO mcp_servers (
+            id, name, description, transport, builtin_id, command, args_json, url, enabled,
+            tool_names_json, last_status, last_message, updated_at
+          ) VALUES (?, ?, ?, 'stdio', NULL, ?, ?, NULL, 1, ?, 'ready', ?, ?)
+        `)
+        .run(
+          "local-cua-driver",
+          "cua-driver (桌面 GUI 操控)",
+          "驱动 macOS 原生桌面应用：读取窗口与无障碍元素树快照、鼠标点击拖拽、键盘快捷键输入与菜单调用（常驻会话）。",
+          cuaBin,
+          JSON.stringify(["mcp"]),
+          JSON.stringify(cuaToolNames),
+          "已自动探测并就绪本机 cua-driver 桌面操控 MCP",
+          nowMcp,
+        );
+    }
   }
 
   getSettings(): AppSettings {
@@ -704,7 +757,7 @@ export class VatreDatabase {
       .prepare(
         `SELECT theme_mode, font_scale, sidebar_collapsed, sidebar_width, sidebar_sort_mode, new_session_draft, default_permission_mode,
                 default_dual_model_enabled, default_combo_id, default_planner_connection_id, default_planner_model_id, default_planner_effort,
-                default_executor_connection_id, default_executor_model_id, default_executor_effort, question_bank_dirs_json
+                default_executor_connection_id, default_executor_model_id, default_executor_effort, question_bank_dirs_json, update_repo
          FROM settings WHERE id = 1`,
       )
       .get() as Record<string, unknown>;
@@ -727,6 +780,7 @@ export class VatreDatabase {
       questionBankDirs: safeJsonParse<string[]>(row?.question_bank_dirs_json, []).filter(
         (x) => typeof x === "string" && x.trim().length > 0,
       ),
+      updateRepo: row?.update_repo == null ? "Viniper-Chu/vatre" : String(row.update_repo).trim() || "Viniper-Chu/vatre",
     };
   }
 
@@ -758,13 +812,14 @@ export class VatreDatabase {
       questionBankDirs: Array.isArray(patch.questionBankDirs)
         ? [...new Set(patch.questionBankDirs.map((d) => d.trim()).filter(Boolean))]
         : current.questionBankDirs,
+      updateRepo: patch.updateRepo !== undefined ? patch.updateRepo.trim() || "Viniper-Chu/vatre" : current.updateRepo,
     };
     this.db
       .prepare(
         `UPDATE settings SET
            theme_mode = ?, font_scale = ?, sidebar_collapsed = ?, sidebar_width = ?, sidebar_sort_mode = ?, new_session_draft = ?, default_permission_mode = ?,
            default_dual_model_enabled = ?, default_combo_id = ?, default_planner_connection_id = ?, default_planner_model_id = ?, default_planner_effort = ?,
-           default_executor_connection_id = ?, default_executor_model_id = ?, default_executor_effort = ?, question_bank_dirs_json = ?
+           default_executor_connection_id = ?, default_executor_model_id = ?, default_executor_effort = ?, question_bank_dirs_json = ?, update_repo = ?
          WHERE id = 1`,
       )
       .run(
@@ -784,6 +839,7 @@ export class VatreDatabase {
         next.defaultExecutorModelId,
         next.defaultExecutorEffort,
         JSON.stringify(next.questionBankDirs),
+        next.updateRepo,
       );
 
     const syncClauses: string[] = [];

@@ -33,8 +33,10 @@ import {
   QuoteAskIcon,
   RefreshIcon,
   TerminalIcon,
+  TrashDeleteIcon,
   UndoIcon,
 } from "./Icons";
+import { openContextMenu, type ContextMenuItem } from "./ContextMenu";
 
 export type WorkbenchTab = "preview" | "canvas" | "diff" | "plan" | "jobs";
 
@@ -529,6 +531,61 @@ export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
     }
   };
 
+  const openArtifactContextMenu = (e: React.MouseEvent, art: WorkbenchArtifact) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const fp = art.meta?.filePath;
+    const items: ContextMenuItem[] = [
+      {
+        id: "wb-copy",
+        label: "复制产物内容",
+        icon: <CopyIcon size={13} />,
+        onSelect: () => navigator.clipboard.writeText(art.content),
+      },
+      {
+        id: "wb-toggle-src",
+        label: sourceMode ? "切换至渲染视图" : "切换至源码视图",
+        icon: <FileTextIcon size={13} />,
+        onSelect: () => {
+          onSelectArtifact(art.id);
+          setSourceMode((v) => !v);
+        },
+      },
+      ...(fp && onFileAction
+        ? [
+            { id: "wb-sep-1", separator: true },
+            {
+              id: "wb-open",
+              label: "用系统默认应用打开",
+              icon: <ExternalOpenIcon size={13} />,
+              onSelect: () => onFileAction(fp, "open"),
+            },
+            {
+              id: "wb-reveal",
+              label: "在访达中显示",
+              icon: <FolderOpenIcon size={13} />,
+              onSelect: () => onFileAction(fp, "reveal"),
+            },
+            {
+              id: "wb-copy-path",
+              label: "复制文件路径",
+              icon: <CopyIcon size={13} />,
+              onSelect: () => navigator.clipboard.writeText(fp),
+            },
+          ]
+        : []),
+      { id: "wb-sep-2", separator: true },
+      {
+        id: "wb-delete",
+        label: "从工作台移除此产物",
+        icon: <TrashDeleteIcon size={13} />,
+        danger: true,
+        onSelect: () => onDeleteArtifact(art.id),
+      },
+    ];
+    openContextMenu(e.clientX, e.clientY, items);
+  };
+
   return (
     <aside className="v-workbench" style={{ width }} aria-label="辅助工作台">
       <div className="v-workbench-resizer" onMouseDown={startResize} aria-hidden="true" />
@@ -613,7 +670,12 @@ export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
               </div>
             </div>
           ) : (
-            <div className="v-workbench-sec">
+            <div
+              className="v-workbench-sec"
+              onContextMenu={(e) => {
+                if (activePreview) openArtifactContextMenu(e, activePreview);
+              }}
+            >
               {previewArtifacts.length > 1 ? (
                 <div className="v-workbench-chip-row v-scroll">
                   {previewArtifacts.map((art) => (
@@ -624,6 +686,7 @@ export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
                       title={art.title}
                       data-active={activePreview?.id === art.id ? "true" : "false"}
                       onClick={() => onSelectArtifact(art.id)}
+                      onContextMenu={(e) => openArtifactContextMenu(e, art)}
                     >
                       {art.title}
                     </button>

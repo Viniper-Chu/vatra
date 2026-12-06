@@ -5,6 +5,8 @@ import type {
   VendorPresetId,
 } from "./model-presets";
 
+export const VATRE_APP_VERSION = "0.0.1";
+
 export type ThemeMode = "light" | "dark" | "system";
 export type ChatFontScale = "compact" | "default" | "comfortable";
 export type SidebarSortMode = "project" | "time" | "manual";
@@ -385,6 +387,7 @@ export interface AppSettings {
   defaultExecutorModelId: string;
   defaultExecutorEffort: ReasoningEffort;
   questionBankDirs: string[];
+  updateRepo: string;
 }
 
 export interface ModelCombo {
@@ -790,6 +793,28 @@ export interface ConnectionTestResult {
   detectedModel?: string;
 }
 
+export interface AppUpdateCheckResult {
+  hasUpdate: boolean;
+  currentVersion: string;
+  latestVersion: string;
+  repo: string;
+  releaseName?: string;
+  releaseNotes?: string;
+  releaseUrl?: string;
+  downloadUrl?: string;
+  simulated?: boolean;
+  checkedAt: number;
+  statusText: string;
+}
+
+export interface AppUpdateInstallResult {
+  ok: boolean;
+  targetVersion: string;
+  dryRun: boolean;
+  restartRequired: boolean;
+  message: string;
+}
+
 export const RPC_METHODS = [
   "bootstrap.load",
   "settings.update",
@@ -827,6 +852,7 @@ export const RPC_METHODS = [
   "sessions.updateWorkflow",
   "sessions.organize",
   "sessions.saveDraft",
+  "sessions.exportMarkdown",
   "workspace.searchFiles",
   "workspace.fileAction",
   "tools.respondApproval",
@@ -857,6 +883,8 @@ export const RPC_METHODS = [
   "automations.runNow",
   "automations.markRead",
   "automations.deleteRun",
+  "app.checkUpdate",
+  "app.installUpdate",
 ] as const;
 
 export type RpcMethod = (typeof RPC_METHODS)[number];
@@ -1374,6 +1402,15 @@ export interface VatreRpcMap {
       session: SessionDetail;
     };
   };
+  "sessions.exportMarkdown": {
+    params: { sessionId: string };
+    result: {
+      ok: boolean;
+      filePath: string;
+      markdown: string;
+      artifact: WorkbenchArtifact;
+    };
+  };
   "shuyanqiao.normalize": {
     params: { text: string; mode?: "text" | "formula" | "table"; endpointUrl?: string };
     result: {
@@ -1423,6 +1460,14 @@ export interface VatreRpcMap {
   "automations.deleteRun": {
     params: { runId: string };
     result: { deletedId: string; automationRuns: AutomationRunItem[] };
+  };
+  "app.checkUpdate": {
+    params: { simulateVersion?: string; apiBaseUrl?: string };
+    result: AppUpdateCheckResult;
+  };
+  "app.installUpdate": {
+    params: { downloadUrl: string; targetVersion: string; dryRun?: boolean };
+    result: AppUpdateInstallResult;
   };
 }
 

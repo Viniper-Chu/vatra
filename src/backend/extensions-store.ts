@@ -61,8 +61,8 @@ export function scanDiscoveredSkills(
   }
   const home = homedir();
   if (home) {
-    roots.push({ dir: join(home, ".agents", "skills"), scope: "user" });
     roots.push({ dir: join(home, ".gemini", "config", "skills"), scope: "user" });
+    roots.push({ dir: join(home, ".agents", "skills"), scope: "user" });
   }
 
   const seenDirs = new Set<string>();
@@ -83,7 +83,7 @@ export function scanDiscoveredSkills(
     }
 
     for (const entry of entries) {
-      if (out.length >= 60) break;
+      if (out.length >= 120) break;
       const skillDir = join(normalizedRoot, entry);
       try {
         if (!statSync(skillDir).isDirectory()) continue;

@@ -4,7 +4,7 @@ import { existsSync } from "node:fs";
 import http from "node:http";
 import { join, resolve } from "node:path";
 import { hydrateMacGuiPath } from "../backend/macos-env";
-import type { ChatStreamEvent, RpcMethod, ThemeMode } from "../shared/protocol";
+import { VATRE_APP_VERSION, type ChatStreamEvent, type RpcMethod, type ThemeMode } from "../shared/protocol";
 
 interface BackendConnectionInfo {
   port: number;
@@ -259,6 +259,22 @@ async function createMainWindow(): Promise<void> {
     mainWindow = null;
   });
 
+  mainWindow.webContents.on("context-menu", (_event, params) => {
+    if (!params.isEditable) return;
+    const editMenu = Menu.buildFromTemplate([
+      { label: "撤销", role: "undo", enabled: params.editFlags.canUndo },
+      { label: "重做", role: "redo", enabled: params.editFlags.canRedo },
+      { type: "separator" },
+      { label: "剪切", role: "cut", enabled: params.editFlags.canCut },
+      { label: "复制", role: "copy", enabled: params.editFlags.canCopy },
+      { label: "粘贴", role: "paste", enabled: params.editFlags.canPaste },
+      { label: "全选", role: "selectAll", enabled: params.editFlags.canSelectAll },
+    ]);
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      editMenu.popup({ window: mainWindow });
+    }
+  });
+
   const rendererHtml = join(appRootDir(), "dist", "renderer", "index.html");
   await mainWindow.loadFile(rendererHtml);
 }
@@ -383,8 +399,8 @@ if (!singleLock) {
   app.whenReady().then(async () => {
     app.setAboutPanelOptions({
       applicationName: "Vatre",
-      applicationVersion: "1.0.0",
-      version: "1.0.0",
+      applicationVersion: VATRE_APP_VERSION,
+      version: VATRE_APP_VERSION,
       copyright: "Vatre Desktop Workspace",
     });
     installApplicationMenu();

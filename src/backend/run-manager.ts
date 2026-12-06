@@ -51,7 +51,12 @@ import { isLoopbackUrl, probeConnectionStatus, resolveLocalPolicy, type Resolved
 import { executeMathDocManage, MATH_DOC_MANAGE_TOOL_DEF } from "./math-doc-engine";
 import { executeMathGeneratePlot, MATH_GENERATE_PLOT_TOOL_DEF } from "./math-plot-engine";
 import { executeMathSympySolve, MATH_SYMPY_SOLVE_TOOL_DEF } from "./math-solver";
-import { callExternalMcpTool, MCP_CALL_TOOL_DEF } from "./mcp-client";
+import {
+  callExternalMcpTool,
+  closeStdioMcpSession,
+  isReadOnlyExternalMcpTool,
+  MCP_CALL_TOOL_DEF,
+} from "./mcp-client";
 import {
   buildClaudeStyleMemoryPrompt,
   executeMemoryManageTool,
@@ -329,8 +334,8 @@ interface ActiveRun {
 const INTERRUPTED_CONTINUE_PROMPT =
   "上一条回答在生成中途中断，请紧接上文末尾直接续写剩余部分，不要重复已经输出的内容。";
 
-const MAX_AGENT_STEPS = 18;
-const MAX_PLAN_STEPS = 6;
+const MAX_AGENT_STEPS = 32;
+const MAX_PLAN_STEPS = 10;
 const MAX_GOAL_ITERATIONS = 3;
 
 export function extractInitialStepsFromPlanText(planText: string): TaskStepItem[] {
@@ -586,6 +591,7 @@ export class RunManager {
 
   dispose(): void {
     this.disposed = true;
+    closeStdioMcpSession();
     if (this.automationTimer) {
       clearInterval(this.automationTimer);
       this.automationTimer = null;
@@ -1787,18 +1793,31 @@ export class RunManager {
         : `[当前默认 Agent 工作目录]\n尚未绑定指定项目目录，默认终端与文件工作区位于：${agentCwd}\n你依然具备完整通用 Agent 能力：可读取本机文件/技能（read_file）、执行截屏/脚本/CLI 等命令（run_command）、联网搜索与抓网页（web_search / web_fetch），并在权限网关授权下完成各类非数学与日常桌面任务。`,
     );
 
-    const enabledSkills = scanDiscoveredSkills(this.db, boundWorkspaceRoot)
+    const allEnabledSkills = scanDiscoveredSkills(this.db, boundWorkspaceRoot)
       .filter((s) => s.enabled)
       .sort((a, b) => {
         const rank = { workspace: 0, builtin: 1, user: 2 } as const;
         return rank[a.scope] - rank[b.scope];
-      })
-      .slice(0, 18);
+      });
+    const coreSkills = allEnabledSkills.filter((s) => !/^lark-/iu.test(s.name));
+    const larkSkills = allEnabledSkills.filter((s) => /^lark-/iu.test(s.name));
+    const larkPreferredOrder = ["lark-doc", "lark-sheets", "lark-drive", "lark-im", "lark-calendar", "lark-base"];
+    const sortedLark = [...larkSkills].sort((a, b) => {
+      const ia = larkPreferredOrder.indexOf(a.name);
+      const ib = larkPreferredOrder.indexOf(b.name);
+      return (ia >= 0 ? ia : 99) - (ib >= 0 ? ib : 99);
+    });
+    const enabledSkills = [...coreSkills, ...sortedLark.slice(0, 6)].slice(0, 28);
 
     if (enabledSkills.length > 0) {
       const skillLines = enabledSkills.map(
         (s) => `- **${s.name}** (${s.scope}) [SKILL.md: ${s.filePath}]: ${s.description.slice(0, 140)}`,
       );
+      if (larkSkills.length > 6) {
+        skillLines.push(
+          `- （另有 ${larkSkills.length - 6} 项飞书 Lark 专项技能位于 ~/.agents/skills/，如需飞书集成可按名称 read_file 对应目录）`,
+        );
+      }
       promptBlocks.push(
         `[已激活技能清单（遇对应场景可直接用 read_file 读取 SKILL.md 按指引执行）]\n${skillLines.join("\n")}`,
       );
@@ -1943,6 +1962,11 @@ export class RunManager {
                                 : `调用 MCP 工具 ${String(args.toolName ?? "")}`;
 
     const isJobMutating = call.name === "job_start" || call.name === "job_kill";
+    const externalInspectSchema = isExternalMcp && Boolean(args.inspectSchema);
+    const externalMcpRiskLevel: "read" | "command" =
+      isExternalMcp && isReadOnlyExternalMcpTool(String(args.toolName ?? ""), externalInspectSchema)
+        ? "read"
+        : "command";
     const stage4FilePath =
       call.name === "math_doc_manage" ||
       call.name === "office_document_tool" ||
@@ -1978,12 +2002,17 @@ export class RunManager {
       ...(call.name === "search_question_bank" || call.name === "web_search"
         ? { searchQuery: String(args.query ?? "").slice(0, 80) }
         : {}),
-      riskLevel:
-        isExternalMcp || isJobMutating
-          ? "command"
+      riskLevel: isJobMutating
+        ? "command"
+        : isExternalMcp
+          ? externalMcpRiskLevel
           : call.name === "math_generate_plot" ||
               (call.name === "math_doc_manage" && actionTag !== "lint_typography") ||
-              (call.name === "office_document_tool" && (actionTag === "create_docx" || actionTag === "create_xlsx"))
+              (call.name === "office_document_tool" &&
+                (actionTag === "create_pdf" ||
+                  actionTag === "create_docx" ||
+                  actionTag === "create_xlsx" ||
+                  actionTag === "create_pptx"))
             ? "write"
             : "read",
       status: "running",
@@ -2021,7 +2050,8 @@ export class RunManager {
           isError: true,
         };
       }
-      if (needsUserApproval(permMode, "command", jobCmd, approvedCats)) {
+      const gateRiskLevel = isJobMutating ? "command" : externalMcpRiskLevel;
+      if (needsUserApproval(permMode, gateRiskLevel, jobCmd, approvedCats)) {
         record.status = "awaiting_approval";
         this.emit({
           type: "tool.started",
@@ -2337,7 +2367,13 @@ export class RunManager {
           args.arguments && typeof args.arguments === "object" && !Array.isArray(args.arguments)
             ? (args.arguments as Record<string, unknown>)
             : {};
-        execRes = await callExternalMcpTool(server, toolName, toolArgs, controller.signal);
+        execRes = await callExternalMcpTool(
+          server,
+          toolName,
+          toolArgs,
+          controller.signal,
+          externalInspectSchema,
+        );
       }
     }
 
@@ -2501,12 +2537,20 @@ export class RunManager {
       call.name === "web_fetch"
     ) {
       if (readOnlyWorkspace) {
-        const parsedAction = String(safeParseToolJson(call.argsJson).action ?? "");
+        const parsedArgs = safeParseToolJson(call.argsJson);
+        const parsedAction = String(parsedArgs.action ?? "");
+        const parsedMcpTool = String(parsedArgs.toolName ?? "");
         const isMutatingStage5Or6 =
           call.name === "math_generate_plot" ||
           (call.name === "math_doc_manage" && parsedAction !== "lint_typography") ||
-          (call.name === "office_document_tool" && (parsedAction === "create_docx" || parsedAction === "create_xlsx")) ||
+          (call.name === "office_document_tool" &&
+            (parsedAction === "create_pdf" ||
+              parsedAction === "create_docx" ||
+              parsedAction === "create_xlsx" ||
+              parsedAction === "create_pptx")) ||
           (call.name === "shuyanqiao_ocr_repair" && parsedAction === "ocr_and_normalize") ||
+          (call.name === "mcp_call_tool" &&
+            !isReadOnlyExternalMcpTool(parsedMcpTool, Boolean(parsedArgs.inspectSchema))) ||
           call.name === "job_start" ||
           call.name === "job_kill";
         if (isMutatingStage5Or6) {

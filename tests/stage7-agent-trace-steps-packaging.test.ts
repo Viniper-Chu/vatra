@@ -409,11 +409,18 @@ test("3. macOS GUI PATH 动态补全与 Stage 7 打包安装脚本语法契约",
     version: string;
     scripts: Record<string, string>;
   };
-  assert.equal(pkg.version, "1.0.0");
+  assert.equal(pkg.version, "0.0.1");
   assert.ok(pkg.scripts["package:macos"]);
   assert.ok(pkg.scripts["install:macos"]);
+  assert.ok(pkg.scripts["release:prepare"]);
 
-  for (const scriptRel of ["scripts/generate-icons.mjs", "scripts/package-macos.mjs", "scripts/install-macos.mjs"]) {
+  for (const scriptRel of [
+    "scripts/generate-icons.mjs",
+    "scripts/package-macos.mjs",
+    "scripts/install-macos.mjs",
+    "scripts/prepare-release.mjs",
+    "scripts/retire-viniper-and-deploy.mjs",
+  ]) {
     const abs = join(process.cwd(), scriptRel);
     assert.ok(existsSync(abs), `缺少脚本 ${scriptRel}`);
     const res = spawnSync(process.execPath, ["--check", abs], { encoding: "utf8" });
