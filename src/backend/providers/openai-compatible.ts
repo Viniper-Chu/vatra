@@ -9,8 +9,9 @@ import type {
 import { isLoopbackUrl, resolveLocalPolicy, type ResolvedLocalPolicy } from "../local-qwen-probe";
 import { readSseFrames } from "./sse-reader";
 import {
-  formatUserMessageTextForProvider,
+  extractMultimodalPayload,
   readHttpErrorText,
+  resolveModelSupportsVision,
   trimBaseUrl,
   VATRE_BASE_SYSTEM_PROMPT,
   type ProtocolAdapter,
@@ -66,11 +67,26 @@ function buildOpenAIMessages(
   preserveReasoning: boolean,
   isDeepSeek: boolean,
   includeTools: boolean,
+  supportsVision: boolean,
 ): Array<Record<string, unknown>> {
   const out: Array<Record<string, unknown>> = [{ role: "system", content: systemPrompt }];
   for (const msg of history) {
     if (msg.role === "user") {
-      out.push({ role: "user", content: formatUserMessageTextForProvider(msg) });
+      const payload = extractMultimodalPayload(msg, supportsVision);
+      if (payload.images.length > 0) {
+        out.push({
+          role: "user",
+          content: [
+            { type: "text", text: payload.text || "请结合所附图片作答。" },
+            ...payload.images.map((img) => ({
+              type: "image_url",
+              image_url: { url: img.dataUrl },
+            })),
+          ],
+        });
+      } else {
+        out.push({ role: "user", content: payload.text });
+      }
       continue;
     }
 
@@ -221,10 +237,18 @@ export const openAICompatibleAdapter: ProtocolAdapter = {
     const systemPrompt = buildSystemPrompt(localPolicy, extraSystemPrompt);
     const selectedModel = connection.models.find((m) => m.id === modelId);
     const hasTools = Boolean(tools && tools.length > 0);
+    const supportsVision = resolveModelSupportsVision(connection, modelId);
 
     const body: Record<string, unknown> = {
       model: modelId,
-      messages: buildOpenAIMessages(messages, systemPrompt, preserveReasoning, isDeepSeek, hasTools),
+      messages: buildOpenAIMessages(
+        messages,
+        systemPrompt,
+        preserveReasoning,
+        isDeepSeek,
+        hasTools,
+        supportsVision,
+      ),
       stream: true,
       stream_options: { include_usage: true },
       ...(isLocal ? { cache_prompt: true } : {}),

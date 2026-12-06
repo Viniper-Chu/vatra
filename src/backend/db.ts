@@ -12,12 +12,16 @@ import {
   type ArtifactKind,
   type AutomationFrequency,
   type AutomationItem,
+  type BlindVerificationRecord,
+  type ChatAttachment,
   type ChatFontScale,
   type ChatMessage,
   type CheckpointFileSummary,
   type CompletedQuestionRecord,
   type ConnectionConfig,
   type ConnectionSaveInput,
+  type McpServerConfig,
+  type McpTransport,
   type ModelCombo,
   type PermissionMode,
   type PlanHandoffRecord,
@@ -114,7 +118,25 @@ export class VatreDatabase {
         default_planner_effort TEXT NOT NULL DEFAULT 'high',
         default_executor_connection_id TEXT NOT NULL DEFAULT 'conn-local-qwen4',
         default_executor_model_id TEXT NOT NULL DEFAULT 'qwen4-35b-a3b',
-        default_executor_effort TEXT NOT NULL DEFAULT 'low'
+        default_executor_effort TEXT NOT NULL DEFAULT 'low',
+        disabled_skill_paths_json TEXT NOT NULL DEFAULT '[]',
+        question_bank_dirs_json TEXT NOT NULL DEFAULT '[]'
+      );
+
+      CREATE TABLE IF NOT EXISTS mcp_servers (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        description TEXT NOT NULL DEFAULT '',
+        transport TEXT NOT NULL DEFAULT 'stdio',
+        builtin_id TEXT,
+        command TEXT,
+        args_json TEXT NOT NULL DEFAULT '[]',
+        url TEXT,
+        enabled INTEGER NOT NULL DEFAULT 1,
+        tool_names_json TEXT NOT NULL DEFAULT '[]',
+        last_status TEXT,
+        last_message TEXT,
+        updated_at INTEGER NOT NULL
       );
 
       CREATE TABLE IF NOT EXISTS model_combos (
@@ -208,6 +230,7 @@ export class VatreDatabase {
         content TEXT NOT NULL,
         quoted_text TEXT,
         referenced_files_json TEXT NOT NULL DEFAULT '[]',
+        attachments_json TEXT NOT NULL DEFAULT '[]',
         reasoning_raw TEXT,
         thinking_segments_json TEXT NOT NULL DEFAULT '[]',
         tool_calls_json TEXT NOT NULL DEFAULT '[]',
@@ -216,6 +239,7 @@ export class VatreDatabase {
         workflow_mode TEXT,
         question_records_json TEXT NOT NULL DEFAULT '[]',
         artifact_ids_json TEXT NOT NULL DEFAULT '[]',
+        blind_verifications_json TEXT NOT NULL DEFAULT '[]',
         usage_json TEXT,
         connection_id TEXT,
         model_id TEXT,
@@ -289,6 +313,8 @@ export class VatreDatabase {
     this.ensureColumn("settings", "default_executor_connection_id", "TEXT NOT NULL DEFAULT 'conn-local-qwen4'");
     this.ensureColumn("settings", "default_executor_model_id", "TEXT NOT NULL DEFAULT 'qwen4-35b-a3b'");
     this.ensureColumn("settings", "default_executor_effort", "TEXT NOT NULL DEFAULT 'low'");
+    this.ensureColumn("settings", "disabled_skill_paths_json", "TEXT NOT NULL DEFAULT '[]'");
+    this.ensureColumn("settings", "question_bank_dirs_json", "TEXT NOT NULL DEFAULT '[]'");
 
     this.ensureColumn("projects", "custom_instructions", "TEXT NOT NULL DEFAULT ''");
     this.ensureColumn("projects", "icon_kind", "TEXT NOT NULL DEFAULT 'folder'");
@@ -317,12 +343,14 @@ export class VatreDatabase {
     this.ensureColumn("messages", "parent_id", "TEXT");
     this.ensureColumn("messages", "quoted_text", "TEXT");
     this.ensureColumn("messages", "referenced_files_json", "TEXT NOT NULL DEFAULT '[]'");
+    this.ensureColumn("messages", "attachments_json", "TEXT NOT NULL DEFAULT '[]'");
     this.ensureColumn("messages", "tool_calls_json", "TEXT NOT NULL DEFAULT '[]'");
     this.ensureColumn("messages", "plan_handoffs_json", "TEXT");
     this.ensureColumn("messages", "agent_steps_json", "TEXT");
     this.ensureColumn("messages", "workflow_mode", "TEXT");
     this.ensureColumn("messages", "question_records_json", "TEXT NOT NULL DEFAULT '[]'");
     this.ensureColumn("messages", "artifact_ids_json", "TEXT NOT NULL DEFAULT '[]'");
+    this.ensureColumn("messages", "blind_verifications_json", "TEXT NOT NULL DEFAULT '[]'");
     this.ensureColumn("messages", "steered", "INTEGER NOT NULL DEFAULT 0");
 
     this.db.exec(`
@@ -530,6 +558,49 @@ export class VatreDatabase {
           now,
         );
     }
+
+    const nowMcp = Date.now();
+    const hasMathSolver = this.db
+      .prepare("SELECT id FROM mcp_servers WHERE id = 'builtin-math-solver'")
+      .get();
+    if (!hasMathSolver) {
+      this.db
+        .prepare(`
+          INSERT INTO mcp_servers (
+            id, name, description, transport, builtin_id, command, args_json, url, enabled,
+            tool_names_json, last_status, last_message, updated_at
+          ) VALUES (?, ?, ?, 'builtin', 'vatre-math-solver', NULL, '[]', NULL, 1, ?, 'ready', ?, ?)
+        `)
+        .run(
+          "builtin-math-solver",
+          "vatre-math-solver (SymPy 1.14)",
+          "内置 Python 3.14 + SymPy 符号计算引擎：高精度验算导数、极值区间、根、定积分与代数等价性。",
+          JSON.stringify(["math_sympy_solve"]),
+          "内置本地求解引擎就绪",
+          nowMcp,
+        );
+    }
+
+    const hasQuestionBank = this.db
+      .prepare("SELECT id FROM mcp_servers WHERE id = 'builtin-question-bank'")
+      .get();
+    if (!hasQuestionBank) {
+      this.db
+        .prepare(`
+          INSERT INTO mcp_servers (
+            id, name, description, transport, builtin_id, command, args_json, url, enabled,
+            tool_names_json, last_status, last_message, updated_at
+          ) VALUES (?, ?, ?, 'builtin', 'vatre-question-bank', NULL, '[]', NULL, 1, ?, 'ready', ?, ?)
+        `)
+        .run(
+          "builtin-question-bank",
+          "vatre-question-bank (本地题库查重)",
+          "CPU 检索本地 SQLite / TeX / Markdown 数学题库并计算相似度、标出原题定位与配图标记。",
+          JSON.stringify(["search_question_bank"]),
+          "内置本地检索工具就绪",
+          nowMcp,
+        );
+    }
   }
 
   getSettings(): AppSettings {
@@ -537,7 +608,7 @@ export class VatreDatabase {
       .prepare(
         `SELECT theme_mode, font_scale, sidebar_collapsed, sidebar_sort_mode, new_session_draft, default_permission_mode,
                 default_dual_model_enabled, default_combo_id, default_planner_connection_id, default_planner_model_id, default_planner_effort,
-                default_executor_connection_id, default_executor_model_id, default_executor_effort
+                default_executor_connection_id, default_executor_model_id, default_executor_effort, question_bank_dirs_json
          FROM settings WHERE id = 1`,
       )
       .get() as Record<string, unknown>;
@@ -556,6 +627,9 @@ export class VatreDatabase {
       defaultExecutorConnectionId: String(row?.default_executor_connection_id || "conn-local-qwen4"),
       defaultExecutorModelId: String(row?.default_executor_model_id || "qwen4-35b-a3b"),
       defaultExecutorEffort: normalizeEffort(row?.default_executor_effort, "low"),
+      questionBankDirs: safeJsonParse<string[]>(row?.question_bank_dirs_json, []).filter(
+        (x) => typeof x === "string" && x.trim().length > 0,
+      ),
     };
   }
 
@@ -582,13 +656,16 @@ export class VatreDatabase {
       defaultExecutorEffort: patch.defaultExecutorEffort
         ? normalizeEffort(patch.defaultExecutorEffort, current.defaultExecutorEffort)
         : current.defaultExecutorEffort,
+      questionBankDirs: Array.isArray(patch.questionBankDirs)
+        ? [...new Set(patch.questionBankDirs.map((d) => d.trim()).filter(Boolean))]
+        : current.questionBankDirs,
     };
     this.db
       .prepare(
         `UPDATE settings SET
            theme_mode = ?, font_scale = ?, sidebar_collapsed = ?, sidebar_sort_mode = ?, new_session_draft = ?, default_permission_mode = ?,
            default_dual_model_enabled = ?, default_combo_id = ?, default_planner_connection_id = ?, default_planner_model_id = ?, default_planner_effort = ?,
-           default_executor_connection_id = ?, default_executor_model_id = ?, default_executor_effort = ?
+           default_executor_connection_id = ?, default_executor_model_id = ?, default_executor_effort = ?, question_bank_dirs_json = ?
          WHERE id = 1`,
       )
       .run(
@@ -606,6 +683,7 @@ export class VatreDatabase {
         next.defaultExecutorConnectionId,
         next.defaultExecutorModelId,
         next.defaultExecutorEffort,
+        JSON.stringify(next.questionBankDirs),
       );
 
     const syncClauses: string[] = [];
@@ -823,6 +901,112 @@ export class VatreDatabase {
 
   deleteAutomation(id: string): void {
     this.db.prepare("DELETE FROM automations WHERE id = ?").run(id);
+  }
+
+  // ---- 技能启停与 MCP 服务管理 ----
+
+  listDisabledSkillPaths(): string[] {
+    const row = this.db
+      .prepare("SELECT disabled_skill_paths_json FROM settings WHERE id = 1")
+      .get() as { disabled_skill_paths_json?: string } | undefined;
+    return safeJsonParse<string[]>(row?.disabled_skill_paths_json, []);
+  }
+
+  setSkillEnabled(skillPath: string, enabled: boolean): string[] {
+    const cur = new Set(this.listDisabledSkillPaths());
+    if (enabled) cur.delete(skillPath);
+    else cur.add(skillPath);
+    const next = [...cur];
+    this.db
+      .prepare("UPDATE settings SET disabled_skill_paths_json = ? WHERE id = 1")
+      .run(JSON.stringify(next));
+    return next;
+  }
+
+  listMcpServers(): McpServerConfig[] {
+    const rows = this.db
+      .prepare("SELECT * FROM mcp_servers ORDER BY CASE WHEN transport = 'builtin' THEN 0 ELSE 1 END, updated_at DESC")
+      .all() as Array<Record<string, unknown>>;
+    return rows.map(rowToMcpServer);
+  }
+
+  getMcpServer(id: string): McpServerConfig | undefined {
+    const row = this.db.prepare("SELECT * FROM mcp_servers WHERE id = ?").get(id) as
+      | Record<string, unknown>
+      | undefined;
+    return row ? rowToMcpServer(row) : undefined;
+  }
+
+  upsertMcpServer(input: {
+    id: string;
+    name: string;
+    description?: string;
+    transport: McpTransport;
+    builtinId?: "vatre-math-solver" | "vatre-question-bank";
+    command?: string;
+    args?: string[];
+    url?: string;
+    enabled: boolean;
+    toolNames?: string[];
+    lastStatus?: "ready" | "error";
+    lastMessage?: string;
+  }): McpServerConfig {
+    const now = Date.now();
+    const existing = this.getMcpServer(input.id);
+    if (existing) {
+      this.db
+        .prepare(`
+          UPDATE mcp_servers SET
+            name = ?, description = ?, transport = ?, command = ?, args_json = ?, url = ?,
+            enabled = ?, tool_names_json = ?, last_status = ?, last_message = ?, updated_at = ?
+          WHERE id = ?
+        `)
+        .run(
+          existing.transport === "builtin" ? existing.name : input.name,
+          input.description ?? existing.description,
+          existing.transport,
+          existing.transport === "builtin" ? null : (input.command ?? existing.command ?? null),
+          JSON.stringify(input.args ?? existing.args ?? []),
+          existing.transport === "builtin" ? null : (input.url ?? existing.url ?? null),
+          input.enabled ? 1 : 0,
+          JSON.stringify(input.toolNames ?? existing.toolNames),
+          input.lastStatus ?? existing.lastStatus ?? null,
+          input.lastMessage ?? existing.lastMessage ?? null,
+          now,
+          input.id,
+        );
+    } else {
+      this.db
+        .prepare(`
+          INSERT INTO mcp_servers (
+            id, name, description, transport, builtin_id, command, args_json, url,
+            enabled, tool_names_json, last_status, last_message, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `)
+        .run(
+          input.id,
+          input.name,
+          input.description ?? "",
+          input.transport,
+          input.builtinId ?? null,
+          input.command ?? null,
+          JSON.stringify(input.args ?? []),
+          input.url ?? null,
+          input.enabled ? 1 : 0,
+          JSON.stringify(input.toolNames ?? []),
+          input.lastStatus ?? null,
+          input.lastMessage ?? null,
+          now,
+        );
+    }
+    return this.getMcpServer(input.id)!;
+  }
+
+  deleteMcpServer(id: string): boolean {
+    const existing = this.getMcpServer(id);
+    if (!existing || existing.transport === "builtin") return false;
+    const res = this.db.prepare("DELETE FROM mcp_servers WHERE id = ?").run(id);
+    return res.changes > 0;
   }
 
   listConnections(): ConnectionConfig[] {
@@ -1447,12 +1631,12 @@ export class VatreDatabase {
     this.db
       .prepare(`
         INSERT INTO messages (
-          id, session_id, parent_id, role, content, quoted_text, referenced_files_json,
+          id, session_id, parent_id, role, content, quoted_text, referenced_files_json, attachments_json,
           reasoning_raw, thinking_segments_json, tool_calls_json, plan_handoffs_json, agent_steps_json,
-          workflow_mode, question_records_json, artifact_ids_json,
+          workflow_mode, question_records_json, artifact_ids_json, blind_verifications_json,
           usage_json, connection_id, model_id, reasoning_effort, status, steered, error_text,
           created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `)
       .run(
         msg.id,
@@ -1462,6 +1646,7 @@ export class VatreDatabase {
         msg.content,
         msg.quotedText ?? null,
         JSON.stringify(msg.referencedFiles ?? []),
+        JSON.stringify(msg.attachments ?? []),
         msg.reasoningRaw ?? null,
         JSON.stringify(msg.thinkingSegments),
         JSON.stringify(msg.toolCalls ?? []),
@@ -1470,6 +1655,7 @@ export class VatreDatabase {
         msg.workflowMode ?? null,
         JSON.stringify(msg.questionRecords ?? []),
         JSON.stringify(msg.artifactIds ?? []),
+        JSON.stringify(msg.blindVerifications ?? []),
         msg.usage ? JSON.stringify(msg.usage) : null,
         msg.connectionId ?? null,
         msg.modelId ?? null,
@@ -1490,6 +1676,7 @@ export class VatreDatabase {
           content = ?, reasoning_raw = ?, thinking_segments_json = ?,
           tool_calls_json = ?, plan_handoffs_json = ?, agent_steps_json = ?,
           workflow_mode = ?, question_records_json = ?, artifact_ids_json = ?,
+          blind_verifications_json = ?,
           usage_json = ?, status = ?, steered = ?, error_text = ?, updated_at = ?
         WHERE id = ?
       `)
@@ -1503,6 +1690,7 @@ export class VatreDatabase {
         msg.workflowMode ?? null,
         JSON.stringify(msg.questionRecords ?? []),
         JSON.stringify(msg.artifactIds ?? []),
+        JSON.stringify(msg.blindVerifications ?? []),
         msg.usage ? JSON.stringify(msg.usage) : null,
         msg.status,
         msg.steered ? 1 : 0,
@@ -1511,6 +1699,16 @@ export class VatreDatabase {
         msg.id,
       );
     this.touchSession(msg.sessionId, msg.updatedAt);
+  }
+
+  updateMessageBlindVerifications(
+    messageId: string,
+    records: BlindVerificationRecord[],
+  ): void {
+    const now = Date.now();
+    this.db
+      .prepare("UPDATE messages SET blind_verifications_json = ?, updated_at = ? WHERE id = ?")
+      .run(JSON.stringify(records), now, messageId);
   }
 
   // ---- 模型用量账本（Codex 式多维聚合） ----
@@ -2127,6 +2325,8 @@ function rowToMessage(row: Record<string, unknown>): ChatMessage {
     : undefined;
   const questionRecords = safeJsonParse<CompletedQuestionRecord[]>(row.question_records_json, []);
   const artifactIds = safeJsonParse<string[]>(row.artifact_ids_json, []);
+  const attachments = safeJsonParse<ChatAttachment[]>(row.attachments_json, []);
+  const blindVerifications = safeJsonParse<BlindVerificationRecord[]>(row.blind_verifications_json, []);
   return {
     id: String(row.id),
     sessionId: String(row.session_id),
@@ -2135,6 +2335,7 @@ function rowToMessage(row: Record<string, unknown>): ChatMessage {
     content: String(row.content),
     quotedText: row.quoted_text == null ? undefined : String(row.quoted_text),
     referencedFiles: safeJsonParse<string[]>(row.referenced_files_json, []),
+    ...(attachments.length > 0 ? { attachments } : {}),
     reasoningRaw: row.reasoning_raw == null ? undefined : String(row.reasoning_raw),
     thinkingSegments: safeJsonParse<ThinkingSegment[]>(row.thinking_segments_json, []),
     toolCalls: safeJsonParse<ToolCallRecord[]>(row.tool_calls_json, []),
@@ -2143,6 +2344,7 @@ function rowToMessage(row: Record<string, unknown>): ChatMessage {
     ...(row.workflow_mode ? { workflowMode: normalizeWorkflowMode(row.workflow_mode) } : {}),
     ...(questionRecords.length > 0 ? { questionRecords } : {}),
     ...(artifactIds.length > 0 ? { artifactIds } : {}),
+    ...(blindVerifications.length > 0 ? { blindVerifications } : {}),
     usage: row.usage_json ? safeJsonParse<TurnUsage | undefined>(row.usage_json, undefined) : undefined,
     connectionId: row.connection_id == null ? undefined : String(row.connection_id),
     modelId: row.model_id == null ? undefined : String(row.model_id),
@@ -2152,6 +2354,32 @@ function rowToMessage(row: Record<string, unknown>): ChatMessage {
     errorText: row.error_text == null ? undefined : String(row.error_text),
     createdAt: Number(row.created_at),
     updatedAt: Number(row.updated_at),
+  };
+}
+
+function rowToMcpServer(row: Record<string, unknown>): McpServerConfig {
+  const tRaw = String(row.transport ?? "stdio");
+  const transport: McpTransport =
+    tRaw === "builtin" || tRaw === "http" ? tRaw : "stdio";
+  const bRaw = row.builtin_id == null ? undefined : String(row.builtin_id);
+  const builtinId =
+    bRaw === "vatre-math-solver" || bRaw === "vatre-question-bank" ? bRaw : undefined;
+  return {
+    id: String(row.id),
+    name: String(row.name),
+    description: row.description == null ? "" : String(row.description),
+    transport,
+    ...(builtinId ? { builtinId } : {}),
+    ...(row.command != null ? { command: String(row.command) } : {}),
+    args: safeJsonParse<string[]>(row.args_json, []),
+    ...(row.url != null ? { url: String(row.url) } : {}),
+    enabled: Boolean(row.enabled),
+    toolNames: safeJsonParse<string[]>(row.tool_names_json, []),
+    ...(row.last_status === "ready" || row.last_status === "error"
+      ? { lastStatus: row.last_status }
+      : {}),
+    ...(row.last_message != null ? { lastMessage: String(row.last_message) } : {}),
+    updatedAt: Number(row.updated_at ?? Date.now()),
   };
 }
 

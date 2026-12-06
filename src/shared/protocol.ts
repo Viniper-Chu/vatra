@@ -36,13 +36,35 @@ export type WorkspaceToolName =
   | "edit_file"
   | "run_command";
 
+export type MathAndMcpToolName =
+  | "math_sympy_solve"
+  | "search_question_bank"
+  | "mcp_call_tool";
+
+export type ExecutableToolName = WorkspaceToolName | MathAndMcpToolName;
+
 export type AgentCoordinationToolName =
   | "exit_plan_mode"
   | "enter_plan_mode"
   | "ask_user_question"
   | "publish_artifact"
   | "update_goal_state";
-export type AgentToolName = WorkspaceToolName | AgentCoordinationToolName;
+export type AgentToolName = ExecutableToolName | AgentCoordinationToolName;
+
+export type AttachmentKind = "image" | "pdf" | "docx" | "text";
+
+export interface ChatAttachment {
+  id: string;
+  name: string;
+  mimeType: string;
+  kind: AttachmentKind;
+  sizeBytes: number;
+  storagePath?: string;
+  previewDataUrl?: string;
+  extractedText?: string;
+  pageCount?: number;
+  formulaCount?: number;
+}
 
 export interface UserQuestionOption {
   id: string;
@@ -173,7 +195,7 @@ export type ApprovalDecision = "approve_once" | "approve_session" | "deny";
 
 export interface ToolCallRecord {
   id: string;
-  name: WorkspaceToolName;
+  name: ExecutableToolName;
   argsJson: string;
   title: string;
   target: string;
@@ -204,7 +226,7 @@ export interface PendingToolApproval {
   sessionId: string;
   messageId: string;
   toolCallId: string;
-  toolName: WorkspaceToolName;
+  toolName: ExecutableToolName;
   title: string;
   target: string;
   preview: string;
@@ -278,6 +300,7 @@ export interface AppSettings {
   defaultExecutorConnectionId: string;
   defaultExecutorModelId: string;
   defaultExecutorEffort: ReasoningEffort;
+  questionBankDirs: string[];
 }
 
 export interface ModelCombo {
@@ -335,6 +358,49 @@ export interface DiscoveredSkillItem {
   description: string;
   scope: "builtin" | "workspace" | "user";
   filePath: string;
+  enabled: boolean;
+  editable: boolean;
+}
+
+export type McpTransport = "builtin" | "stdio" | "http";
+
+export interface McpServerConfig {
+  id: string;
+  name: string;
+  description: string;
+  transport: McpTransport;
+  builtinId?: "vatre-math-solver" | "vatre-question-bank";
+  command?: string;
+  args?: string[];
+  url?: string;
+  enabled: boolean;
+  toolNames: string[];
+  lastStatus?: "ready" | "error";
+  lastMessage?: string;
+  updatedAt: number;
+}
+
+export interface QuestionBankHit {
+  id: string;
+  sourcePath: string;
+  locator: string;
+  snippet: string;
+  answerSnippet?: string;
+  similarity: number;
+  visual: boolean;
+  format: "sqlite" | "json" | "tex" | "markdown";
+}
+
+export interface BlindVerificationRecord {
+  id: string;
+  status: "running" | "matched" | "diverged" | "error";
+  verifierModelLabel: string;
+  reasoning: string;
+  blindAnswer: string;
+  comparisonSummary: string;
+  sympySummary?: string;
+  startedAt: number;
+  completedAt?: number;
 }
 
 export type UsageRangeKey = "1d" | "7d" | "30d" | "all";
@@ -486,6 +552,7 @@ export interface ChatMessage {
   content: string;
   quotedText?: string;
   referencedFiles?: string[];
+  attachments?: ChatAttachment[];
   reasoningRaw?: string;
   thinkingSegments: ThinkingSegment[];
   toolCalls: ToolCallRecord[];
@@ -494,6 +561,7 @@ export interface ChatMessage {
   workflowMode?: WorkflowMode;
   questionRecords?: CompletedQuestionRecord[];
   artifactIds?: string[];
+  blindVerifications?: BlindVerificationRecord[];
   usage?: TurnUsage;
   connectionId?: string;
   modelId?: string;
@@ -568,6 +636,14 @@ export const RPC_METHODS = [
   "automations.save",
   "automations.delete",
   "extensions.list",
+  "extensions.toggleSkill",
+  "extensions.readRule",
+  "extensions.saveRuleOrSkill",
+  "mcp.save",
+  "mcp.delete",
+  "mcp.probe",
+  "attachments.ingest",
+  "questionBank.search",
   "connections.save",
   "connections.delete",
   "connections.test",
@@ -605,6 +681,7 @@ export const RPC_METHODS = [
   "chat.editAndResend",
   "chat.switchBranch",
   "chat.resumeInterrupted",
+  "chat.blindVerify",
 ] as const;
 
 export type RpcMethod = (typeof RPC_METHODS)[number];
@@ -667,6 +744,81 @@ export interface VatreRpcMap {
     params: { workspaceDir?: string | null };
     result: {
       skills: DiscoveredSkillItem[];
+      mcpServers: McpServerConfig[];
+    };
+  };
+  "extensions.toggleSkill": {
+    params: { skillPath: string; enabled: boolean; workspaceDir?: string | null };
+    result: {
+      skills: DiscoveredSkillItem[];
+    };
+  };
+  "extensions.readRule": {
+    params: { workspaceDir: string | null };
+    result: {
+      filePath: string | null;
+      content: string;
+      exists: boolean;
+    };
+  };
+  "extensions.saveRuleOrSkill": {
+    params: {
+      targetKind: "rule" | "skill";
+      workspaceDir: string;
+      name?: string;
+      description?: string;
+      content: string;
+    };
+    result: {
+      filePath: string;
+      skills: DiscoveredSkillItem[];
+    };
+  };
+  "mcp.save": {
+    params: {
+      id?: string;
+      name: string;
+      description?: string;
+      transport: McpTransport;
+      command?: string;
+      args?: string[];
+      url?: string;
+      enabled: boolean;
+    };
+    result: {
+      server: McpServerConfig;
+      mcpServers: McpServerConfig[];
+    };
+  };
+  "mcp.delete": {
+    params: { id: string };
+    result: {
+      deletedId: string;
+      mcpServers: McpServerConfig[];
+    };
+  };
+  "mcp.probe": {
+    params: { id: string; workspaceDir?: string | null };
+    result: {
+      ok: boolean;
+      server: McpServerConfig;
+      mcpServers: McpServerConfig[];
+    };
+  };
+  "attachments.ingest": {
+    params: { name: string; mimeType: string; base64Data: string };
+    result: ChatAttachment;
+  };
+  "questionBank.search": {
+    params: {
+      query: string;
+      sessionId?: string | null;
+      workspaceDir?: string | null;
+      limit?: number;
+    };
+    result: {
+      hits: QuestionBankHit[];
+      searchedDirs: string[];
     };
   };
   "connections.save": {
@@ -902,7 +1054,13 @@ export interface VatreRpcMap {
     };
   };
   "chat.send": {
-    params: { sessionId: string; content: string; quotedText?: string; workflowMode?: WorkflowMode };
+    params: {
+      sessionId: string;
+      content: string;
+      quotedText?: string;
+      workflowMode?: WorkflowMode;
+      attachments?: ChatAttachment[];
+    };
     result: {
       runId: string;
       sessionId: string;
@@ -932,6 +1090,7 @@ export interface VatreRpcMap {
       queueItemId?: string;
       quotedText?: string;
       workflowMode?: WorkflowMode;
+      attachments?: ChatAttachment[];
     };
     result: {
       runId: string;
@@ -966,6 +1125,10 @@ export interface VatreRpcMap {
       sessionId: string;
       assistantMessageId: string;
     };
+  };
+  "chat.blindVerify": {
+    params: { sessionId: string; assistantMessageId: string };
+    result: BlindVerificationRecord;
   };
 }
 
@@ -1088,6 +1251,12 @@ export type ChatStreamEvent =
       sessionId: string;
       goalState: SessionGoalState | null;
       workflowMode: WorkflowMode;
+    }
+  | {
+      type: "blind.updated";
+      sessionId: string;
+      messageId: string;
+      verification: BlindVerificationRecord;
     }
   | {
       type: "checkpoint.created";

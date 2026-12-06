@@ -7,8 +7,9 @@ import type {
 } from "../../shared/protocol";
 import { readSseFrames } from "./sse-reader";
 import {
-  formatUserMessageTextForProvider,
+  extractMultimodalPayload,
   readHttpErrorText,
+  resolveModelSupportsVision,
   trimBaseUrl,
   VATRE_BASE_SYSTEM_PROMPT,
   type ProtocolAdapter,
@@ -18,6 +19,7 @@ import {
 
 type AnthropicContentBlock =
   | { type: "text"; text: string }
+  | { type: "image"; source: { type: "base64"; media_type: string; data: string } }
   | { type: "tool_use"; id: string; name: string; input: Record<string, unknown> }
   | { type: "tool_result"; tool_use_id: string; content: string; is_error?: boolean };
 
@@ -64,6 +66,7 @@ function safeJsonObject(raw: string): Record<string, unknown> {
 function toAnthropicMessages(
   history: ChatMessage[],
   includeTools: boolean,
+  supportsVision: boolean,
 ): Array<{ role: "user" | "assistant"; content: string | AnthropicContentBlock[] }> {
   const out: Array<{ role: "user" | "assistant"; content: AnthropicContentBlock[] }> = [];
 
@@ -79,8 +82,22 @@ function toAnthropicMessages(
 
   for (const msg of history) {
     if (msg.role === "user") {
-      const text = formatUserMessageTextForProvider(msg).trim();
-      if (text) pushBlocks("user", [{ type: "text", text }]);
+      const payload = extractMultimodalPayload(msg, supportsVision);
+      const userBlocks: AnthropicContentBlock[] = [];
+      for (const img of payload.images) {
+        userBlocks.push({
+          type: "image",
+          source: {
+            type: "base64",
+            media_type: img.mimeType,
+            data: img.base64Data,
+          },
+        });
+      }
+      if (payload.text.trim()) {
+        userBlocks.push({ type: "text", text: payload.text.trim() });
+      }
+      if (userBlocks.length > 0) pushBlocks("user", userBlocks);
       continue;
     }
 
@@ -140,13 +157,14 @@ export const anthropicAdapter: ProtocolAdapter = {
       ? `${VATRE_BASE_SYSTEM_PROMPT}\n\n${extraSystemPrompt.trim()}`
       : VATRE_BASE_SYSTEM_PROMPT;
     const hasTools = Boolean(tools && tools.length > 0);
+    const supportsVision = resolveModelSupportsVision(connection, modelId);
 
     const body: Record<string, unknown> = {
       model: modelId,
       max_tokens: 8192,
       stream: true,
       system: [{ type: "text", text: systemText }],
-      messages: toAnthropicMessages(messages, hasTools),
+      messages: toAnthropicMessages(messages, hasTools, supportsVision),
       ...(hasTools
         ? {
             tools: tools!.map((t) => ({

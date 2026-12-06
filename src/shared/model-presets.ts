@@ -36,6 +36,17 @@ export interface ModelDescriptor {
   supportedEfforts: ReasoningEffort[];
   contextTokens?: number;
   maxOutputTokens?: number;
+  supportsVision?: boolean;
+}
+
+export function modelSupportsVision(modelId: string, modelMeta?: ModelDescriptor): boolean {
+  if (modelMeta?.supportsVision !== undefined) {
+    return modelMeta.supportsVision;
+  }
+  const lower = modelId.toLowerCase();
+  return /gpt-4o|gpt-4\.1|gpt-5|o4-mini|o3|claude-3|claude-sonnet-4|claude-opus-4|gemini-|grok-4|qwen.*vl/u.test(
+    lower,
+  );
 }
 
 export interface VendorPreset {
@@ -110,16 +121,19 @@ export const VENDOR_PRESETS: Record<VendorPresetId, VendorPreset> = {
         id: "gpt-5",
         label: "GPT-5",
         supportedEfforts: ["off", "minimal", "low", "medium", "high", "xhigh"],
+        supportsVision: true,
       },
       {
         id: "gpt-4.1",
         label: "GPT-4.1",
         supportedEfforts: ["off"],
+        supportsVision: true,
       },
       {
         id: "o4-mini",
         label: "o4-mini",
         supportedEfforts: ["low", "medium", "high"],
+        supportsVision: true,
       },
     ],
   },
@@ -138,11 +152,13 @@ export const VENDOR_PRESETS: Record<VendorPresetId, VendorPreset> = {
         id: "claude-sonnet-4-6",
         label: "Claude Sonnet 4.6",
         supportedEfforts: ["off", "low", "medium", "high", "max"],
+        supportsVision: true,
       },
       {
         id: "claude-opus-4-6",
         label: "Claude Opus 4.6",
         supportedEfforts: ["off", "low", "medium", "high", "max"],
+        supportsVision: true,
       },
     ],
   },
@@ -161,11 +177,13 @@ export const VENDOR_PRESETS: Record<VendorPresetId, VendorPreset> = {
         id: "gemini-2.5-pro",
         label: "Gemini 2.5 Pro",
         supportedEfforts: ["off", "minimal", "low", "medium", "high"],
+        supportsVision: true,
       },
       {
         id: "gemini-2.5-flash",
         label: "Gemini 2.5 Flash",
         supportedEfforts: ["off", "minimal", "low", "medium", "high"],
+        supportsVision: true,
       },
     ],
   },
@@ -184,6 +202,7 @@ export const VENDOR_PRESETS: Record<VendorPresetId, VendorPreset> = {
         id: "grok-4",
         label: "Grok 4",
         supportedEfforts: ["off", "low", "high"],
+        supportsVision: true,
       },
       {
         id: "grok-3-mini",

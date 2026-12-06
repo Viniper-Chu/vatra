@@ -8,6 +8,7 @@ import {
   PERMISSION_MODES,
   PERMISSION_MODE_DESCRIPTIONS,
   PERMISSION_MODE_LABELS,
+  type ChatAttachment,
   type ChatMessage,
   type ConnectionConfig,
   type LocalModelStatus,
@@ -30,6 +31,7 @@ import {
   FileTextIcon,
   FolderIcon,
   GrillChatIcon,
+  PaperclipIcon,
   QuoteAskIcon,
   RefreshIcon,
   SendArrowIcon,
@@ -107,6 +109,8 @@ interface ComposerProps {
   hasWorkspace: boolean;
   draftText: string;
   quotedText: string | null;
+  attachments: ChatAttachment[];
+  attachmentBusy: boolean;
   queuedMessages: QueuedMessage[];
   branchMessages: ChatMessage[];
   currentModelMeta?: ModelDescriptor;
@@ -114,14 +118,16 @@ interface ComposerProps {
   focusRequestKey?: number;
   onDraftChange: (next: string) => void;
   onClearQuotedText: () => void;
+  onAddAttachments: (files: FileList | File[]) => Promise<void>;
+  onRemoveAttachment: (id: string) => void;
   onUpdateModelConfig: (patch: Partial<DraftModelConfig>) => void;
   onChangePermissionMode: (mode: PermissionMode) => Promise<void>;
   onChangeWorkflowMode: (mode: WorkflowMode) => void;
   onSearchWorkspaceFiles: (query: string) => Promise<{ workspaceRoot: string | null; files: WorkspaceFileItem[] }>;
   onBindDirectoryQuick: () => Promise<void>;
-  onSend: (content: string, quotedText?: string) => Promise<void>;
+  onSend: (content: string, quotedText?: string, attachments?: ChatAttachment[]) => Promise<void>;
   onEnqueue: (content: string) => Promise<void>;
-  onSteer: (content?: string, queueItemId?: string, quotedText?: string) => Promise<void>;
+  onSteer: (content?: string, queueItemId?: string, quotedText?: string, attachments?: ChatAttachment[]) => Promise<void>;
   onRemoveQueued: (queueItemId: string, restoreToInput: boolean) => Promise<void>;
   onClearQueue: () => Promise<void>;
   onStop: () => Promise<void>;
@@ -139,6 +145,8 @@ export const Composer: React.FC<ComposerProps> = ({
   hasWorkspace,
   draftText,
   quotedText,
+  attachments,
+  attachmentBusy,
   queuedMessages,
   branchMessages,
   currentModelMeta,
@@ -146,6 +154,8 @@ export const Composer: React.FC<ComposerProps> = ({
   focusRequestKey,
   onDraftChange,
   onClearQuotedText,
+  onAddAttachments,
+  onRemoveAttachment,
   onUpdateModelConfig,
   onChangePermissionMode,
   onChangeWorkflowMode,
@@ -162,7 +172,6 @@ export const Composer: React.FC<ComposerProps> = ({
 }) => {
   const [modelMenuOpen, setModelMenuOpen] = useState(false);
   const [permMenuOpen, setPermMenuOpen] = useState(false);
-  const [slashMenuOpen, setSlashMenuOpen] = useState(false);
   const [slashIndex, setSlashIndex] = useState(0);
   const [confirmingFullAccess, setConfirmingFullAccess] = useState(false);
   const [probing, setProbing] = useState(false);
@@ -172,10 +181,12 @@ export const Composer: React.FC<ComposerProps> = ({
   const [mentionHasRoot, setMentionHasRoot] = useState(hasWorkspace);
   const [mentionIndex, setMentionIndex] = useState(0);
 
+  const [draggingFiles, setDraggingFiles] = useState(false);
+
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const modelMenuRef = useRef<HTMLDivElement>(null);
   const permMenuRef = useRef<HTMLDivElement>(null);
-  const slashMenuRef = useRef<HTMLDivElement>(null);
   const mentionTimerRef = useRef<number | null>(null);
 
   const resolveConnAndModel = (connId: string, mId: string) => {
@@ -226,9 +237,6 @@ export const Composer: React.FC<ComposerProps> = ({
       if (permMenuRef.current && !permMenuRef.current.contains(e.target as Node)) {
         setPermMenuOpen(false);
       }
-      if (slashMenuRef.current && !slashMenuRef.current.contains(e.target as Node)) {
-        setSlashMenuOpen(false);
-      }
     };
     window.addEventListener("mousedown", closeMenus);
     return () => window.removeEventListener("mousedown", closeMenus);
@@ -254,11 +262,13 @@ export const Composer: React.FC<ComposerProps> = ({
       )
     : SLASH_WORKFLOWS;
   const showSlashFromTyping = Boolean(slashTypedMatch && filteredSlashCommands.length > 0);
-  const showSlashPopover = slashMenuOpen || showSlashFromTyping;
+
+  useEffect(() => {
+    setSlashIndex(0);
+  }, [slashQuery]);
 
   const applySlashCommand = (item: (typeof SLASH_WORKFLOWS)[number]) => {
     onChangeWorkflowMode(item.mode);
-    setSlashMenuOpen(false);
     if (/^\s*\/[a-z-]*$/iu.test(draftText)) {
       onDraftChange("");
     }
@@ -307,13 +317,17 @@ export const Composer: React.FC<ComposerProps> = ({
 
   const submitSend = async () => {
     const trimmed = draftText.trim();
-    if (!trimmed) return;
+    if (!trimmed && attachments.length === 0) return;
     const activeQuote = quotedText ?? undefined;
+    const sendAttachments = [...attachments];
     onDraftChange("");
     onClearQuotedText();
+    for (const a of sendAttachments) {
+      onRemoveAttachment(a.id);
+    }
     setMentionMatch(null);
     try {
-      await onSend(trimmed, activeQuote);
+      await onSend(trimmed, activeQuote, sendAttachments);
     } catch {
       onDraftChange(trimmed);
     }
@@ -333,13 +347,17 @@ export const Composer: React.FC<ComposerProps> = ({
 
   const submitSteer = async () => {
     const trimmed = draftText.trim();
-    if (!trimmed) return;
+    if (!trimmed && attachments.length === 0) return;
     const activeQuote = quotedText ?? undefined;
+    const steerAttachments = [...attachments];
     onDraftChange("");
     onClearQuotedText();
+    for (const a of steerAttachments) {
+      onRemoveAttachment(a.id);
+    }
     setMentionMatch(null);
     try {
-      await onSteer(trimmed, undefined, activeQuote);
+      await onSteer(trimmed, undefined, activeQuote, steerAttachments);
     } catch {
       onDraftChange(trimmed);
     }
@@ -359,7 +377,70 @@ export const Composer: React.FC<ComposerProps> = ({
 
   return (
     <div className="v-composer-dock">
-      <div className="v-composer-shell">
+      <div
+        className="v-composer-shell"
+        data-drag={draggingFiles ? "true" : undefined}
+        onDragOver={(e) => {
+          if (e.dataTransfer?.types?.includes("Files")) {
+            e.preventDefault();
+            setDraggingFiles(true);
+          }
+        }}
+        onDragLeave={() => setDraggingFiles(false)}
+        onDrop={(e) => {
+          setDraggingFiles(false);
+          if (e.dataTransfer?.files && e.dataTransfer.files.length > 0) {
+            e.preventDefault();
+            void onAddAttachments(e.dataTransfer.files);
+          }
+        }}
+      >
+        <input
+          ref={fileInputRef}
+          type="file"
+          multiple
+          accept="image/*,.pdf,.docx,.tex,.md,.txt,.json,.csv"
+          style={{ display: "none" }}
+          onChange={(e) => {
+            if (e.target.files && e.target.files.length > 0) {
+              void onAddAttachments(e.target.files);
+            }
+            e.target.value = "";
+          }}
+        />
+        {showSlashFromTyping ? (
+          <div className="v-popover v-slash-popover" data-origin="bottom-left">
+            {filteredSlashCommands.map((cmd, idx) => {
+              const isSelected = workflowMode === cmd.mode;
+              return (
+                <button
+                  key={cmd.command}
+                  type="button"
+                  className="v-popover-item"
+                  data-active={idx === slashIndex ? "true" : undefined}
+                  style={{ alignItems: "flex-start", padding: "8px 12px" }}
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    applySlashCommand(cmd);
+                  }}
+                >
+                  <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+                    <span style={{ fontWeight: isSelected ? 600 : 500 }}>{cmd.title}</span>
+                    <span style={{ fontSize: 11.5, color: "var(--text-secondary)", lineHeight: 1.45 }}>
+                      {cmd.description}
+                    </span>
+                  </div>
+                  {isSelected ? (
+                    <span style={{ color: "var(--accent)", marginTop: 2 }}>
+                      <CheckIcon size={14} />
+                    </span>
+                  ) : null}
+                </button>
+              );
+            })}
+          </div>
+        ) : null}
+
         {mentionMatch ? (
           <div className="v-popover v-mention-popover v-scroll" data-origin="bottom-left">
             {!mentionHasRoot ? (
@@ -401,6 +482,48 @@ export const Composer: React.FC<ComposerProps> = ({
                 </button>
               ))
             )}
+          </div>
+        ) : null}
+
+        {attachments.length > 0 || attachmentBusy ? (
+          <div className="v-attach-strip">
+            {attachments.map((att) => (
+              <div key={att.id} className="v-attach-chip" title={att.name}>
+                {att.kind === "image" && att.previewDataUrl ? (
+                  <img src={att.previewDataUrl} alt={att.name} className="v-attach-thumb" />
+                ) : (
+                  <span className="v-attach-badge v-tabular">
+                    {att.kind === "pdf" ? "PDF" : att.kind === "docx" ? "DOCX" : "TEXT"}
+                  </span>
+                )}
+                <div className="v-attach-meta">
+                  <span className="v-attach-name">{att.name}</span>
+                  <span className="v-attach-sub v-tabular">
+                    {att.pageCount
+                      ? `${att.pageCount} 页`
+                      : att.formulaCount
+                        ? `含 ${att.formulaCount} 式`
+                        : `${Math.max(1, Math.round(att.sizeBytes / 1024))} KB`}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  className="v-ghost-btn v-icon-btn"
+                  style={{ width: 20, height: 20 }}
+                  title="移除附件"
+                  aria-label="移除附件"
+                  onClick={() => onRemoveAttachment(att.id)}
+                >
+                  <CloseIcon size={11} />
+                </button>
+              </div>
+            ))}
+            {attachmentBusy ? (
+              <div className="v-attach-chip is-loading">
+                <AsymmetricInfinityMark size={13} active />
+                <span style={{ fontSize: 12, color: "var(--text-muted)" }}>正在解析附件…</span>
+              </div>
+            ) : null}
           </div>
         ) : null}
 
@@ -534,8 +657,8 @@ export const Composer: React.FC<ComposerProps> = ({
             isRunning
               ? "生成中：按 Enter 加入待发队列，按 ⌘+Enter 立即引导回答…"
               : hasWorkspace
-                ? "输入消息，或输入 @ 引用工作区文件…"
-                : "输入消息或数学问题…"
+                ? "输入消息，输入 / 调用命令或 @ 引用文件…"
+                : "输入消息或数学问题（输入 / 调用命令）…"
           }
           onChange={(e) => {
             const val = e.target.value;
@@ -545,6 +668,13 @@ export const Composer: React.FC<ComposerProps> = ({
           onClick={(e) => {
             const target = e.target as HTMLTextAreaElement;
             detectMention(target.value, target.selectionStart ?? target.value.length);
+          }}
+          onPaste={(e) => {
+            const files = e.clipboardData?.files;
+            if (files && files.length > 0) {
+              e.preventDefault();
+              void onAddAttachments(files);
+            }
           }}
           onKeyDown={(e) => {
             if (e.nativeEvent.isComposing) return;
@@ -567,7 +697,6 @@ export const Composer: React.FC<ComposerProps> = ({
               }
               if (e.key === "Escape") {
                 e.preventDefault();
-                setSlashMenuOpen(false);
                 onDraftChange("");
                 return;
               }
@@ -598,12 +727,12 @@ export const Composer: React.FC<ComposerProps> = ({
 
             if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
               e.preventDefault();
-              if (!draftText.trim()) return;
+              if (!draftText.trim() && attachments.length === 0) return;
               if (isRunning) void submitSteer();
               else void submitSend();
             } else if (e.key === "Enter" && !e.shiftKey) {
               e.preventDefault();
-              if (!draftText.trim()) return;
+              if (!draftText.trim() && attachments.length === 0) return;
               if (isRunning) void submitEnqueue();
               else void submitSend();
             }
@@ -612,6 +741,18 @@ export const Composer: React.FC<ComposerProps> = ({
 
         <div className="v-composer-bar">
           <div className="v-composer-left">
+            <button
+              type="button"
+              className="v-ghost-btn v-icon-btn"
+              style={{ width: 28, height: 28 }}
+              disabled={attachmentBusy}
+              title="添加图片、PDF、DOCX 或文本附件（支持拖拽/粘贴）"
+              aria-label="添加附件"
+              onClick={() => fileInputRef.current?.click()}
+            >
+              <PaperclipIcon size={14} />
+            </button>
+
             {/* 模型与自定义规划执行组合选择器 */}
             <div ref={modelMenuRef} style={{ position: "relative" }}>
               <button
@@ -947,69 +1088,6 @@ export const Composer: React.FC<ComposerProps> = ({
                 </div>
               ) : null}
             </div>
-
-            {/* 原生斜杠工作流选择器（/plan / /goal / /grill-me） */}
-            <div ref={slashMenuRef} style={{ position: "relative" }}>
-              <button
-                type="button"
-                className="v-ghost-btn v-perm-trigger"
-                data-active={showSlashPopover || workflowMode !== "default" ? "true" : "false"}
-                title="工作流命令（/plan、/goal、/grill-me）"
-                aria-label="选择斜杠工作流模式"
-                onClick={() => {
-                  setModelMenuOpen(false);
-                  setPermMenuOpen(false);
-                  setSlashIndex(0);
-                  setSlashMenuOpen((o) => !o);
-                }}
-              >
-                {workflowMode === "goal" ? (
-                  <TargetGoalIcon size={12} />
-                ) : workflowMode === "grill" ? (
-                  <GrillChatIcon size={12} />
-                ) : (
-                  <CompassPlanIcon size={12} />
-                )}
-                <span>{workflowMode === "default" ? "工作流" : `/${workflowMode === "grill" ? "grill-me" : workflowMode}`}</span>
-              </button>
-
-              {showSlashPopover ? (
-                <div
-                  className="v-popover v-slash-popover"
-                  data-origin="bottom-left"
-                  style={{ bottom: 36, left: 0, width: 344 }}
-                >
-                  {filteredSlashCommands.map((cmd, idx) => {
-                    const isSelected = workflowMode === cmd.mode;
-                    return (
-                      <button
-                        key={cmd.command}
-                        type="button"
-                        className="v-popover-item"
-                        data-active={idx === slashIndex ? "true" : undefined}
-                        style={{ alignItems: "flex-start", padding: "8px 12px" }}
-                        onMouseDown={(e) => {
-                          e.preventDefault();
-                          applySlashCommand(cmd);
-                        }}
-                      >
-                        <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
-                          <span style={{ fontWeight: isSelected ? 600 : 500 }}>{cmd.title}</span>
-                          <span style={{ fontSize: 11.5, color: "var(--text-secondary)", lineHeight: 1.45 }}>
-                            {cmd.description}
-                          </span>
-                        </div>
-                        {isSelected ? (
-                          <span style={{ color: "var(--accent)", marginTop: 2 }}>
-                            <CheckIcon size={14} />
-                          </span>
-                        ) : null}
-                      </button>
-                    );
-                  })}
-                </div>
-              ) : null}
-            </div>
           </div>
 
           <div className="v-composer-right">
@@ -1056,7 +1134,7 @@ export const Composer: React.FC<ComposerProps> = ({
               <button
                 type="button"
                 className="v-send-btn"
-                disabled={!draftText.trim()}
+                disabled={!draftText.trim() && attachments.length === 0}
                 title="发送 (Enter)"
                 aria-label="发送"
                 onClick={() => void submitSend()}

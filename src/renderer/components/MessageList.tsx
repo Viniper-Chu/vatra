@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import type { BranchSiblingInfo } from "../../shared/branch-tree";
 import type {
   ApprovalDecision,
+  BlindVerificationRecord,
   ChatMessage,
   PendingToolApproval,
   PendingUserQuestion,
@@ -18,6 +19,7 @@ import { DerivativeFieldCanvas, STARTER_DERIVATIVE_PROMPT } from "./DerivativeFi
 import {
   ArrowRightMiniIcon,
   AsymmetricInfinityMark,
+  BlindVerifyIcon,
   CheckIcon,
   ChevronIcon,
   ChevronLeftIcon,
@@ -47,6 +49,7 @@ interface MessageListProps {
   modelLabel?: string;
   isRunning: boolean;
   onRegenerate: (assistantMessageId: string) => Promise<void>;
+  onBlindVerify: (assistantMessageId: string) => Promise<void>;
   onEditAndResend: (userMessageId: string, newContent: string) => Promise<void>;
   onSwitchBranch: (targetMessageId: string) => Promise<void>;
   onResumeInterrupted: (assistantMessageId: string) => Promise<void>;
@@ -652,6 +655,24 @@ const UserMessageItem: React.FC<{
         <div className="v-msg-user">{message.content}</div>
       </div>
 
+      {message.attachments && message.attachments.length > 0 ? (
+        <div className="v-msg-attach-row">
+          {message.attachments.map((att) => (
+            <div key={att.id} className="v-msg-attach-chip" title={att.name}>
+              {att.kind === "image" && att.previewDataUrl ? (
+                <img src={att.previewDataUrl} alt={att.name} className="v-msg-attach-img" />
+              ) : null}
+              <span className="v-msg-attach-name">{att.name}</span>
+              {att.pageCount ? (
+                <span className="v-msg-attach-meta v-tabular">{att.pageCount} 页</span>
+              ) : att.formulaCount ? (
+                <span className="v-msg-attach-meta v-tabular">{att.formulaCount} 式</span>
+              ) : null}
+            </div>
+          ))}
+        </div>
+      ) : null}
+
       {message.referencedFiles && message.referencedFiles.length > 0 ? (
         <div className="v-msg-ref-row">
           {message.referencedFiles.map((file) => (
@@ -675,6 +696,76 @@ const UserMessageItem: React.FC<{
   );
 };
 
+const BlindVerificationsBlock: React.FC<{ records: BlindVerificationRecord[] }> = ({
+  records,
+}) => {
+  const [expandedId, setExpandedId] = useState<string | null>(() => records.at(-1)?.id ?? null);
+  const latestId = records.at(-1)?.id ?? null;
+
+  useEffect(() => {
+    if (latestId) setExpandedId(latestId);
+  }, [latestId]);
+
+  if (!records || records.length === 0) return null;
+
+  return (
+    <div className="v-blind-list">
+      {records.map((rec) => {
+        const isOpen = expandedId === rec.id;
+        const badgeLabel =
+          rec.status === "running"
+            ? "独立盲算中"
+            : rec.status === "matched"
+              ? "盲算一致"
+              : rec.status === "diverged"
+                ? "发现分歧"
+                : "复核异常";
+        return (
+          <div key={rec.id} className="v-blind-card" data-status={rec.status}>
+            <button
+              type="button"
+              className="v-ghost-btn v-blind-head"
+              onClick={() => setExpandedId(isOpen ? null : rec.id)}
+            >
+              <ChevronIcon size={12} rotated={isOpen} />
+              {rec.status === "running" ? (
+                <AsymmetricInfinityMark size={14} active />
+              ) : (
+                <BlindVerifyIcon size={13} />
+              )}
+              <span className="v-blind-badge" data-status={rec.status}>
+                {badgeLabel}
+              </span>
+              <span className="v-blind-summary">{rec.comparisonSummary}</span>
+              <span className="v-blind-model v-tabular">{rec.verifierModelLabel}</span>
+            </button>
+
+            {isOpen ? (
+              <div className="v-blind-body">
+                {rec.sympySummary ? (
+                  <pre className="v-tool-output v-scroll" style={{ marginBottom: 8 }}>
+                    SymPy 核验记录：{rec.sympySummary}
+                  </pre>
+                ) : null}
+                {rec.blindAnswer ? (
+                  <div
+                    className="v-prose v-blind-prose"
+                    dangerouslySetInnerHTML={{ __html: renderMarkdownHtml(rec.blindAnswer) }}
+                  />
+                ) : (
+                  <div style={{ fontSize: 12.5, color: "var(--text-muted)" }}>
+                    {rec.reasoning ? rec.reasoning.slice(-360) : "正在独立从零推演原题…"}
+                  </div>
+                )}
+              </div>
+            ) : null}
+          </div>
+        );
+      })}
+    </div>
+  );
+};
+
 const AssistantMessageItem: React.FC<{
   message: ChatMessage;
   branchInfo?: BranchSiblingInfo;
@@ -685,6 +776,7 @@ const AssistantMessageItem: React.FC<{
   isLastAssistant: boolean;
   isRunning: boolean;
   onRegenerate: (assistantMessageId: string) => Promise<void>;
+  onBlindVerify: (assistantMessageId: string) => Promise<void>;
   onSwitchBranch: (targetMessageId: string) => Promise<void>;
   onResumeInterrupted: (assistantMessageId: string) => Promise<void>;
   onRespondApproval: (approvalId: string, decision: ApprovalDecision) => Promise<void>;
@@ -708,6 +800,7 @@ const AssistantMessageItem: React.FC<{
   isLastAssistant,
   isRunning,
   onRegenerate,
+  onBlindVerify,
   onSwitchBranch,
   onResumeInterrupted,
   onRespondApproval,
@@ -719,6 +812,7 @@ const AssistantMessageItem: React.FC<{
   onRestoreCheckpoint,
 }) => {
   const [copiedReply, setCopiedReply] = useState(false);
+  const [blindTriggering, setBlindTriggering] = useState(false);
   const proseRef = useRef<HTMLDivElement>(null);
 
   const renderedHtml = useMemo(() => renderMarkdownHtml(message.content), [message.content]);
@@ -764,7 +858,10 @@ const AssistantMessageItem: React.FC<{
     message.status === "stopped" ||
     message.status === "interrupted" ||
     Boolean(branchInfo) ||
-    Boolean(message.steered);
+    Boolean(message.steered) ||
+    Boolean(message.blindVerifications?.length);
+  const hasRunningBlind =
+    blindTriggering || Boolean(message.blindVerifications?.some((b) => b.status === "running"));
 
   const showApprovalHere = pendingApproval && pendingApproval.messageId === message.id;
   const showQuestionHere = pendingQuestion && pendingQuestion.messageId === message.id;
@@ -892,6 +989,10 @@ const AssistantMessageItem: React.FC<{
         />
       ))}
 
+      {(message.blindVerifications?.length ?? 0) > 0 ? (
+        <BlindVerificationsBlock records={message.blindVerifications!} />
+      ) : null}
+
       {message.status === "error" && message.errorText ? (
         <div className="v-msg-error">{message.errorText}</div>
       ) : null}
@@ -922,6 +1023,27 @@ const AssistantMessageItem: React.FC<{
               onClick={() => void handleCopyReply()}
             >
               {copiedReply ? <CheckIcon size={13} /> : <CopyIcon size={13} />}
+            </button>
+          ) : null}
+
+          {message.content ? (
+            <button
+              type="button"
+              className="v-ghost-btn v-blind-trigger"
+              disabled={isRunning || hasRunningBlind}
+              title="剥离原答案上下文独立盲算重解并比对结论"
+              aria-label="盲算复核"
+              onClick={async () => {
+                setBlindTriggering(true);
+                try {
+                  await onBlindVerify(message.id);
+                } finally {
+                  setBlindTriggering(false);
+                }
+              }}
+            >
+              <BlindVerifyIcon size={13} />
+              <span>{hasRunningBlind ? "盲算中…" : "盲算复核"}</span>
             </button>
           ) : null}
 
@@ -969,6 +1091,7 @@ export const MessageList: React.FC<MessageListProps> = ({
   modelLabel,
   isRunning,
   onRegenerate,
+  onBlindVerify,
   onEditAndResend,
   onSwitchBranch,
   onResumeInterrupted,
@@ -1194,6 +1317,7 @@ export const MessageList: React.FC<MessageListProps> = ({
                 isLastAssistant={msg.id === lastAssistantId}
                 isRunning={isRunning}
                 onRegenerate={onRegenerate}
+                onBlindVerify={onBlindVerify}
                 onSwitchBranch={onSwitchBranch}
                 onResumeInterrupted={onResumeInterrupted}
                 onRespondApproval={onRespondApproval}

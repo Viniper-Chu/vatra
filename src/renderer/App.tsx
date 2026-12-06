@@ -7,6 +7,8 @@ import type {
   ArtifactKind,
   AutomationItem,
   AutomationSaveInput,
+  BlindVerificationRecord,
+  ChatAttachment,
   ChatMessage,
   ChatStreamEvent,
   CheckpointDetail,
@@ -14,6 +16,8 @@ import type {
   ConnectionSaveInput,
   DiscoveredSkillItem,
   LocalModelStatus,
+  McpServerConfig,
+  McpTransport,
   ModelCombo,
   ModelComboSaveInput,
   PermissionMode,
@@ -109,6 +113,33 @@ function upsertArtifact(
     return list.map((a, i) => (i === idx ? incoming : a));
   }
   return [incoming, ...list];
+}
+
+function upsertBlindVerification(
+  list: BlindVerificationRecord[],
+  incoming: BlindVerificationRecord,
+): BlindVerificationRecord[] {
+  const idx = list.findIndex((v) => v.id === incoming.id);
+  if (idx >= 0) {
+    return list.map((v, i) => (i === idx ? incoming : v));
+  }
+  return [...list, incoming];
+}
+
+function readFileAsBase64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const res = typeof reader.result === "string" ? reader.result : "";
+      if (!res) {
+        reject(new Error(`无法读取附件「${file.name}」。`));
+        return;
+      }
+      resolve(res);
+    };
+    reader.onerror = () => reject(new Error(`读取附件「${file.name}」失败。`));
+    reader.readAsDataURL(file);
+  });
 }
 
 function folderBaseName(folderPath: string | null | undefined): string {
@@ -249,6 +280,16 @@ function applyStreamEventToAllMessages(
       return { ...m, usage: event.usage };
     }
 
+    if (event.type === "blind.updated") {
+      return {
+        ...m,
+        blindVerifications: upsertBlindVerification(
+          m.blindVerifications ?? [],
+          event.verification,
+        ),
+      };
+    }
+
     if (event.type === "run.completed" || event.type === "run.stopped" || event.type === "run.error") {
       return event.message;
     }
@@ -273,12 +314,14 @@ export const App: React.FC = () => {
     defaultExecutorConnectionId: "conn-local-qwen4",
     defaultExecutorModelId: "qwen4-35b-a3b",
     defaultExecutorEffort: "low",
+    questionBankDirs: [],
   });
   const [connections, setConnections] = useState<ConnectionConfig[]>([]);
   const [modelStatuses, setModelStatuses] = useState<Record<string, LocalModelStatus>>({});
   const [modelCombos, setModelCombos] = useState<ModelCombo[]>([]);
   const [automations, setAutomations] = useState<AutomationItem[]>([]);
   const [skills, setSkills] = useState<DiscoveredSkillItem[]>([]);
+  const [mcpServers, setMcpServers] = useState<McpServerConfig[]>([]);
   const [skillsLoading, setSkillsLoading] = useState(false);
   const [mainSurface, setMainSurface] = useState<MainSurface>("chat");
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
@@ -286,6 +329,8 @@ export const App: React.FC = () => {
   const [activeSession, setActiveSession] = useState<SessionDetail | null>(null);
   const [draftText, setDraftText] = useState("");
   const [quotedText, setQuotedText] = useState<string | null>(null);
+  const [draftAttachments, setDraftAttachments] = useState<ChatAttachment[]>([]);
+  const [attachmentBusy, setAttachmentBusy] = useState(false);
   const [composerFocusKey, setComposerFocusKey] = useState(0);
 
   const [draftSelection, setDraftSelection] = useState<DraftModelConfig>({
@@ -674,6 +719,7 @@ export const App: React.FC = () => {
       flushDraftImmediate();
       setMainSurface("chat");
       setQuotedText(null);
+      setDraftAttachments([]);
       setWorkspaceMenuOpen(false);
       setSandboxInfo(null);
       setSandboxError(null);
@@ -720,6 +766,7 @@ export const App: React.FC = () => {
     if (sessionId === activeSessionId) return;
     flushDraftImmediate();
     setQuotedText(null);
+    setDraftAttachments([]);
     setWorkspaceMenuOpen(false);
     setSandboxInfo(null);
     setSandboxError(null);
@@ -1084,7 +1131,32 @@ export const App: React.FC = () => {
     [activeSessionId],
   );
 
-  const handleSend = async (content: string, quoteArg?: string) => {
+  const handleAddAttachments = useCallback(async (files: FileList | File[]) => {
+    const arr = Array.from(files);
+    if (arr.length === 0) return;
+    setAttachmentBusy(true);
+    try {
+      const added: ChatAttachment[] = [];
+      for (const file of arr.slice(0, 6)) {
+        const base64Data = await readFileAsBase64(file);
+        const parsed = await callRpc("attachments.ingest", {
+          name: file.name,
+          mimeType: file.type || "application/octet-stream",
+          base64Data,
+        });
+        added.push(parsed);
+      }
+      setDraftAttachments((prev) => [...prev, ...added].slice(0, 8));
+    } finally {
+      setAttachmentBusy(false);
+    }
+  }, []);
+
+  const handleRemoveAttachment = useCallback((id: string) => {
+    setDraftAttachments((prev) => prev.filter((a) => a.id !== id));
+  }, []);
+
+  const handleSend = async (content: string, quoteArg?: string, attachmentsArg?: ChatAttachment[]) => {
     if (draftTimerRef.current !== null) {
       window.clearTimeout(draftTimerRef.current);
       draftTimerRef.current = null;
@@ -1110,6 +1182,7 @@ export const App: React.FC = () => {
       content,
       ...(quoteArg ? { quotedText: quoteArg } : {}),
       ...(activeWorkflow !== "default" ? { workflowMode: activeWorkflow } : {}),
+      ...(attachmentsArg && attachmentsArg.length > 0 ? { attachments: attachmentsArg } : {}),
     });
   };
 
@@ -1119,7 +1192,12 @@ export const App: React.FC = () => {
     await callRpc("chat.enqueue", { sessionId: activeSession.summary.id, content });
   };
 
-  const handleSteer = async (content?: string, queueItemId?: string, quoteArg?: string) => {
+  const handleSteer = async (
+    content?: string,
+    queueItemId?: string,
+    quoteArg?: string,
+    attachmentsArg?: ChatAttachment[],
+  ) => {
     if (!activeSession) return;
     if (!queueItemId) {
       latestDraftRef.current = { sessionId: activeSession.summary.id, text: "" };
@@ -1129,6 +1207,15 @@ export const App: React.FC = () => {
       ...(content !== undefined ? { content } : {}),
       ...(queueItemId !== undefined ? { queueItemId } : {}),
       ...(quoteArg ? { quotedText: quoteArg } : {}),
+      ...(attachmentsArg && attachmentsArg.length > 0 ? { attachments: attachmentsArg } : {}),
+    });
+  };
+
+  const handleBlindVerify = async (assistantMessageId: string) => {
+    if (!activeSession) return;
+    await callRpc("chat.blindVerify", {
+      sessionId: activeSession.summary.id,
+      assistantMessageId,
     });
   };
 
@@ -1445,10 +1532,74 @@ export const App: React.FC = () => {
     try {
       const res = await callRpc("extensions.list", { workspaceDir: dir ?? null });
       setSkills(res.skills);
+      setMcpServers(res.mcpServers ?? []);
     } finally {
       setSkillsLoading(false);
     }
   }, []);
+
+  const handleToggleSkill = async (skillPath: string, enabled: boolean) => {
+    const res = await callRpc("extensions.toggleSkill", {
+      skillPath,
+      enabled,
+      workspaceDir: effectiveWorkspaceDir,
+    });
+    setSkills(res.skills);
+  };
+
+  const handleReadRule = async (workspaceDir: string | null) => {
+    return callRpc("extensions.readRule", { workspaceDir });
+  };
+
+  const handleSaveRuleOrSkill = async (input: {
+    targetKind: "rule" | "skill";
+    workspaceDir: string;
+    name?: string;
+    description?: string;
+    content: string;
+  }) => {
+    const res = await callRpc("extensions.saveRuleOrSkill", input);
+    setSkills(res.skills);
+    return res.filePath;
+  };
+
+  const handleSaveMcp = async (input: {
+    id?: string;
+    name: string;
+    description?: string;
+    transport: McpTransport;
+    command?: string;
+    args?: string[];
+    url?: string;
+    enabled: boolean;
+  }) => {
+    const res = await callRpc("mcp.save", input);
+    setMcpServers(res.mcpServers);
+    return res.server;
+  };
+
+  const handleDeleteMcp = async (id: string) => {
+    const res = await callRpc("mcp.delete", { id });
+    setMcpServers(res.mcpServers);
+  };
+
+  const handleProbeMcp = async (id: string) => {
+    const res = await callRpc("mcp.probe", {
+      id,
+      workspaceDir: effectiveWorkspaceDir,
+    });
+    setMcpServers(res.mcpServers);
+    return res.server;
+  };
+
+  const handleSearchQuestionBank = async (query: string) => {
+    return callRpc("questionBank.search", {
+      query,
+      sessionId: activeSessionId,
+      workspaceDir: effectiveWorkspaceDir,
+      limit: 12,
+    });
+  };
 
   useEffect(() => {
     if (!ready || mainSurface !== "extensions") return;
@@ -1721,9 +1872,21 @@ export const App: React.FC = () => {
         ) : mainSurface === "extensions" ? (
           <ExtensionsView
             skills={skills}
+            mcpServers={mcpServers}
+            questionBankDirs={settings.questionBankDirs}
             loading={skillsLoading}
             workspaceDir={effectiveWorkspaceDir}
             onRefresh={() => refreshExtensions(effectiveWorkspaceDir)}
+            onToggleSkill={handleToggleSkill}
+            onReadRule={handleReadRule}
+            onSaveRuleOrSkill={handleSaveRuleOrSkill}
+            onSaveMcp={handleSaveMcp}
+            onDeleteMcp={handleDeleteMcp}
+            onProbeMcp={handleProbeMcp}
+            onUpdateQuestionBankDirs={(dirs) => void handleUpdateSettings({ questionBankDirs: dirs })}
+            onPickDirectory={pickProjectDirectory}
+            onBindDirectoryQuick={handleQuickBindDirectory}
+            onSearchQuestionBank={handleSearchQuestionBank}
             onBackToChat={() => setMainSurface("chat")}
           />
         ) : (
@@ -1738,6 +1901,7 @@ export const App: React.FC = () => {
               modelLabel={currentModel?.label ?? currentModel?.id}
               isRunning={Boolean(activeSession?.summary.isRunning)}
               onRegenerate={handleRegenerate}
+              onBlindVerify={handleBlindVerify}
               onEditAndResend={handleEditAndResend}
               onSwitchBranch={handleSwitchBranch}
               onResumeInterrupted={handleResumeInterrupted}
@@ -1768,6 +1932,8 @@ export const App: React.FC = () => {
               hasWorkspace={Boolean(effectiveWorkspaceDir)}
               draftText={draftText}
               quotedText={quotedText}
+              attachments={draftAttachments}
+              attachmentBusy={attachmentBusy}
               queuedMessages={activeSession?.queuedMessages ?? []}
               branchMessages={branchView.visibleMessages}
               currentModelMeta={currentModel}
@@ -1775,6 +1941,8 @@ export const App: React.FC = () => {
               focusRequestKey={composerFocusKey}
               onDraftChange={handleDraftChange}
               onClearQuotedText={() => setQuotedText(null)}
+              onAddAttachments={handleAddAttachments}
+              onRemoveAttachment={handleRemoveAttachment}
               onUpdateModelConfig={(patch) => void handleUpdateModelConfig(patch)}
               onChangePermissionMode={handleChangePermissionMode}
               onChangeWorkflowMode={(mode) => void handleChangeWorkflowMode(mode)}

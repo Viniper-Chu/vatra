@@ -7,12 +7,16 @@ import type {
   AgentToolName,
   ApprovalDecision,
   ArtifactKind,
+  BlindVerificationRecord,
+  ChatAttachment,
   ChatMessage,
   ChatStreamEvent,
   CompletedQuestionRecord,
   ConnectionConfig,
+  ExecutableToolName,
   GoalCriterionItem,
   MathCanvasSpec,
+  McpServerConfig,
   PendingToolApproval,
   PendingUserQuestion,
   PlanHandoffRecord,
@@ -29,10 +33,14 @@ import type {
 } from "../shared/protocol";
 import { TurnCheckpointCollector } from "./checkpoint-store";
 import type { VatreDatabase } from "./db";
+import { scanDiscoveredSkills } from "./extensions-store";
 import type { SecretStore } from "./keychain";
 import { probeConnectionStatus, resolveLocalPolicy, type ResolvedLocalPolicy } from "./local-qwen-probe";
+import { executeMathSympySolve, MATH_SYMPY_SOLVE_TOOL_DEF } from "./math-solver";
+import { callExternalMcpTool, MCP_CALL_TOOL_DEF } from "./mcp-client";
 import { getProtocolAdapter } from "./providers";
 import type { ToolSchemaDef } from "./providers/types";
+import { SEARCH_QUESTION_BANK_TOOL_DEF, searchLocalQuestionBank } from "./question-bank";
 import {
   ASK_USER_QUESTION_TOOL_DEF,
   describeToolCall,
@@ -203,12 +211,62 @@ const MAX_AGENT_STEPS = 12;
 const MAX_PLAN_STEPS = 6;
 const MAX_GOAL_ITERATIONS = 3;
 
+function extractLastBoxed(text: string): string | null {
+  const idx = text.lastIndexOf("\\boxed{");
+  if (idx < 0) return null;
+  let depth = 0;
+  let start = idx + "\\boxed{".length;
+  for (let i = start; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === "{") depth++;
+    else if (ch === "}") {
+      if (depth === 0) return text.slice(start, i).trim();
+      depth--;
+    }
+  }
+  return null;
+}
+
+function extractConclusionCandidate(text: string): string | null {
+  const boxed = extractLastBoxed(text);
+  if (boxed) return boxed;
+
+  const lines = text
+    .split(/\r?\n/u)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const line = lines[i];
+    const m = /(?:结论|最终答案|答案|最大值|最小值|解集|取值范围|故)[^：:=]*[：:=]\s*(.+)$/u.exec(line);
+    if (m && m[1]?.trim()) {
+      return m[1].trim().replace(/[。；.;]+$/u, "");
+    }
+  }
+
+  const mathMatches = [...text.matchAll(/\$\$([^$]+)\$\$|\$([^$\n]+)\$/gu)];
+  const lastMath = mathMatches.at(-1);
+  if (lastMath) {
+    return (lastMath[1] || lastMath[2] || "").trim();
+  }
+  return null;
+}
+
+function normalizeComparableAnswer(raw: string): string {
+  return raw
+    .replace(/\$+/gu, "")
+    .replace(/\\(left|right|mathrm|text|displaystyle)/gu, "")
+    .replace(/\\dfrac/gu, "\\frac")
+    .replace(/\s+/gu, "")
+    .toLowerCase();
+}
+
 export class RunManager {
   private readonly activeRuns = new Map<string, ActiveRun>();
   private readonly listeners = new Map<string, Set<(event: ChatStreamEvent) => void>>();
   private readonly pendingApprovals = new Map<string, PendingApprovalEntry>();
   private readonly pendingQuestions = new Map<string, PendingQuestionEntry>();
   private readonly sessionApprovedCategories = new Map<string, Set<string>>();
+  private readonly activeBlindVerifications = new Set<string>();
   private disposed = false;
 
   constructor(
@@ -598,12 +656,19 @@ export class RunManager {
       clearDraft?: boolean;
       quotedText?: string;
       workflowMode?: WorkflowMode;
+      attachments?: ChatAttachment[];
       approvedPlanArtifact?: WorkbenchArtifact;
     },
   ): Promise<{ runId: string; sessionId: string; assistantMessageId: string }> {
-    const trimmed = rawContent.trim();
+    const trimmedRaw = rawContent.trim();
+    const attachments = (opts?.attachments ?? []).filter(Boolean);
+    const trimmed =
+      trimmedRaw ||
+      (attachments.length > 0
+        ? `请结合附带的 ${attachments.map((a) => a.name).join("、")} 进行分析并解答。`
+        : "");
     if (!trimmed) {
-      throw new Error("请输入消息内容后再发送。");
+      throw new Error("请输入消息内容或添加附件后再发送。");
     }
     if (this.activeRuns.has(sessionId)) {
       throw new Error("当前对话正在生成中，可按 Enter 加入队列或按 ⌘+Enter 引导回答。");
@@ -658,6 +723,7 @@ export class RunManager {
       content: trimmed,
       ...(opts?.quotedText?.trim() ? { quotedText: opts.quotedText.trim() } : {}),
       referencedFiles,
+      ...(attachments.length > 0 ? { attachments } : {}),
       thinkingSegments: [],
       toolCalls: [],
       workflowMode: effectiveWorkflow,
@@ -787,7 +853,13 @@ export class RunManager {
 
   async steer(
     sessionId: string,
-    params: { content?: string; queueItemId?: string; quotedText?: string; workflowMode?: WorkflowMode },
+    params: {
+      content?: string;
+      queueItemId?: string;
+      quotedText?: string;
+      workflowMode?: WorkflowMode;
+      attachments?: ChatAttachment[];
+    },
   ): Promise<{ runId: string; sessionId: string; assistantMessageId: string }> {
     let text = "";
     if (params.queueItemId) {
@@ -800,7 +872,7 @@ export class RunManager {
       this.emit({ type: "queue.updated", sessionId, queuedMessages });
     } else {
       text = (params.content ?? "").trim();
-      if (!text) {
+      if (!text && !(params.attachments && params.attachments.length > 0)) {
         throw new Error("请输入引导指令后再发送。");
       }
       this.db.saveDraft(sessionId, "");
@@ -830,6 +902,7 @@ export class RunManager {
       clearDraft: false,
       ...(params.quotedText ? { quotedText: params.quotedText } : {}),
       ...(params.workflowMode ? { workflowMode: params.workflowMode } : {}),
+      ...(params.attachments?.length ? { attachments: params.attachments } : {}),
     });
   }
 
@@ -1391,6 +1464,230 @@ export class RunManager {
     };
   }
 
+  private buildStage4RuntimeContext(
+    workspaceRoot: string | null,
+    projectCustomInstructions?: string,
+  ): {
+    extraSystemPrompt?: string;
+    stage4ReadOnlyTools: ToolSchemaDef[];
+    stage4AllTools: ToolSchemaDef[];
+    mcpServers: McpServerConfig[];
+  } {
+    const promptBlocks: string[] = [];
+    const baseInstr = loadWorkspaceInstructions(workspaceRoot, projectCustomInstructions);
+    if (baseInstr) promptBlocks.push(baseInstr);
+
+    const enabledSkills = scanDiscoveredSkills(this.db, workspaceRoot)
+      .filter((s) => s.enabled)
+      .sort((a, b) => {
+        const rank = { workspace: 0, builtin: 1, user: 2 } as const;
+        return rank[a.scope] - rank[b.scope];
+      })
+      .slice(0, 16);
+
+    if (enabledSkills.length > 0) {
+      const skillLines = enabledSkills.map(
+        (s) => `- **${s.name}** (${s.scope}): ${s.description.slice(0, 140)}`,
+      );
+      promptBlocks.push(`[已激活技能清单]\n${skillLines.join("\n")}`);
+    }
+
+    const settings = this.db.getSettings();
+    const mcpServers = this.db.listMcpServers();
+    const stage4ReadOnlyTools: ToolSchemaDef[] = [];
+    const stage4AllTools: ToolSchemaDef[] = [];
+
+    const mathSolverOn = mcpServers.some(
+      (s) => s.builtinId === "vatre-math-solver" && s.enabled,
+    );
+    if (mathSolverOn) {
+      stage4ReadOnlyTools.push(MATH_SYMPY_SOLVE_TOOL_DEF);
+      stage4AllTools.push(MATH_SYMPY_SOLVE_TOOL_DEF);
+    }
+
+    const questionBankOn = mcpServers.some(
+      (s) => s.builtinId === "vatre-question-bank" && s.enabled,
+    );
+    const hasSearchDirs = settings.questionBankDirs.length > 0 || Boolean(workspaceRoot);
+    if (questionBankOn && hasSearchDirs) {
+      stage4ReadOnlyTools.push(SEARCH_QUESTION_BANK_TOOL_DEF);
+      stage4AllTools.push(SEARCH_QUESTION_BANK_TOOL_DEF);
+    }
+
+    const readyExternalMcps = mcpServers.filter(
+      (s) => s.transport !== "builtin" && s.enabled && s.toolNames.length > 0,
+    );
+    if (readyExternalMcps.length > 0) {
+      stage4AllTools.push(MCP_CALL_TOOL_DEF);
+      const mcpLines = readyExternalMcps.map(
+        (s) => `- 服务 ID \`${s.id}\`（${s.name}）：暴露工具 ${s.toolNames.join("、")}`,
+      );
+      promptBlocks.push(`[已就绪外部 MCP 服务]\n${mcpLines.join("\n")}`);
+    }
+
+    return {
+      extraSystemPrompt: promptBlocks.length > 0 ? promptBlocks.join("\n\n") : undefined,
+      stage4ReadOnlyTools,
+      stage4AllTools,
+      mcpServers,
+    };
+  }
+
+  private async executeStage4ToolCall(opts: {
+    sessionId: string;
+    assistantMessage: ChatMessage;
+    workspaceRoot: string | null;
+    call: { id: string; name: ExecutableToolName; argsJson: string };
+    controller: AbortController;
+    maybeFlush: (force?: boolean) => void;
+  }): Promise<AgentStepRecord["toolCalls"][number]> {
+    const { sessionId, assistantMessage, workspaceRoot, call, controller, maybeFlush } = opts;
+    const args = safeParseToolJson(call.argsJson);
+    const isExternalMcp = call.name === "mcp_call_tool";
+    const title =
+      call.name === "math_sympy_solve"
+        ? `SymPy 符号验算（${String(args.operation ?? "simplify")}）`
+        : call.name === "search_question_bank"
+          ? `检索本地题库「${String(args.query ?? "").slice(0, 24)}」`
+          : `调用 MCP 工具 ${String(args.toolName ?? "")}`;
+
+    const record: ToolCallRecord = {
+      id: call.id,
+      name: call.name,
+      argsJson: call.argsJson,
+      title,
+      target:
+        call.name === "math_sympy_solve"
+          ? String(args.expression ?? "").slice(0, 60)
+          : call.name === "search_question_bank"
+            ? String(args.query ?? "").slice(0, 60)
+            : `${String(args.serverId ?? "")}:${String(args.toolName ?? "")}`,
+      riskLevel: isExternalMcp ? "command" : "read",
+      status: "running",
+      startedAt: Date.now(),
+    };
+    assistantMessage.toolCalls.push(record);
+    this.emit({
+      type: "tool.started",
+      sessionId,
+      messageId: assistantMessage.id,
+      toolCall: { ...record },
+    });
+
+    if (isExternalMcp) {
+      const latestSession = this.db.getSessionSummary(sessionId, this.runningSessionIds());
+      const permMode = latestSession?.permissionMode ?? "ask";
+      const approvedCats = this.sessionApprovedCategories.get(sessionId);
+      if (needsUserApproval(permMode, "command", undefined, approvedCats)) {
+        record.status = "awaiting_approval";
+        this.emit({
+          type: "tool.started",
+          sessionId,
+          messageId: assistantMessage.id,
+          toolCall: { ...record },
+        });
+        maybeFlush(true);
+        const decision = await this.waitForUserApproval(
+          sessionId,
+          assistantMessage.id,
+          record,
+          `MCP 服务：${String(args.serverId ?? "")}\n工具名：${String(args.toolName ?? "")}\n参数：\n${JSON.stringify(args.arguments ?? {}, null, 2)}`,
+          controller.signal,
+        );
+        if (controller.signal.aborted) {
+          throw new DOMException("Aborted", "AbortError");
+        }
+        if (decision === "deny") {
+          record.status = "denied";
+          record.isError = true;
+          record.output = "用户拒绝执行外部 MCP 工具调用。";
+          record.endedAt = Date.now();
+          this.emit({
+            type: "tool.completed",
+            sessionId,
+            messageId: assistantMessage.id,
+            toolCall: { ...record },
+          });
+          return {
+            id: call.id,
+            name: call.name,
+            argsJson: call.argsJson,
+            output: record.output,
+            isError: true,
+          };
+        }
+        if (decision === "approve_session") {
+          let set = this.sessionApprovedCategories.get(sessionId);
+          if (!set) {
+            set = new Set<string>();
+            this.sessionApprovedCategories.set(sessionId, set);
+          }
+          set.add("command");
+        }
+        record.status = "running";
+        this.emit({
+          type: "tool.started",
+          sessionId,
+          messageId: assistantMessage.id,
+          toolCall: { ...record },
+        });
+      }
+    }
+
+    let execRes: { output: string; isError?: boolean };
+    if (call.name === "math_sympy_solve") {
+      execRes = await executeMathSympySolve(args, controller.signal);
+    } else if (call.name === "search_question_bank") {
+      const dirs = [
+        ...this.db.getSettings().questionBankDirs,
+        ...(workspaceRoot ? [workspaceRoot] : []),
+      ];
+      const searchRes = searchLocalQuestionBank({
+        query: String(args.query ?? ""),
+        dirs,
+        limit: Number(args.limit ?? 8) || 8,
+      });
+      execRes = {
+        output: JSON.stringify(searchRes, null, 2),
+      };
+    } else {
+      const serverId = String(args.serverId ?? "").trim();
+      const toolName = String(args.toolName ?? "").trim();
+      const server = this.db.getMcpServer(serverId);
+      if (!server || !server.enabled) {
+        execRes = {
+          output: `未找到或未启用 ID 为「${serverId}」的 MCP 服务。`,
+          isError: true,
+        };
+      } else {
+        const toolArgs =
+          args.arguments && typeof args.arguments === "object" && !Array.isArray(args.arguments)
+            ? (args.arguments as Record<string, unknown>)
+            : {};
+        execRes = await callExternalMcpTool(server, toolName, toolArgs, controller.signal);
+      }
+    }
+
+    record.status = execRes.isError ? "error" : "completed";
+    record.isError = execRes.isError;
+    record.output = execRes.output;
+    record.endedAt = Date.now();
+    this.emit({
+      type: "tool.completed",
+      sessionId,
+      messageId: assistantMessage.id,
+      toolCall: { ...record },
+    });
+
+    return {
+      id: call.id,
+      name: call.name,
+      argsJson: call.argsJson,
+      output: execRes.output,
+      ...(execRes.isError ? { isError: true } : {}),
+    };
+  }
+
   private async executeStage3OrWorkspaceCall(opts: {
     sessionId: string;
     assistantMessage: ChatMessage;
@@ -1444,6 +1741,20 @@ export class RunManager {
         currentGoal,
         call,
         onGoalChange,
+      });
+    }
+    if (
+      call.name === "math_sympy_solve" ||
+      call.name === "search_question_bank" ||
+      call.name === "mcp_call_tool"
+    ) {
+      return this.executeStage4ToolCall({
+        sessionId,
+        assistantMessage,
+        workspaceRoot,
+        call: { id: call.id, name: call.name, argsJson: call.argsJson },
+        controller,
+        maybeFlush,
       });
     }
     if (
@@ -1694,10 +2005,8 @@ export class RunManager {
         ? session.effectiveWorkspaceDir
         : null;
     const project = session.projectId ? this.db.getProject(session.projectId) : undefined;
-    const extraSystemPrompt =
-      workspaceRoot || project?.customInstructions
-        ? loadWorkspaceInstructions(workspaceRoot, project?.customInstructions)
-        : undefined;
+    const { extraSystemPrompt, stage4ReadOnlyTools, stage4AllTools, mcpServers } =
+      this.buildStage4RuntimeContext(workspaceRoot, project?.customInstructions);
     const collector = workspaceRoot
       ? new TurnCheckpointCollector(this.db, sessionId, assistantMessage.id, workspaceRoot)
       : undefined;
@@ -1921,6 +2230,7 @@ export class RunManager {
 
         const planTools: ToolSchemaDef[] = [
           ...(workspaceRoot ? READ_ONLY_WORKSPACE_TOOL_DEFS : []),
+          ...stage4ReadOnlyTools,
           ASK_USER_QUESTION_TOOL_DEF,
           PUBLISH_ARTIFACT_TOOL_DEF,
           EXIT_PLAN_MODE_TOOL_DEF,
@@ -2069,6 +2379,7 @@ export class RunManager {
 
         const grillTools: ToolSchemaDef[] = [
           ...(workspaceRoot ? READ_ONLY_WORKSPACE_TOOL_DEFS : []),
+          ...stage4ReadOnlyTools,
           ASK_USER_QUESTION_TOOL_DEF,
           PUBLISH_ARTIFACT_TOOL_DEF,
         ];
@@ -2178,6 +2489,7 @@ export class RunManager {
 
         const goalTools: ToolSchemaDef[] = [
           ...(workspaceRoot ? WORKSPACE_TOOL_DEFS : []),
+          ...stage4AllTools,
           UPDATE_GOAL_STATE_TOOL_DEF,
           ASK_USER_QUESTION_TOOL_DEF,
           PUBLISH_ARTIFACT_TOOL_DEF,
@@ -2304,16 +2616,22 @@ export class RunManager {
           resetSessionWorkflowToDefault();
         }
       } else if (!session.dualModelEnabled || approvedPlanArtifact) {
+        const hasAttachments = historyForProvider.some((m) => (m.attachments?.length ?? 0) > 0);
+        const hasMathOrMcpCue =
+          mcpServers.some((m) => m.transport !== "builtin" && m.enabled && m.toolNames.length > 0) ||
+          /画板|图像|配图|工作台|讲义|问询|规划|artifact|ask_user_question|publish_artifact|求|导数|极值|单调|不等式|方程|积分|极限|证明|题库|查重|验算|sympy|f\s*\(|\\frac|\\ln|\\int/iu.test(
+            lastUserContent,
+          );
         const shouldIncludeStage3Tools =
           Boolean(approvedPlanArtifact) ||
           Boolean(workspaceRoot) ||
           !connection.isLocal ||
-          /画板|图像|配图|工作台|讲义|问询|规划|artifact|ask_user_question|publish_artifact/iu.test(
-            lastUserContent,
-          );
+          hasAttachments ||
+          hasMathOrMcpCue;
         const baseTools: ToolSchemaDef[] | undefined = shouldIncludeStage3Tools
           ? [
               ...(workspaceRoot ? WORKSPACE_TOOL_DEFS : []),
+              ...stage4AllTools,
               ASK_USER_QUESTION_TOOL_DEF,
               PUBLISH_ARTIFACT_TOOL_DEF,
             ]
@@ -2462,6 +2780,7 @@ export class RunManager {
 
           const planTools: ToolSchemaDef[] = [
             ...(workspaceRoot ? READ_ONLY_WORKSPACE_TOOL_DEFS : []),
+            ...stage4ReadOnlyTools,
             ASK_USER_QUESTION_TOOL_DEF,
             PUBLISH_ARTIFACT_TOOL_DEF,
             EXIT_PLAN_MODE_TOOL_DEF,
@@ -2581,6 +2900,7 @@ export class RunManager {
           // 进入阶段二：执行模型按方案落实执行
           const execBaseTools: ToolSchemaDef[] = [
             ...(workspaceRoot ? WORKSPACE_TOOL_DEFS : []),
+            ...stage4AllTools,
             ASK_USER_QUESTION_TOOL_DEF,
             PUBLISH_ARTIFACT_TOOL_DEF,
             ...(replanCount < 1 ? [ENTER_PLAN_MODE_TOOL_DEF] : []),
@@ -2811,6 +3131,275 @@ export class RunManager {
         void this.startRun(sessionId, popped.content).catch(() => undefined);
       }
     }
+  }
+
+  async blindVerify(
+    sessionId: string,
+    assistantMessageId: string,
+  ): Promise<BlindVerificationRecord> {
+    if (this.activeBlindVerifications.has(assistantMessageId)) {
+      throw new Error("该条回答正在进行盲算复核，请稍候。");
+    }
+
+    const { session, connection, apiKey, plannerConnection, plannerApiKey } =
+      await this.resolveSessionExecutionTarget(sessionId);
+    const allMessages = this.db.listMessages(sessionId);
+    const targetAssistant = allMessages.find(
+      (m) => m.id === assistantMessageId && m.role === "assistant",
+    );
+    if (!targetAssistant || !targetAssistant.content.trim()) {
+      throw new Error("未找到有效的助手回答内容，无法启动盲算复核。");
+    }
+    if (!targetAssistant.parentId) {
+      throw new Error("未找到对应的用户原题，无法启动盲算复核。");
+    }
+
+    const parentUser = allMessages.find(
+      (m) => m.id === targetAssistant.parentId && m.role === "user",
+    );
+    if (!parentUser) {
+      throw new Error("未找到对应的用户提问记录。");
+    }
+
+    // 绝对零原回答上下文：只取至用户原题结束的纯净祖先链，彻底剥离原回答及其推导与思考
+    const rawAncestors = collectAncestorChain(allMessages, parentUser.id);
+    const workspaceRoot =
+      session.effectiveWorkspaceDir && existsSync(session.effectiveWorkspaceDir)
+        ? session.effectiveWorkspaceDir
+        : null;
+    const blindHistory: ChatMessage[] = rawAncestors.map((m, idx) => {
+      if (m.role === "assistant") {
+        return {
+          ...m,
+          reasoningRaw: undefined,
+          thinkingSegments: [],
+          toolCalls: [],
+          planHandoffs: undefined,
+          agentSteps: undefined,
+          blindVerifications: undefined,
+        };
+      }
+      if (idx === rawAncestors.length - 1 && workspaceRoot) {
+        const extracted = extractReferencedFiles(workspaceRoot, m.content);
+        if (extracted.contextBlock) {
+          return { ...m, content: `${m.content}\n\n${extracted.contextBlock}` };
+        }
+      }
+      return m;
+    });
+
+    const verifierConn = session.dualModelEnabled ? plannerConnection : connection;
+    const verifierApiKey = session.dualModelEnabled ? plannerApiKey : apiKey;
+    const verifierModelId = session.dualModelEnabled ? session.plannerModelId : session.modelId;
+    const modelMeta = verifierConn.models.find((m) => m.id === verifierModelId);
+    const efforts = modelMeta?.supportedEfforts ?? ["low"];
+    const verifierEffort = efforts.includes("high")
+      ? "high"
+      : efforts.includes("medium")
+        ? "medium"
+        : efforts[efforts.length - 1];
+    const verifierLocalPolicy = resolveLocalPolicy(verifierConn);
+    const verifierLabel = resolveModelLabel(verifierConn, verifierModelId);
+
+    const record: BlindVerificationRecord = {
+      id: `bv_${randomUUID().slice(0, 8)}`,
+      status: "running",
+      verifierModelLabel: verifierLabel,
+      reasoning: "",
+      blindAnswer: "",
+      comparisonSummary: "正在零上下文独立重算原题并核验结论…",
+      startedAt: Date.now(),
+    };
+
+    const existingList = [...(targetAssistant.blindVerifications ?? []), record];
+    targetAssistant.blindVerifications = existingList;
+    this.db.updateMessageBlindVerifications(assistantMessageId, existingList);
+    this.emit({
+      type: "blind.updated",
+      sessionId,
+      messageId: assistantMessageId,
+      verification: { ...record },
+    });
+
+    this.activeBlindVerifications.add(assistantMessageId);
+    const controller = new AbortController();
+    const mcpServers = this.db.listMcpServers();
+    const mathSolverOn = mcpServers.some(
+      (s) => s.builtinId === "vatre-math-solver" && s.enabled,
+    );
+    const blindTools = mathSolverOn ? [MATH_SYMPY_SOLVE_TOOL_DEF] : undefined;
+    const blindSystemPrompt =
+      "[独立盲算复核]\n你正在执行完全独立的零上下文盲算核验。上方未展示任何既有回答或中间结论，请仅根据用户原题干从零独立推导；重要导数、极值、根与积分结果建议调用 math_sympy_solve 符号验算；并在回答结尾务必用 $\\boxed{...}$ 明确给出最终结论。";
+
+    let lastPushAt = Date.now();
+    const emitProgress = (force = false) => {
+      const now = Date.now();
+      if (!force && now - lastPushAt < 350) return;
+      lastPushAt = now;
+      this.emit({
+        type: "blind.updated",
+        sessionId,
+        messageId: assistantMessageId,
+        verification: { ...record },
+      });
+    };
+
+    try {
+      const adapter = getProtocolAdapter(verifierConn.protocol);
+      const blindSteps: AgentStepRecord[] = [];
+      let totalIn = 0;
+      let totalOut = 0;
+      let totalReason = 0;
+      let totalCache = 0;
+
+      for (let step = 0; step < 4; step++) {
+        const stepMsgs: ChatMessage[] =
+          blindSteps.length > 0
+            ? [
+                ...blindHistory,
+                {
+                  id: `bv_msg_${randomUUID()}`,
+                  sessionId,
+                  parentId: parentUser.id,
+                  role: "assistant",
+                  content: "",
+                  thinkingSegments: [],
+                  toolCalls: [],
+                  agentSteps: blindSteps,
+                  status: "streaming",
+                  createdAt: Date.now(),
+                  updatedAt: Date.now(),
+                },
+              ]
+            : blindHistory;
+
+        let stepReason = "";
+        let stepText = "";
+        let stepUsage: TurnUsage | undefined;
+        const calls: Array<{ id: string; name: AgentToolName; argsJson: string }> = [];
+
+        for await (const ev of adapter.stream({
+          connection: verifierConn,
+          apiKey: verifierApiKey,
+          modelId: verifierModelId,
+          reasoningEffort: verifierEffort,
+          messages: stepMsgs,
+          tools: step === 3 ? undefined : blindTools,
+          extraSystemPrompt: blindSystemPrompt,
+          localPolicy: verifierLocalPolicy,
+          signal: controller.signal,
+        })) {
+          if (ev.type === "reasoning-delta") {
+            stepReason += ev.text;
+            record.reasoning += ev.text;
+            emitProgress();
+          } else if (ev.type === "text-delta") {
+            stepText += ev.text;
+            record.blindAnswer += ev.text;
+            emitProgress();
+          } else if (ev.type === "tool-call") {
+            calls.push({ id: ev.id, name: ev.name, argsJson: ev.argsJson });
+          } else if (ev.type === "usage") {
+            stepUsage = ev.usage;
+          }
+        }
+
+        if (stepUsage || stepText || stepReason) {
+          totalIn = stepUsage?.inputTokens || totalIn;
+          totalOut += stepUsage?.outputTokens || estimateTokens(stepText);
+          totalReason += stepUsage?.reasoningTokens || estimateTokens(stepReason);
+          totalCache = stepUsage?.cacheReadTokens || totalCache;
+        }
+
+        const mathCalls = calls.filter((c) => c.name === "math_sympy_solve");
+        if (mathCalls.length === 0) break;
+
+        const toolResults: AgentStepRecord["toolCalls"] = [];
+        for (const c of mathCalls) {
+          const res = await executeMathSympySolve(safeParseToolJson(c.argsJson), controller.signal);
+          record.sympySummary = res.output.slice(0, 600);
+          toolResults.push({
+            id: c.id,
+            name: c.name,
+            argsJson: c.argsJson,
+            output: res.output,
+            ...(res.isError ? { isError: true } : {}),
+          });
+        }
+        blindSteps.push({
+          stepIndex: step,
+          ...(stepReason ? { reasoning: stepReason } : {}),
+          content: stepText,
+          toolCalls: toolResults,
+        });
+      }
+
+      if (totalIn || totalOut || totalReason) {
+        this.db.recordUsageEvent({
+          id: `ue_${randomUUID()}`,
+          sessionId,
+          messageId: assistantMessageId,
+          connectionId: verifierConn.id,
+          connectionName: verifierConn.name,
+          modelId: verifierModelId,
+          phase: "single",
+          inputTokens: totalIn,
+          outputTokens: totalOut,
+          reasoningTokens: totalReason,
+          cacheReadTokens: totalCache,
+          promptMs: null,
+          tokensPerSecond: null,
+        });
+      }
+
+      const origCand = extractConclusionCandidate(targetAssistant.content);
+      const blindCand = extractConclusionCandidate(record.blindAnswer);
+      let status: BlindVerificationRecord["status"] = "matched";
+      let summary = "独立盲算已完成推演并生成对照解答";
+
+      if (origCand && blindCand) {
+        if (normalizeComparableAnswer(origCand) === normalizeComparableAnswer(blindCand)) {
+          status = "matched";
+          summary = `结论一致：原解答与独立盲算均指向 ${blindCand}`;
+        } else {
+          const eqCheck = await executeMathSympySolve(
+            {
+              operation: "check_equivalence",
+              expression: origCand,
+              targetExpression: blindCand,
+            },
+            controller.signal,
+          );
+          if (eqCheck.data?.equivalent === true) {
+            status = "matched";
+            summary = `符号验算等价：原结果（${origCand}）与盲算结果（${blindCand}）数学等价`;
+          } else {
+            status = "diverged";
+            summary = `发现分歧：原解答结论「${origCand}」与独立盲算「${blindCand}」不一致，建议复核`;
+          }
+        }
+      }
+
+      record.status = status;
+      record.comparisonSummary = summary;
+      record.completedAt = Date.now();
+    } catch (error) {
+      record.status = "error";
+      record.comparisonSummary = formatConnectionError(error, verifierConn);
+      record.completedAt = Date.now();
+    } finally {
+      this.activeBlindVerifications.delete(assistantMessageId);
+      const nextList = existingList.map((item) => (item.id === record.id ? record : item));
+      this.db.updateMessageBlindVerifications(assistantMessageId, nextList);
+      this.emit({
+        type: "blind.updated",
+        sessionId,
+        messageId: assistantMessageId,
+        verification: { ...record },
+      });
+    }
+
+    return record;
   }
 }
 

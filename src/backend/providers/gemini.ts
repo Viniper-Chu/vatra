@@ -7,8 +7,9 @@ import type {
 } from "../../shared/protocol";
 import { readSseFrames } from "./sse-reader";
 import {
-  formatUserMessageTextForProvider,
+  extractMultimodalPayload,
   readHttpErrorText,
+  resolveModelSupportsVision,
   trimBaseUrl,
   VATRE_BASE_SYSTEM_PROMPT,
   type ProtocolAdapter,
@@ -18,6 +19,7 @@ import {
 
 type GeminiPart =
   | { text: string }
+  | { inlineData: { mimeType: string; data: string } }
   | { functionCall: { name: string; args: Record<string, unknown> } }
   | { functionResponse: { name: string; response: { content: string; isError?: boolean } } };
 
@@ -56,6 +58,7 @@ function safeJsonObject(raw: string): Record<string, unknown> {
 function toGeminiContents(
   history: ChatMessage[],
   includeTools: boolean,
+  supportsVision: boolean,
 ): Array<{ role: "user" | "model"; parts: GeminiPart[] }> {
   const out: Array<{ role: "user" | "model"; parts: GeminiPart[] }> = [];
 
@@ -71,8 +74,20 @@ function toGeminiContents(
 
   for (const msg of history) {
     if (msg.role === "user") {
-      const text = formatUserMessageTextForProvider(msg).trim();
-      if (text) pushParts("user", [{ text }]);
+      const payload = extractMultimodalPayload(msg, supportsVision);
+      const userParts: GeminiPart[] = [];
+      for (const img of payload.images) {
+        userParts.push({
+          inlineData: {
+            mimeType: img.mimeType,
+            data: img.base64Data,
+          },
+        });
+      }
+      if (payload.text.trim()) {
+        userParts.push({ text: payload.text.trim() });
+      }
+      if (userParts.length > 0) pushParts("user", userParts);
       continue;
     }
 
@@ -135,10 +150,11 @@ export const geminiAdapter: ProtocolAdapter = {
       ? `${VATRE_BASE_SYSTEM_PROMPT}\n\n${extraSystemPrompt.trim()}`
       : VATRE_BASE_SYSTEM_PROMPT;
     const hasTools = Boolean(tools && tools.length > 0);
+    const supportsVision = resolveModelSupportsVision(connection, modelId);
 
     const body: Record<string, unknown> = {
       systemInstruction: { parts: [{ text: systemText }] },
-      contents: toGeminiContents(messages, hasTools),
+      contents: toGeminiContents(messages, hasTools, supportsVision),
       ...(hasTools
         ? {
             tools: [

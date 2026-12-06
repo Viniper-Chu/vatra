@@ -1,22 +1,23 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { homedir } from "node:os";
-import { basename, join, resolve } from "node:path";
+import { existsSync } from "node:fs";
 import { resolveLatestDescendantLeafId } from "../shared/branch-tree";
 import { VENDOR_PRESETS, type ReasoningEffort } from "../shared/model-presets";
 import type {
   ConnectionConfig,
-  DiscoveredSkillItem,
   LocalModelStatus,
   ProjectIconKind,
   RpcMethod,
   VatreRpcMap,
 } from "../shared/protocol";
+import { ingestAttachment } from "./attachment-parser";
 import { previewCheckpoint, restoreCheckpoint } from "./checkpoint-store";
 import type { VatreDatabase } from "./db";
+import { readWorkspaceRuleFile, saveWorkspaceRuleOrSkill, scanDiscoveredSkills } from "./extensions-store";
 import type { SecretStore } from "./keychain";
 import { isLoopbackUrl, probeConnectionStatus, resolveLocalPolicy } from "./local-qwen-probe";
+import { probeMcpServer } from "./mcp-client";
 import { getProtocolAdapter } from "./providers";
+import { searchLocalQuestionBank } from "./question-bank";
 import type { RunManager } from "./run-manager";
 import { searchWorkspaceFiles } from "./workspace-tools";
 import { cleanupSandboxWorktree, enableSandbox, inspectSandbox, resolveSandbox } from "./worktree-sandbox";
@@ -251,8 +252,115 @@ export async function dispatchRpc<M extends RpcMethod>(
     case "extensions.list": {
       const p = params as VatreRpcMap["extensions.list"]["params"];
       return {
-        skills: scanDiscoveredSkills(p?.workspaceDir ?? null),
+        skills: scanDiscoveredSkills(ctx.db, p?.workspaceDir ?? null),
+        mcpServers: ctx.db.listMcpServers(),
       } as VatreRpcMap[M]["result"];
+    }
+
+    case "extensions.toggleSkill": {
+      const p = params as VatreRpcMap["extensions.toggleSkill"]["params"];
+      ctx.db.setSkillEnabled(p.skillPath, p.enabled);
+      return {
+        skills: scanDiscoveredSkills(ctx.db, p.workspaceDir ?? null),
+      } as VatreRpcMap[M]["result"];
+    }
+
+    case "extensions.readRule": {
+      const p = params as VatreRpcMap["extensions.readRule"]["params"];
+      return readWorkspaceRuleFile(p.workspaceDir) as VatreRpcMap[M]["result"];
+    }
+
+    case "extensions.saveRuleOrSkill": {
+      const p = params as VatreRpcMap["extensions.saveRuleOrSkill"]["params"];
+      return saveWorkspaceRuleOrSkill({
+        db: ctx.db,
+        targetKind: p.targetKind,
+        workspaceDir: p.workspaceDir,
+        name: p.name,
+        description: p.description,
+        content: p.content,
+      }) as VatreRpcMap[M]["result"];
+    }
+
+    case "mcp.save": {
+      const p = params as VatreRpcMap["mcp.save"]["params"];
+      const name = p.name?.trim();
+      if (!name) throw new Error("请填写 MCP 服务名称。");
+      const id = p.id?.trim() || `mcp_${randomUUID().slice(0, 8)}`;
+      const existing = ctx.db.getMcpServer(id);
+      const server = ctx.db.upsertMcpServer({
+        id,
+        name,
+        description: p.description?.trim() ?? existing?.description ?? "",
+        transport: existing?.transport ?? p.transport,
+        ...(p.command !== undefined ? { command: p.command.trim() } : {}),
+        ...(p.args !== undefined ? { args: p.args } : {}),
+        ...(p.url !== undefined ? { url: p.url.trim() } : {}),
+        enabled: p.enabled,
+      });
+      return {
+        server,
+        mcpServers: ctx.db.listMcpServers(),
+      } as VatreRpcMap[M]["result"];
+    }
+
+    case "mcp.delete": {
+      const p = params as VatreRpcMap["mcp.delete"]["params"];
+      const deleted = ctx.db.deleteMcpServer(p.id);
+      if (!deleted) throw new Error("无法删除内置 MCP 服务或目标不存在。");
+      return {
+        deletedId: p.id,
+        mcpServers: ctx.db.listMcpServers(),
+      } as VatreRpcMap[M]["result"];
+    }
+
+    case "mcp.probe": {
+      const p = params as VatreRpcMap["mcp.probe"]["params"];
+      const target = ctx.db.getMcpServer(p.id);
+      if (!target) throw new Error("目标 MCP 服务不存在。");
+      const probe = await probeMcpServer(target, {
+        workspaceDir: p.workspaceDir ?? null,
+        questionBankDirs: ctx.db.getSettings().questionBankDirs,
+      });
+      const updated = ctx.db.upsertMcpServer({
+        id: target.id,
+        name: target.name,
+        description: target.description,
+        transport: target.transport,
+        builtinId: target.builtinId,
+        command: target.command,
+        args: target.args,
+        url: target.url,
+        enabled: target.enabled,
+        toolNames: probe.toolNames,
+        lastStatus: probe.ok ? "ready" : "error",
+        lastMessage: probe.message,
+      });
+      return {
+        ok: probe.ok,
+        server: updated,
+        mcpServers: ctx.db.listMcpServers(),
+      } as VatreRpcMap[M]["result"];
+    }
+
+    case "attachments.ingest": {
+      const p = params as VatreRpcMap["attachments.ingest"]["params"];
+      return (await ingestAttachment(ctx.db.dataDir, p)) as VatreRpcMap[M]["result"];
+    }
+
+    case "questionBank.search": {
+      const p = params as VatreRpcMap["questionBank.search"]["params"];
+      const session = p.sessionId ? ctx.db.getSessionSummary(p.sessionId, runningIds) : undefined;
+      const wsDir = p.workspaceDir ?? session?.effectiveWorkspaceDir ?? null;
+      const dirs = [
+        ...ctx.db.getSettings().questionBankDirs,
+        ...(wsDir ? [wsDir] : []),
+      ];
+      return searchLocalQuestionBank({
+        query: p.query,
+        dirs,
+        limit: p.limit,
+      }) as VatreRpcMap[M]["result"];
     }
 
     case "connections.save": {
@@ -786,6 +894,7 @@ export async function dispatchRpc<M extends RpcMethod>(
       return (await ctx.runs.startRun(p.sessionId, p.content, {
         quotedText: p.quotedText,
         workflowMode: p.workflowMode,
+        attachments: p.attachments,
       })) as VatreRpcMap[M]["result"];
     }
 
@@ -811,6 +920,7 @@ export async function dispatchRpc<M extends RpcMethod>(
         queueItemId: p.queueItemId,
         quotedText: p.quotedText,
         workflowMode: p.workflowMode,
+        attachments: p.attachments,
       })) as VatreRpcMap[M]["result"];
     }
 
@@ -841,110 +951,14 @@ export async function dispatchRpc<M extends RpcMethod>(
       return (await ctx.runs.resumeInterrupted(p.sessionId, p.assistantMessageId)) as VatreRpcMap[M]["result"];
     }
 
+    case "chat.blindVerify": {
+      const p = params as VatreRpcMap["chat.blindVerify"]["params"];
+      return (await ctx.runs.blindVerify(p.sessionId, p.assistantMessageId)) as VatreRpcMap[M]["result"];
+    }
+
     default: {
       const exhaustive: never = method;
       throw new Error(`未知 RPC 方法: ${String(exhaustive)}`);
     }
   }
-}
-
-function parseSkillFrontmatter(raw: string, fallbackName: string): { name: string; description: string } {
-  const match = /^---\s*\n([\s\S]*?)\n---/u.exec(raw);
-  if (!match) {
-    return { name: fallbackName, description: "扩展技能说明" };
-  }
-  const block = match[1];
-  const nameLine = /^name:\s*(.+)$/mu.exec(block)?.[1]?.trim().replace(/^["']|["']$/gu, "");
-
-  let desc = "";
-  const lines = block.split(/\r?\n/u);
-  const descIdx = lines.findIndex((line) => /^description:\s*/u.test(line));
-  if (descIdx >= 0) {
-    const firstVal = lines[descIdx]!.replace(/^description:\s*/u, "").trim();
-    if (!firstVal || /^[>|][-+]?$/u.test(firstVal)) {
-      const collected: string[] = [];
-      for (let i = descIdx + 1; i < lines.length; i += 1) {
-        const line = lines[i]!;
-        if (/^[ \t]+\S/u.test(line)) {
-          collected.push(line.trim());
-        } else if (line.trim() === "") {
-          if (collected.length > 0 && i + 1 < lines.length && /^[ \t]+\S/u.test(lines[i + 1]!)) {
-            continue;
-          }
-          break;
-        } else {
-          break;
-        }
-      }
-      desc = collected.join(" ").trim();
-    } else {
-      desc = firstVal.replace(/^["']|["']$/gu, "").trim();
-    }
-  }
-
-  return {
-    name: nameLine || fallbackName,
-    description: desc || "自定义工作流技能",
-  };
-}
-
-function scanDiscoveredSkills(workspaceDir: string | null): DiscoveredSkillItem[] {
-  const roots: Array<{ dir: string; scope: DiscoveredSkillItem["scope"] }> = [];
-  const builtinApp = resolve(__dirname, "..", "..", "skills");
-  const builtinCwd = join(process.cwd(), "skills");
-  roots.push({ dir: builtinApp, scope: "builtin" });
-  if (builtinCwd !== builtinApp) roots.push({ dir: builtinCwd, scope: "builtin" });
-  if (workspaceDir) {
-    roots.push({ dir: join(workspaceDir, "skills"), scope: "workspace" });
-    roots.push({ dir: join(workspaceDir, ".vatre", "skills"), scope: "workspace" });
-    roots.push({ dir: join(workspaceDir, ".agents", "skills"), scope: "workspace" });
-  }
-  const home = homedir();
-  if (home) {
-    roots.push({ dir: join(home, ".agents", "skills"), scope: "user" });
-    roots.push({ dir: join(home, ".gemini", "config", "skills"), scope: "user" });
-  }
-
-  const seenDirs = new Set<string>();
-  const seenIds = new Set<string>();
-  const out: DiscoveredSkillItem[] = [];
-
-  for (const root of roots) {
-    if (!existsSync(root.dir)) continue;
-    const normalizedRoot = resolve(root.dir);
-    if (seenDirs.has(normalizedRoot)) continue;
-    seenDirs.add(normalizedRoot);
-
-    let entries: string[] = [];
-    try {
-      entries = readdirSync(normalizedRoot);
-    } catch {
-      continue;
-    }
-
-    for (const entry of entries) {
-      if (out.length >= 60) break;
-      const skillDir = join(normalizedRoot, entry);
-      try {
-        if (!statSync(skillDir).isDirectory()) continue;
-        const skillMd = join(skillDir, "SKILL.md");
-        if (!existsSync(skillMd)) continue;
-        const content = readFileSync(skillMd, "utf8");
-        const meta = parseSkillFrontmatter(content, basename(skillDir));
-        const dedupeKey = `${root.scope}:${meta.name}`;
-        if (seenIds.has(dedupeKey)) continue;
-        seenIds.add(dedupeKey);
-        out.push({
-          id: `${root.scope}-${entry}-${out.length}`,
-          name: meta.name,
-          description: meta.description,
-          scope: root.scope,
-          filePath: skillMd,
-        });
-      } catch {
-        // 忽略无权限或损坏的技能目录
-      }
-    }
-  }
-  return out;
 }
