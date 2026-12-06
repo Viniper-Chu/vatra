@@ -14,6 +14,7 @@ import {
   DownloadExportIcon,
   EditPencilIcon,
   ExtensionsPuzzleIcon,
+  FilePdfIcon,
   FolderClosedIcon,
   FolderIcon,
   FolderOpenIcon,
@@ -66,6 +67,7 @@ interface SidebarProps {
   onPickDirectory: () => Promise<string | null>;
   onOpenSettings: () => void;
   onExportSessionMarkdown?: (sessionId: string) => Promise<void>;
+  onExportSessionPdf?: (sessionId: string) => Promise<void>;
   onRevealDirectory?: (dirPath: string) => Promise<void>;
 }
 
@@ -142,6 +144,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onPickDirectory,
   onOpenSettings,
   onExportSessionMarkdown,
+  onExportSessionPdf,
   onRevealDirectory,
 }) => {
   const [sortMenuOpen, setSortMenuOpen] = useState(false);
@@ -456,6 +459,16 @@ export const Sidebar: React.FC<SidebarProps> = ({
               label: "导出为 Markdown",
               icon: <DownloadExportIcon size={13} />,
               onSelect: () => onExportSessionMarkdown(s.id),
+            },
+          ]
+        : []),
+      ...(onExportSessionPdf
+        ? [
+            {
+              id: "export-pdf",
+              label: "导出为精排 PDF",
+              icon: <FilePdfIcon size={13} />,
+              onSelect: () => onExportSessionPdf(s.id),
             },
           ]
         : []),

@@ -577,3 +577,38 @@ export const TrashDeleteIcon: React.FC<IconProps> = ({ size = 14 }) => (
     <path d="M6.8 7l.9 11.4a1.8 1.8 0 0 0 1.8 1.6h5a1.8 1.8 0 0 0 1.8-1.6L17.2 7" />
   </svg>
 );
+
+export const MicIcon: React.FC<IconProps> = ({ size = 15 }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.7} strokeLinecap="round" strokeLinejoin="round">
+    <rect x="9" y="3.5" width="6" height="11" rx="3" />
+    <path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3.2M9 21.2h6" />
+  </svg>
+);
+
+export const CommandKeyIcon: React.FC<IconProps> = ({ size = 14 }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.7} strokeLinecap="round" strokeLinejoin="round">
+    <path d="M9 9h6v6H9z" />
+    <path d="M9 9V6.5a2.5 2.5 0 1 0-2.5 2.5H9Zm6 0h2.5a2.5 2.5 0 1 0-2.5-2.5V9ZM9 15H6.5a2.5 2.5 0 1 0 2.5 2.5V15Zm6 0v2.5a2.5 2.5 0 1 0 2.5-2.5H15Z" />
+  </svg>
+);
+
+export const GitCommitIcon: React.FC<IconProps> = ({ size = 14 }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.7} strokeLinecap="round" strokeLinejoin="round">
+    <circle cx="12" cy="12" r="3.4" />
+    <path d="M3.5 12h5.1M15.4 12h5.1" />
+  </svg>
+);
+
+export const FilePdfIcon: React.FC<IconProps> = ({ size = 14 }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.65} strokeLinecap="round" strokeLinejoin="round">
+    <path d="M6.5 3.5h7.2L18.5 8.3v11.2a1.6 1.6 0 0 1-1.6 1.6H6.5a1.6 1.6 0 0 1-1.6-1.6V5.1a1.6 1.6 0 0 1 1.6-1.6Z" />
+    <path d="M13.5 3.7v4.8h4.8M8.4 14.5h3.2M8.4 17.5h5.2" />
+  </svg>
+);
+
+export const SlashCommandIcon: React.FC<IconProps> = ({ size = 14 }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.7} strokeLinecap="round" strokeLinejoin="round">
+    <rect x="4" y="4.5" width="16" height="15" rx="3" />
+    <path d="m14.2 8.2-4.4 7.6" />
+  </svg>
+);

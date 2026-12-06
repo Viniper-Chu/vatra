@@ -17,6 +17,7 @@ import { ingestAttachment, previewWorkspaceOrLocalFile } from "./attachment-pars
 import { previewCheckpoint, restoreCheckpoint } from "./checkpoint-store";
 import type { VatreDatabase } from "./db";
 import { readWorkspaceRuleFile, saveWorkspaceRuleOrSkill, scanDiscoveredSkills } from "./extensions-store";
+import { commitGitChanges, inspectGitFileDiff, inspectGitStatus } from "./git-ops";
 import type { SecretStore } from "./keychain";
 import { isLoopbackUrl, probeConnectionStatus, resolveLocalPolicy } from "./local-qwen-probe";
 import { closeStdioMcpSession, probeMcpServer } from "./mcp-client";
@@ -30,8 +31,15 @@ import {
 import { getProtocolAdapter } from "./providers";
 import { searchLocalQuestionBank } from "./question-bank";
 import type { RunManager } from "./run-manager";
+import { exportSessionMarkdown, exportSessionPdf } from "./session-exporter";
 import { applyShuyanqiaoRepair, normalizeWithShuyanqiao } from "./shuyanqiao-bridge";
+import {
+  deleteCustomSlashCommand,
+  saveCustomSlashCommand,
+  scanCustomSlashCommands,
+} from "./slash-commands-store";
 import { checkAppUpdate, installAppUpdate } from "./updater";
+import { transcribeOfflineWavBase64 } from "./voice-transcribe";
 import {
   ensureDefaultAgentWorkspace,
   isCredentialSecretPath,
@@ -1225,58 +1233,61 @@ export async function dispatchRpc<M extends RpcMethod>(
       } as VatreRpcMap[M]["result"];
     }
 
+    case "sessions.search": {
+      const p = params as VatreRpcMap["sessions.search"]["params"];
+      return { hits: ctx.db.searchSessions(p.query ?? "", p.limit) } as VatreRpcMap[M]["result"];
+    }
+
     case "sessions.exportMarkdown": {
       const p = params as VatreRpcMap["sessions.exportMarkdown"]["params"];
-      const detail = ctx.db.getSessionDetail(p.sessionId, runningIds);
-      if (!detail) throw new Error("会话不存在。");
-      const branch = resolveBranchView(detail.allMessages, detail.summary.activeLeafId);
-      const safeSlug =
-        detail.summary.title
-          .replace(/[^\p{L}\p{N}_-]+/gu, "-")
-          .replace(/^-+|-+$/gu, "")
-          .slice(0, 48) || "session";
-      const baseDir =
-        detail.summary.effectiveWorkspaceDir && existsSync(detail.summary.effectiveWorkspaceDir)
-          ? detail.summary.effectiveWorkspaceDir
-          : ensureDefaultAgentWorkspace(ctx.db.dataDir);
-      const exportDir = join(baseDir, "exports");
-      mkdirSync(exportDir, { recursive: true });
-      const filePath = join(exportDir, `${safeSlug}-${Date.now()}.md`);
-      const sections: string[] = [
-        `# ${detail.summary.title}`,
-        "",
-        `- 导出时间：${new Date().toLocaleString("zh-CN")}`,
-        `- 模型：${detail.summary.modelId}`,
-        ...(detail.summary.effectiveWorkspaceDir ? [`- 工作目录：${detail.summary.effectiveWorkspaceDir}`] : []),
-        "",
-      ];
-      for (const msg of branch.visibleMessages) {
-        sections.push(msg.role === "user" ? "## 用户" : "## Vatre 助手", "", msg.content.trim() || "（空内容）", "");
-        if (msg.role === "assistant" && msg.toolCalls.length > 0) {
-          sections.push("### 执行工具轨迹", "");
-          for (const tc of msg.toolCalls) {
-            sections.push(`- ${tc.title} (${tc.status})`);
-          }
-          sections.push("");
-        }
-      }
-      const markdown = sections.join("\n");
-      writeFileSync(filePath, markdown, "utf8");
-      const artifact = ctx.db.upsertArtifact({
-        sessionId: p.sessionId,
-        messageId: null,
-        kind: "markdown",
-        title: `${detail.summary.title}（导出）`,
-        content: markdown,
-        meta: { filePath },
-      });
-      ctx.runs.emit({
-        type: "artifact.upserted",
-        sessionId: p.sessionId,
-        messageId: null,
-        artifact,
-      });
-      return { ok: true, filePath, markdown, artifact } as VatreRpcMap[M]["result"];
+      return exportSessionMarkdown(ctx, p.sessionId) as VatreRpcMap[M]["result"];
+    }
+
+    case "sessions.exportPdf": {
+      const p = params as VatreRpcMap["sessions.exportPdf"]["params"];
+      return (await exportSessionPdf(ctx, p.sessionId)) as VatreRpcMap[M]["result"];
+    }
+
+    case "commands.list": {
+      const p = (params ?? {}) as VatreRpcMap["commands.list"]["params"];
+      return { commands: scanCustomSlashCommands(p.workspaceDir) } as VatreRpcMap[M]["result"];
+    }
+
+    case "commands.save": {
+      const p = params as VatreRpcMap["commands.save"]["params"];
+      return saveCustomSlashCommand(p) as VatreRpcMap[M]["result"];
+    }
+
+    case "commands.delete": {
+      const p = params as VatreRpcMap["commands.delete"]["params"];
+      return deleteCustomSlashCommand(p) as VatreRpcMap[M]["result"];
+    }
+
+    case "voice.transcribe": {
+      const p = params as VatreRpcMap["voice.transcribe"]["params"];
+      return (await transcribeOfflineWavBase64(p.wavBase64)) as VatreRpcMap[M]["result"];
+    }
+
+    case "git.status": {
+      const p = (params ?? {}) as VatreRpcMap["git.status"]["params"];
+      const sessDir = p.sessionId ? ctx.db.getSessionSummary(p.sessionId, runningIds)?.effectiveWorkspaceDir : null;
+      return inspectGitStatus(sessDir ?? p.workspaceDir ?? null) as VatreRpcMap[M]["result"];
+    }
+
+    case "git.diff": {
+      const p = params as VatreRpcMap["git.diff"]["params"];
+      const sessDir = p.sessionId ? ctx.db.getSessionSummary(p.sessionId, runningIds)?.effectiveWorkspaceDir : null;
+      const root = sessDir ?? p.workspaceDir;
+      if (!root) throw new Error("当前会话尚未绑定本地 Git 目录。");
+      return inspectGitFileDiff(root, p.relativePath) as VatreRpcMap[M]["result"];
+    }
+
+    case "git.commit": {
+      const p = params as VatreRpcMap["git.commit"]["params"];
+      const sessDir = p.sessionId ? ctx.db.getSessionSummary(p.sessionId, runningIds)?.effectiveWorkspaceDir : null;
+      const root = sessDir ?? p.workspaceDir;
+      if (!root) throw new Error("当前会话尚未绑定本地 Git 目录。");
+      return commitGitChanges({ workspaceRoot: root, message: p.message, paths: p.paths }) as VatreRpcMap[M]["result"];
     }
 
     case "app.checkUpdate": {

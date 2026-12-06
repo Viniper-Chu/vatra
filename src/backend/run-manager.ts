@@ -67,6 +67,7 @@ import { getProtocolAdapter } from "./providers";
 import type { ToolSchemaDef } from "./providers/types";
 import { SEARCH_QUESTION_BANK_TOOL_DEF, searchLocalQuestionBank } from "./question-bank";
 import { executeShuyanqiaoOcrRepair, SHUYANQIAO_OCR_REPAIR_TOOL_DEF } from "./shuyanqiao-bridge";
+import { expandCustomSlashCommand } from "./slash-commands-store";
 import { DELEGATE_SUBAGENTS_TOOL_DEF, executeDelegateSubagents } from "./subagent-runner";
 import {
   executeWebFetch,
@@ -983,7 +984,12 @@ export class RunManager {
       ? collectAncestorChain(allMessages, parentLeafId)
       : [];
 
-    const { referencedFiles } = extractReferencedFiles(session.effectiveWorkspaceDir, parsedSlash.cleanedContent);
+    const expandedCustomPrompt = !parsedSlash.modeOverride
+      ? expandCustomSlashCommand(trimmed, session.effectiveWorkspaceDir)
+      : null;
+    const effectiveUserPrompt = expandedCustomPrompt ?? parsedSlash.cleanedContent;
+
+    const { referencedFiles } = extractReferencedFiles(session.effectiveWorkspaceDir, effectiveUserPrompt);
 
     const now = Date.now();
     const userMessage: ChatMessage = {
@@ -1049,8 +1055,8 @@ export class RunManager {
     }
 
     const userForProvider: ChatMessage =
-      parsedSlash.cleanedContent !== trimmed
-        ? { ...userMessage, content: parsedSlash.cleanedContent }
+      effectiveUserPrompt !== trimmed
+        ? { ...userMessage, content: effectiveUserPrompt }
         : userMessage;
 
     return this.launchAssistantStream({
@@ -1064,7 +1070,7 @@ export class RunManager {
       assistantMessage,
       userMessageForStartEvent: userMessage,
       historyForProvider: [...historyBeforeNewUser, userForProvider],
-      shouldAutoRenameFrom: allMessages.length === 0 ? parsedSlash.cleanedContent : undefined,
+      shouldAutoRenameFrom: allMessages.length === 0 ? effectiveUserPrompt : undefined,
       workflowMode: effectiveWorkflow,
       approvedPlanArtifact: opts?.approvedPlanArtifact,
     });
@@ -1793,31 +1799,18 @@ export class RunManager {
         : `[当前默认 Agent 工作目录]\n尚未绑定指定项目目录，默认终端与文件工作区位于：${agentCwd}\n你依然具备完整通用 Agent 能力：可读取本机文件/技能（read_file）、执行截屏/脚本/CLI 等命令（run_command）、联网搜索与抓网页（web_search / web_fetch），并在权限网关授权下完成各类非数学与日常桌面任务。`,
     );
 
-    const allEnabledSkills = scanDiscoveredSkills(this.db, boundWorkspaceRoot)
+    const enabledSkills = scanDiscoveredSkills(this.db, boundWorkspaceRoot)
       .filter((s) => s.enabled)
       .sort((a, b) => {
         const rank = { workspace: 0, builtin: 1, user: 2 } as const;
         return rank[a.scope] - rank[b.scope];
-      });
-    const coreSkills = allEnabledSkills.filter((s) => !/^lark-/iu.test(s.name));
-    const larkSkills = allEnabledSkills.filter((s) => /^lark-/iu.test(s.name));
-    const larkPreferredOrder = ["lark-doc", "lark-sheets", "lark-drive", "lark-im", "lark-calendar", "lark-base"];
-    const sortedLark = [...larkSkills].sort((a, b) => {
-      const ia = larkPreferredOrder.indexOf(a.name);
-      const ib = larkPreferredOrder.indexOf(b.name);
-      return (ia >= 0 ? ia : 99) - (ib >= 0 ? ib : 99);
-    });
-    const enabledSkills = [...coreSkills, ...sortedLark.slice(0, 6)].slice(0, 28);
+      })
+      .slice(0, 28);
 
     if (enabledSkills.length > 0) {
       const skillLines = enabledSkills.map(
         (s) => `- **${s.name}** (${s.scope}) [SKILL.md: ${s.filePath}]: ${s.description.slice(0, 140)}`,
       );
-      if (larkSkills.length > 6) {
-        skillLines.push(
-          `- （另有 ${larkSkills.length - 6} 项飞书 Lark 专项技能位于 ~/.agents/skills/，如需飞书集成可按名称 read_file 对应目录）`,
-        );
-      }
       promptBlocks.push(
         `[已激活技能清单（遇对应场景可直接用 read_file 读取 SKILL.md 按指引执行）]\n${skillLines.join("\n")}`,
       );
@@ -1884,6 +1877,11 @@ export class RunManager {
       const mcpLines = readyExternalMcps.map(
         (s) => `- 服务 ID \`${s.id}\`（${s.name}）：暴露工具 ${s.toolNames.join("、")}`,
       );
+      if (readyExternalMcps.some((s) => s.id === "local-cua-driver")) {
+        mcpLines.push(
+          "- 桌面 GUI 操控（local-cua-driver）推荐闭环：先调 `get_accessibility_tree` 获取实时窗口元素快照 token，不确定参数可先设 `inspectSchema: true`，再执行点击/键入并再次核验窗口状态。",
+        );
+      }
       promptBlocks.push(`[已就绪外部 MCP 服务]\n${mcpLines.join("\n")}`);
     }
 

@@ -815,6 +815,46 @@ export interface AppUpdateInstallResult {
   message: string;
 }
 
+export interface SessionSearchHit {
+  sessionId: string;
+  sessionTitle: string;
+  projectId: string | null;
+  matchedIn: "title" | "message";
+  snippet: string;
+  updatedAt: number;
+}
+
+export interface GitChangedFileItem {
+  relativePath: string;
+  status: "modified" | "added" | "deleted" | "untracked" | "renamed";
+  staged: boolean;
+}
+
+export interface GitWorkspaceStatus {
+  isGitRepo: boolean;
+  repoRoot: string;
+  branch: string;
+  ahead: number;
+  behind: number;
+  files: GitChangedFileItem[];
+}
+
+export interface CustomSlashCommandItem {
+  name: string;
+  description: string;
+  argumentHint?: string;
+  content: string;
+  scope: "workspace" | "user";
+  filePath: string;
+}
+
+export interface VoiceTranscribeResult {
+  ok: boolean;
+  transcript: string;
+  engine: string;
+  error?: string;
+}
+
 export const RPC_METHODS = [
   "bootstrap.load",
   "settings.update",
@@ -827,10 +867,14 @@ export const RPC_METHODS = [
   "extensions.toggleSkill",
   "extensions.readRule",
   "extensions.saveRuleOrSkill",
+  "commands.list",
+  "commands.save",
+  "commands.delete",
   "mcp.save",
   "mcp.delete",
   "mcp.probe",
   "attachments.ingest",
+  "voice.transcribe",
   "questionBank.search",
   "memory.list",
   "memory.save",
@@ -852,9 +896,14 @@ export const RPC_METHODS = [
   "sessions.updateWorkflow",
   "sessions.organize",
   "sessions.saveDraft",
+  "sessions.search",
   "sessions.exportMarkdown",
+  "sessions.exportPdf",
   "workspace.searchFiles",
   "workspace.fileAction",
+  "git.status",
+  "git.diff",
+  "git.commit",
   "tools.respondApproval",
   "questions.respond",
   "checkpoints.preview",
@@ -1402,6 +1451,10 @@ export interface VatreRpcMap {
       session: SessionDetail;
     };
   };
+  "sessions.search": {
+    params: { query: string; limit?: number };
+    result: { hits: SessionSearchHit[] };
+  };
   "sessions.exportMarkdown": {
     params: { sessionId: string };
     result: {
@@ -1410,6 +1463,51 @@ export interface VatreRpcMap {
       markdown: string;
       artifact: WorkbenchArtifact;
     };
+  };
+  "sessions.exportPdf": {
+    params: { sessionId: string };
+    result: {
+      ok: boolean;
+      pdfPath: string;
+      texPath?: string;
+      pageCount: number;
+      artifact: WorkbenchArtifact;
+    };
+  };
+  "commands.list": {
+    params: { workspaceDir?: string | null };
+    result: { commands: CustomSlashCommandItem[] };
+  };
+  "commands.save": {
+    params: {
+      scope: "workspace" | "user";
+      workspaceDir?: string | null;
+      name: string;
+      description?: string;
+      argumentHint?: string;
+      content: string;
+    };
+    result: { command: CustomSlashCommandItem; commands: CustomSlashCommandItem[] };
+  };
+  "commands.delete": {
+    params: { scope: "workspace" | "user"; workspaceDir?: string | null; name: string };
+    result: { deletedName: string; commands: CustomSlashCommandItem[] };
+  };
+  "voice.transcribe": {
+    params: { wavBase64: string };
+    result: VoiceTranscribeResult;
+  };
+  "git.status": {
+    params: { sessionId?: string | null; workspaceDir?: string | null };
+    result: GitWorkspaceStatus;
+  };
+  "git.diff": {
+    params: { sessionId?: string | null; workspaceDir?: string | null; relativePath: string };
+    result: { diff: string };
+  };
+  "git.commit": {
+    params: { sessionId?: string | null; workspaceDir?: string | null; message: string; paths?: string[] };
+    result: { ok: boolean; commitHash: string; summary: string; status: GitWorkspaceStatus };
   };
   "shuyanqiao.normalize": {
     params: { text: string; mode?: "text" | "formula" | "table"; endpointUrl?: string };

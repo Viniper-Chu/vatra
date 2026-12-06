@@ -18,7 +18,9 @@ import type {
   CheckpointDetail,
   ConnectionConfig,
   ConnectionSaveInput,
+  CustomSlashCommandItem,
   DiscoveredSkillItem,
+  GitWorkspaceStatus,
   LocalModelStatus,
   McpServerConfig,
   McpTransport,
@@ -31,6 +33,7 @@ import type {
   ProjectSummary,
   SandboxStatusDetail,
   SessionDetail,
+  SessionSearchHit,
   SessionSummary,
   SidebarSortMode,
   SubagentRunRecord,
@@ -43,6 +46,7 @@ import type {
   WorkspaceCheckpoint,
 } from "../shared/protocol";
 import { AutomationsView } from "./components/AutomationsView";
+import { CommandPalette } from "./components/CommandPalette";
 import { Composer, type DraftModelConfig } from "./components/Composer";
 import { GlobalContextMenuLayer } from "./components/ContextMenu";
 import { ExtensionsView } from "./components/ExtensionsView";
@@ -370,8 +374,13 @@ export const App: React.FC = () => {
   const [automationRuns, setAutomationRuns] = useState<AutomationRunItem[]>([]);
   const [backgroundJobs, setBackgroundJobs] = useState<BackgroundJobItem[]>([]);
   const [skills, setSkills] = useState<DiscoveredSkillItem[]>([]);
+  const [customCommands, setCustomCommands] = useState<CustomSlashCommandItem[]>([]);
   const [mcpServers, setMcpServers] = useState<McpServerConfig[]>([]);
   const [skillsLoading, setSkillsLoading] = useState(false);
+  const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
+  const [gitStatus, setGitStatus] = useState<GitWorkspaceStatus | null>(null);
+  const [gitSelectedPath, setGitSelectedPath] = useState<string | null>(null);
+  const [gitDiffText, setGitDiffText] = useState("");
   const [mainSurface, setMainSurface] = useState<MainSurface>("chat");
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const [sessions, setSessions] = useState<SessionSummary[]>([]);
@@ -816,10 +825,13 @@ export const App: React.FC = () => {
     [draftSelection, flushDraftImmediate, settings.defaultPermissionMode],
   );
 
-  // 全局快捷键：⌘N 新建对话，⌘, 打开设置，Esc 关闭弹窗
+  // 全局快捷键：⌘N 新建对话，⌘K 命令面板与检索，⌘B 切换工作台，⌘, 打开设置，Esc 关闭弹窗
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "n") {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setCommandPaletteOpen((o) => !o);
+      } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "n") {
         e.preventDefault();
         void handleNewSession(null);
       } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "b") {
@@ -829,14 +841,15 @@ export const App: React.FC = () => {
         e.preventDefault();
         setSettingsOpen((o) => !o);
       } else if (e.key === "Escape") {
-        if (editingProject) setEditingProject(null);
+        if (commandPaletteOpen) setCommandPaletteOpen(false);
+        else if (editingProject) setEditingProject(null);
         else if (settingsOpen) setSettingsOpen(false);
         else if (workspaceMenuOpen) setWorkspaceMenuOpen(false);
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [editingProject, handleNewSession, settingsOpen, workspaceMenuOpen]);
+  }, [commandPaletteOpen, editingProject, handleNewSession, settingsOpen, workspaceMenuOpen]);
 
   const handleSelectSession = async (sessionId: string) => {
     setMainSurface("chat");
@@ -1636,6 +1649,32 @@ export const App: React.FC = () => {
     setWorkbenchOpen(true);
   };
 
+  const handleExportSessionPdf = async (sessionId: string) => {
+    const res = await callRpc("sessions.exportPdf", { sessionId });
+    if (activeSession?.summary.id !== sessionId) {
+      await handleSelectSession(sessionId);
+    } else {
+      setActiveSession((prev) =>
+        prev
+          ? {
+              ...prev,
+              artifacts: upsertArtifact(prev.artifacts, res.artifact),
+              summary: { ...prev.summary, artifactCount: prev.artifacts.length + 1 },
+            }
+          : null,
+      );
+    }
+    setSelectedArtifactId(res.artifact.id);
+    setMainSurface("chat");
+    setWorkbenchTab("preview");
+    setWorkbenchOpen(true);
+  };
+
+  const handleSearchSessions = useCallback(async (query: string): Promise<SessionSearchHit[]> => {
+    const res = await callRpc("sessions.search", { query, limit: 20 });
+    return res.hits;
+  }, []);
+
   const handleFileAction = async (
     filePath: string,
     action: "preview" | "open" | "reveal",
@@ -1839,13 +1878,94 @@ export const App: React.FC = () => {
   const refreshExtensions = useCallback(async (dir?: string | null) => {
     setSkillsLoading(true);
     try {
-      const res = await callRpc("extensions.list", { workspaceDir: dir ?? null });
+      const [res, cmdRes] = await Promise.all([
+        callRpc("extensions.list", { workspaceDir: dir ?? null }),
+        callRpc("commands.list", { workspaceDir: dir ?? null }),
+      ]);
       setSkills(res.skills);
       setMcpServers(res.mcpServers ?? []);
+      setCustomCommands(cmdRes.commands ?? []);
     } finally {
       setSkillsLoading(false);
     }
   }, []);
+
+  useEffect(() => {
+    if (!ready) return;
+    let alive = true;
+    void callRpc("commands.list", { workspaceDir: effectiveWorkspaceDir })
+      .then((res) => {
+        if (alive) setCustomCommands(res.commands ?? []);
+      })
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [ready, effectiveWorkspaceDir]);
+
+  const handleSaveCustomCommand = async (input: {
+    scope: "workspace" | "user";
+    workspaceDir?: string | null;
+    name: string;
+    description?: string;
+    argumentHint?: string;
+    content: string;
+  }) => {
+    const res = await callRpc("commands.save", input);
+    setCustomCommands(res.commands);
+  };
+
+  const handleDeleteCustomCommand = async (input: {
+    scope: "workspace" | "user";
+    workspaceDir?: string | null;
+    name: string;
+  }) => {
+    const res = await callRpc("commands.delete", input);
+    setCustomCommands(res.commands);
+  };
+
+  const handleVoiceTranscribe = async (wavBase64: string) => {
+    return callRpc("voice.transcribe", { wavBase64 });
+  };
+
+  const handleRefreshGitStatus = useCallback(async () => {
+    const res = await callRpc("git.status", {
+      sessionId: activeSessionId,
+      workspaceDir: effectiveWorkspaceDir,
+    });
+    setGitStatus(res);
+    setGitSelectedPath((prev) =>
+      prev && res.files.some((f) => f.relativePath === prev) ? prev : null,
+    );
+  }, [activeSessionId, effectiveWorkspaceDir]);
+
+  const handleSelectGitFileDiff = async (relativePath: string) => {
+    setGitSelectedPath(relativePath);
+    const res = await callRpc("git.diff", {
+      sessionId: activeSessionId,
+      workspaceDir: effectiveWorkspaceDir,
+      relativePath,
+    });
+    setGitDiffText(res.diff);
+  };
+
+  const handleCommitGitChanges = async (message: string, paths?: string[]) => {
+    const res = await callRpc("git.commit", {
+      sessionId: activeSessionId,
+      workspaceDir: effectiveWorkspaceDir,
+      message,
+      ...(paths && paths.length > 0 ? { paths } : {}),
+    });
+    setGitStatus(res.status);
+    setGitSelectedPath(null);
+    setGitDiffText("");
+    return { ok: res.ok, commitHash: res.commitHash, summary: res.summary };
+  };
+
+  useEffect(() => {
+    if (!ready || !workbenchOpen || workbenchTab !== "diff") return;
+    void handleRefreshGitStatus().catch(() => undefined);
+  }, [ready, workbenchOpen, workbenchTab, handleRefreshGitStatus]);
 
   const handleToggleSkill = async (skillPath: string, enabled: boolean) => {
     const res = await callRpc("extensions.toggleSkill", {
@@ -1961,6 +2081,7 @@ export const App: React.FC = () => {
           onPickDirectory={pickProjectDirectory}
           onOpenSettings={() => openSettingsAt("general")}
           onExportSessionMarkdown={handleExportSessionMarkdown}
+          onExportSessionPdf={handleExportSessionPdf}
           onRevealDirectory={async (dirPath) => {
             await handleFileAction(dirPath, "reveal");
           }}
@@ -2254,6 +2375,9 @@ export const App: React.FC = () => {
             onPickDirectory={pickProjectDirectory}
             onBindDirectoryQuick={handleQuickBindDirectory}
             onSearchQuestionBank={handleSearchQuestionBank}
+            customCommands={customCommands}
+            onSaveCustomCommand={handleSaveCustomCommand}
+            onDeleteCustomCommand={handleDeleteCustomCommand}
             onBackToChat={() => setMainSurface("chat")}
           />
         ) : (
@@ -2283,6 +2407,11 @@ export const App: React.FC = () => {
               onResolveImagePreview={handleResolveImagePreview}
               onPreviewCheckpoint={handlePreviewCheckpoint}
               onRestoreCheckpoint={handleRestoreCheckpoint}
+              onExportSessionPdf={
+                activeSession
+                  ? () => handleExportSessionPdf(activeSession.summary.id)
+                  : undefined
+              }
               onQuoteSelection={(text) => {
                 setQuotedText(text);
                 setComposerFocusKey((k) => k + 1);
@@ -2328,6 +2457,9 @@ export const App: React.FC = () => {
               onRefreshStatus={handleRefreshStatus}
               onOpenSettings={(tab) => openSettingsAt(tab ?? "connections")}
               onCompactSession={handleCompactSession}
+              customSlashCommands={customCommands}
+              onVoiceTranscribe={handleVoiceTranscribe}
+              onOpenCommandPalette={() => setCommandPaletteOpen(true)}
             />
           </>
         )}
@@ -2366,6 +2498,12 @@ export const App: React.FC = () => {
           onFileAction={(filePath, action) => handleFileAction(filePath, action)}
           onNormalizeOcr={handleNormalizeOcr}
           onApplyOcrRepair={handleApplyOcrRepair}
+          gitStatus={gitStatus}
+          gitDiffText={gitDiffText}
+          gitSelectedPath={gitSelectedPath}
+          onRefreshGitStatus={handleRefreshGitStatus}
+          onSelectGitFileDiff={handleSelectGitFileDiff}
+          onCommitGitChanges={handleCommitGitChanges}
           onQuotePlanToComposer={(text) => {
             handleDraftChange(text);
             setComposerFocusKey((k) => k + 1);
@@ -2421,6 +2559,30 @@ export const App: React.FC = () => {
         onCheckAgain={() => handleCheckUpdate({ openModal: true })}
         onPreviewAnimation={() => handleCheckUpdate({ simulateVersion: "0.0.2", openModal: true })}
         onExecuteInstall={handleInstallUpdate}
+      />
+
+      <CommandPalette
+        open={commandPaletteOpen}
+        onClose={() => setCommandPaletteOpen(false)}
+        sessions={sessions}
+        projects={projects}
+        activeSession={activeSession}
+        themeMode={settings.themeMode}
+        onSearchSessions={handleSearchSessions}
+        onSelectSession={handleSelectSession}
+        onNewSession={(pid) => handleNewSession(pid ?? null)}
+        onExportPdf={handleExportSessionPdf}
+        onExportMarkdown={handleExportSessionMarkdown}
+        onCompactSession={handleCompactSession}
+        onOpenSurface={setMainSurface}
+        onOpenWorkbenchTab={(tab) => {
+          setMainSurface("chat");
+          setWorkbenchTab(tab);
+          setWorkbenchOpen(true);
+        }}
+        onOpenSettings={() => openSettingsAt("general")}
+        onUpdateTheme={handleUpdateTheme}
+        onCheckUpdate={() => handleCheckUpdate({ openModal: true })}
       />
 
       <GlobalContextMenuLayer />

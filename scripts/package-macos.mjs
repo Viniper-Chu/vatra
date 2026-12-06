@@ -97,6 +97,7 @@ const plistUpdates = {
   CFBundleIconFile: "Vatre.icns",
   LSApplicationCategoryType: "public.app-category.productivity",
   NSHumanReadableCopyright: "Vatre Desktop Workspace",
+  NSMicrophoneUsageDescription: "Vatre 使用麦克风进行本地离线 Whisper 中文语音输入（音频仅在本机识别，不上传任何服务器）。",
 };
 
 for (const [key, value] of Object.entries(plistUpdates)) {

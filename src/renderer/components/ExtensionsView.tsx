@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import type {
+  CustomSlashCommandItem,
   DiscoveredSkillItem,
   McpServerConfig,
   McpTransport,
@@ -13,6 +14,7 @@ import {
   PlusIcon,
   RefreshIcon,
   SearchGlassIcon,
+  SlashCommandIcon,
 } from "./Icons";
 
 interface ExtensionsViewProps {
@@ -51,10 +53,84 @@ interface ExtensionsViewProps {
   onSearchQuestionBank: (
     query: string,
   ) => Promise<{ hits: QuestionBankHit[]; searchedDirs: string[] }>;
+  customCommands?: CustomSlashCommandItem[];
+  onSaveCustomCommand?: (input: {
+    scope: "workspace" | "user";
+    workspaceDir?: string | null;
+    name: string;
+    description?: string;
+    argumentHint?: string;
+    content: string;
+  }) => Promise<void>;
+  onDeleteCustomCommand?: (input: {
+    scope: "workspace" | "user";
+    workspaceDir?: string | null;
+    name: string;
+  }) => Promise<void>;
   onBackToChat: () => void;
 }
 
-type ExtensionsTab = "skills" | "mcp" | "rules";
+type ExtensionsTab = "skills" | "commands" | "mcp" | "rules";
+
+interface McpPresetSpec {
+  id: string;
+  name: string;
+  description: string;
+  transport: McpTransport;
+  command: string;
+  args: string[];
+}
+
+const MCP_PRESETS: McpPresetSpec[] = [
+  {
+    id: "preset-cua-driver",
+    name: "cua-driver 桌面操控",
+    description: "通过 macOS 辅助功能树与桌面 GUI 操作执行自动化任务",
+    transport: "stdio",
+    command: "cua-driver",
+    args: ["mcp"],
+  },
+  {
+    id: "preset-chrome-devtools",
+    name: "Chrome DevTools 网页调试",
+    description: "连接本机 Chrome DevTools 检查页面元素、控制台与网络请求",
+    transport: "stdio",
+    command: "npx",
+    args: ["-y", "chrome-devtools-mcp@latest"],
+  },
+  {
+    id: "preset-github",
+    name: "GitHub 仓库助手",
+    description: "读取与检索 GitHub 仓库代码、Issue 与 PR 状态",
+    transport: "stdio",
+    command: "npx",
+    args: ["-y", "@modelcontextprotocol/server-github"],
+  },
+  {
+    id: "preset-filesystem",
+    name: "Filesystem 目录扩展",
+    description: "按白名单目录授权读写指定外部本地文件夹",
+    transport: "stdio",
+    command: "npx",
+    args: ["-y", "@modelcontextprotocol/server-filesystem", "."],
+  },
+  {
+    id: "preset-git",
+    name: "Git 仓库分析",
+    description: "读取 Git 提交记录、分支状态与结构化差异",
+    transport: "stdio",
+    command: "uvx",
+    args: ["mcp-server-git"],
+  },
+  {
+    id: "preset-sqlite",
+    name: "SQLite 数据查询",
+    description: "只读与查询本地 SQLite 数据库表结构和统计记录",
+    transport: "stdio",
+    command: "npx",
+    args: ["-y", "@modelcontextprotocol/server-sqlite"],
+  },
+];
 
 const SCOPE_LABELS: Record<DiscoveredSkillItem["scope"], string> = {
   builtin: "应用内置",
@@ -79,6 +155,9 @@ export const ExtensionsView: React.FC<ExtensionsViewProps> = ({
   onPickDirectory,
   onBindDirectoryQuick,
   onSearchQuestionBank,
+  customCommands = [],
+  onSaveCustomCommand,
+  onDeleteCustomCommand,
   onBackToChat,
 }) => {
   const [tab, setTab] = useState<ExtensionsTab>("skills");
@@ -111,6 +190,14 @@ export const ExtensionsView: React.FC<ExtensionsViewProps> = ({
   const [qbHits, setQbHits] = useState<QuestionBankHit[]>([]);
   const [qbSearchedDirs, setQbSearchedDirs] = useState<string[]>([]);
   const [qbSearched, setQbSearched] = useState(false);
+
+  // 自定义 /指令模板编辑状态
+  const [editingCmd, setEditingCmd] = useState(false);
+  const [cmdScope, setCmdScope] = useState<"workspace" | "user">("workspace");
+  const [cmdName, setCmdName] = useState("");
+  const [cmdDesc, setCmdDesc] = useState("");
+  const [cmdArgHint, setCmdArgHint] = useState("");
+  const [cmdBody, setCmdBody] = useState("");
 
   useEffect(() => {
     if (tab !== "rules") return;
@@ -232,6 +319,68 @@ export const ExtensionsView: React.FC<ExtensionsViewProps> = ({
     }
   };
 
+  const filteredCommands = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return customCommands;
+    return customCommands.filter(
+      (c) =>
+        c.name.toLowerCase().includes(q) ||
+        c.description.toLowerCase().includes(q) ||
+        c.content.toLowerCase().includes(q),
+    );
+  }, [customCommands, query]);
+
+  const handleSaveCommand = async () => {
+    if (!onSaveCustomCommand) return;
+    if (!cmdName.trim() || !cmdBody.trim()) {
+      setNotice("请填写命令名称（不含斜杠）与指令模板正文。");
+      return;
+    }
+    const targetScope = cmdScope === "workspace" && !workspaceDir ? "user" : cmdScope;
+    setBusyKey("save-command");
+    setNotice(null);
+    try {
+      await onSaveCustomCommand({
+        scope: targetScope,
+        workspaceDir,
+        name: cmdName.trim().replace(/^\/+/u, ""),
+        description: cmdDesc.trim(),
+        argumentHint: cmdArgHint.trim(),
+        content: cmdBody,
+      });
+      setEditingCmd(false);
+      setCmdName("");
+      setCmdDesc("");
+      setCmdArgHint("");
+      setCmdBody("");
+      setNotice("已保存自定义斜杠指令模板，可直接在输入框输入 / 调用。");
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleInstallPresetMcp = async (preset: McpPresetSpec) => {
+    setBusyKey(preset.id);
+    setNotice(null);
+    try {
+      await onSaveMcp({
+        name: preset.name,
+        description: preset.description,
+        transport: preset.transport,
+        command: preset.command,
+        args: preset.args,
+        enabled: true,
+      });
+      setNotice(`已添加 MCP 服务「${preset.name}」，可点击「测试探测」确认本机环境可用。`);
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
   const handleRunQbSearch = async () => {
     if (!qbQuery.trim()) return;
     setBusyKey("qb-search");
@@ -290,6 +439,16 @@ export const ExtensionsView: React.FC<ExtensionsViewProps> = ({
             onClick={() => setTab("skills")}
           >
             技能 ({skills.filter((s) => s.enabled).length}/{skills.length})
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === "commands"}
+            className="v-segmented-item"
+            data-active={tab === "commands" ? "true" : "false"}
+            onClick={() => setTab("commands")}
+          >
+            指令模板 ({customCommands.length})
           </button>
           <button
             type="button"
@@ -442,6 +601,159 @@ export const ExtensionsView: React.FC<ExtensionsViewProps> = ({
           </>
         ) : null}
 
+        {tab === "commands" ? (
+          <>
+            <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+              <input
+                className="v-input"
+                style={{ flex: 1, minWidth: 200 }}
+                value={query}
+                placeholder="筛选指令模板名称、描述或内容…"
+                onChange={(e) => setQuery(e.target.value)}
+              />
+              <button
+                type="button"
+                className="v-primary-btn"
+                style={{ padding: "7px 12px", fontSize: 13, whiteSpace: "nowrap", flexShrink: 0 }}
+                onClick={() => {
+                  setCmdScope(workspaceDir ? "workspace" : "user");
+                  setEditingCmd((c) => !c);
+                }}
+              >
+                <PlusIcon size={13} />
+                <span>新建指令模板</span>
+              </button>
+            </div>
+
+            {editingCmd ? (
+              <div className="v-grouped-panel" style={{ padding: 14, display: "flex", flexDirection: "column", gap: 10 }}>
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 140px", gap: 8 }}>
+                  <input
+                    className="v-input"
+                    value={cmdName}
+                    placeholder="指令名（如 proof-check，输入时用 /proof-check）"
+                    onChange={(e) => setCmdName(e.target.value)}
+                  />
+                  <select
+                    className="v-input"
+                    value={cmdScope}
+                    onChange={(e) => setCmdScope(e.target.value as "workspace" | "user")}
+                  >
+                    <option value="workspace" disabled={!workspaceDir}>
+                      工作区 .vatre
+                    </option>
+                    <option value="user">本机全局 ~/.vatre</option>
+                  </select>
+                </div>
+                <div style={{ display: "grid", gridTemplateColumns: "1.3fr 1fr", gap: 8 }}>
+                  <input
+                    className="v-input"
+                    value={cmdDesc}
+                    placeholder="简短描述（可选）"
+                    onChange={(e) => setCmdDesc(e.target.value)}
+                  />
+                  <input
+                    className="v-input"
+                    value={cmdArgHint}
+                    placeholder="参数占位提示（如 <题目或路径>）"
+                    onChange={(e) => setCmdArgHint(e.target.value)}
+                  />
+                </div>
+                <textarea
+                  className="v-input v-scroll"
+                  rows={5}
+                  value={cmdBody}
+                  placeholder="编写 Markdown 提示词模板正文，可用 $ARGUMENTS 接收斜杠后附带的输入内容…"
+                  onChange={(e) => setCmdBody(e.target.value)}
+                />
+                <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
+                  <button
+                    type="button"
+                    className="v-ghost-btn"
+                    style={{ padding: "5px 12px" }}
+                    onClick={() => setEditingCmd(false)}
+                  >
+                    取消
+                  </button>
+                  <button
+                    type="button"
+                    className="v-primary-btn"
+                    style={{ padding: "5px 14px" }}
+                    disabled={busyKey === "save-command"}
+                    onClick={() => void handleSaveCommand()}
+                  >
+                    {busyKey === "save-command" ? "写入中…" : "保存指令模板"}
+                  </button>
+                </div>
+              </div>
+            ) : null}
+
+            {filteredCommands.length === 0 ? (
+              <div className="v-workbench-empty">
+                <SlashCommandIcon size={22} />
+                <div className="v-workbench-empty-title">暂无自定义斜杠指令模板</div>
+                <div className="v-workbench-empty-sub">
+                  将常用数学审题、讲义排版或工程规范保存为 `.vatre/commands/*.md`，即可在输入框键入 / 触发并自动展开 $ARGUMENTS。
+                </div>
+              </div>
+            ) : (
+              <div className="v-ext-grid">
+                {filteredCommands.map((cmd) => (
+                  <div key={`${cmd.scope}:${cmd.name}`} className="v-ext-card">
+                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+                      <span style={{ fontWeight: 600, fontSize: 13.5, color: "var(--text-primary)" }}>
+                        /{cmd.name}
+                      </span>
+                      <span className="v-usage-conn-tag">
+                        {cmd.scope === "workspace" ? "工作区 .vatre" : "全局 ~/.vatre"}
+                      </span>
+                    </div>
+                    <div className="v-ext-desc">
+                      {cmd.description || cmd.content.slice(0, 110)}
+                    </div>
+                    <div className="v-ext-path" title={cmd.filePath}>
+                      {cmd.filePath}
+                    </div>
+                    <div style={{ display: "flex", justifyContent: "flex-end", gap: 6, marginTop: "auto", paddingTop: 4 }}>
+                      <button
+                        type="button"
+                        className="v-ghost-btn"
+                        style={{ padding: "2px 8px", fontSize: 11.5, color: "var(--accent)" }}
+                        onClick={() => {
+                          setCmdScope(cmd.scope);
+                          setCmdName(cmd.name);
+                          setCmdDesc(cmd.description);
+                          setCmdArgHint(cmd.argumentHint ?? "");
+                          setCmdBody(cmd.content);
+                          setEditingCmd(true);
+                        }}
+                      >
+                        编辑
+                      </button>
+                      {onDeleteCustomCommand ? (
+                        <button
+                          type="button"
+                          className="v-ghost-btn"
+                          style={{ padding: "2px 8px", fontSize: 11.5, color: "var(--danger)" }}
+                          onClick={() =>
+                            void onDeleteCustomCommand({
+                              scope: cmd.scope,
+                              workspaceDir,
+                              name: cmd.name,
+                            })
+                          }
+                        >
+                          删除
+                        </button>
+                      ) : null}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </>
+        ) : null}
+
         {tab === "mcp" ? (
           <>
             <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
@@ -457,6 +769,37 @@ export const ExtensionsView: React.FC<ExtensionsViewProps> = ({
                 <PlusIcon size={13} />
                 <span>添加 MCP 服务</span>
               </button>
+            </div>
+
+            <div className="v-grouped-panel" style={{ padding: 12, display: "flex", flexDirection: "column", gap: 8 }}>
+              <div style={{ fontSize: 12.5, fontWeight: 600, color: "var(--text-primary)" }}>
+                常用本地与研发 MCP 快捷接入
+              </div>
+              <div className="v-mcp-preset-row">
+                {MCP_PRESETS.map((preset) => {
+                  const installed = mcpServers.some(
+                    (s) =>
+                      s.name === preset.name ||
+                      (s.command === preset.command &&
+                        JSON.stringify(s.args ?? []) === JSON.stringify(preset.args)),
+                  );
+                  return (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      className="v-ghost-btn v-mcp-preset-chip"
+                      disabled={installed || busyKey === preset.id}
+                      title={preset.description}
+                      onClick={() => void handleInstallPresetMcp(preset)}
+                    >
+                      <span>{preset.name}</span>
+                      <span className="v-mcp-preset-tag">
+                        {installed ? "已配置" : busyKey === preset.id ? "接入中…" : "+ 接入"}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
 
             {addingMcp ? (

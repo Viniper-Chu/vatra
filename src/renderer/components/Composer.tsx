@@ -11,16 +11,19 @@ import {
   type ChatAttachment,
   type ChatMessage,
   type ConnectionConfig,
+  type CustomSlashCommandItem,
   type LocalModelStatus,
   type ModelCombo,
   type PermissionMode,
   type QueuedMessage,
+  type VoiceTranscribeResult,
   type WorkflowMode,
   type WorkspaceFileItem,
 } from "../../shared/protocol";
 import { ContextTelemetry } from "./ContextTelemetry";
 import { FullAccessConfirmModal } from "./FullAccessConfirmModal";
 import type { SettingsTab } from "./SettingsModal";
+import { startWavRecording, type WavRecorderSession } from "../lib/wav-recorder";
 import {
   AlertTriangleIcon,
   AsymmetricInfinityMark,
@@ -31,6 +34,7 @@ import {
   FileTextIcon,
   FolderIcon,
   GrillChatIcon,
+  MicIcon,
   PaperclipIcon,
   PlusIcon,
   QuoteAskIcon,
@@ -82,6 +86,13 @@ type SlashCommandItem =
       command: string;
       kind: "action";
       action: "compact" | "memory";
+      title: string;
+      description: string;
+    }
+  | {
+      command: string;
+      kind: "custom";
+      customCommand: CustomSlashCommandItem;
       title: string;
       description: string;
     };
@@ -169,6 +180,9 @@ interface ComposerProps {
   onRefreshStatus: (connectionId: string) => Promise<void>;
   onOpenSettings: (tab?: SettingsTab) => void;
   onCompactSession?: () => Promise<void>;
+  customSlashCommands?: CustomSlashCommandItem[];
+  onVoiceTranscribe?: (wavBase64: string) => Promise<VoiceTranscribeResult>;
+  onOpenCommandPalette?: () => void;
 }
 
 export const Composer: React.FC<ComposerProps> = ({
@@ -206,6 +220,9 @@ export const Composer: React.FC<ComposerProps> = ({
   onRefreshStatus,
   onOpenSettings,
   onCompactSession,
+  customSlashCommands = [],
+  onVoiceTranscribe,
+  onOpenCommandPalette,
 }) => {
   const [modelMenuOpen, setModelMenuOpen] = useState(false);
   const [permMenuOpen, setPermMenuOpen] = useState(false);
@@ -213,6 +230,18 @@ export const Composer: React.FC<ComposerProps> = ({
   const [slashIndex, setSlashIndex] = useState(0);
   const [confirmingFullAccess, setConfirmingFullAccess] = useState(false);
   const [probing, setProbing] = useState(false);
+
+  const [voiceRecording, setVoiceRecording] = useState(false);
+  const [voiceBusy, setVoiceBusy] = useState(false);
+  const [voiceError, setVoiceError] = useState<string | null>(null);
+  const recorderRef = useRef<WavRecorderSession | null>(null);
+
+  useEffect(() => {
+    return () => {
+      recorderRef.current?.cancel();
+      recorderRef.current = null;
+    };
+  }, []);
 
   const [mentionMatch, setMentionMatch] = useState<{ startIdx: number; query: string } | null>(null);
   const [mentionFiles, setMentionFiles] = useState<WorkspaceFileItem[]>([]);
@@ -296,16 +325,32 @@ export const Composer: React.FC<ComposerProps> = ({
     setMentionMatch({ startIdx, query });
   };
 
-  const slashTypedMatch = /^\s*\/([a-z\u4e00-\u9fff-]*)$/iu.exec(draftText);
+  const allSlashCommands: SlashCommandItem[] = [
+    ...SLASH_COMMANDS,
+    ...customSlashCommands.map((c) => ({
+      command: `/${c.name}`,
+      kind: "custom" as const,
+      customCommand: c,
+      title: `/${c.name}${c.argumentHint ? ` ${c.argumentHint}` : ""}`,
+      description: `${c.description || "自定义指令模板"} (${c.scope === "workspace" ? "工作区" : "全局"})`,
+    })),
+  ];
+
+  const slashTypedMatch = /^\s*\/([a-z0-9\u4e00-\u9fff_-]*)$/iu.exec(draftText);
   const slashQuery = slashTypedMatch ? slashTypedMatch[1].toLowerCase() : "";
   const filteredSlashCommands = slashTypedMatch
-    ? SLASH_COMMANDS.filter(
+    ? allSlashCommands.filter(
         (c) =>
-          c.command.slice(1).startsWith(slashQuery) ||
-          (c.kind === "mode" ? c.mode.startsWith(slashQuery) : c.action.startsWith(slashQuery)) ||
-          c.title.toLowerCase().includes(slashQuery),
+          c.command.slice(1).toLowerCase().startsWith(slashQuery) ||
+          (c.kind === "mode"
+            ? c.mode.startsWith(slashQuery)
+            : c.kind === "action"
+              ? c.action.startsWith(slashQuery)
+              : false) ||
+          c.title.toLowerCase().includes(slashQuery) ||
+          c.description.toLowerCase().includes(slashQuery),
       )
-    : SLASH_COMMANDS;
+    : allSlashCommands;
   const showSlashFromTyping = Boolean(slashTypedMatch && filteredSlashCommands.length > 0);
 
   useEffect(() => {
@@ -313,6 +358,11 @@ export const Composer: React.FC<ComposerProps> = ({
   }, [slashQuery]);
 
   const applySlashCommand = (item: SlashCommandItem) => {
+    if (item.kind === "custom") {
+      onDraftChange(`/${item.customCommand.name} `);
+      window.requestAnimationFrame(() => textareaRef.current?.focus());
+      return;
+    }
     if (item.kind === "mode") {
       onChangeWorkflowMode(item.mode);
     } else if (item.action === "memory") {
@@ -320,7 +370,7 @@ export const Composer: React.FC<ComposerProps> = ({
     } else if (item.action === "compact") {
       void onCompactSession?.();
     }
-    if (/^\s*\/[a-z\u4e00-\u9fff-]*$/iu.test(draftText)) {
+    if (/^\s*\/[a-z0-9\u4e00-\u9fff_-]*$/iu.test(draftText)) {
       onDraftChange("");
     }
     window.requestAnimationFrame(() => textareaRef.current?.focus());
@@ -421,6 +471,42 @@ export const Composer: React.FC<ComposerProps> = ({
       await onRefreshStatus(currentConnection.id);
     } finally {
       setProbing(false);
+    }
+  };
+
+  const handleToggleVoice = async () => {
+    if (voiceBusy || !onVoiceTranscribe) return;
+    setVoiceError(null);
+    if (!voiceRecording) {
+      try {
+        const session = await startWavRecording();
+        recorderRef.current = session;
+        setVoiceRecording(true);
+      } catch (err) {
+        setVoiceError(err instanceof Error ? err.message : String(err));
+      }
+      return;
+    }
+
+    setVoiceRecording(false);
+    setVoiceBusy(true);
+    try {
+      const wavBase64 = await (recorderRef.current ? recorderRef.current.stop() : Promise.resolve(""));
+      recorderRef.current = null;
+      if (!wavBase64) return;
+      const res = await onVoiceTranscribe(wavBase64);
+      if (res.ok && res.transcript.trim()) {
+        const prefix = draftText.trimEnd();
+        onDraftChange(prefix ? `${prefix} ${res.transcript.trim()}` : res.transcript.trim());
+        window.requestAnimationFrame(() => textareaRef.current?.focus());
+      } else if (!res.ok) {
+        setVoiceError(res.error || "离线语音识别未成功，请确认本机语音模型可用。");
+      }
+    } catch (err) {
+      recorderRef.current = null;
+      setVoiceError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setVoiceBusy(false);
     }
   };
 
@@ -699,6 +785,21 @@ export const Composer: React.FC<ComposerProps> = ({
           </div>
         ) : null}
 
+        {voiceError ? (
+          <div className="v-local-status-tip">
+            <span>{voiceError}</span>
+            <button
+              type="button"
+              className="v-ghost-btn v-icon-btn"
+              style={{ width: 22, height: 22 }}
+              aria-label="关闭语音提示"
+              onClick={() => setVoiceError(null)}
+            >
+              <CloseIcon size={12} />
+            </button>
+          </div>
+        ) : null}
+
         <textarea
           ref={textareaRef}
           rows={1}
@@ -729,6 +830,14 @@ export const Composer: React.FC<ComposerProps> = ({
           }}
           onKeyDown={(e) => {
             if (e.nativeEvent.isComposing) return;
+
+            if (voiceRecording && e.key === "Escape") {
+              e.preventDefault();
+              recorderRef.current?.cancel();
+              recorderRef.current = null;
+              setVoiceRecording(false);
+              return;
+            }
 
             if (showSlashFromTyping && filteredSlashCommands.length > 0) {
               if (e.key === "ArrowDown") {
@@ -1262,6 +1371,42 @@ export const Composer: React.FC<ComposerProps> = ({
           </div>
 
           <div className="v-composer-right">
+            {onOpenCommandPalette ? (
+              <button
+                type="button"
+                className="v-ghost-btn v-icon-btn"
+                style={{ width: 26, height: 26 }}
+                data-tip="打开命令面板与历史检索"
+                data-kbd="⌘K"
+                aria-label="打开命令面板"
+                onClick={onOpenCommandPalette}
+              >
+                <span style={{ fontSize: 11, fontWeight: 600 }}>⌘K</span>
+              </button>
+            ) : null}
+
+            {onVoiceTranscribe ? (
+              <button
+                type="button"
+                className="v-ghost-btn v-icon-btn v-voice-btn"
+                data-recording={voiceRecording ? "true" : undefined}
+                data-busy={voiceBusy ? "true" : undefined}
+                style={{ width: 28, height: 28 }}
+                disabled={voiceBusy}
+                data-tip={
+                  voiceBusy
+                    ? "正在离线识别语音…"
+                    : voiceRecording
+                      ? "点击结束录音并转为文字 (Esc 取消)"
+                      : "本机离线语音输入 (faster-whisper)"
+                }
+                aria-label={voiceRecording ? "停止语音输入" : "开始语音输入"}
+                onClick={() => void handleToggleVoice()}
+              >
+                <MicIcon size={14} />
+              </button>
+            ) : null}
+
             <ContextTelemetry
               messages={branchMessages}
               model={currentModel}

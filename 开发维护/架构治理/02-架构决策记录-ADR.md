@@ -1,0 +1,22 @@
+# Vatre 架构决策记录（ADR）
+
+## ADR-001：保持 `protocol.ts` 与 `rpc-router.ts` 的 1:1 契约兼容性
+- **背景**：`tests/parity-contract.test.ts` 静态核验 `RPC_METHODS` 声明、后端 `case "<method>":` 路由分支与前端 `callRpc("<method>", ...)` 字面量调用 1:1 对齐。
+- **决策**：将 `protocol.ts` 类型按领域拆分为 `domain-types.ts`、`rpc-contract.ts`、`stream-events.ts` 后继续通过 `protocol.ts` 统一 `export *`；将 `rpc-router.ts` 的重逻辑（文件动作、导出、Git、语音等）下沉到独立领域模块，但保留 `dispatchRpc` 顶层清晰的一行式 `case "<method>":` 分发。
+- **后果**：外部与测试契约零破坏，同时实现协议清晰分域与路由文件大幅瘦身。
+
+## ADR-002：彻底消除阶段历史编号，确立唯一工具注册中心
+- **背景**：工具按阶段 2/3/4/5/6/7 演进，留下 `buildStage4RuntimeContext`、`executeStage4ToolCall`、`executeStage3OrWorkspaceCall`、`isMutatingStage5Or6` 等跨语义混杂命名与 3 套并行工具清单。
+- **决策**：建设单一深模块 `src/backend/tools/tool-registry.ts`，以业务语义（`read` / `write` / `exec` / `external-mcp` / `ui-handoff`）取代阶段编号。Deletion Test：删除历史阶段后缀方法后调用方复杂度不升反降。
+
+## ADR-003：本地离线语音转写采用 WAV PCM 直录 + 本机 Whisper 离线环境变量/venv 探测
+- **背景**：Electron 渲染进程不捆绑 `ffmpeg`，直接录制 `webm/opus` 会增加后端转码依赖；而本机已安装 Whisper `base`（`faster_whisper`）与 macOS `osascript` 繁转简。
+- **决策**：前端 `wav-recorder.ts` 通过标准 Web Audio API 输出 16kHz 16-bit PCM WAV Base64，后端 `voice-transcribe.ts` 零网络请求（`HF_HUB_OFFLINE=1`）优先使用 `VATRE_STT_PYTHON` / 现成 Python STT venv 或测试桩 `VATRE_MOCK_STT_TEXT`；并写入 `NSMicrophoneUsageDescription`。
+
+## ADR-004：架构门禁自动化
+- **决策**：将分层依赖方向、Tarjan 有向图零环检测、单文件行数上限（`.ts/.tsx <= 1250`、`.css <= 1500`）与零遗留标识符检测写入 `tests/architecture-governance.test.ts`，成为每次 `npm test` 的硬门槛。
+
+## 待用户 `/grill-me` 最终拍板的发布决策
+1. GitHub 仓库 `Viniper-Chu/vatre` 可见性：`Public`（推荐，支持免令牌更新检测）vs `Private`。
+2. 本机默认连接预设（18080 Qwen4 / 18765 数研桥）面向 GitHub 外部用户的初始呈现方式。
+3. 正式退役 `/Applications/Viniper.app`、旧工程处理方式及覆盖安装 `Vatre.app v0.0.1` + 推送发布 GitHub `v0.0.1` 的最终确认。

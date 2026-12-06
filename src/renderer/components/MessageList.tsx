@@ -34,6 +34,7 @@ import {
   CopyIcon,
   EditPencilIcon,
   ExternalOpenIcon,
+  FilePdfIcon,
   FileTextIcon,
   FolderIcon,
   FolderOpenIcon,
@@ -85,6 +86,7 @@ interface MessageListProps {
   onPreviewCheckpoint: (checkpointId: string) => Promise<void>;
   onRestoreCheckpoint: (checkpointId: string) => Promise<void>;
   onQuoteSelection: (quotedText: string) => void;
+  onExportSessionPdf?: () => Promise<void>;
   onFillStarterPrompt?: (promptText: string) => void;
 }
 
@@ -1445,6 +1447,7 @@ const AssistantMessageItem: React.FC<{
   onPreviewCheckpoint: (checkpointId: string) => Promise<void>;
   onRestoreCheckpoint: (checkpointId: string) => Promise<void>;
   onQuoteSelection: (quotedText: string) => void;
+  onExportSessionPdf?: () => Promise<void>;
 }> = ({
   message,
   userImageCount = 0,
@@ -1471,6 +1474,7 @@ const AssistantMessageItem: React.FC<{
   onPreviewCheckpoint,
   onRestoreCheckpoint,
   onQuoteSelection,
+  onExportSessionPdf,
 }) => {
   const [copiedReply, setCopiedReply] = useState(false);
   const [blindTriggering, setBlindTriggering] = useState(false);
@@ -1750,6 +1754,14 @@ const AssistantMessageItem: React.FC<{
           label: "复制纯文本内容",
           icon: <FileTextIcon size={13} />,
           onSelect: () => navigator.clipboard.writeText(proseRef.current?.innerText ?? message.content),
+        });
+      }
+      if (onExportSessionPdf) {
+        items.push({
+          id: "a-export-pdf",
+          label: "导出整段对话为精排 PDF",
+          icon: <FilePdfIcon size={13} />,
+          onSelect: () => void onExportSessionPdf(),
         });
       }
       items.push({
@@ -2117,6 +2129,7 @@ export const MessageList: React.FC<MessageListProps> = ({
   onPreviewCheckpoint,
   onRestoreCheckpoint,
   onQuoteSelection,
+  onExportSessionPdf,
   onFillStarterPrompt,
 }) => {
   const areaRef = useRef<HTMLDivElement>(null);
@@ -2380,6 +2393,7 @@ export const MessageList: React.FC<MessageListProps> = ({
                 onPreviewCheckpoint={onPreviewCheckpoint}
                 onRestoreCheckpoint={onRestoreCheckpoint}
                 onQuoteSelection={onQuoteSelection}
+                onExportSessionPdf={onExportSessionPdf}
               />
             ),
           )}

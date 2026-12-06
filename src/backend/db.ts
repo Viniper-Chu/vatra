@@ -31,6 +31,7 @@ import {
   type QueuedMessage,
   type SessionDetail,
   type SessionGoalState,
+  type SessionSearchHit,
   type SessionSummary,
   type SidebarSortMode,
   type SubagentRunRecord,
@@ -1637,6 +1638,83 @@ export class VatreDatabase {
         "UPDATE sessions SET context_summary = ?, compacted_until_msg_id = ?, updated_at = ? WHERE id = ?",
       )
       .run(summaryText, compactedUntilMsgId, now, sessionId);
+  }
+
+  searchSessions(query: string, limit = 24): SessionSearchHit[] {
+    const clean = query.trim();
+    const maxHits = Math.min(60, Math.max(1, limit));
+    if (!clean) {
+      const recent = this.db
+        .prepare("SELECT id, title, project_id, updated_at FROM sessions ORDER BY pinned DESC, updated_at DESC LIMIT ?")
+        .all(maxHits) as Array<{ id: string; title: string; project_id: string | null; updated_at: number }>;
+      return recent.map((r) => ({
+        sessionId: r.id,
+        sessionTitle: r.title,
+        projectId: r.project_id,
+        matchedIn: "title" as const,
+        snippet: r.title,
+        updatedAt: r.updated_at,
+      }));
+    }
+
+    const like = `%${clean.replace(/[%_\\]/gu, "\\$&")}%`;
+    const titleRows = this.db
+      .prepare(
+        "SELECT id, title, project_id, updated_at FROM sessions WHERE title LIKE ? ESCAPE '\\' ORDER BY updated_at DESC LIMIT ?",
+      )
+      .all(like, maxHits) as Array<{ id: string; title: string; project_id: string | null; updated_at: number }>;
+
+    const hits: SessionSearchHit[] = [];
+    const seen = new Set<string>();
+    for (const r of titleRows) {
+      seen.add(r.id);
+      hits.push({
+        sessionId: r.id,
+        sessionTitle: r.title,
+        projectId: r.project_id,
+        matchedIn: "title",
+        snippet: r.title,
+        updatedAt: r.updated_at,
+      });
+    }
+
+    if (hits.length < maxHits) {
+      const msgRows = this.db
+        .prepare(
+          `SELECT m.session_id AS session_id, m.content AS content, s.title AS title, s.project_id AS project_id, m.updated_at AS updated_at
+           FROM messages m
+           JOIN sessions s ON s.id = m.session_id
+           WHERE m.content LIKE ? ESCAPE '\\'
+           ORDER BY m.updated_at DESC
+           LIMIT ?`,
+        )
+        .all(like, maxHits * 3) as Array<{
+        session_id: string;
+        content: string;
+        title: string;
+        project_id: string | null;
+        updated_at: number;
+      }>;
+      const lowerQ = clean.toLowerCase();
+      for (const mr of msgRows) {
+        if (seen.has(mr.session_id)) continue;
+        seen.add(mr.session_id);
+        const flat = String(mr.content || "").replace(/\s+/gu, " ").trim();
+        const pos = flat.toLowerCase().indexOf(lowerQ);
+        const start = pos > 24 ? pos - 24 : 0;
+        const snippet = `${start > 0 ? "…" : ""}${flat.slice(start, start + 96)}${start + 96 < flat.length ? "…" : ""}`;
+        hits.push({
+          sessionId: mr.session_id,
+          sessionTitle: mr.title,
+          projectId: mr.project_id,
+          matchedIn: "message",
+          snippet: snippet || mr.title,
+          updatedAt: mr.updated_at,
+        });
+        if (hits.length >= maxHits) break;
+      }
+    }
+    return hits.slice(0, maxHits);
   }
 
   updateSessionModel(

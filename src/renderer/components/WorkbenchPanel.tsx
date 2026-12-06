@@ -3,6 +3,7 @@ import type {
   ArtifactKind,
   BackgroundJobItem,
   CheckpointDetail,
+  GitWorkspaceStatus,
   OcrRepairTargetWriteback,
   PlanHandoffRecord,
   SandboxStatusDetail,
@@ -28,6 +29,7 @@ import {
   ExternalOpenIcon,
   FileTextIcon,
   FolderOpenIcon,
+  GitCommitIcon,
   HistoryUndoIcon,
   MathCurveIcon,
   QuoteAskIcon,
@@ -105,6 +107,15 @@ interface WorkbenchPanelProps {
     repairedText: string;
     targetWriteback?: OcrRepairTargetWriteback;
   }) => Promise<{ ok: boolean; writtenTarget?: string }>;
+  gitStatus?: GitWorkspaceStatus | null;
+  gitDiffText?: string;
+  gitSelectedPath?: string | null;
+  onRefreshGitStatus?: () => Promise<void>;
+  onSelectGitFileDiff?: (relativePath: string) => Promise<void>;
+  onCommitGitChanges?: (
+    message: string,
+    paths?: string[],
+  ) => Promise<{ ok: boolean; commitHash: string; summary: string }>;
   onQuotePlanToComposer: (text: string) => void;
 }
 
@@ -143,6 +154,12 @@ export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
   onFileAction,
   onNormalizeOcr,
   onApplyOcrRepair,
+  gitStatus,
+  gitDiffText,
+  gitSelectedPath,
+  onRefreshGitStatus,
+  onSelectGitFileDiff,
+  onCommitGitChanges,
   onQuotePlanToComposer,
 }) => {
   const [sourceMode, setSourceMode] = useState(false);
@@ -158,6 +175,11 @@ export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
   const [repairDraft, setRepairDraft] = useState("");
   const [repairBusy, setRepairBusy] = useState(false);
   const [repairNotice, setRepairNotice] = useState<{ text: string; isError?: boolean } | null>(null);
+
+  const [gitSelectedPaths, setGitSelectedPaths] = useState<string[]>([]);
+  const [gitCommitMsg, setGitCommitMsg] = useState("");
+  const [gitCommitBusy, setGitCommitBusy] = useState(false);
+  const [gitNotice, setGitNotice] = useState<{ text: string; isError?: boolean } | null>(null);
 
   // 导数画板交互状态
   const [exprInput, setExprInput] = useState("2*ln(x) + exp(x) - 7*x + 4");
@@ -1257,6 +1279,155 @@ export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
           </div>
         ) : activeTab === "diff" ? (
           <div className="v-workbench-sec">
+            {onRefreshGitStatus ? (
+              <div className="v-grouped-panel" style={{ padding: "10px 11px", marginBottom: 10 }}>
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, marginBottom: 6 }}>
+                  <div style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12.5, fontWeight: 600 }}>
+                    <GitCommitIcon size={13} />
+                    <span>Git 工作区改动</span>
+                    {gitStatus?.isGitRepo && gitStatus.branch ? (
+                      <span className="v-usage-conn-tag">{gitStatus.branch}</span>
+                    ) : null}
+                  </div>
+                  <button
+                    type="button"
+                    className="v-ghost-btn v-icon-btn"
+                    style={{ width: 24, height: 24 }}
+                    title="刷新 Git 状态"
+                    aria-label="刷新 Git 状态"
+                    onClick={() => void onRefreshGitStatus()}
+                  >
+                    <RefreshIcon size={12} />
+                  </button>
+                </div>
+
+                {!gitStatus || !gitStatus.isGitRepo ? (
+                  <div style={{ fontSize: 12, color: "var(--text-muted)" }}>
+                    当前绑定目录尚未初始化 Git 仓库。
+                  </div>
+                ) : gitStatus.files.length === 0 ? (
+                  <div style={{ fontSize: 12, color: "var(--text-muted)" }}>
+                    工作区干净，暂无未提交的文件改动。
+                  </div>
+                ) : (
+                  <div style={{ display: "flex", flexDirection: "column", gap: 7 }}>
+                    <div className="v-git-file-list v-scroll">
+                      {gitStatus.files.map((f) => {
+                        const checked = gitSelectedPaths.includes(f.relativePath);
+                        const badgeText =
+                          f.status === "added"
+                            ? "A"
+                            : f.status === "deleted"
+                              ? "D"
+                              : f.status === "renamed"
+                                ? "R"
+                                : f.status === "untracked"
+                                  ? "?"
+                                  : "M";
+                        return (
+                          <div
+                            key={f.relativePath}
+                            className="v-git-file-row"
+                            data-selected={gitSelectedPath === f.relativePath ? "true" : undefined}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              aria-label={`选择提交 ${f.relativePath}`}
+                              onChange={(e) => {
+                                setGitSelectedPaths((prev) =>
+                                  e.target.checked
+                                    ? [...prev, f.relativePath]
+                                    : prev.filter((p) => p !== f.relativePath),
+                                );
+                              }}
+                            />
+                            <span className="v-git-badge" data-status={f.status}>
+                              {badgeText}
+                            </span>
+                            <button
+                              type="button"
+                              className="v-git-path-btn"
+                              title={f.relativePath}
+                              onClick={() => void onSelectGitFileDiff?.(f.relativePath)}
+                            >
+                              {f.relativePath}
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    {gitSelectedPath ? (
+                      <div className="v-diff-file">
+                        <div className="v-diff-file-head">
+                          <span>{gitSelectedPath}</span>
+                        </div>
+                        <pre className="v-diff-code v-scroll">
+                          {gitDiffText?.trim() ? gitDiffText : "（该文件当前无文本行差异，可能是新建未跟踪或二进制文件）"}
+                        </pre>
+                      </div>
+                    ) : null}
+
+                    {onCommitGitChanges ? (
+                      <div style={{ display: "flex", gap: 6, marginTop: 2 }}>
+                        <input
+                          type="text"
+                          className="v-input"
+                          style={{ flex: 1, fontSize: 12, padding: "5px 8px" }}
+                          value={gitCommitMsg}
+                          placeholder="输入本地 Git Commit 摘要…"
+                          onChange={(e) => setGitCommitMsg(e.target.value)}
+                        />
+                        <button
+                          type="button"
+                          className="v-primary-btn"
+                          style={{ padding: "5px 10px", fontSize: 12, whiteSpace: "nowrap" }}
+                          disabled={gitCommitBusy || !gitCommitMsg.trim()}
+                          onClick={async () => {
+                            if (!gitCommitMsg.trim()) return;
+                            setGitCommitBusy(true);
+                            setGitNotice(null);
+                            try {
+                              const chosen = gitSelectedPaths.length > 0 ? gitSelectedPaths : undefined;
+                              const res = await onCommitGitChanges(gitCommitMsg.trim(), chosen);
+                              setGitCommitMsg("");
+                              setGitSelectedPaths([]);
+                              setGitNotice({ text: `已提交 ${res.commitHash.slice(0, 7)}: ${res.summary}` });
+                            } catch (err) {
+                              setGitNotice({
+                                text: err instanceof Error ? err.message : String(err),
+                                isError: true,
+                              });
+                            } finally {
+                              setGitCommitBusy(false);
+                            }
+                          }}
+                        >
+                          {gitCommitBusy
+                            ? "提交中…"
+                            : gitSelectedPaths.length > 0
+                              ? `提交 (${gitSelectedPaths.length})`
+                              : "提交全部"}
+                        </button>
+                      </div>
+                    ) : null}
+
+                    {gitNotice ? (
+                      <div
+                        style={{
+                          fontSize: 11.5,
+                          color: gitNotice.isError ? "var(--danger)" : "var(--success)",
+                        }}
+                      >
+                        {gitNotice.text}
+                      </div>
+                    ) : null}
+                  </div>
+                )}
+              </div>
+            ) : null}
+
             {sandboxInfo?.active ? (
               <div className="v-grouped-panel" style={{ padding: "8px 10px", marginBottom: 10 }}>
                 <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12, fontWeight: 500, marginBottom: 6 }}>

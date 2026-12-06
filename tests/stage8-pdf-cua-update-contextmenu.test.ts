@@ -198,7 +198,7 @@ test("2. stdio MCP 常驻长连接会话池保留跨步状态、inspectSchema �
   }
 });
 
-test("3. 技能发现优先级保留 core 技能不被海量 lark-* 技能截断", () => {
+test("3. 技能发现优先级保证 ~/.gemini/config/skills 先于 ~/.agents/skills", () => {
   const fakeHome = join(tmpRoot, "fake-home");
   const agentsDir = join(fakeHome, ".agents", "skills");
   const geminiDir = join(fakeHome, ".gemini", "config", "skills");
@@ -206,11 +206,11 @@ test("3. 技能发现优先级保留 core 技能不被海量 lark-* 技能截断
   mkdirSync(geminiDir, { recursive: true });
 
   for (let i = 1; i <= 35; i += 1) {
-    const dir = join(agentsDir, `lark-skill-${String(i).padStart(2, "0")}`);
+    const dir = join(agentsDir, `user-ext-skill-${String(i).padStart(2, "0")}`);
     mkdirSync(dir, { recursive: true });
     writeFileSync(
       join(dir, "SKILL.md"),
-      `---\nname: lark-skill-${String(i).padStart(2, "0")}\ndescription: Simulated lark skill ${i}\n---\nBody`,
+      `---\nname: user-ext-skill-${String(i).padStart(2, "0")}\ndescription: Simulated external skill ${i}\n---\nBody`,
       "utf8",
     );
   }
@@ -230,11 +230,11 @@ test("3. 技能发现优先级保留 core 技能不被海量 lark-* 技能截断
     assert.equal(homedir(), fakeHome);
     const items = scanDiscoveredSkills(db, wsDir);
     const names = new Set(items.map((s) => s.name));
-    assert.ok(names.has("cua-driver"), "cua-driver 应优先被发现且不因 35 个 lark-* 技能丢失");
+    assert.ok(names.has("cua-driver"), "cua-driver 应优先被发现");
     assert.ok(names.has("local-math-documents"), "local-math-documents 应被发现");
     const cuaIdx = items.findIndex((s) => s.name === "cua-driver");
-    const firstLarkIdx = items.findIndex((s) => s.name.startsWith("lark-"));
-    assert.ok(cuaIdx >= 0 && firstLarkIdx > cuaIdx, "user 域中 ~/.gemini/config/skills 应排在 ~/.agents/skills 之前");
+    const firstAgentsIdx = items.findIndex((s) => s.name.startsWith("user-ext-skill-"));
+    assert.ok(cuaIdx >= 0 && firstAgentsIdx > cuaIdx, "user 域中 ~/.gemini/config/skills 应排在 ~/.agents/skills 之前");
   } finally {
     process.env.HOME = prevHome;
   }

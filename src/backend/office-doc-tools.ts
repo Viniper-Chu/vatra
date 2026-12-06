@@ -302,6 +302,28 @@ function escapeTexText(raw: string): string {
     .join("");
 }
 
+function formatTexInline(raw: string): string {
+  const parts = raw.split(/(\$\$[\s\S]+?\$\$|\$[^$\n]+?\$|`[^`\n]+`|\*\*[^*\n]+\*\*|\*[^*\n]+\*)/gu);
+  return parts
+    .map((part) => {
+      if ((part.startsWith("$$") && part.endsWith("$$")) || (part.startsWith("$") && part.endsWith("$"))) {
+        return part;
+      }
+      if (part.startsWith("`") && part.endsWith("`") && part.length >= 2) {
+        const codeInner = part.slice(1, -1);
+        return `\\texttt{${escapeTexText(codeInner)}}`;
+      }
+      if (part.startsWith("**") && part.endsWith("**") && part.length > 4) {
+        return `\\textbf{${formatTexInline(part.slice(2, -2))}}`;
+      }
+      if (part.startsWith("*") && part.endsWith("*") && part.length > 2) {
+        return `\\textit{${formatTexInline(part.slice(1, -1))}}`;
+      }
+      return escapeTexText(part);
+    })
+    .join("");
+}
+
 function markdownToSimpleTex(markdown: string, title: string, subtitle: string, author: string): string {
   const lines = markdown.replace(/\r\n/gu, "\n").split("\n");
   const out: string[] = [];
@@ -325,23 +347,82 @@ function markdownToSimpleTex(markdown: string, title: string, subtitle: string, 
       out.push("\\end{verbatim}");
       continue;
     }
-    const h = /^(#{1,3})\s+(.+)$/u.exec(trimmed);
-    if (h) {
-      const cmd = h[1]!.length === 1 ? "section*" : h[1]!.length === 2 ? "subsection*" : "subsubsection*";
-      out.push(`\\${cmd}{${escapeTexText(h[2]!)}}`);
+    if (/^(-{3,}|\*{3,}|_{3,})$/u.test(trimmed)) {
+      out.push("\\par\\medskip\\noindent\\rule{\\linewidth}{0.4pt}\\par\\medskip");
       i += 1;
+      continue;
+    }
+    const h = /^(#{1,4})\s+(.+)$/u.exec(trimmed);
+    if (h) {
+      const cmd =
+        h[1]!.length === 1 ? "section*" : h[1]!.length === 2 ? "subsection*" : "subsubsection*";
+      out.push(`\\${cmd}{${formatTexInline(h[2]!)}}`);
+      i += 1;
+      continue;
+    }
+    if (
+      trimmed.startsWith("|") &&
+      i + 1 < lines.length &&
+      /^\s*\|[\s:|-]+\|\s*$/u.test(lines[i + 1]!)
+    ) {
+      const splitCells = (rowLine: string) =>
+        rowLine
+          .trim()
+          .replace(/^\|/u, "")
+          .replace(/\|$/u, "")
+          .split("|")
+          .map((c) => formatTexInline(c.trim()));
+      const header = splitCells(trimmed);
+      i += 2;
+      const bodyRows: string[][] = [];
+      while (i < lines.length && lines[i]!.trim().startsWith("|")) {
+        bodyRows.push(splitCells(lines[i]!));
+        i += 1;
+      }
+      const cols = Math.max(1, header.length);
+      out.push("\\begin{center}");
+      out.push(`\\begin{tabular}{${"l".repeat(cols)}}`);
+      out.push("\\hline");
+      out.push(`${header.map((c) => `\\textbf{${c}}`).join(" & ")} \\\\`);
+      out.push("\\hline");
+      for (const r of bodyRows) {
+        const padded = r.slice(0, cols);
+        while (padded.length < cols) padded.push("");
+        out.push(`${padded.join(" & ")} \\\\`);
+      }
+      out.push("\\hline");
+      out.push("\\end{tabular}");
+      out.push("\\end{center}");
       continue;
     }
     if (/^[-*+]\s+/u.test(trimmed)) {
       out.push("\\begin{itemize}");
       while (i < lines.length && /^\s*[-*+]\s+/u.test(lines[i]!)) {
-        out.push(`\\item ${escapeTexText(lines[i]!.replace(/^\s*[-*+]\s+/u, ""))}`);
+        out.push(`\\item ${formatTexInline(lines[i]!.replace(/^\s*[-*+]\s+/u, ""))}`);
         i += 1;
       }
       out.push("\\end{itemize}");
       continue;
     }
-    out.push(escapeTexText(lines[i]!));
+    if (/^\d+[.)]\s+/u.test(trimmed)) {
+      out.push("\\begin{enumerate}");
+      while (i < lines.length && /^\s*\d+[.)]\s+/u.test(lines[i]!)) {
+        out.push(`\\item ${formatTexInline(lines[i]!.replace(/^\s*\d+[.)]\s+/u, ""))}`);
+        i += 1;
+      }
+      out.push("\\end{enumerate}");
+      continue;
+    }
+    if (trimmed.startsWith(">")) {
+      out.push("\\begin{quote}");
+      while (i < lines.length && lines[i]!.trim().startsWith(">")) {
+        out.push(formatTexInline(lines[i]!.trim().replace(/^>\s?/u, "")));
+        i += 1;
+      }
+      out.push("\\end{quote}");
+      continue;
+    }
+    out.push(formatTexInline(lines[i]!));
     i += 1;
   }
 
@@ -567,12 +648,16 @@ else:
             : title;
 
     let compiledByTex = false;
+    const texSource = markdownToSimpleTex(rawMd, title, subtitle, author);
+    if (args.keepTex) {
+      writeFileSync(absOut.replace(/\.pdf$/iu, ".tex"), texSource, "utf8");
+    }
     const hasFormula = /\$[^$\n]+\$|\$\$[\s\S]+?\$\$|\\(?:frac|dfrac|int|sum|sqrt|begin\{)/u.test(rawMd);
     if (hasFormula && resolveXelatexBinary()) {
       const tmpBuildDir = mkdtempSync(join(tmpdir(), "vatre-pdf-"));
       try {
         const texFile = join(tmpBuildDir, "doc.tex");
-        writeFileSync(texFile, markdownToSimpleTex(rawMd, title, subtitle, author), "utf8");
+        writeFileSync(texFile, texSource, "utf8");
         const texRes = await runXelatex(texFile, tmpBuildDir, 25000, signal);
         const builtPdf = join(tmpBuildDir, "doc.pdf");
         if (texRes.ok && existsSync(builtPdf)) {
