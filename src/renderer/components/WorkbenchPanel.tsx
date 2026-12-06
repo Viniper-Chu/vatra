@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import type {
   ArtifactKind,
   CheckpointDetail,
+  OcrRepairTargetWriteback,
   PlanHandoffRecord,
   SandboxStatusDetail,
   WorkbenchArtifact,
@@ -16,6 +17,8 @@ import {
 } from "../lib/math-expr";
 import {
   CheckIcon,
+  ChevronLeftIcon,
+  ChevronRightIcon,
   CloseIcon,
   CompassPlanIcon,
   CopyIcon,
@@ -26,9 +29,29 @@ import {
   HistoryUndoIcon,
   MathCurveIcon,
   QuoteAskIcon,
+  RefreshIcon,
+  UndoIcon,
 } from "./Icons";
 
 export type WorkbenchTab = "preview" | "canvas" | "diff" | "plan";
+
+const TYPOGRAPHY_RULE_LABELS: Record<string, string> = {
+  upright_log_operator: "直立对数算子",
+  glued_factor_log: "粘连对数修正",
+  complex_isin_fix: "复数符号归一",
+  upright_math_func: "正体函数名",
+  parallel_double_slash: "平行双斜杠",
+  stacked_fraction: "上下分式",
+  blank_underline_unified: "填空下划线",
+  choice_parens_aligned: "选括对齐题尾",
+  choice_parens_moved_off_ref: "选括移回题干",
+  choice_parens_unified: "选括统一全角",
+  orphan_display_punct_fixed: "行间标点修正",
+  section_parens_fullwidth: "大题全角括号",
+  score_prefix_unified: "分值统一格式",
+  subquestion_parens_unified: "小题序号括弧",
+  prose_solid_period: "题号实心句点",
+};
 
 interface WorkbenchPanelProps {
   open: boolean;
@@ -58,6 +81,21 @@ interface WorkbenchPanelProps {
   onRestoreCheckpoint: (checkpointId: string) => Promise<void>;
   onApprovePlan: (artifactId: string, note?: string) => Promise<void>;
   onFileAction?: (filePath: string, action: "open" | "reveal") => Promise<void>;
+  onNormalizeOcr?: (
+    text: string,
+    mode?: "text" | "formula" | "table",
+  ) => Promise<{
+    text: string;
+    changed: boolean;
+    counts: Record<string, number>;
+    warnings: string[];
+    source: "shuyanqiao" | "builtin";
+  }>;
+  onApplyOcrRepair?: (input: {
+    artifactId: string;
+    repairedText: string;
+    targetWriteback?: OcrRepairTargetWriteback;
+  }) => Promise<{ ok: boolean; writtenTarget?: string }>;
   onQuotePlanToComposer: (text: string) => void;
 }
 
@@ -90,6 +128,8 @@ export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
   onRestoreCheckpoint,
   onApprovePlan,
   onFileAction,
+  onNormalizeOcr,
+  onApplyOcrRepair,
   onQuotePlanToComposer,
 }) => {
   const [sourceMode, setSourceMode] = useState(false);
@@ -98,6 +138,13 @@ export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
   const [confirmRestoreCpId, setConfirmRestoreCpId] = useState<string | null>(null);
   const [planNote, setPlanNote] = useState("");
   const [approvingPlan, setApprovingPlan] = useState(false);
+
+  // 阶段 5：师生双版讲义预览翻页 & 数研桥 OCR 对照修复编辑状态
+  const [bundleEditionId, setBundleEditionId] = useState<"student" | "teacher" | "single">("student");
+  const [bundlePageIdx, setBundlePageIdx] = useState(0);
+  const [repairDraft, setRepairDraft] = useState("");
+  const [repairBusy, setRepairBusy] = useState(false);
+  const [repairNotice, setRepairNotice] = useState<{ text: string; isError?: boolean } | null>(null);
 
   // 导数画板交互状态
   const [exprInput, setExprInput] = useState("2*ln(x) + exp(x) - 7*x + 4");
@@ -158,6 +205,13 @@ export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
     if (activePreview.kind === "image") {
       return "";
     }
+    if (activePreview.kind === "doc-bundle") {
+      const md = activePreview.meta?.docBundle?.tableMarkdown;
+      return md ? renderMarkdownHtml(md) : "";
+    }
+    if (activePreview.kind === "ocr-repair") {
+      return renderMarkdownHtml(repairDraft || activePreview.content);
+    }
     if (activePreview.kind === "svg") {
       return sanitizeSvgHtml(activePreview.content);
     }
@@ -180,7 +234,21 @@ export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
       return renderMarkdownHtml(summary || activePreview.title);
     }
     return renderMarkdownHtml(activePreview.content);
-  }, [activePreview]);
+  }, [activePreview, repairDraft]);
+
+  useEffect(() => {
+    if (!activePreview) return;
+    if (activePreview.kind === "doc-bundle") {
+      const eds = activePreview.meta?.docBundle?.editions ?? [];
+      if (eds.length > 0 && !eds.some((e) => e.id === bundleEditionId)) {
+        setBundleEditionId(eds[0]!.id);
+      }
+      setBundlePageIdx(0);
+    } else if (activePreview.kind === "ocr-repair") {
+      setRepairDraft(activePreview.meta?.ocrRepair?.repairedText ?? activePreview.content);
+      setRepairNotice(null);
+    }
+  }, [activePreview?.id]);
 
   const activePlanHtml = useMemo(
     () => (activePlan ? renderMarkdownHtml(activePlan.content) : ""),
@@ -529,6 +597,7 @@ export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
                       key={art.id}
                       type="button"
                       className="v-ghost-btn v-workbench-chip"
+                      title={art.title}
                       data-active={activePreview?.id === art.id ? "true" : "false"}
                       onClick={() => onSelectArtifact(art.id)}
                     >
@@ -542,9 +611,9 @@ export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
                 <>
                   <div className="v-workbench-toolbar">
                     <div className="v-workbench-art-title" title={activePreview.title}>
-                      {activePreview.title}
+                      <span className="v-workbench-art-title-text">{activePreview.title}</span>
                     </div>
-                    <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: 4, flexShrink: 0 }}>
                       <div className="v-segmented" style={{ padding: 2 }}>
                         <button
                           type="button"
@@ -645,6 +714,307 @@ export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
                         className="v-workbench-img"
                       />
                     </div>
+                  ) : activePreview.kind === "doc-bundle" ? (
+                    (() => {
+                      const bundle = activePreview.meta?.docBundle;
+                      const editions = bundle?.editions ?? [];
+                      const curEd =
+                        editions.find((e) => e.id === bundleEditionId) ?? editions[0] ?? null;
+                      const previews = curEd?.pagePreviews ?? [];
+                      const safeIdx = Math.min(Math.max(0, bundlePageIdx), Math.max(0, previews.length - 1));
+                      const curPage = previews[safeIdx] ?? null;
+                      const ruleHits = Object.entries(bundle?.ruleCounts ?? {}).filter(([, v]) => v > 0);
+                      return (
+                        <div className="v-doc-bundle">
+                          <div className="v-doc-bundle-bar">
+                            {editions.length > 1 ? (
+                              <div className="v-segmented" role="group" aria-label="切换讲义版本">
+                                {editions.map((ed) => (
+                                  <button
+                                    key={ed.id}
+                                    type="button"
+                                    className="v-segmented-item"
+                                    style={{ padding: "3px 10px", fontSize: 11.5 }}
+                                    data-active={curEd?.id === ed.id ? "true" : "false"}
+                                    onClick={() => {
+                                      setBundleEditionId(ed.id);
+                                      setBundlePageIdx(0);
+                                    }}
+                                  >
+                                    {ed.label} ({ed.pageCount})
+                                  </button>
+                                ))}
+                              </div>
+                            ) : curEd ? (
+                              <span className="v-doc-edition-pill">{curEd.label}</span>
+                            ) : null}
+
+                            {bundle?.studentLeakFree ? (
+                              <span className="v-doc-safe-badge">学生版零答案泄露</span>
+                            ) : null}
+                          </div>
+
+                          {curEd && onFileAction ? (
+                            <div className="v-doc-actions-row">
+                              {curEd.pdfPath ? (
+                                <button
+                                  type="button"
+                                  className="v-ghost-btn v-doc-open-btn"
+                                  onClick={() => void onFileAction(curEd.pdfPath!, "open")}
+                                >
+                                  <ExternalOpenIcon size={12} />
+                                  <span>打开 PDF</span>
+                                </button>
+                              ) : null}
+                              {curEd.docxPath ? (
+                                <button
+                                  type="button"
+                                  className="v-ghost-btn v-doc-open-btn"
+                                  onClick={() => void onFileAction(curEd.docxPath!, "open")}
+                                >
+                                  <FileTextIcon size={12} />
+                                  <span>打开 DOCX</span>
+                                </button>
+                              ) : null}
+                              {curEd.xlsxPath ? (
+                                <button
+                                  type="button"
+                                  className="v-ghost-btn v-doc-open-btn"
+                                  onClick={() => void onFileAction(curEd.xlsxPath!, "open")}
+                                >
+                                  <ExternalOpenIcon size={12} />
+                                  <span>打开表格</span>
+                                </button>
+                              ) : null}
+                              {(curEd.pdfPath || curEd.docxPath || curEd.xlsxPath) ? (
+                                <button
+                                  type="button"
+                                  className="v-ghost-btn v-doc-open-btn"
+                                  onClick={() =>
+                                    void onFileAction(
+                                      (curEd.pdfPath || curEd.docxPath || curEd.xlsxPath)!,
+                                      "reveal",
+                                    )
+                                  }
+                                >
+                                  <FolderOpenIcon size={12} />
+                                  <span>访达定位</span>
+                                </button>
+                              ) : null}
+                            </div>
+                          ) : null}
+
+                          {previews.length > 0 && curPage ? (
+                            <>
+                              <div className="v-doc-pager v-tabular">
+                                <div style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+                                  <button
+                                    type="button"
+                                    className="v-ghost-btn v-icon-btn"
+                                    style={{ width: 24, height: 24 }}
+                                    disabled={safeIdx <= 0}
+                                    onClick={() => setBundlePageIdx((p) => Math.max(0, p - 1))}
+                                  >
+                                    <ChevronLeftIcon size={12} />
+                                  </button>
+                                  <span style={{ fontSize: 12, color: "var(--text-secondary)" }}>
+                                    第 {curPage.page} / {curEd?.pageCount ?? previews.length} 页
+                                  </span>
+                                  <button
+                                    type="button"
+                                    className="v-ghost-btn v-icon-btn"
+                                    style={{ width: 24, height: 24 }}
+                                    disabled={safeIdx >= previews.length - 1}
+                                    onClick={() => setBundlePageIdx((p) => Math.min(previews.length - 1, p + 1))}
+                                  >
+                                    <ChevronRightIcon size={12} />
+                                  </button>
+                                </div>
+                                {curPage.footerNote ? (
+                                  <span className="v-doc-footer-map">{curPage.footerNote}</span>
+                                ) : null}
+                              </div>
+                              <div className="v-doc-page-frame">
+                                <img
+                                  src={curPage.dataUrl}
+                                  alt={`${curEd?.label ?? ""} 第 ${curPage.page} 页`}
+                                  className="v-doc-page-img"
+                                />
+                              </div>
+                            </>
+                          ) : bundle?.tableMarkdown ? (
+                            <div
+                              className="v-prose v-workbench-prose"
+                              dangerouslySetInnerHTML={{ __html: previewRenderedHtml }}
+                            />
+                          ) : (
+                            <div
+                              className="v-prose v-workbench-prose"
+                              dangerouslySetInnerHTML={{ __html: renderMarkdownHtml(activePreview.content) }}
+                            />
+                          )}
+
+                          {ruleHits.length > 0 || (bundle?.warnings?.length ?? 0) > 0 ? (
+                            <div className="v-doc-rules-summary">
+                              {ruleHits.length > 0 ? (
+                                <div className="v-doc-rule-chips">
+                                  {ruleHits.map(([k, v]) => (
+                                    <span key={k} className="v-mcp-tool-pill">
+                                      {TYPOGRAPHY_RULE_LABELS[k] || k}: {v}
+                                    </span>
+                                  ))}
+                                </div>
+                              ) : null}
+                              {bundle?.warnings?.map((w, i) => (
+                                <div key={i} className="v-doc-warn-line">
+                                  {w}
+                                </div>
+                              ))}
+                            </div>
+                          ) : null}
+                        </div>
+                      );
+                    })()
+                  ) : activePreview.kind === "ocr-repair" ? (
+                    (() => {
+                      const ocr = activePreview.meta?.ocrRepair;
+                      const ruleEntries = Object.entries(ocr?.ruleCounts ?? {}).filter(([, v]) => v > 0);
+                      return (
+                        <div className="v-ocr-studio">
+                          <div className="v-ocr-status-row">
+                            <span className="v-doc-safe-badge" data-online={ocr?.serviceOnline ? "true" : "false"}>
+                              {ocr?.serviceOnline
+                                ? `18765 在线 (${ocr.serviceModel || "PaddleOCR-VL"})`
+                                : "离线规则引擎"}
+                            </span>
+                            <div style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+                              {onNormalizeOcr ? (
+                                <button
+                                  type="button"
+                                  className="v-ghost-btn v-doc-open-btn"
+                                  disabled={repairBusy}
+                                  onClick={async () => {
+                                    setRepairBusy(true);
+                                    setRepairNotice(null);
+                                    try {
+                                      const res = await onNormalizeOcr(repairDraft, "text");
+                                      setRepairDraft(res.text);
+                                      setRepairNotice({
+                                        text: `已按 ${res.source === "shuyanqiao" ? "18765 服务" : "内置规则"}规整完成`,
+                                      });
+                                    } catch (err) {
+                                      setRepairNotice({
+                                        text: err instanceof Error ? err.message : "规整失败",
+                                        isError: true,
+                                      });
+                                    } finally {
+                                      setRepairBusy(false);
+                                    }
+                                  }}
+                                >
+                                  <RefreshIcon size={12} />
+                                  <span>规范排版</span>
+                                </button>
+                              ) : null}
+                              <button
+                                type="button"
+                                className="v-ghost-btn v-doc-open-btn"
+                                disabled={repairBusy || !ocr?.rawText}
+                                onClick={() => {
+                                  if (ocr?.rawText) {
+                                    setRepairDraft(ocr.rawText);
+                                    setRepairNotice({ text: "已还原至 OCR 原始文本" });
+                                  }
+                                }}
+                              >
+                                <UndoIcon size={12} />
+                                <span>还原原稿</span>
+                              </button>
+                              {onApplyOcrRepair ? (
+                                <button
+                                  type="button"
+                                  className="v-primary-btn"
+                                  style={{ padding: "3px 10px", fontSize: 11.5 }}
+                                  disabled={repairBusy || !repairDraft.trim()}
+                                  onClick={async () => {
+                                    setRepairBusy(true);
+                                    setRepairNotice(null);
+                                    try {
+                                      const res = await onApplyOcrRepair({
+                                        artifactId: activePreview.id,
+                                        repairedText: repairDraft,
+                                        targetWriteback: ocr?.targetWriteback,
+                                      });
+                                      setRepairNotice({
+                                        text: res.writtenTarget
+                                          ? `已写回 ${res.writtenTarget}`
+                                          : "已保存修复定稿到工作台",
+                                      });
+                                    } catch (err) {
+                                      setRepairNotice({
+                                        text: err instanceof Error ? err.message : "写回失败",
+                                        isError: true,
+                                      });
+                                    } finally {
+                                      setRepairBusy(false);
+                                    }
+                                  }}
+                                >
+                                  {repairBusy ? "保存中…" : ocr?.targetWriteback ? "确认写回" : "保存定稿"}
+                                </button>
+                              ) : null}
+                            </div>
+                          </div>
+
+                          {repairNotice ? (
+                            <div
+                              className="v-doc-warn-line"
+                              style={{ color: repairNotice.isError ? "var(--danger)" : "var(--accent)" }}
+                            >
+                              {repairNotice.text}
+                            </div>
+                          ) : null}
+
+                          {ocr?.cropImageDataUrl ? (
+                            <div className="v-ocr-crop-box">
+                              <div className="v-ocr-block-label">原页裁图对照</div>
+                              <img src={ocr.cropImageDataUrl} alt="OCR 原页裁图" className="v-ocr-crop-img" />
+                            </div>
+                          ) : null}
+
+                          {ocr?.rawText ? (
+                            <div className="v-ocr-block">
+                              <div className="v-ocr-block-label">原始识别文本</div>
+                              <pre className="v-ocr-raw v-scroll">{ocr.rawText}</pre>
+                            </div>
+                          ) : null}
+
+                          <div className="v-ocr-block">
+                            <div className="v-ocr-block-label">
+                              <span>修复后公式文本（可手动微调）</span>
+                              {ruleEntries.length > 0 ? (
+                                <span style={{ color: "var(--accent)", fontWeight: 500 }}>
+                                  命中 {ruleEntries.length} 项规范
+                                </span>
+                              ) : null}
+                            </div>
+                            <textarea
+                              className="v-textarea v-ocr-editor"
+                              value={repairDraft}
+                              onChange={(e) => setRepairDraft(e.target.value)}
+                            />
+                          </div>
+
+                          <div className="v-ocr-block">
+                            <div className="v-ocr-block-label">KaTeX 实时效果</div>
+                            <div
+                              className="v-prose v-workbench-prose v-ocr-preview"
+                              dangerouslySetInnerHTML={{ __html: previewRenderedHtml }}
+                            />
+                          </div>
+                        </div>
+                      );
+                    })()
                   ) : activePreview.kind === "svg" ? (
                     <div
                       className="v-workbench-svg-frame"

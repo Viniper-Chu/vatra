@@ -20,6 +20,7 @@ import type {
   McpTransport,
   ModelCombo,
   ModelComboSaveInput,
+  OcrRepairTargetWriteback,
   PermissionMode,
   PlanHandoffRecord,
   ProjectIconKind,
@@ -589,6 +590,13 @@ export const App: React.FC = () => {
           setWorkbenchOpen(true);
         } else if (event.artifact.kind === "math-canvas") {
           setWorkbenchTab("canvas");
+          setWorkbenchOpen(true);
+        } else if (
+          event.artifact.kind === "doc-bundle" ||
+          event.artifact.kind === "ocr-repair" ||
+          event.artifact.kind === "svg"
+        ) {
+          setWorkbenchTab("preview");
           setWorkbenchOpen(true);
         }
         return;
@@ -1428,6 +1436,42 @@ export const App: React.FC = () => {
     );
   };
 
+  const handleNormalizeOcr = async (
+    text: string,
+    mode: "text" | "formula" | "table" = "text",
+  ) => {
+    return callRpc("shuyanqiao.normalize", { text, mode });
+  };
+
+  const handleApplyOcrRepair = async (input: {
+    artifactId: string;
+    repairedText: string;
+    targetWriteback?: OcrRepairTargetWriteback;
+  }) => {
+    if (!activeSession) {
+      throw new Error("当前没有选中的对话会话。");
+    }
+    const res = await callRpc("shuyanqiao.applyRepair", {
+      sessionId: activeSession.summary.id,
+      artifactId: input.artifactId,
+      repairedText: input.repairedText,
+      ...(input.targetWriteback ? { targetWriteback: input.targetWriteback } : {}),
+    });
+    setActiveSession((prev) =>
+      prev
+        ? {
+            ...prev,
+            artifacts: res.artifacts,
+            checkpoints: res.checkpoint ? [res.checkpoint, ...prev.checkpoints] : prev.checkpoints,
+          }
+        : null,
+    );
+    return {
+      ok: res.ok,
+      ...(res.writtenTarget ? { writtenTarget: res.writtenTarget } : {}),
+    };
+  };
+
   const handleOpenArtifact = (artifact: WorkbenchArtifact) => {
     setSelectedArtifactId(artifact.id);
     if (artifact.kind === "plan") setWorkbenchTab("plan");
@@ -2146,6 +2190,8 @@ export const App: React.FC = () => {
           onRestoreCheckpoint={handleRestoreCheckpoint}
           onApprovePlan={handleApprovePlan}
           onFileAction={(filePath, action) => handleFileAction(filePath, action)}
+          onNormalizeOcr={handleNormalizeOcr}
+          onApplyOcrRepair={handleApplyOcrRepair}
           onQuotePlanToComposer={(text) => {
             handleDraftChange(text);
             setComposerFocusKey((k) => k + 1);

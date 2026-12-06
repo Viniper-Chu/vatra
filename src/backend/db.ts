@@ -85,10 +85,12 @@ function normalizeSidebarWidth(raw: unknown): number {
 
 export class VatreDatabase {
   readonly db: DatabaseSync;
+  readonly dbPath: string;
   readonly dataDir: string;
   readonly interruptedOnBoot: InterruptedBootRecord[] = [];
 
   constructor(options: VatreDatabaseOptions) {
+    this.dbPath = options.dbPath;
     this.dataDir = dirname(options.dbPath);
     mkdirSync(this.dataDir, { recursive: true });
     this.db = new DatabaseSync(options.dbPath);
@@ -577,10 +579,11 @@ export class VatreDatabase {
     }
 
     const nowMcp = Date.now();
-    const hasMathSolver = this.db
-      .prepare("SELECT id FROM mcp_servers WHERE id = 'builtin-math-solver'")
-      .get();
-    if (!hasMathSolver) {
+    const mathSolverRow = this.db
+      .prepare("SELECT id, tool_names_json FROM mcp_servers WHERE id = 'builtin-math-solver'")
+      .get() as { id?: string; tool_names_json?: string } | undefined;
+    const solverTools = ["math_sympy_solve", "math_generate_plot"];
+    if (!mathSolverRow) {
       this.db
         .prepare(`
           INSERT INTO mcp_servers (
@@ -591,9 +594,17 @@ export class VatreDatabase {
         .run(
           "builtin-math-solver",
           "vatre-math-solver (SymPy 1.14)",
-          "内置 Python 3.14 + SymPy 符号计算引擎：高精度验算导数、极值区间、根、定积分与代数等价性。",
-          JSON.stringify(["math_sympy_solve"]),
-          "内置本地求解引擎就绪",
+          "内置 Python 3.14 + SymPy 符号计算与精确矢量配图引擎：导数/极值/积分/几何投影精确计算与 SVG/TikZ 绘图。",
+          JSON.stringify(solverTools),
+          "内置本地求解与配图引擎就绪",
+          nowMcp,
+        );
+    } else if (!String(mathSolverRow.tool_names_json ?? "").includes("math_generate_plot")) {
+      this.db
+        .prepare("UPDATE mcp_servers SET tool_names_json = ?, description = ?, updated_at = ? WHERE id = 'builtin-math-solver'")
+        .run(
+          JSON.stringify(solverTools),
+          "内置 Python 3.14 + SymPy 符号计算与精确矢量配图引擎：导数/极值/积分/几何投影精确计算与 SVG/TikZ 绘图。",
           nowMcp,
         );
     }
@@ -615,6 +626,49 @@ export class VatreDatabase {
           "CPU 检索本地 SQLite / TeX / Markdown 数学题库并计算相似度、标出原题定位与配图标记。",
           JSON.stringify(["search_question_bank"]),
           "内置本地检索工具就绪",
+          nowMcp,
+        );
+    }
+
+    const hasMathDoc = this.db
+      .prepare("SELECT id FROM mcp_servers WHERE id = 'builtin-math-doc'")
+      .get();
+    if (!hasMathDoc) {
+      this.db
+        .prepare(`
+          INSERT INTO mcp_servers (
+            id, name, description, transport, builtin_id, command, args_json, url, enabled,
+            tool_names_json, last_status, last_message, updated_at
+          ) VALUES (?, ?, ?, 'builtin', 'vatre-math-doc', NULL, '[]', NULL, 1, ?, 'ready', ?, ?)
+        `)
+        .run(
+          "builtin-math-doc",
+          "vatre-math-doc (师生双版讲义与办公文档)",
+          "Obsidian 排版规范自检与 XeLaTeX 师生双版 PDF（真实学生页码反填）、保留格式 DOCX 局部编辑及通用 Word/Excel/PDF 工具。",
+          JSON.stringify(["math_doc_manage", "office_document_tool"]),
+          "内置排版与文档引擎就绪",
+          nowMcp,
+        );
+    }
+
+    const hasShuyanqiao = this.db
+      .prepare("SELECT id FROM mcp_servers WHERE id = 'builtin-shuyanqiao'")
+      .get();
+    if (!hasShuyanqiao) {
+      this.db
+        .prepare(`
+          INSERT INTO mcp_servers (
+            id, name, description, transport, builtin_id, command, args_json, url, enabled,
+            tool_names_json, last_status, last_message, updated_at
+          ) VALUES (?, ?, ?, 'builtin', 'vatre-shuyanqiao', NULL, '[]', ?, 1, ?, 'ready', ?, ?)
+        `)
+        .run(
+          "builtin-shuyanqiao",
+          "vatre-shuyanqiao (数研桥 18765 对照修复)",
+          "直连本机 18765 OCR 与排版规整服务（绕过系统代理），支持原页裁图对照、公式修复与文件/SQLite 写回。",
+          "http://127.0.0.1:18765",
+          JSON.stringify(["shuyanqiao_ocr_repair"]),
+          "数研桥直连与离线修复桥接就绪",
           nowMcp,
         );
     }
@@ -963,7 +1017,7 @@ export class VatreDatabase {
     name: string;
     description?: string;
     transport: McpTransport;
-    builtinId?: "vatre-math-solver" | "vatre-question-bank";
+    builtinId?: McpServerConfig["builtinId"];
     command?: string;
     args?: string[];
     url?: string;
@@ -988,7 +1042,7 @@ export class VatreDatabase {
           existing.transport,
           existing.transport === "builtin" ? null : (input.command ?? existing.command ?? null),
           JSON.stringify(input.args ?? existing.args ?? []),
-          existing.transport === "builtin" ? null : (input.url ?? existing.url ?? null),
+          input.url ?? existing.url ?? null,
           input.enabled ? 1 : 0,
           JSON.stringify(input.toolNames ?? existing.toolNames),
           input.lastStatus ?? existing.lastStatus ?? null,
@@ -2114,7 +2168,9 @@ function normalizeArtifactKind(raw: unknown): ArtifactKind {
     raw === "math-canvas" ||
     raw === "svg" ||
     raw === "plan" ||
-    raw === "image"
+    raw === "image" ||
+    raw === "doc-bundle" ||
+    raw === "ocr-repair"
   ) {
     return raw;
   }
@@ -2415,8 +2471,13 @@ function rowToMcpServer(row: Record<string, unknown>): McpServerConfig {
   const transport: McpTransport =
     tRaw === "builtin" || tRaw === "http" ? tRaw : "stdio";
   const bRaw = row.builtin_id == null ? undefined : String(row.builtin_id);
-  const builtinId =
-    bRaw === "vatre-math-solver" || bRaw === "vatre-question-bank" ? bRaw : undefined;
+  const builtinId: McpServerConfig["builtinId"] =
+    bRaw === "vatre-math-solver" ||
+    bRaw === "vatre-question-bank" ||
+    bRaw === "vatre-math-doc" ||
+    bRaw === "vatre-shuyanqiao"
+      ? bRaw
+      : undefined;
   return {
     id: String(row.id),
     name: String(row.name),

@@ -55,13 +55,20 @@ export const MEMORY_MANAGE_TOOL_DEF: ToolSchemaDef = {
 };
 
 function sanitizeMemorySlug(raw: string): string {
-  const cleaned = raw
+  let cleaned = raw
     .trim()
     .toLowerCase()
     .replace(/\.md$/iu, "")
     .replace(/[/\\:*?"<>|\s]+/gu, "-")
-    .replace(/^-+|-+$/gu, "");
-  return cleaned.slice(0, 64) || `mem-${Date.now().toString(36)}`;
+    .replace(/^-+|-+$/gu, "")
+    .slice(0, 64);
+  if (!cleaned) {
+    cleaned = `mem-${Date.now().toString(36)}`;
+  }
+  if (cleaned === "memory" || cleaned === "index") {
+    cleaned = "mem-note";
+  }
+  return cleaned;
 }
 
 function normalizeMemoryType(raw: unknown): MemoryEntryType {
@@ -204,8 +211,11 @@ export function saveMemoryEntry(params: {
   const slug = sanitizeMemorySlug(params.slug?.trim() || params.name || "memory");
   const filePath = join(dir, `${slug}.md`);
   const updatedAt = Date.now();
-  const safeName = params.name.trim() || slug;
-  const safeDesc = params.description.trim() || params.content.trim().replace(/\s+/gu, " ").slice(0, 120);
+  const safeName = (params.name.trim() || slug).replace(/[\r\n]+/gu, " ");
+  const safeDesc = (params.description.trim() || params.content.trim().replace(/\s+/gu, " ").slice(0, 120)).replace(
+    /[\r\n]+/gu,
+    " ",
+  );
   const type = normalizeMemoryType(params.type);
 
   const mdText = [

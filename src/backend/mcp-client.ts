@@ -1,7 +1,8 @@
 import { spawn } from "node:child_process";
 import type { McpServerConfig } from "../shared/protocol";
 import type { ToolSchemaDef } from "./providers/types";
-import { runPythonJson } from "./python-runner";
+import { runPythonJson, resolveXelatexBinary } from "./python-runner";
+import { DEFAULT_SHUYANQIAO_ENDPOINT, probeShuyanqiaoHealth } from "./shuyanqiao-bridge";
 
 export const MCP_CALL_TOOL_DEF: ToolSchemaDef = {
   name: "mcp_call_tool",
@@ -210,14 +211,46 @@ export async function probeMcpServer(
       if (!res.ok) {
         return {
           ok: false,
-          toolNames: ["math_sympy_solve"],
+          toolNames: ["math_sympy_solve", "math_generate_plot"],
           message: res.error || "Python SymPy 探测失败",
         };
       }
       return {
         ok: true,
-        toolNames: ["math_sympy_solve"],
-        message: `Python SymPy ${res.data?.version ?? "1.14"} 符号求解就绪`,
+        toolNames: ["math_sympy_solve", "math_generate_plot"],
+        message: `Python SymPy ${res.data?.version ?? "1.14"} 符号计算与矢量配图就绪`,
+      };
+    }
+
+    if (server.builtinId === "vatre-math-doc") {
+      const texBin = resolveXelatexBinary();
+      const pyRes = await runPythonJson<{ pymupdf?: boolean }>(
+        `import json\ntry:\n import pymupdf\n print(json.dumps({"ok": True, "pymupdf": True}))\nexcept Exception:\n print(json.dumps({"ok": True, "pymupdf": False}))`,
+        {},
+        6000,
+      );
+      const hasPdf = Boolean(pyRes.ok && pyRes.data?.pymupdf);
+      const tools = ["math_doc_manage", "office_document_tool"];
+      if (!texBin) {
+        return {
+          ok: true,
+          toolNames: tools,
+          message: `未检测到 XeLaTeX，DOCX/Office 与排版规整可用${hasPdf ? "（PyMuPDF 就绪）" : ""}`,
+        };
+      }
+      return {
+        ok: true,
+        toolNames: tools,
+        message: `XeLaTeX + ${hasPdf ? "PyMuPDF 150 DPI 预览" : "OOXML"} 师生双版引擎就绪`,
+      };
+    }
+
+    if (server.builtinId === "vatre-shuyanqiao") {
+      const h = await probeShuyanqiaoHealth(server.url || DEFAULT_SHUYANQIAO_ENDPOINT);
+      return {
+        ok: true,
+        toolNames: ["shuyanqiao_ocr_repair"],
+        message: h.message,
       };
     }
 

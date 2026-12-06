@@ -1,3 +1,4 @@
+import { isIP } from "node:net";
 import type { ToolSchemaDef } from "./providers/types";
 
 export const WEB_SEARCH_TOOL_DEF: ToolSchemaDef = {
@@ -54,12 +55,46 @@ function htmlToPlainText(html: string): string {
     .trim();
 }
 
-function isBlockedPrivateUrl(parsed: URL): boolean {
-  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return true;
-  const host = parsed.hostname.toLowerCase();
-  if (host === "169.254.169.254" || host === "metadata.google.internal") return true;
+function isBlockedIpv4(ip: string): boolean {
+  const parts = ip.split(".").map((n) => Number(n));
+  if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return true;
+  const [a, b] = parts;
+  if (a === 0 || a === 10 || a === 127) return true;
+  if (a === 169 && b === 254) return true;
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  if (a === 192 && b === 168) return true;
+  if (a === 100 && b >= 64 && b <= 127) return true;
   return false;
 }
+
+function isBlockedPrivateUrl(parsed: URL): boolean {
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return true;
+  const rawHost = parsed.hostname.toLowerCase().replace(/^\[|\]$/gu, "");
+  if (!rawHost) return true;
+  if (
+    rawHost === "localhost" ||
+    rawHost.endsWith(".localhost") ||
+    rawHost.endsWith(".local") ||
+    rawHost.endsWith(".internal") ||
+    rawHost === "metadata.google.internal"
+  ) {
+    return true;
+  }
+  const ipVer = isIP(rawHost);
+  if (ipVer === 4) return isBlockedIpv4(rawHost);
+  if (ipVer === 6) {
+    if (rawHost === "::1" || rawHost === "::" || rawHost.startsWith("fe80:") || rawHost.startsWith("fc") || rawHost.startsWith("fd")) {
+      return true;
+    }
+    if (rawHost.startsWith("::ffff:")) {
+      return isBlockedIpv4(rawHost.slice(7));
+    }
+  }
+  return false;
+}
+
+const WEB_FETCH_MAX_BYTES = 2 * 1024 * 1024;
+const WEB_FETCH_MAX_REDIRECTS = 4;
 
 export async function executeWebSearch(
   args: Record<string, unknown>,
@@ -156,18 +191,66 @@ export async function executeWebFetch(
   const timeout = setTimeout(() => timerCtrl.abort(), 15000);
 
   try {
-    const res = await fetch(parsed.toString(), {
-      headers: {
-        "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/126.0 Safari/537.36",
-        Accept: "text/html,application/json,text/plain,*/*",
-      },
-      signal: timerCtrl.signal,
-    });
-    if (!res.ok) {
-      return { output: `抓取页面失败（HTTP ${res.status}）：${parsed.toString()}`, isError: true };
+    let currentUrl = parsed;
+    let res: Response | null = null;
+    for (let hop = 0; hop <= WEB_FETCH_MAX_REDIRECTS; hop++) {
+      res = await fetch(currentUrl.toString(), {
+        headers: {
+          "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/126.0 Safari/537.36",
+          Accept: "text/html,application/json,text/plain,*/*",
+        },
+        redirect: "manual",
+        signal: timerCtrl.signal,
+      });
+      if (res.status >= 300 && res.status < 400) {
+        const loc = res.headers.get("location");
+        if (!loc) break;
+        if (hop === WEB_FETCH_MAX_REDIRECTS) {
+          return { output: `重定向次数过多（>${WEB_FETCH_MAX_REDIRECTS}）：${currentUrl.toString()}`, isError: true };
+        }
+        let nextUrl: URL;
+        try {
+          nextUrl = new URL(loc, currentUrl);
+        } catch {
+          return { output: `无效的重定向目标：${loc}`, isError: true };
+        }
+        if (isBlockedPrivateUrl(nextUrl)) {
+          return { output: `已拦截重定向至内网或受限地址：${nextUrl.toString()}`, isError: true };
+        }
+        currentUrl = nextUrl;
+        continue;
+      }
+      break;
+    }
+    if (!res || !res.ok) {
+      return { output: `抓取页面失败（HTTP ${res?.status ?? "unknown"}）：${currentUrl.toString()}`, isError: true };
+    }
+    const contentLenHeader = Number(res.headers.get("content-length") ?? "0");
+    if (Number.isFinite(contentLenHeader) && contentLenHeader > WEB_FETCH_MAX_BYTES) {
+      return { output: `页面体积超过 2 MB 上限（${contentLenHeader} 字节），已拒绝抓取。`, isError: true };
+    }
+    const reader = res.body?.getReader();
+    let raw = "";
+    if (reader) {
+      const chunks: Buffer[] = [];
+      let total = 0;
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (value) {
+          total += value.byteLength;
+          if (total > WEB_FETCH_MAX_BYTES) {
+            await reader.cancel();
+            return { output: "页面响应流超过 2 MB 上限，已中止读取。", isError: true };
+          }
+          chunks.push(Buffer.from(value));
+        }
+      }
+      raw = Buffer.concat(chunks).toString("utf8");
+    } else {
+      raw = await res.text();
     }
     const ct = (res.headers.get("content-type") ?? "").toLowerCase();
-    const raw = await res.text();
     const text = ct.includes("html") ? htmlToPlainText(raw) : raw.trim();
     const truncated = text.length > maxChars ? `${text.slice(0, maxChars)}\n\n...(正文已截断，总长 ${text.length} 字符)` : text;
     return {

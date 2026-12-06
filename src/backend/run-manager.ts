@@ -38,6 +38,8 @@ import type { VatreDatabase } from "./db";
 import { scanDiscoveredSkills } from "./extensions-store";
 import type { SecretStore } from "./keychain";
 import { probeConnectionStatus, resolveLocalPolicy, type ResolvedLocalPolicy } from "./local-qwen-probe";
+import { executeMathDocManage, MATH_DOC_MANAGE_TOOL_DEF } from "./math-doc-engine";
+import { executeMathGeneratePlot, MATH_GENERATE_PLOT_TOOL_DEF } from "./math-plot-engine";
 import { executeMathSympySolve, MATH_SYMPY_SOLVE_TOOL_DEF } from "./math-solver";
 import { callExternalMcpTool, MCP_CALL_TOOL_DEF } from "./mcp-client";
 import {
@@ -45,9 +47,11 @@ import {
   executeMemoryManageTool,
   MEMORY_MANAGE_TOOL_DEF,
 } from "./memory-store";
+import { executeOfficeDocumentTool, OFFICE_DOCUMENT_TOOL_DEF } from "./office-doc-tools";
 import { getProtocolAdapter } from "./providers";
 import type { ToolSchemaDef } from "./providers/types";
 import { SEARCH_QUESTION_BANK_TOOL_DEF, searchLocalQuestionBank } from "./question-bank";
+import { executeShuyanqiaoOcrRepair, SHUYANQIAO_OCR_REPAIR_TOOL_DEF } from "./shuyanqiao-bridge";
 import {
   executeWebFetch,
   executeWebSearch,
@@ -1592,7 +1596,24 @@ export class RunManager {
     );
     if (mathSolverOn) {
       stage4ReadOnlyTools.push(MATH_SYMPY_SOLVE_TOOL_DEF);
-      stage4AllTools.push(MATH_SYMPY_SOLVE_TOOL_DEF);
+      stage4AllTools.push(MATH_SYMPY_SOLVE_TOOL_DEF, MATH_GENERATE_PLOT_TOOL_DEF);
+    }
+
+    const mathDocOn = mcpServers.some(
+      (s) => s.builtinId === "vatre-math-doc" && s.enabled,
+    );
+    if (mathDocOn) {
+      stage4AllTools.push(MATH_DOC_MANAGE_TOOL_DEF, OFFICE_DOCUMENT_TOOL_DEF);
+    } else {
+      // 通用办公文档读写转换对所有对话保持可用
+      stage4AllTools.push(OFFICE_DOCUMENT_TOOL_DEF);
+    }
+
+    const shuyanqiaoOn = mcpServers.some(
+      (s) => s.builtinId === "vatre-shuyanqiao" && s.enabled,
+    );
+    if (shuyanqiaoOn) {
+      stage4AllTools.push(SHUYANQIAO_OCR_REPAIR_TOOL_DEF);
     }
 
     const questionBankOn = mcpServers.some(
@@ -1636,24 +1657,44 @@ export class RunManager {
   private async executeStage4ToolCall(opts: {
     sessionId: string;
     assistantMessage: ChatMessage;
-    workspaceRoot: string | null;
+    agentWorkspaceRoot: string;
+    boundWorkspaceRoot: string | null;
     call: { id: string; name: ExecutableToolName; argsJson: string };
     controller: AbortController;
     maybeFlush: (force?: boolean) => void;
+    onPublished?: (artifact: WorkbenchArtifact) => void;
   }): Promise<AgentStepRecord["toolCalls"][number]> {
-    const { sessionId, assistantMessage, workspaceRoot, call, controller, maybeFlush } = opts;
+    const {
+      sessionId,
+      assistantMessage,
+      agentWorkspaceRoot,
+      boundWorkspaceRoot,
+      call,
+      controller,
+      maybeFlush,
+      onPublished,
+    } = opts;
     const args = safeParseToolJson(call.argsJson);
     const isExternalMcp = call.name === "mcp_call_tool";
+    const actionTag = String(args.action ?? "");
     const title =
       call.name === "math_sympy_solve"
         ? `SymPy 符号验算（${String(args.operation ?? "simplify")}）`
-        : call.name === "search_question_bank"
-          ? `检索本地题库「${String(args.query ?? "").slice(0, 24)}」`
-          : call.name === "web_search"
-            ? `联网搜索「${String(args.query ?? "").slice(0, 24)}」`
-            : call.name === "web_fetch"
-              ? `抓取网页 ${String(args.url ?? "").slice(0, 42)}`
-              : `调用 MCP 工具 ${String(args.toolName ?? "")}`;
+        : call.name === "math_generate_plot"
+          ? `SymPy 矢量配图（${String(args.mode ?? "function_2d")}）`
+          : call.name === "math_doc_manage"
+            ? `数学讲义排版引擎（${actionTag || "lint_typography"}）`
+            : call.name === "office_document_tool"
+              ? `办公文档与表格工具（${actionTag || "inspect"}）`
+              : call.name === "shuyanqiao_ocr_repair"
+                ? `数研桥 18765 对照修复（${actionTag || "health"}）`
+                : call.name === "search_question_bank"
+                  ? `检索本地题库「${String(args.query ?? "").slice(0, 24)}」`
+                  : call.name === "web_search"
+                    ? `联网搜索「${String(args.query ?? "").slice(0, 24)}」`
+                    : call.name === "web_fetch"
+                      ? `抓取网页 ${String(args.url ?? "").slice(0, 42)}`
+                      : `调用 MCP 工具 ${String(args.toolName ?? "")}`;
 
     const record: ToolCallRecord = {
       id: call.id,
@@ -1663,12 +1704,24 @@ export class RunManager {
       target:
         call.name === "math_sympy_solve"
           ? String(args.expression ?? "").slice(0, 60)
-          : call.name === "search_question_bank" || call.name === "web_search"
-            ? String(args.query ?? "").slice(0, 60)
-            : call.name === "web_fetch"
-              ? String(args.url ?? "").slice(0, 80)
-              : `${String(args.serverId ?? "")}:${String(args.toolName ?? "")}`,
-      riskLevel: isExternalMcp ? "command" : "read",
+          : call.name === "math_generate_plot" || call.name === "math_doc_manage"
+            ? String(args.title ?? args.slug ?? args.filePath ?? "").slice(0, 60)
+            : call.name === "office_document_tool" || call.name === "shuyanqiao_ocr_repair"
+              ? String(args.filePath ?? args.outputPath ?? actionTag).slice(0, 60)
+              : call.name === "search_question_bank" || call.name === "web_search"
+                ? String(args.query ?? "").slice(0, 60)
+                : call.name === "web_fetch"
+                  ? String(args.url ?? "").slice(0, 80)
+                  : `${String(args.serverId ?? "")}:${String(args.toolName ?? "")}`,
+      riskLevel:
+        isExternalMcp ||
+        call.name === "math_generate_plot" ||
+        (call.name === "math_doc_manage" && actionTag !== "lint_typography") ||
+        (call.name === "office_document_tool" && (actionTag === "create_docx" || actionTag === "create_xlsx"))
+          ? isExternalMcp
+            ? "command"
+            : "write"
+          : "read",
       status: "running",
       startedAt: Date.now(),
     };
@@ -1740,13 +1793,116 @@ export class RunManager {
       }
     }
 
+    const pushArtifactToWorkbench = (input: {
+      kind: ArtifactKind;
+      title: string;
+      content: string;
+      meta?: Record<string, unknown>;
+    }) => {
+      const artifact = this.db.upsertArtifact({
+        sessionId,
+        messageId: assistantMessage.id,
+        kind: input.kind,
+        title: input.title,
+        content: input.content,
+        meta: input.meta,
+      });
+      const prevIds = assistantMessage.artifactIds ?? [];
+      if (!prevIds.includes(artifact.id)) {
+        assistantMessage.artifactIds = [...prevIds, artifact.id];
+      }
+      this.emit({
+        type: "artifact.upserted",
+        sessionId,
+        messageId: assistantMessage.id,
+        artifact,
+      });
+      onPublished?.(artifact);
+    };
+
     let execRes: { output: string; isError?: boolean };
     if (call.name === "math_sympy_solve") {
       execRes = await executeMathSympySolve(args, controller.signal);
+    } else if (call.name === "math_generate_plot") {
+      const plotRes = await executeMathGeneratePlot({
+        workspaceRoot: agentWorkspaceRoot,
+        args,
+        signal: controller.signal,
+      });
+      execRes = { output: plotRes.output, isError: !plotRes.ok };
+      if (plotRes.ok && plotRes.svgContent) {
+        pushArtifactToWorkbench({
+          kind: "svg",
+          title: plotRes.title || "数学矢量配图",
+          content: plotRes.svgContent,
+          meta: {
+            ...(plotRes.pngPath ? { filePath: plotRes.pngPath } : plotRes.svgPath ? { filePath: plotRes.svgPath } : {}),
+          },
+        });
+      }
+    } else if (call.name === "math_doc_manage") {
+      const docRes = await executeMathDocManage({
+        dataDir: this.db.dataDir,
+        workspaceRoot: agentWorkspaceRoot,
+        args,
+        signal: controller.signal,
+      });
+      execRes = { output: docRes.output, isError: !docRes.ok };
+      if (docRes.ok && docRes.docBundle) {
+        const firstEd = docRes.docBundle.editions[0];
+        pushArtifactToWorkbench({
+          kind: "doc-bundle",
+          title: docRes.bundleTitle || "师生双版讲义",
+          content: docRes.output,
+          meta: {
+            filePath: firstEd?.pdfPath || firstEd?.docxPath,
+            docBundle: docRes.docBundle,
+          },
+        });
+      }
+    } else if (call.name === "office_document_tool") {
+      const offRes = await executeOfficeDocumentTool({
+        workspaceRoot: agentWorkspaceRoot,
+        args,
+        signal: controller.signal,
+      });
+      execRes = { output: offRes.output, isError: !offRes.ok };
+      if (offRes.ok && offRes.docBundle) {
+        const firstEd = offRes.docBundle.editions[0];
+        pushArtifactToWorkbench({
+          kind: "doc-bundle",
+          title: offRes.bundleTitle || "文档与表格审校",
+          content: offRes.docBundle.tableMarkdown || offRes.output,
+          meta: {
+            filePath: firstEd?.pdfPath || firstEd?.xlsxPath,
+            docBundle: offRes.docBundle,
+          },
+        });
+      }
+    } else if (call.name === "shuyanqiao_ocr_repair") {
+      const shuyanServer = this.db.listMcpServers().find((s) => s.builtinId === "vatre-shuyanqiao");
+      const ocrRes = await executeShuyanqiaoOcrRepair({
+        workspaceRoot: agentWorkspaceRoot,
+        endpointUrl: shuyanServer?.url,
+        args,
+        signal: controller.signal,
+      });
+      execRes = { output: ocrRes.output, isError: !ocrRes.ok };
+      if (ocrRes.ok && ocrRes.ocrRepair) {
+        pushArtifactToWorkbench({
+          kind: "ocr-repair",
+          title: ocrRes.artifactTitle || "数研桥公式对照修复",
+          content: ocrRes.ocrRepair.repairedText,
+          meta: {
+            filePath: ocrRes.ocrRepair.cropImagePath || ocrRes.ocrRepair.sourcePath,
+            ocrRepair: ocrRes.ocrRepair,
+          },
+        });
+      }
     } else if (call.name === "search_question_bank") {
       const dirs = [
         ...this.db.getSettings().questionBankDirs,
-        ...(workspaceRoot ? [workspaceRoot] : []),
+        ...(boundWorkspaceRoot ? [boundWorkspaceRoot] : []),
       ];
       const searchRes = searchLocalQuestionBank({
         query: String(args.query ?? ""),
@@ -1870,6 +2026,15 @@ export class RunManager {
     if (call.name === "memory_manage") {
       const memArgs = safeParseToolJson(call.argsJson);
       const memAction = String(memArgs.action ?? "list");
+      if (readOnlyWorkspace && (memAction === "save" || memAction === "delete")) {
+        return {
+          id: call.id,
+          name: call.name,
+          argsJson: call.argsJson,
+          output: `当前处于只读规划/访谈阶段，禁止直接执行记忆写入/删除（memory_manage ${memAction}），请先读取（list/read）或待进入执行阶段后保存。`,
+          isError: true,
+        };
+      }
       const memRecord: ToolCallRecord = {
         id: call.id,
         name: "memory_manage",
@@ -1914,18 +2079,41 @@ export class RunManager {
     }
     if (
       call.name === "math_sympy_solve" ||
+      call.name === "math_generate_plot" ||
+      call.name === "math_doc_manage" ||
+      call.name === "office_document_tool" ||
+      call.name === "shuyanqiao_ocr_repair" ||
       call.name === "search_question_bank" ||
       call.name === "mcp_call_tool" ||
       call.name === "web_search" ||
       call.name === "web_fetch"
     ) {
+      if (readOnlyWorkspace) {
+        const parsedAction = String(safeParseToolJson(call.argsJson).action ?? "");
+        const isMutatingStage5 =
+          call.name === "math_generate_plot" ||
+          (call.name === "math_doc_manage" && parsedAction !== "lint_typography") ||
+          (call.name === "office_document_tool" && (parsedAction === "create_docx" || parsedAction === "create_xlsx")) ||
+          (call.name === "shuyanqiao_ocr_repair" && parsedAction === "ocr_and_normalize");
+        if (isMutatingStage5) {
+          return {
+            id: call.id,
+            name: call.name,
+            argsJson: call.argsJson,
+            output: `当前处于只读规划/访谈阶段，禁止直接执行生成或写盘工具（${call.name} ${parsedAction}）。`,
+            isError: true,
+          };
+        }
+      }
       return this.executeStage4ToolCall({
         sessionId,
         assistantMessage,
-        workspaceRoot: boundWorkspaceRoot,
+        agentWorkspaceRoot: workspaceRoot,
+        boundWorkspaceRoot,
         call: { id: call.id, name: call.name, argsJson: call.argsJson },
         controller,
         maybeFlush,
+        onPublished,
       });
     }
     if (

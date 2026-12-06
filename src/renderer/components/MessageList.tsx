@@ -1301,7 +1301,11 @@ const AssistantMessageItem: React.FC<{
                         ? "矢量图形"
                         : art.kind === "latex"
                           ? "LaTeX"
-                          : "工作台"}
+                          : art.kind === "doc-bundle"
+                            ? "双版讲义"
+                            : art.kind === "ocr-repair"
+                              ? "对照修复"
+                              : "工作台"}
                 </span>
                 <OpenInPanelIcon size={12} />
               </button>

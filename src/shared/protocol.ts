@@ -38,6 +38,10 @@ export type WorkspaceToolName =
 
 export type MathAndMcpToolName =
   | "math_sympy_solve"
+  | "math_generate_plot"
+  | "math_doc_manage"
+  | "shuyanqiao_ocr_repair"
+  | "office_document_tool"
   | "search_question_bank"
   | "mcp_call_tool"
   | "web_search"
@@ -141,7 +145,61 @@ export interface TaskStepItem {
   status: TaskStepStatus;
 }
 
-export type ArtifactKind = "markdown" | "latex" | "math-canvas" | "svg" | "plan" | "image";
+export type ArtifactKind =
+  | "markdown"
+  | "latex"
+  | "math-canvas"
+  | "svg"
+  | "plan"
+  | "image"
+  | "doc-bundle"
+  | "ocr-repair";
+
+export interface DocBundlePagePreview {
+  page: number;
+  dataUrl: string;
+  footerNote?: string;
+}
+
+export interface DocBundleEdition {
+  id: "student" | "teacher" | "single";
+  label: string;
+  pdfPath?: string;
+  docxPath?: string;
+  xlsxPath?: string;
+  pageCount: number;
+  pagePreviews: DocBundlePagePreview[];
+}
+
+export interface DocBundleMeta {
+  editions: DocBundleEdition[];
+  studentLeakFree?: boolean;
+  ruleCounts?: Record<string, number>;
+  warnings?: string[];
+  tableMarkdown?: string;
+}
+
+export interface OcrRepairTargetWriteback {
+  kind: "file" | "sqlite";
+  path: string;
+  table?: string;
+  rowId?: string | number;
+  idColumn?: string;
+  column?: string;
+}
+
+export interface OcrRepairMeta {
+  sourcePath?: string;
+  cropImagePath?: string;
+  cropImageDataUrl?: string;
+  rawText: string;
+  repairedText: string;
+  ruleCounts: Record<string, number>;
+  warnings: string[];
+  serviceOnline: boolean;
+  serviceModel?: string;
+  targetWriteback?: OcrRepairTargetWriteback;
+}
 
 export interface MathCanvasExpression {
   expr: string;
@@ -171,6 +229,8 @@ export interface WorkbenchArtifactMeta {
   filePath?: string;
   previewDataUrl?: string;
   mathSpec?: MathCanvasSpec;
+  docBundle?: DocBundleMeta;
+  ocrRepair?: OcrRepairMeta;
 }
 
 export interface WorkbenchArtifact {
@@ -384,7 +444,7 @@ export interface McpServerConfig {
   name: string;
   description: string;
   transport: McpTransport;
-  builtinId?: "vatre-math-solver" | "vatre-question-bank";
+  builtinId?: "vatre-math-solver" | "vatre-question-bank" | "vatre-math-doc" | "vatre-shuyanqiao";
   command?: string;
   args?: string[];
   url?: string;
@@ -729,6 +789,8 @@ export const RPC_METHODS = [
   "chat.resumeInterrupted",
   "chat.blindVerify",
   "chat.compact",
+  "shuyanqiao.normalize",
+  "shuyanqiao.applyRepair",
 ] as const;
 
 export type RpcMethod = (typeof RPC_METHODS)[number];
@@ -1242,6 +1304,31 @@ export interface VatreRpcMap {
       summaryText: string;
       compactedCount: number;
       session: SessionDetail;
+    };
+  };
+  "shuyanqiao.normalize": {
+    params: { text: string; mode?: "text" | "formula" | "table"; endpointUrl?: string };
+    result: {
+      text: string;
+      changed: boolean;
+      counts: Record<string, number>;
+      warnings: string[];
+      source: "shuyanqiao" | "builtin";
+    };
+  };
+  "shuyanqiao.applyRepair": {
+    params: {
+      sessionId: string;
+      artifactId: string;
+      repairedText: string;
+      targetWriteback?: OcrRepairTargetWriteback;
+    };
+    result: {
+      ok: boolean;
+      artifact: WorkbenchArtifact;
+      artifacts: WorkbenchArtifact[];
+      writtenTarget?: string;
+      checkpoint?: WorkspaceCheckpoint;
     };
   };
 }

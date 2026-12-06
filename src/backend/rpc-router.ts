@@ -30,6 +30,7 @@ import {
 import { getProtocolAdapter } from "./providers";
 import { searchLocalQuestionBank } from "./question-bank";
 import type { RunManager } from "./run-manager";
+import { applyShuyanqiaoRepair, normalizeWithShuyanqiao } from "./shuyanqiao-bridge";
 import {
   ensureDefaultAgentWorkspace,
   isCredentialSecretPath,
@@ -1144,6 +1145,27 @@ export async function dispatchRpc<M extends RpcMethod>(
     case "chat.compact": {
       const p = params as VatreRpcMap["chat.compact"]["params"];
       return (await ctx.runs.compactSession(p.sessionId, p.focusHint)) as VatreRpcMap[M]["result"];
+    }
+
+    case "shuyanqiao.normalize": {
+      const p = params as VatreRpcMap["shuyanqiao.normalize"]["params"];
+      const shuyan = ctx.db.listMcpServers().find((s) => s.builtinId === "vatre-shuyanqiao");
+      return (await normalizeWithShuyanqiao({
+        text: p.text,
+        mode: p.mode,
+        endpointUrl: p.endpointUrl ?? shuyan?.url,
+      })) as VatreRpcMap[M]["result"];
+    }
+
+    case "shuyanqiao.applyRepair": {
+      const p = params as VatreRpcMap["shuyanqiao.applyRepair"]["params"];
+      return (await applyShuyanqiaoRepair({
+        db: ctx.db,
+        sessionId: p.sessionId,
+        artifactId: p.artifactId,
+        repairedText: p.repairedText,
+        targetWriteback: p.targetWriteback,
+      })) as VatreRpcMap[M]["result"];
     }
 
     default: {

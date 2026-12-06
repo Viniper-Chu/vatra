@@ -958,6 +958,7 @@ body[data-col-resizing="true"] * {
   padding: 2.5px;
   border-radius: 9px;
   background: var(--bg-segment);
+  flex-shrink: 0;
 }
 .v-segmented-item {
   border: none;
@@ -967,6 +968,8 @@ body[data-col-resizing="true"] * {
   background: transparent;
   color: var(--text-secondary);
   cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
   transition: box-shadow 140ms var(--ease-out-quart);
 }
 .v-segmented-item:hover {
@@ -3502,9 +3505,16 @@ html[data-resolved-theme="dark"] .v-question-option[data-selected="true"] {
   padding-bottom: 2px;
 }
 .v-workbench-chip {
-  padding: 3px 9px;
+  display: block;
+  text-align: left;
+  padding: 4px 10px;
   font-size: 12px;
+  line-height: 1.35;
   border-radius: 8px;
+  max-width: 196px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   flex-shrink: 0;
 }
 .v-workbench-chip[data-active="true"] {
@@ -3522,9 +3532,14 @@ html[data-resolved-theme="dark"] .v-question-option[data-selected="true"] {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  flex: 1;
   font-size: 13px;
   font-weight: 600;
   color: var(--text-primary);
+  min-width: 0;
+}
+.v-workbench-art-title-text {
+  flex: 1;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -4487,5 +4502,146 @@ html[data-resolved-theme="dark"] .v-question-option[data-selected="true"] {
   color: var(--text-muted);
   word-break: break-all;
 }
+
+/* 阶段 5：右侧工作台双版讲义预览与数研桥 18765 OCR 对照修复 */
+.v-doc-bundle,
+.v-ocr-studio {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.v-doc-bundle-bar,
+.v-ocr-status-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.v-doc-edition-pill,
+.v-doc-safe-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 7px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--success);
+  background: var(--success-soft);
+}
+.v-doc-safe-badge[data-online="false"] {
+  color: var(--text-secondary);
+  background: var(--bg-segment);
+}
+.v-doc-actions-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.v-doc-open-btn {
+  padding: 3px 8px;
+  font-size: 11.5px;
+  gap: 4px;
+}
+.v-doc-pager {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 8px;
+  border-radius: 9px;
+  background: var(--bg-tool-card);
+  border: 1px solid var(--border-tool-card);
+}
+.v-doc-footer-map {
+  font-size: 11.5px;
+  color: var(--accent);
+  font-weight: 500;
+}
+.v-doc-page-frame {
+  padding: 8px;
+  border-radius: 11px;
+  background: var(--bg-tool-card);
+  border: 1px solid var(--border-tool-card);
+  display: flex;
+  justify-content: center;
+}
+.v-doc-page-img {
+  width: 100%;
+  height: auto;
+  border-radius: 6px;
+  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.08);
+  background: #ffffff;
+}
+.v-doc-rules-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding-top: 4px;
+}
+.v-doc-rule-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.v-doc-warn-line {
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--text-muted);
+}
+.v-ocr-crop-box,
+.v-ocr-block {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.v-ocr-block-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+.v-ocr-crop-img {
+  max-height: 180px;
+  width: 100%;
+  object-fit: contain;
+  border-radius: 9px;
+  padding: 6px;
+  background: #ffffff;
+  border: 1px solid var(--border-tool-card);
+}
+.v-ocr-raw {
+  margin: 0;
+  max-height: 110px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  background: var(--bg-tool-card);
+  border: 1px solid var(--border-tool-card);
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.v-ocr-editor {
+  min-height: 96px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  border: 1px solid var(--border-composer);
+  background: var(--bg-canvas);
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  font-size: 12px;
+  line-height: 1.55;
+}
+.v-ocr-preview {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--bg-tool-card);
+  border: 1px solid var(--border-tool-card);
+}
+
 
 
