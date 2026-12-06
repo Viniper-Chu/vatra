@@ -42,13 +42,15 @@ function runOrThrow(command, args) {
 }
 
 const pkg = JSON.parse(await readFile(join(rootDir, "package.json"), "utf8"));
-const protocolSrc = readFileSync(join(rootDir, "src", "shared", "protocol.ts"), "utf8");
-const verMatch = /VATRE_APP_VERSION\s*=\s*"([^"]+)"/u.exec(protocolSrc);
+const protocolSrc = existsSync(join(rootDir, "src", "shared", "protocol", "domain-types.ts"))
+  ? readFileSync(join(rootDir, "src", "shared", "protocol", "domain-types.ts"), "utf8")
+  : readFileSync(join(rootDir, "src", "shared", "protocol.ts"), "utf8");
+const verMatch = /VATRA_APP_VERSION\s*=\s*"([^"]+)"/u.exec(protocolSrc);
 const expectedVersion = "0.0.1";
 
 if (String(pkg.version) !== expectedVersion || !verMatch || verMatch[1] !== expectedVersion) {
   throw new Error(
-    `版本号不一致：package.json=${pkg.version}, VATRE_APP_VERSION=${verMatch?.[1] ?? "missing"}，预期 ${expectedVersion}`,
+    `版本号不一致：package.json=${pkg.version}, VATRA_APP_VERSION=${verMatch?.[1] ?? "missing"}，预期 ${expectedVersion}`,
   );
 }
 
@@ -71,7 +73,7 @@ if (leaks.length > 0) {
 }
 
 const releaseDir = join(rootDir, "开发维护", "工作输出", "release");
-const zipName = `Vatre-${expectedVersion}-mac-arm64.zip`;
+const zipName = `Vatra-${expectedVersion}-mac-arm64.zip`;
 const zipPath = join(releaseDir, zipName);
 const releaseNotesPath = join(releaseDir, `RELEASE_NOTES_v${expectedVersion}.md`);
 
@@ -107,7 +109,7 @@ await rm(zipPath, { force: true });
 runOrThrow("/usr/bin/ditto", ["-c", "-k", "--keepParent", manifest.appPath, zipPath]);
 
 const releaseNotes = [
-  `# Vatre v${expectedVersion}`,
+  `# Vatra v${expectedVersion}`,
   "",
   "- **通用办公文档原生生成**：新增 `create_pdf`（XeLaTeX 数学排版 + PyMuPDF CJK Story 双引擎及工作台逐页预览）与 `create_pptx`（16:9 OOXML 演示文稿）。",
   "- **桌面操控常驻 MCP**：升级 stdio MCP 会话池，自动探测并注册本机 `cua-driver`（保留无障碍快照状态与只读/写级四档权限审查）。",
@@ -116,7 +118,7 @@ const releaseNotes = [
   "- **上下文与稳定性**：工具输出微压缩、Anthropic 断点缓存与最高 32 步复杂 Agent 执行上限。",
   "",
   "### 安装说明（Apple Silicon macOS）",
-  `下载 \`${zipName}\` 解压后将 \`Vatre.app\` 拖入 \`/Applications\` 即可使用。`,
+  `下载 \`${zipName}\` 解压后将 \`Vatra.app\` 拖入 \`/Applications\` 即可使用。`,
   "",
 ].join("\n");
 
@@ -132,7 +134,7 @@ console.log(
       zipPath,
       releaseNotesPath,
       nextCommands: [
-        `gh release create v${expectedVersion} "${zipPath}" --title "Vatre v${expectedVersion}" --notes-file "${releaseNotesPath}"`,
+        `gh release create v${expectedVersion} "${zipPath}" --title "Vatra v${expectedVersion}" --notes-file "${releaseNotesPath}"`,
       ],
     },
     null,

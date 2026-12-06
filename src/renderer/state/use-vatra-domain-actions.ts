@@ -23,18 +23,18 @@ import type {
   SessionSearchHit,
   SessionSummary,
   AppSettings,
+  DraftModelConfig,
+  MainSurface,
   UserQuestionAnswer,
   WorkbenchArtifact,
   WorkbenchArtifactMeta,
+  WorkbenchTab,
   WorkflowMode,
 } from "../../shared/protocol";
-import type { DraftModelConfig } from "../components/Composer";
-import type { MainSurface } from "../components/Sidebar";
-import type { WorkbenchTab } from "../components/WorkbenchPanel";
 import { callRpc } from "../lib/desktop-api";
 import { upsertArtifact, upsertCheckpoint } from "./session-stream-reducer";
 
-export interface UseVatreDomainActionsParams {
+export interface UseVatraDomainActionsParams {
   ready: boolean;
   mainSurface: MainSurface;
   settings: AppSettings;
@@ -71,7 +71,7 @@ export interface UseVatreDomainActionsParams {
   onSelectSession: (sessionId: string) => Promise<void>;
 }
 
-export function useVatreDomainActions({
+export function useVatraDomainActions({
   ready,
   mainSurface,
   settings,
@@ -106,13 +106,18 @@ export function useVatreDomainActions({
   setSelectedArtifactId,
   setMainSurface,
   onSelectSession,
-}: UseVatreDomainActionsParams) {
-  const handleRespondApproval = async (approvalId: string, decision: ApprovalDecision) => {
+}: UseVatraDomainActionsParams) {
+  const handleRespondApproval = async (
+    approvalId: string,
+    decision: ApprovalDecision,
+    feedback?: string,
+  ) => {
     if (!activeSession) return;
     await callRpc("tools.respondApproval", {
       sessionId: activeSession.summary.id,
       approvalId,
       decision,
+      ...(feedback?.trim() ? { feedback: feedback.trim() } : {}),
     });
   };
 

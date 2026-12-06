@@ -1,0 +1,240 @@
+import assert from "node:assert/strict";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { dirname, join, relative, resolve } from "node:path";
+import { test } from "node:test";
+
+const ROOT = process.cwd();
+const SRC_ROOT = resolve(ROOT, "src");
+
+function walkFiles(dir: string, exts: ReadonlySet<string>): string[] {
+  if (!existsSync(dir)) return [];
+  const out: string[] = [];
+  for (const entry of readdirSync(dir)) {
+    if (entry === "node_modules" || entry === "dist" || entry === ".git") continue;
+    const full = join(dir, entry);
+    const st = statSync(full);
+    if (st.isDirectory()) {
+      out.push(...walkFiles(full, exts));
+    } else if (st.isFile()) {
+      const ext = entry.slice(entry.lastIndexOf("."));
+      if (exts.has(ext) && !entry.endsWith(".d.ts")) {
+        out.push(full);
+      }
+    }
+  }
+  return out.sort();
+}
+
+function layerOf(filePath: string): "shared" | "backend" | "main" | "renderer" | "other" {
+  const rel = relative(SRC_ROOT, filePath).split(/[\\/]/u)[0];
+  if (rel === "shared" || rel === "backend" || rel === "main" || rel === "renderer") return rel;
+  return "other";
+}
+
+function extractModuleSpecs(source: string): string[] {
+  const specs: string[] = [];
+  const re = /(?:^|\n)\s*(?:import|export)\s+(?:type\s+)?(?:[\s\S]*?\s+from\s+)?["']([^"']+)["']/gu;
+  for (const m of source.matchAll(re)) {
+    if (m[1]) specs.push(m[1]);
+  }
+  const dynRe = /\bimport\(["']([^"']+)["']\)/gu;
+  for (const m of source.matchAll(dynRe)) {
+    if (m[1]) specs.push(m[1]);
+  }
+  const reqRe = /\brequire\(["']([^"']+)["']\)/gu;
+  for (const m of source.matchAll(reqRe)) {
+    if (m[1]) specs.push(m[1]);
+  }
+  return specs;
+}
+
+function resolveTsImport(fromFile: string, spec: string, knownFiles: ReadonlySet<string>): string | null {
+  const normalizedSpec = spec.replace(/\.js$/u, "");
+  const base = resolve(dirname(fromFile), normalizedSpec);
+  const candidates = [
+    resolve(dirname(fromFile), spec),
+    base,
+    `${base}.ts`,
+    `${base}.tsx`,
+    join(base, "index.ts"),
+    join(base, "index.tsx"),
+  ];
+  for (const c of candidates) {
+    if (knownFiles.has(c)) return c;
+  }
+  return null;
+}
+
+test("分层依赖单向（含 renderer/state 与 main 隔离）、全相对路径可解析、零循环依赖与零非桶重导出", () => {
+  const tsFiles = walkFiles(SRC_ROOT, new Set([".ts", ".tsx"]));
+  const fileSet = new Set(tsFiles);
+  const adj = new Map<string, string[]>();
+  const layerErrors: string[] = [];
+  const unresolvedImports: string[] = [];
+  const shimViolations: string[] = [];
+
+  const forbiddenNodeOrElectron = new Set([
+    "fs",
+    "path",
+    "os",
+    "crypto",
+    "child_process",
+    "sqlite",
+    "http",
+    "https",
+    "net",
+    "electron",
+  ]);
+  const allowedBarrels = new Set(["src/shared/protocol.ts"]);
+
+  for (const file of tsFiles) {
+    const srcLayer = layerOf(file);
+    const relFromRoot = relative(ROOT, file).replace(/\\/gu, "/");
+    const content = readFileSync(file, "utf8");
+    const edges: string[] = [];
+
+    if (!allowedBarrels.has(relFromRoot)) {
+      const reexportRe = /(?:^|\n)\s*export\s+(?:\*|\{[^}]+\})\s+from\s+["']([^"']+)["']/gu;
+      for (const m of content.matchAll(reexportRe)) {
+        shimViolations.push(`${relFromRoot} 禁止非桶模块重导出: ${m[0].trim()}`);
+      }
+    }
+
+    for (const spec of extractModuleSpecs(content)) {
+      if (spec.startsWith(".")) {
+        if (/\.(?:css|scss|svg|png|json)$/iu.test(spec)) continue;
+        const target = resolveTsImport(file, spec, fileSet);
+        if (!target) {
+          unresolvedImports.push(`${relFromRoot} -> ${spec}`);
+          continue;
+        }
+        edges.push(target);
+        const dstLayer = layerOf(target);
+        const targetRel = relative(ROOT, target).replace(/\\/gu, "/");
+
+        if (srcLayer === "shared" && dstLayer !== "shared") {
+          layerErrors.push(`${relFromRoot} -> ${targetRel} (shared 层不得依赖 ${dstLayer})`);
+        } else if (srcLayer === "backend" && (dstLayer === "renderer" || dstLayer === "main")) {
+          layerErrors.push(`${relFromRoot} -> ${targetRel} (backend 层不得依赖 ${dstLayer})`);
+        } else if (srcLayer === "renderer" && (dstLayer === "backend" || dstLayer === "main")) {
+          layerErrors.push(`${relFromRoot} -> ${targetRel} (renderer 层不得依赖 ${dstLayer})`);
+        } else if (srcLayer === "main" && dstLayer === "renderer") {
+          layerErrors.push(`${relFromRoot} -> ${targetRel} (main 层不得依赖 renderer)`);
+        } else if (
+          relFromRoot.startsWith("src/renderer/state/") &&
+          targetRel.startsWith("src/renderer/components/")
+        ) {
+          layerErrors.push(`${relFromRoot} -> ${targetRel} (renderer/state 不得依赖 renderer/components)`);
+        }
+      } else if (
+        (srcLayer === "shared" || srcLayer === "renderer") &&
+        (spec.startsWith("node:") || forbiddenNodeOrElectron.has(spec))
+      ) {
+        layerErrors.push(`${relFromRoot} 不得引入 Node/Electron 模块: ${spec}`);
+      }
+    }
+
+    adj.set(file, [...new Set(edges)].sort());
+  }
+
+  assert.deepEqual(unresolvedImports, [], `发现无法解析的相对模块导入:\n${unresolvedImports.join("\n")}`);
+  assert.deepEqual(shimViolations, [], `发现违规兼容重导出 shim:\n${shimViolations.join("\n")}`);
+  assert.deepEqual(layerErrors, [], `发现跨层越界依赖:\n${layerErrors.join("\n")}`);
+
+  let counter = 0;
+  const indices = new Map<string, number>();
+  const lowlink = new Map<string, number>();
+  const stack: string[] = [];
+  const onStack = new Set<string>();
+  const cycles: string[][] = [];
+
+  function strongconnect(v: string): void {
+    indices.set(v, counter);
+    lowlink.set(v, counter);
+    counter += 1;
+    stack.push(v);
+    onStack.add(v);
+
+    for (const w of adj.get(v) ?? []) {
+      if (!indices.has(w)) {
+        strongconnect(w);
+        lowlink.set(v, Math.min(lowlink.get(v)!, lowlink.get(w)!));
+      } else if (onStack.has(w)) {
+        lowlink.set(v, Math.min(lowlink.get(v)!, indices.get(w)!));
+      }
+    }
+
+    if (lowlink.get(v) === indices.get(v)) {
+      const scc: string[] = [];
+      while (true) {
+        const w = stack.pop()!;
+        onStack.delete(w);
+        scc.push(w);
+        if (w === v) break;
+      }
+      const hasSelfLoop = (adj.get(v) ?? []).includes(v);
+      if (scc.length > 1 || hasSelfLoop) {
+        cycles.push(scc.map((p) => relative(ROOT, p)).sort());
+      }
+    }
+  }
+
+  for (const file of tsFiles) {
+    if (!indices.has(file)) strongconnect(file);
+  }
+
+  assert.deepEqual(
+    cycles,
+    [],
+    `发现循环依赖环（SCC > 1）:\n${cycles.map((c) => c.join(" <-> ")).join("\n")}`,
+  );
+});
+
+test("代码行数上限（TS/TSX <= 1250、CSS <= 1500）、Vatra 品牌归一与遗留清零门禁", () => {
+  const tsFiles = walkFiles(SRC_ROOT, new Set([".ts", ".tsx"]));
+  const cssFiles = walkFiles(SRC_ROOT, new Set([".css"]));
+  const scriptFiles = walkFiles(resolve(ROOT, "scripts"), new Set([".ts", ".js", ".mjs", ".py"]));
+  const skillFiles = walkFiles(resolve(ROOT, "skills"), new Set([".md", ".ts", ".js", ".py"]));
+
+  const oversized: string[] = [];
+  for (const f of tsFiles) {
+    const lines = readFileSync(f, "utf8").split(/\r?\n/u).length;
+    if (lines > 1250) oversized.push(`${relative(ROOT, f)}: ${lines} 行 (> 1250)`);
+  }
+  for (const f of cssFiles) {
+    const lines = readFileSync(f, "utf8").split(/\r?\n/u).length;
+    if (lines > 1500) oversized.push(`${relative(ROOT, f)}: ${lines} 行 (> 1500)`);
+  }
+  assert.deepEqual(oversized, [], `存在超出单文件行数上限的模块:\n${oversized.join("\n")}`);
+
+  const legacyVatreWhitelist = new Set([
+    "src/backend/db/schema-migrations.ts",
+    "src/backend/keychain.ts",
+    "src/backend/server.ts",
+    "scripts/retire-viniper-and-deploy.mjs",
+  ]);
+
+  const legacyHits: string[] = [];
+  for (const f of tsFiles) {
+    const rel = relative(ROOT, f).replace(/\\/gu, "/");
+    const content = readFileSync(f, "utf8");
+    if (/stage[345]/iu.test(content)) legacyHits.push(`${rel} 含 stage3/4/5`);
+    if (/CLAUDE\.md/u.test(content)) legacyHits.push(`${rel} 含 CLAUDE.md`);
+    if (layerOf(f) === "renderer" && content.includes("\u00b7")) {
+      legacyHits.push(`${rel} 含 U+00B7 中圆点`);
+    }
+  }
+  for (const f of [...tsFiles, ...cssFiles, ...scriptFiles, ...skillFiles]) {
+    const rel = relative(ROOT, f).replace(/\\/gu, "/");
+    const content = readFileSync(f, "utf8");
+    if (/lark-/u.test(content)) legacyHits.push(`${rel} 含 lark- 残留`);
+    if (/\/Users\/[A-Za-z0-9_.-]+/u.test(content)) {
+      legacyHits.push(`${rel} 含硬编码 /Users/<name>`);
+    }
+    if (!legacyVatreWhitelist.has(rel) && /vatre/iu.test(content)) {
+      legacyHits.push(`${rel} 含未列入迁移白名单的 vatre 旧名残留`);
+    }
+  }
+
+  assert.deepEqual(legacyHits, [], `违反清零门禁:\n${legacyHits.join("\n")}`);
+});

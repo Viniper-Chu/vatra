@@ -6,6 +6,7 @@ import type {
   MemoryEntryItem,
   MemoryEntryType,
   MemoryScope,
+  MemoryTurnTrace,
 } from "../shared/protocol";
 import type { ToolSchemaDef } from "./providers/types";
 
@@ -20,8 +21,12 @@ export const MEMORY_MANAGE_TOOL_DEF: ToolSchemaDef = {
     properties: {
       action: {
         type: "string",
-        enum: ["list", "read", "save", "delete"],
-        description: "操作类型：list 列出索引，read 读取正文，save 创建或覆盖，delete 删除条目",
+        enum: ["list", "search", "read", "save", "delete"],
+        description: "操作类型：list 列出索引，search 按任务关键词检索相关记忆，read 读取正文，save 创建或去重更新，delete 删除条目",
+      },
+      query: {
+        type: "string",
+        description: "action=search 时用于检索记忆的关键词或任务描述",
       },
       scope: {
         type: "string",
@@ -171,8 +176,8 @@ function rebuildMemoryIndex(dir: string, scope: MemoryScope): MemoryEntryItem[] 
 
   const header =
     scope === "global"
-      ? "# Vatre 全局长期记忆索引\n"
-      : "# Vatre 当前项目/工作区长期记忆索引\n";
+      ? "# Vatra 全局长期记忆索引\n"
+      : "# Vatra 当前项目/工作区长期记忆索引\n";
   const lines = [
     header,
     ...entries.map((e) => `- [${e.name}](${e.slug}.md) (${e.type}) - ${e.description.replace(/\r?\n/gu, " ")}`),
@@ -202,13 +207,24 @@ export function saveMemoryEntry(params: {
   name: string;
   description: string;
   content: string;
-}): MemoryEntryItem {
+}): MemoryEntryItem & { deduplicated: boolean } {
   const dir = resolveMemoryScopeDir(params);
   if (!dir) {
     throw new Error("当前会话未关联项目或本地工作目录，无法写入项目级记忆，请改存为全局记忆或先绑定目录。");
   }
   mkdirSync(dir, { recursive: true });
-  const slug = sanitizeMemorySlug(params.slug?.trim() || params.name || "memory");
+  const existing = existsSync(dir) ? rebuildMemoryIndex(dir, params.scope) : [];
+  const rawSlugCandidate = params.slug?.trim() ? sanitizeMemorySlug(params.slug.trim()) : "";
+  const normalizedTargetName = params.name.trim().toLowerCase();
+  const matchedExisting = existing.find(
+    (e) =>
+      (rawSlugCandidate && e.slug === rawSlugCandidate) ||
+      (normalizedTargetName && e.name.trim().toLowerCase() === normalizedTargetName),
+  );
+  const slug = matchedExisting
+    ? matchedExisting.slug
+    : sanitizeMemorySlug(params.slug?.trim() || params.name || "memory");
+  const deduplicated = Boolean(matchedExisting);
   const filePath = join(dir, `${slug}.md`);
   const updatedAt = Date.now();
   const safeName = (params.name.trim() || slug).replace(/[\r\n]+/gu, " ");
@@ -242,6 +258,7 @@ export function saveMemoryEntry(params: {
     content: params.content.trim(),
     filePath,
     updatedAt,
+    deduplicated,
   };
 }
 
@@ -293,11 +310,11 @@ export function discoverContextRuleFiles(workspaceRoot?: string | null): Discove
   // 1. 全局用户级 AGENT.md / AGENTS.md
   const home = homedir();
   if (home) {
-    tryAdd(join(home, ".vatre", "AGENT.md"), "global", "~/.vatre/AGENT.md");
-    tryAdd(join(home, ".vatre", "AGENTS.md"), "global", "~/.vatre/AGENTS.md");
+    tryAdd(join(home, ".vatra", "AGENT.md"), "global", "~/.vatra/AGENT.md");
+    tryAdd(join(home, ".vatra", "AGENTS.md"), "global", "~/.vatra/AGENTS.md");
   }
 
-  // 2. 从工作区根目录沿祖先链自顶向下收集 AGENT.md / AGENTS.md / AGENT.local.md / .vatre/rules.md
+  // 2. 从工作区根目录沿祖先链自顶向下收集 AGENT.md / AGENTS.md / AGENT.local.md / .vatra/rules.md
   if (workspaceRoot && existsSync(workspaceRoot)) {
     let realWs = resolve(workspaceRoot);
     try {
@@ -324,7 +341,7 @@ export function discoverContextRuleFiles(workspaceRoot?: string | null): Discove
       tryAdd(join(dir, "AGENTS.md"), scope, `${prefix}AGENTS.md`);
       if (isWs) {
         tryAdd(join(dir, "AGENT.local.md"), "local", "AGENT.local.md");
-        tryAdd(join(dir, ".vatre", "rules.md"), "workspace", ".vatre/rules.md");
+        tryAdd(join(dir, ".vatra", "rules.md"), "workspace", ".vatra/rules.md");
       }
     }
   }
@@ -332,13 +349,77 @@ export function discoverContextRuleFiles(workspaceRoot?: string | null): Discove
   return results;
 }
 
-export function buildClaudeStyleMemoryPrompt(params: {
+function extractQueryTerms(queryText: string): string[] {
+  const terms = new Set<string>();
+  const latinMatches = queryText.toLowerCase().match(/[a-z0-9_.-]{2,}/gu) ?? [];
+  for (const w of latinMatches) terms.add(w);
+  const zhChunks = queryText.match(/[\u4e00-\u9fff]{2,}/gu) ?? [];
+  for (const chunk of zhChunks) {
+    terms.add(chunk);
+    for (let i = 0; i <= chunk.length - 2; i += 1) {
+      terms.add(chunk.slice(i, i + 2));
+    }
+  }
+  return [...terms].slice(0, 28);
+}
+
+export function queryRelevantMemories(params: {
+  dataDir: string;
+  workspaceRoot?: string | null;
+  projectId?: string | null;
+  queryText: string;
+  limit?: number;
+}): Array<{ entry: MemoryEntryItem; score: number }> {
+  const globalEntries = listMemoryEntriesForScope({ dataDir: params.dataDir, scope: "global" });
+  const projectEntries =
+    params.workspaceRoot || params.projectId
+      ? listMemoryEntriesForScope({
+          dataDir: params.dataDir,
+          scope: "project",
+          workspaceDir: params.workspaceRoot,
+          projectId: params.projectId,
+        })
+      : [];
+  const all = [...projectEntries, ...globalEntries];
+  if (all.length === 0) return [];
+
+  const terms = extractQueryTerms(params.queryText || "");
+  const limit = Math.max(1, Math.min(12, params.limit ?? 5));
+  const now = Date.now();
+  const typeWeight: Record<MemoryEntryType, number> = {
+    feedback: 1.35,
+    user: 1.25,
+    project: 1.15,
+    reference: 1.0,
+  };
+
+  const scored: Array<{ entry: MemoryEntryItem; score: number }> = [];
+  for (const entry of all) {
+    const haystack = `${entry.name}\n${entry.slug}\n${entry.description}\n${entry.content}`.toLowerCase();
+    let hits = 0;
+    for (const term of terms) {
+      if (haystack.includes(term)) hits += 1;
+    }
+    if (terms.length > 0 && hits === 0) continue;
+    const scopeBonus = entry.scope === "project" ? 1.2 : 0;
+    const ageDays = Math.max(0, (now - entry.updatedAt) / 86_400_000);
+    const recencyBonus = Math.max(0, 1.5 - ageDays * 0.05);
+    const score = Number(((hits * 2 + scopeBonus + recencyBonus) * typeWeight[entry.type]).toFixed(2));
+    scored.push({ entry, score });
+  }
+  scored.sort((a, b) => b.score - a.score || b.entry.updatedAt - a.entry.updatedAt);
+  return scored.slice(0, limit);
+}
+
+export function buildMemoryContextPrompt(params: {
   dataDir: string;
   workspaceRoot: string | null;
   projectId?: string | null;
   projectCustomInstructions?: string;
-}): string {
+  queryText?: string;
+}): { prompt: string; recalled: MemoryTurnTrace["recalled"] } {
   const sections: string[] = [];
+  const recalled: MemoryTurnTrace["recalled"] = [];
 
   if (params.projectCustomInstructions?.trim()) {
     sections.push(`[当前项目专属指令]\n${params.projectCustomInstructions.trim().slice(0, 4000)}`);
@@ -383,16 +464,38 @@ export function buildClaudeStyleMemoryPrompt(params: {
     }
   }
 
+  if (params.queryText?.trim()) {
+    const relevant = queryRelevantMemories({
+      dataDir: params.dataDir,
+      workspaceRoot: params.workspaceRoot,
+      projectId: params.projectId,
+      queryText: params.queryText,
+      limit: 5,
+    });
+    if (relevant.length > 0) {
+      const lines = relevant.map(({ entry, score }) => {
+        recalled.push({
+          slug: entry.slug,
+          name: entry.name,
+          scope: entry.scope,
+          type: entry.type,
+          score,
+        });
+        return `- **${entry.name}** [${entry.scope}/${entry.type}, 相关度 ${score}]：${entry.content.replace(/\s+/gu, " ").slice(0, 260)}`;
+      });
+      sections.push(`[当前任务精准召回记忆]\n${lines.join("\n")}`);
+    }
+  }
+
   sections.push(
     [
-      "[持久记忆使用准则]",
-      "- 如上方索引存在相关条目，可用 `memory_manage({ action: 'read', scope, slug })` 按需拉取全文；",
-      "- 当用户明确纠正你的做法、告知长期协作偏好（feedback/user）或确认重要项目架构决策（project/reference）时，主动调用 `memory_manage({ action: 'save', ... })` 沉淀为跨会话记忆；",
-      "- 切勿将一次性任务细节、完整代码正文、密码或 API 密钥写入长期记忆。",
+      "[持久记忆闭环准则]",
+      "- 如需检索历史经验，可先调用 `memory_manage({ action: 'search', query })` 或 `read` 拉取全文；",
+      "- 任务过程中或收尾时，若发现经确认的用户偏好（user）、纠偏反馈（feedback）、稳定架构/排版约束（project）或有效外部入口（reference），主动调用 `memory_manage({ action: 'save', ... })` 去重沉淀（严禁写入密钥、密码、一次性流水账或个人隐私）。",
     ].join("\n"),
   );
 
-  return sections.join("\n\n");
+  return { prompt: sections.join("\n\n"), recalled };
 }
 
 export function executeMemoryManageTool(params: {
@@ -400,7 +503,11 @@ export function executeMemoryManageTool(params: {
   workspaceRoot: string | null;
   projectId?: string | null;
   args: Record<string, unknown>;
-}): { output: string; isError?: boolean } {
+}): {
+  output: string;
+  isError?: boolean;
+  savedTrace?: MemoryTurnTrace["saved"][number];
+} {
   const action = String(params.args.action ?? "list");
   const scope: MemoryScope = params.args.scope === "project" ? "project" : "global";
 
@@ -419,6 +526,32 @@ export function executeMemoryManageTool(params: {
             global: globalList.map((e) => ({ slug: e.slug, type: e.type, name: e.name, description: e.description })),
             project: projectList.map((e) => ({ slug: e.slug, type: e.type, name: e.name, description: e.description })),
           },
+          null,
+          2,
+        ),
+      };
+    }
+
+    if (action === "search") {
+      const queryText = String(params.args.query ?? params.args.name ?? "").trim();
+      const hits = queryRelevantMemories({
+        dataDir: params.dataDir,
+        workspaceRoot: params.workspaceRoot,
+        projectId: params.projectId,
+        queryText,
+        limit: 8,
+      });
+      return {
+        output: JSON.stringify(
+          hits.map(({ entry, score }) => ({
+            scope: entry.scope,
+            slug: entry.slug,
+            type: entry.type,
+            name: entry.name,
+            description: entry.description,
+            score,
+            preview: entry.content.slice(0, 320),
+          })),
           null,
           2,
         ),
@@ -460,7 +593,13 @@ export function executeMemoryManageTool(params: {
         content,
       });
       return {
-        output: `已保存 ${saved.scope} 记忆「${saved.name}」（slug: ${saved.slug}, type: ${saved.type}）。`,
+        output: `${saved.deduplicated ? "已去重更新" : "已新增保存"} ${saved.scope} 记忆「${saved.name}」（slug: ${saved.slug}, type: ${saved.type}）。`,
+        savedTrace: {
+          slug: saved.slug,
+          name: saved.name,
+          scope: saved.scope,
+          deduplicated: saved.deduplicated,
+        },
       };
     }
 

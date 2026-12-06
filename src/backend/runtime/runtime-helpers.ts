@@ -9,19 +9,23 @@ import type {
   PendingToolApproval,
   PendingUserQuestion,
   SessionSummary,
-  ToolCallRecord,
   WorkbenchArtifact,
   WorkflowMode,
 } from "../../shared/protocol";
 import type { TurnCheckpointCollector } from "../checkpoint-store";
-import type { VatreDatabase } from "../db";
+import type { VatraDatabase } from "../db";
 import type { ResolvedLocalPolicy } from "../local-qwen-probe";
 import type { ToolSchemaDef } from "../providers/types";
 import type { ToolRuntimeHost } from "../tools/tool-registry";
 
+export interface ApprovalDecisionPayload {
+  decision: ApprovalDecision | "timeout";
+  feedback?: string;
+}
+
 export interface PendingApprovalEntry {
   approval: PendingToolApproval;
-  resolve: (decision: ApprovalDecision) => void;
+  resolve: (result: ApprovalDecisionPayload) => void;
 }
 
 export interface PendingQuestionEntry {
@@ -60,7 +64,7 @@ export function deriveAutoTitle(text: string): string {
 
 export function formatConnectionError(
   error: unknown,
-  connection: NonNullable<ReturnType<VatreDatabase["getConnection"]>>,
+  connection: NonNullable<ReturnType<VatraDatabase["getConnection"]>>,
 ): string {
   const raw = error instanceof Error ? error.message : String(error);
   const causeCode = (error as { cause?: { code?: string } } | undefined)?.cause?.code;
@@ -92,7 +96,7 @@ export interface StreamOneStepFn {
 }
 
 export interface TurnModeRuntimeContext {
-  db: VatreDatabase;
+  db: VatraDatabase;
   toolHost: ToolRuntimeHost;
   runningSessionIds(): ReadonlySet<string>;
   pendingApprovals: Map<string, PendingApprovalEntry>;

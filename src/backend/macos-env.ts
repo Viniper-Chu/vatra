@@ -1,4 +1,4 @@
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync, readdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, join } from "node:path";
 
@@ -62,4 +62,27 @@ export function hydrateMacGuiPath(baseEnv: NodeJS.ProcessEnv = process.env): str
   }
 
   return [...prepended, ...existingParts].join(delimiter);
+}
+
+/** 检测本机是否安装 cua-driver CLI 可执行文件（用于预置 MCP 条目与无障碍自动化）。 */
+export function resolveLocalCuaDriverBinary(): string | null {
+  const candidates: string[] = [];
+  const home = homedir();
+  if (home) {
+    candidates.push(join(home, ".local", "bin", "cua-driver"));
+  }
+  candidates.push("/Applications/CuaDriver.app/Contents/MacOS/cua-driver");
+  for (const dir of (process.env.PATH ?? "").split(":").filter(Boolean)) {
+    candidates.push(join(dir, "cua-driver"));
+  }
+  for (const cand of candidates) {
+    try {
+      if (cand && existsSync(cand) && statSync(cand).isFile()) {
+        return cand;
+      }
+    } catch {
+      // ignore
+    }
+  }
+  return null;
 }

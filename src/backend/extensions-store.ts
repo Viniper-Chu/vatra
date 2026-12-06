@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSy
 import { homedir } from "node:os";
 import { basename, join, relative, resolve } from "node:path";
 import type { DiscoveredSkillItem } from "../shared/protocol";
-import type { VatreDatabase } from "./db";
+import type { VatraDatabase } from "./db";
 
 export function parseSkillFrontmatter(raw: string, fallbackName: string): { name: string; description: string } {
   const match = /^---\s*\n([\s\S]*?)\n---/u.exec(raw);
@@ -45,7 +45,7 @@ export function parseSkillFrontmatter(raw: string, fallbackName: string): { name
 }
 
 export function scanDiscoveredSkills(
-  db: VatreDatabase,
+  db: VatraDatabase,
   workspaceDir: string | null,
 ): DiscoveredSkillItem[] {
   const disabledSet = new Set(db.listDisabledSkillPaths());
@@ -56,7 +56,7 @@ export function scanDiscoveredSkills(
   if (builtinCwd !== builtinApp) roots.push({ dir: builtinCwd, scope: "builtin" });
   if (workspaceDir) {
     roots.push({ dir: join(workspaceDir, "skills"), scope: "workspace" });
-    roots.push({ dir: join(workspaceDir, ".vatre", "skills"), scope: "workspace" });
+    roots.push({ dir: join(workspaceDir, ".vatra", "skills"), scope: "workspace" });
     roots.push({ dir: join(workspaceDir, ".agents", "skills"), scope: "workspace" });
   }
   const home = homedir();
@@ -121,7 +121,7 @@ export function readWorkspaceRuleFile(workspaceDir: string | null): {
   }
   const primary = join(workspaceDir, "AGENT.md");
   const legacy = join(workspaceDir, "AGENTS.md");
-  const alt = join(workspaceDir, ".vatre", "rules.md");
+  const alt = join(workspaceDir, ".vatra", "rules.md");
   for (const candidate of [primary, legacy, alt]) {
     if (existsSync(candidate)) {
       try {
@@ -139,7 +139,7 @@ export function readWorkspaceRuleFile(workspaceDir: string | null): {
 }
 
 export function saveWorkspaceRuleOrSkill(params: {
-  db: VatreDatabase;
+  db: VatraDatabase;
   targetKind: "rule" | "skill";
   workspaceDir: string;
   name?: string;
@@ -164,7 +164,7 @@ export function saveWorkspaceRuleOrSkill(params: {
       .replace(/[^a-z0-9\u4e00-\u9fff_-]+/gu, "-")
       .replace(/^-+|-+$/gu, "");
     const slug = rawName || "custom-skill";
-    const skillDir = resolve(root, ".vatre", "skills", slug);
+    const skillDir = resolve(root, ".vatra", "skills", slug);
     const rel = relative(root, skillDir);
     if (rel.startsWith("..") || rel.includes("..")) {
       throw new Error("技能名称不合法，禁止越界写入。");

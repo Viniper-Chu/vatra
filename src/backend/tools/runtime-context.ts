@@ -1,5 +1,5 @@
 import type { McpServerConfig } from "../../shared/protocol";
-import type { VatreDatabase } from "../db";
+import type { VatraDatabase } from "../db";
 import { scanDiscoveredSkills } from "../extensions-store";
 import {
   JOB_KILL_TOOL_DEF,
@@ -11,19 +11,23 @@ import { MATH_DOC_MANAGE_TOOL_DEF } from "../math-doc-engine";
 import { MATH_GENERATE_PLOT_TOOL_DEF } from "../math-plot-engine";
 import { MATH_SYMPY_SOLVE_TOOL_DEF } from "../math-solver";
 import { MCP_CALL_TOOL_DEF } from "../mcp-client";
-import { buildClaudeStyleMemoryPrompt } from "../memory-store";
+import { buildMemoryContextPrompt } from "../memory-store";
 import { OFFICE_DOCUMENT_TOOL_DEF } from "../office-doc-tools";
 import type { ToolSchemaDef } from "../providers/types";
 import { SEARCH_QUESTION_BANK_TOOL_DEF } from "../question-bank";
+import {
+  EVALUATE_AND_OPTIMIZE_TOOL_DEF,
+  RUN_PROMPT_CHAIN_TOOL_DEF,
+} from "../runtime/quality-loops";
 import { SHUYANQIAO_OCR_REPAIR_TOOL_DEF } from "../shuyanqiao-bridge";
 import { DELEGATE_SUBAGENTS_TOOL_DEF } from "../subagent-runner";
 import { WEB_FETCH_TOOL_DEF, WEB_SEARCH_TOOL_DEF } from "../web-tools";
 
 /**
- * 构建单个运行轮次的动态上下文、可用只读工具集与全量工具集。
+ * 构建单个运行轮次的稳定动态上下文（保持系统提示词前缀恒定以守护 KV 缓存）、可用只读工具集与全量工具集。
  */
 export function buildAgentRuntimeContext(opts: {
-  db: VatreDatabase;
+  db: VatraDatabase;
   boundWorkspaceRoot: string | null;
   agentCwd: string;
   projectId?: string | null;
@@ -36,13 +40,13 @@ export function buildAgentRuntimeContext(opts: {
 } {
   const { db, boundWorkspaceRoot, agentCwd, projectId, projectCustomInstructions } = opts;
   const promptBlocks: string[] = [];
-  const memoryAndRules = buildClaudeStyleMemoryPrompt({
+  const memoryCtx = buildMemoryContextPrompt({
     dataDir: db.dataDir,
     workspaceRoot: boundWorkspaceRoot,
     projectId,
     projectCustomInstructions,
   });
-  if (memoryAndRules) promptBlocks.push(memoryAndRules);
+  if (memoryCtx.prompt) promptBlocks.push(memoryCtx.prompt);
 
   promptBlocks.push(
     boundWorkspaceRoot
@@ -73,6 +77,8 @@ export function buildAgentRuntimeContext(opts: {
     WEB_SEARCH_TOOL_DEF,
     WEB_FETCH_TOOL_DEF,
     DELEGATE_SUBAGENTS_TOOL_DEF,
+    RUN_PROMPT_CHAIN_TOOL_DEF,
+    EVALUATE_AND_OPTIMIZE_TOOL_DEF,
     JOB_LIST_TOOL_DEF,
     JOB_OUTPUT_TOOL_DEF,
   ];
@@ -80,6 +86,8 @@ export function buildAgentRuntimeContext(opts: {
     WEB_SEARCH_TOOL_DEF,
     WEB_FETCH_TOOL_DEF,
     DELEGATE_SUBAGENTS_TOOL_DEF,
+    RUN_PROMPT_CHAIN_TOOL_DEF,
+    EVALUATE_AND_OPTIMIZE_TOOL_DEF,
     JOB_START_TOOL_DEF,
     JOB_LIST_TOOL_DEF,
     JOB_OUTPUT_TOOL_DEF,
@@ -87,7 +95,7 @@ export function buildAgentRuntimeContext(opts: {
   ];
 
   const mathSolverOn = mcpServers.some(
-    (s) => s.builtinId === "vatre-math-solver" && s.enabled,
+    (s) => s.builtinId === "vatra-math-solver" && s.enabled,
   );
   if (mathSolverOn) {
     extraReadOnlyTools.push(MATH_SYMPY_SOLVE_TOOL_DEF);
@@ -95,23 +103,22 @@ export function buildAgentRuntimeContext(opts: {
   }
 
   const mathDocOn = mcpServers.some(
-    (s) => s.builtinId === "vatre-math-doc" && s.enabled,
+    (s) => s.builtinId === "vatra-math-doc" && s.enabled,
   );
+  extraAllTools.push(OFFICE_DOCUMENT_TOOL_DEF);
   if (mathDocOn) {
-    extraAllTools.push(MATH_DOC_MANAGE_TOOL_DEF, OFFICE_DOCUMENT_TOOL_DEF);
-  } else {
-    extraAllTools.push(OFFICE_DOCUMENT_TOOL_DEF);
+    extraAllTools.push(MATH_DOC_MANAGE_TOOL_DEF);
   }
 
   const shuyanqiaoOn = mcpServers.some(
-    (s) => s.builtinId === "vatre-shuyanqiao" && s.enabled,
+    (s) => s.builtinId === "vatra-shuyanqiao" && s.enabled,
   );
   if (shuyanqiaoOn) {
     extraAllTools.push(SHUYANQIAO_OCR_REPAIR_TOOL_DEF);
   }
 
   const questionBankOn = mcpServers.some(
-    (s) => s.builtinId === "vatre-question-bank" && s.enabled,
+    (s) => s.builtinId === "vatra-question-bank" && s.enabled,
   );
   const hasSearchDirs = settings.questionBankDirs.length > 0 || Boolean(boundWorkspaceRoot);
   if (questionBankOn && hasSearchDirs) {
@@ -138,9 +145,10 @@ export function buildAgentRuntimeContext(opts: {
   promptBlocks.push(
     [
       "[自适应分步表单与长输出落地准则]",
-      "- 1～2 步即可直接解答的简单提问或寒暄，直接给出答案，不要调用 update_steps；",
-      "- 遇到需要 3 步及以上的复杂任务（如多步数学推导与 SymPy 验算、跨文件阅读编辑、图像/题库对照、讲义排版配图或系统排查），请在第 1 步先调用 update_steps 建立 2 至 10 步进度表单（第 1 步设为 in_progress，其余 pending），即使当前模型每次仅允许单工具调用也先建表，随后按表单逐步调用工具并在推进每一步时更新 update_steps（in_progress -> done）；",
-      "- 参考 DSH 分段落地实践：编写长文档、讲义或长脚本时优先分段写入并读回末尾核对，防止单步截断；",
+      "- 凡用户询问或指示读取工作区文件（如指定文件名），必须先真实调用 read_file / search_text / list_files 读取内容，严禁未读文件猜测作答；",
+      "- 1～2 步即可直接解答的简单提问或单次读文件问答，直接调用所需工具并给出答案，不要调用 update_steps；",
+      "- 遇到需要 3 步及以上的复杂任务（如多步数学推导与 SymPy 验算、跨文件阅读编辑、讲义排版配图或系统排查），请在第 1 步先调用 update_steps 建立 2 至 10 步进度表单（支持 dependsOn 前置依赖与 adjustmentReason 动态修订），随后逐步调用工具推进；",
+      "- 长文多步精炼可用 run_prompt_chain，高严谨证明与方案终审可用 evaluate_and_optimize，多面独立任务可用 delegate_subagents；",
       "- 若回答涉及工作区生成或保存的图片与文件，请在正文中给出合法 Markdown 链接或图片语法（如 `![图注](相对路径或绝对路径)`、`[文件名](相对路径或绝对路径)`），前端将自动提供内嵌浏览、点击放大、工作台预览与访达定位。",
     ].join("\n"),
   );

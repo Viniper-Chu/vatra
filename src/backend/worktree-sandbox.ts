@@ -10,7 +10,7 @@ import type {
   WorkspaceCheckpoint,
 } from "../shared/protocol";
 import { TurnCheckpointCollector } from "./checkpoint-store";
-import type { VatreDatabase } from "./db";
+import type { VatraDatabase } from "./db";
 
 const execFileAsync = promisify(execFile);
 
@@ -49,7 +49,7 @@ export async function enableSandbox(args: {
   const relSub = relative(realRepo, realBase);
 
   const shortSess = sessionId.replace(/[^A-Za-z0-9_-]/gu, "").slice(-12) || randomUUID().slice(0, 8);
-  const sandboxBranch = `vatre/sandbox-${shortSess}`;
+  const sandboxBranch = `vatra/sandbox-${shortSess}`;
   const sandboxContainer = join(dataDir, "sandboxes", sessionId);
   const sandboxWorktreeRoot = join(sandboxContainer, "worktree");
 
@@ -204,7 +204,7 @@ export async function resolveSandbox(args: {
   action: "apply" | "discard";
   session: SessionSummary;
   dataDir: string;
-  db: VatreDatabase;
+  db: VatraDatabase;
   runningIds: ReadonlySet<string>;
 }): Promise<{
   summary: SessionSummary;

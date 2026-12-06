@@ -13,19 +13,21 @@ import type {
   WorkflowMode,
 } from "../../shared/protocol";
 import { TurnCheckpointCollector } from "../checkpoint-store";
-import type { VatreDatabase } from "../db";
+import type { VatraDatabase } from "../db";
 import type { ResolvedLocalPolicy } from "../local-qwen-probe";
 import { getProtocolAdapter } from "../providers";
 import type { ToolSchemaDef } from "../providers/types";
-import { buildAgentRuntimeContext, type ToolRuntimeHost } from "../tools/tool-registry";
+import { buildAgentRuntimeContext } from "../tools/runtime-context";
+import type { ToolRuntimeHost } from "../tools/tool-registry";
 import { ensureDefaultAgentWorkspace, extractReferencedFiles } from "../workspace-tools";
+import { queryRelevantMemories } from "../memory-store";
 import {
   compactMessagesInternal,
-  estimateMessageContextTokens,
-  estimateTokens,
   microcompactStaleToolOutputs,
 } from "./context-compactor";
 import { executeDualModelTurn } from "./dual-model-turn";
+import { classifyTurnIntent, validateRoutedOutput } from "./intent-router";
+import { estimateMessageContextTokens, estimateTokens } from "./token-estimator";
 import {
   formatConnectionError,
   resolveModelLabel,
@@ -34,10 +36,10 @@ import {
   type PendingQuestionEntry,
   type TurnModeRuntimeContext,
 } from "./runtime-helpers";
-import { executeWorkflowOrSingleTurn } from "./turn-modes";
+import { executeRoutedRepairPass, executeWorkflowOrSingleTurn } from "./turn-modes";
 
 export interface TurnRunnerHost {
-db: VatreDatabase;
+db: VatraDatabase;
 toolHost: ToolRuntimeHost;
 activeRuns: Map<string, ActiveRun>;
 pendingApprovals: Map<string, PendingApprovalEntry>;
@@ -104,8 +106,16 @@ args: {
       : null;
   const agentCwd = boundWorkspaceRoot ?? ensureDefaultAgentWorkspace(host.db.dataDir);
   const hasBoundWorkspace = Boolean(boundWorkspaceRoot);
+  const lastRawUserMsg = [...historyForProvider].reverse().find((m) => m.role === "user");
+  const routeResult = classifyTurnIntent({
+    userText: lastRawUserMsg?.content ?? "",
+    attachments: lastRawUserMsg?.attachments,
+    hasBoundWorkspace,
+    workflowMode,
+  });
+
   const project = session.projectId ? host.db.getProject(session.projectId) : undefined;
-  const { extraSystemPrompt, extraReadOnlyTools, extraAllTools, mcpServers } =
+  const { extraSystemPrompt, extraReadOnlyTools, extraAllTools } =
     buildAgentRuntimeContext({
       db: host.db,
       boundWorkspaceRoot,
@@ -113,6 +123,43 @@ args: {
       projectId: session.projectId,
       projectCustomInstructions: project?.customInstructions,
     });
+
+  const relevantMems = lastRawUserMsg?.content?.trim()
+    ? queryRelevantMemories({
+        dataDir: host.db.dataDir,
+        workspaceRoot: boundWorkspaceRoot,
+        projectId: session.projectId,
+        queryText: lastRawUserMsg.content,
+        limit: 5,
+      })
+    : [];
+  const recalledMemories = relevantMems.map(({ entry, score }) => ({
+    slug: entry.slug,
+    name: entry.name,
+    scope: entry.scope,
+    type: entry.type,
+    score,
+  }));
+
+  assistantMessage.patternTrace = {
+    ...(assistantMessage.patternTrace ?? {}),
+    route: routeResult.decision,
+    ...(recalledMemories.length > 0
+      ? {
+          memory: {
+            recalled: recalledMemories,
+            saved: assistantMessage.patternTrace?.memory?.saved ?? [],
+          },
+        }
+      : {}),
+  };
+  host.db.updateMessagePatternTrace(assistantMessage.id, assistantMessage.patternTrace);
+  host.emit({
+    type: "trace.updated",
+    sessionId,
+    messageId: assistantMessage.id,
+    patternTrace: assistantMessage.patternTrace,
+  });
   const collector = boundWorkspaceRoot
     ? new TurnCheckpointCollector(host.db, sessionId, assistantMessage.id, boundWorkspaceRoot)
     : undefined;
@@ -192,14 +239,29 @@ args: {
     }
   }
 
-  // 在多步循环开始前一次性解析尾条用户消息的 @文件 引用，确保同轮多步前缀缓存稳定命中
+  // 在多步循环开始前一次性解析尾条用户消息的 @文件 引用与精准记忆召回（不动系统提示词以守护跨轮 KV 缓存）
   const frozenHistory = compactedHistory.map((msg, idx) => {
-    if (idx === compactedHistory.length - 1 && msg.role === "user" && boundWorkspaceRoot) {
-      const extracted = extractReferencedFiles(boundWorkspaceRoot, msg.content);
-      if (extracted.contextBlock) {
+    if (idx === compactedHistory.length - 1 && msg.role === "user") {
+      const blocks: string[] = [];
+      if (boundWorkspaceRoot) {
+        const extracted = extractReferencedFiles(boundWorkspaceRoot, msg.content);
+        if (extracted.contextBlock) blocks.push(extracted.contextBlock);
+      }
+      if (relevantMems.length > 0) {
+        blocks.push(
+          `[当前任务精准召回记忆]\n${relevantMems
+            .map(
+              ({ entry, score }) =>
+                `- **${entry.name}** [${entry.scope}/${entry.type}, 相关度 ${score}]：${entry.content.replace(/\s+/gu, " ").slice(0, 260)}`,
+            )
+            .join("\n")}`,
+        );
+      }
+      blocks.push(routeResult.guidancePrompt);
+      if (blocks.length > 0) {
         return {
           ...msg,
-          content: `${msg.content}\n\n${extracted.contextBlock}`,
+          content: `${msg.content}\n\n${blocks.join("\n\n")}`,
         };
       }
     }
@@ -443,6 +505,33 @@ args: {
       await executeWorkflowOrSingleTurn(modeCtx);
     } else {
       await executeDualModelTurn(modeCtx);
+    }
+
+    if (
+      workflowMode === "default" &&
+      !activeRun.steerRequested &&
+      !host.pendingApprovals.has(sessionId) &&
+      !host.pendingQuestions.has(sessionId) &&
+      !controller.signal.aborted
+    ) {
+      const routeCheck = validateRoutedOutput({
+        route: routeResult.decision,
+        assistantMessage,
+        userText: lastUserContent,
+      });
+      if (!routeCheck.valid && routeCheck.correctionPrompt) {
+        assistantMessage.patternTrace = {
+          ...(assistantMessage.patternTrace ?? {}),
+          route: { ...routeResult.decision, rerouted: true },
+        };
+        host.emit({
+          type: "trace.updated",
+          sessionId,
+          messageId: assistantMessage.id,
+          patternTrace: assistantMessage.patternTrace,
+        });
+        await executeRoutedRepairPass(modeCtx, routeCheck.correctionPrompt);
+      }
     }
     if (lastUsageSnapshot) {
       assistantMessage.usage = lastUsageSnapshot;

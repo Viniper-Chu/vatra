@@ -5,10 +5,17 @@ import type { ApprovalDecision, ChatMessage, PendingToolApproval, PendingUserQue
 import { renderMarkdownHtml } from "../lib/markdown";
 import { AskUserQuestionCard, CompletedQuestionStrip } from "./AskUserQuestionCard";
 import { BlindVerificationsBlock, UserMessageItem } from "./chat/UserAndBlindBlocks";
+import {
+  AgentTopologyBar,
+  MemoryTraceStrip,
+  PromptChainBlock,
+  QualityLoopBlock,
+  ReActTimelineView,
+} from "./chat/AgentPatternTrace";
 import { ApprovalCard, BranchSwitcher, CheckpointBar, extractSelectionWithLatex, PlanHandoffsBlock, resolveDeliverableImageUrl, SubagentBoard, TaskStepsBlock, ThinkingBlock, ToolCallsBlock } from "./chat/ToolCallsTimeline";
 import { openContextMenu, type ContextMenuItem } from "./ContextMenu";
 import { DerivativeFieldCanvas, STARTER_DERIVATIVE_PROMPT } from "./DerivativeFieldCanvas";
-import { ArrowRightMiniIcon, AsymmetricInfinityMark, BlindVerifyIcon, CheckIcon, ChevronIcon, CloseIcon, CompassPlanIcon, CopyIcon, ExternalOpenIcon, FilePdfIcon, FileTextIcon, FolderOpenIcon, ImageFileIcon, MathCurveIcon, OpenInPanelIcon, QuoteAskIcon, RefreshIcon, VatreMark, ZoomExpandIcon } from "./Icons";
+import { ArrowRightMiniIcon, AsymmetricInfinityMark, BlindVerifyIcon, CheckIcon, ChevronIcon, CloseIcon, CompassPlanIcon, CopyIcon, ExternalOpenIcon, FilePdfIcon, FileTextIcon, FolderOpenIcon, ImageFileIcon, MathCurveIcon, OpenInPanelIcon, QuoteAskIcon, RefreshIcon, VatraMark, ZoomExpandIcon } from "./Icons";
 
 interface MessageListProps {
   messages: ChatMessage[];
@@ -26,7 +33,7 @@ interface MessageListProps {
   onEditAndResend: (userMessageId: string, newContent: string) => Promise<void>;
   onSwitchBranch: (targetMessageId: string) => Promise<void>;
   onResumeInterrupted: (assistantMessageId: string) => Promise<void>;
-  onRespondApproval: (approvalId: string, decision: ApprovalDecision) => Promise<void>;
+  onRespondApproval: (approvalId: string, decision: ApprovalDecision, feedback?: string) => Promise<void>;
   onRespondQuestion: (
     questionRequestId: string,
     answers: UserQuestionAnswer[],
@@ -60,7 +67,7 @@ const AssistantMessageItem: React.FC<{
   onBlindVerify: (assistantMessageId: string) => Promise<void>;
   onSwitchBranch: (targetMessageId: string) => Promise<void>;
   onResumeInterrupted: (assistantMessageId: string) => Promise<void>;
-  onRespondApproval: (approvalId: string, decision: ApprovalDecision) => Promise<void>;
+  onRespondApproval: (approvalId: string, decision: ApprovalDecision, feedback?: string) => Promise<void>;
   onRespondQuestion: (
     questionRequestId: string,
     answers: UserQuestionAnswer[],
@@ -106,6 +113,7 @@ const AssistantMessageItem: React.FC<{
 }) => {
   const [copiedReply, setCopiedReply] = useState(false);
   const [blindTriggering, setBlindTriggering] = useState(false);
+  const [reactExpanded, setReactExpanded] = useState(false);
   const [resolvedThumbMap, setResolvedThumbMap] = useState<Record<string, string>>({});
   const proseRef = useRef<HTMLDivElement>(null);
   const msgRootRef = useRef<HTMLDivElement>(null);
@@ -416,6 +424,14 @@ const AssistantMessageItem: React.FC<{
 
   return (
     <div ref={msgRootRef} className="v-msg-assistant" onContextMenu={handleAssistantContextMenu}>
+      <AgentTopologyBar
+        trace={message.patternTrace}
+        agentSteps={message.agentSteps}
+        isStreaming={message.status === "streaming"}
+        reactExpanded={reactExpanded}
+        onToggleReact={() => setReactExpanded((v) => !v)}
+      />
+
       <PlanHandoffsBlock
         handoffs={message.planHandoffs ?? []}
         isStreaming={message.status === "streaming"}
@@ -426,15 +442,24 @@ const AssistantMessageItem: React.FC<{
         isStreaming={message.status === "streaming"}
       />
 
+      <ReActTimelineView steps={message.agentSteps ?? []} expanded={reactExpanded} />
+
       <TaskStepsBlock
         steps={message.taskSteps ?? []}
+        planRevisions={message.patternTrace?.planRevisions}
         isStreaming={message.status === "streaming"}
         createdAt={message.createdAt}
         updatedAt={message.updatedAt}
       />
 
+      <PromptChainBlock
+        stages={message.patternTrace?.promptChain}
+        isStreaming={message.status === "streaming"}
+      />
+
       <SubagentBoard
         runs={message.subagentRuns ?? []}
+        multiAgent={message.patternTrace?.multiAgent}
         isStreaming={message.status === "streaming"}
       />
 
@@ -638,6 +663,13 @@ const AssistantMessageItem: React.FC<{
           onRestore={onRestoreCheckpoint}
         />
       ))}
+
+      <QualityLoopBlock
+        loop={message.patternTrace?.qualityLoop}
+        isStreaming={message.status === "streaming"}
+      />
+
+      <MemoryTraceStrip memory={message.patternTrace?.memory} />
 
       {(message.blindVerifications?.length ?? 0) > 0 ? (
         <BlindVerificationsBlock records={message.blindVerifications!} />
@@ -883,7 +915,7 @@ export const MessageList: React.FC<MessageListProps> = ({
         <DerivativeFieldCanvas sliderRef={levelSliderRef} />
         <div className="v-empty-fg">
           <span style={{ color: "var(--accent)", opacity: 0.96 }}>
-            <VatreMark size={48} animated />
+            <VatraMark size={48} animated />
           </span>
           <h1 className="v-empty-title">准备就绪</h1>
           <p className="v-empty-sub">

@@ -7,12 +7,14 @@ import type {
   TaskStepItem,
   WorkbenchArtifact,
   AgentPhase,
+  AgentStepRecord,
   PlanHandoffRecord,
   ApprovalDecision,
   ToolCallRecord,
   PendingToolApproval,
   WorkspaceCheckpoint,
   SubagentRunRecord,
+  TurnPatternTrace,
   BackgroundJobItem,
   AutomationItem,
   AutomationRunItem,
@@ -22,7 +24,7 @@ import type {
   ChatMessage,
   SessionSummary,
 } from "./domain-types";
-import type { RpcMethod, VatreRpcMap } from "./rpc-contract";
+import type { RpcMethod, VatraRpcMap } from "./rpc-contract";
 
 export type ChatStreamEvent =
   | {
@@ -113,6 +115,7 @@ export type ChatStreamEvent =
       messageId: string;
       approvalId: string;
       decision: ApprovalDecision;
+      feedback?: string;
     }
   | {
       type: "tool.completed";
@@ -163,6 +166,13 @@ export type ChatStreamEvent =
       subagent: SubagentRunRecord;
     }
   | {
+      type: "trace.updated";
+      sessionId: string;
+      messageId: string;
+      patternTrace?: TurnPatternTrace;
+      agentSteps?: AgentStepRecord[];
+    }
+  | {
       type: "job.updated";
       sessionId: string;
       job: BackgroundJobItem;
@@ -211,11 +221,11 @@ export type ChatStreamEvent =
       message: ChatMessage;
     };
 
-export interface VatreDesktopApi {
+export interface VatraDesktopApi {
   rpc<M extends RpcMethod>(
     method: M,
-    params: VatreRpcMap[M]["params"],
-  ): Promise<VatreRpcMap[M]["result"]>;
+    params: VatraRpcMap[M]["params"],
+  ): Promise<VatraRpcMap[M]["result"]>;
   subscribeStream(
     sessionId: string,
     onEvent: (event: ChatStreamEvent) => void,

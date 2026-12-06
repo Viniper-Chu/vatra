@@ -37,25 +37,33 @@ function escapeInteractiveArg(secret: string): string {
   return `"${secret.replace(/\\/gu, "\\\\").replace(/"/gu, '\\"')}"`;
 }
 
-export function createMacKeychainStore(serviceName = "app.vatre.credentials"): SecretStore {
+export function createMacKeychainStore(serviceName = "app.vatra.credentials"): SecretStore {
   const safeService = sanitizeIdentifier(serviceName);
+  const readGenericPassword = async (svc: string, account: string): Promise<string | undefined> => {
+    try {
+      const { stdout } = await execFileAsync("/usr/bin/security", [
+        "find-generic-password",
+        "-s",
+        svc,
+        "-a",
+        account,
+        "-w",
+      ]);
+      const value = stdout.replace(/\r?\n$/u, "");
+      return value || undefined;
+    } catch {
+      return undefined;
+    }
+  };
   return {
     async get(accountId: string): Promise<string | undefined> {
       const account = sanitizeIdentifier(accountId);
-      try {
-        const { stdout } = await execFileAsync("/usr/bin/security", [
-          "find-generic-password",
-          "-s",
-          safeService,
-          "-a",
-          account,
-          "-w",
-        ]);
-        const value = stdout.replace(/\r?\n$/u, "");
-        return value || undefined;
-      } catch {
-        return undefined;
+      const current = await readGenericPassword(safeService, account);
+      if (current !== undefined) return current;
+      if (safeService === "app.vatra.credentials") {
+        return readGenericPassword("app.vatre.credentials", account);
       }
+      return undefined;
     },
 
     async set(accountId: string, secret: string): Promise<void> {

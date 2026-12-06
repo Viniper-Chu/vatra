@@ -14,7 +14,7 @@ export type MathSympyOperation =
 export const MATH_SYMPY_SOLVE_TOOL_DEF: ToolSchemaDef = {
   name: "math_sympy_solve",
   description:
-    "调用内置 vatre-math-solver（Python 3.14 + SymPy 1.14）进行确定性符号数学验算：化简、求导、单调区间与极值点、解方程/不等式、极限、定/不定积分、数值近似与代数等价性判定。遇到复杂计算或复核结论时优先调用。",
+    "调用内置 vatra-math-solver（Python 3.14 + SymPy 1.14）进行确定性符号数学验算：化简、求导、单调区间与极值点、解方程/不等式、极限、定/不定积分、数值近似与代数等价性判定。遇到复杂计算或复核结论时优先调用。",
   inputSchema: {
     type: "object",
     properties: {

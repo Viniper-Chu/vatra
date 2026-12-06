@@ -521,7 +521,7 @@ export const ExtensionsView: React.FC<ExtensionsViewProps> = ({
 
             {creatingSkill && workspaceDir ? (
               <div className="v-grouped-panel" style={{ padding: 14, display: "flex", flexDirection: "column", gap: 10 }}>
-                <div style={{ fontWeight: 600, fontSize: 13.5 }}>在 {workspaceDir}/.vatre/skills 中创建技能</div>
+                <div style={{ fontWeight: 600, fontSize: 13.5 }}>在 {workspaceDir}/.vatra/skills 中创建技能</div>
                 <div style={{ display: "grid", gridTemplateColumns: "1fr 1.6fr", gap: 8 }}>
                   <input
                     className="v-input"
@@ -567,7 +567,7 @@ export const ExtensionsView: React.FC<ExtensionsViewProps> = ({
                   {loading ? "正在扫描本地技能目录…" : "未匹配到符合条件的技能"}
                 </div>
                 <div style={{ fontSize: 12.5, color: "var(--text-muted)" }}>
-                  可在项目目录的 skills/ 或 .vatre/skills/ 下添加带有 SKILL.md 的技能包
+                  可在项目目录的 skills/ 或 .vatra/skills/ 下添加带有 SKILL.md 的技能包
                 </div>
               </div>
             ) : (
@@ -640,9 +640,9 @@ export const ExtensionsView: React.FC<ExtensionsViewProps> = ({
                     onChange={(e) => setCmdScope(e.target.value as "workspace" | "user")}
                   >
                     <option value="workspace" disabled={!workspaceDir}>
-                      工作区 .vatre
+                      工作区 .vatra
                     </option>
-                    <option value="user">本机全局 ~/.vatre</option>
+                    <option value="user">本机全局 ~/.vatra</option>
                   </select>
                 </div>
                 <div style={{ display: "grid", gridTemplateColumns: "1.3fr 1fr", gap: 8 }}>
@@ -693,7 +693,7 @@ export const ExtensionsView: React.FC<ExtensionsViewProps> = ({
                 <SlashCommandIcon size={22} />
                 <div className="v-workbench-empty-title">暂无自定义斜杠指令模板</div>
                 <div className="v-workbench-empty-sub">
-                  将常用数学审题、讲义排版或工程规范保存为 `.vatre/commands/*.md`，即可在输入框键入 / 触发并自动展开 $ARGUMENTS。
+                  将常用数学审题、讲义排版或工程规范保存为 `.vatra/commands/*.md`，即可在输入框键入 / 触发并自动展开 $ARGUMENTS。
                 </div>
               </div>
             ) : (
@@ -705,7 +705,7 @@ export const ExtensionsView: React.FC<ExtensionsViewProps> = ({
                         /{cmd.name}
                       </span>
                       <span className="v-usage-conn-tag">
-                        {cmd.scope === "workspace" ? "工作区 .vatre" : "全局 ~/.vatre"}
+                        {cmd.scope === "workspace" ? "工作区 .vatra" : "全局 ~/.vatra"}
                       </span>
                     </div>
                     <div className="v-ext-desc">

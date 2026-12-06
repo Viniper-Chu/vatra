@@ -23,10 +23,11 @@ import {
   type TurnModeRuntimeContext,
 } from "./runtime-helpers";
 import {
-  buildChecklistProgressNote,
   buildIncompleteStepsNudgePrompt,
   buildLinearContinuationMessages,
   extractInitialStepsFromPlanText,
+  runIncomingToolBatch,
+  shouldNudgeIncompleteSteps,
   type LinearContinuationSegment,
 } from "./step-checklist";
 
@@ -321,17 +322,14 @@ export async function executeDualModelTurn(ctx: TurnModeRuntimeContext): Promise
       }
 
       if (incomingToolCalls.length === 0) {
-        const execExplicitStepsUsed = execStepsSoFar.some((st) =>
-          st.toolCalls.some((tc) => tc.name === "update_steps"),
-        );
-        const hasRemainingPending =
-          !isForcedSummary &&
-          execExplicitStepsUsed &&
-          execIncompleteNudges < 2 &&
-          Boolean(assistantMessage.taskSteps?.some((s) => s.status === "pending")) &&
-          !assistantMessage.taskSteps?.some((s) => s.status === "failed") &&
-          !ctx.pendingApprovals.has(sessionId) &&
-          !ctx.pendingQuestions.has(sessionId);
+        const hasRemainingPending = shouldNudgeIncompleteSteps({
+          isForcedSummary,
+          stepsSoFar: execStepsSoFar,
+          nudgesUsed: execIncompleteNudges,
+          taskSteps: assistantMessage.taskSteps,
+          hasPendingInteraction:
+            ctx.pendingApprovals.has(sessionId) || ctx.pendingQuestions.has(sessionId),
+        });
         if (hasRemainingPending && assistantMessage.taskSteps) {
           execIncompleteNudges += 1;
           execContinuationSegments.push({
@@ -354,32 +352,25 @@ export async function executeDualModelTurn(ctx: TurnModeRuntimeContext): Promise
         break;
       }
 
-      const stepToolResults: AgentStepRecord["toolCalls"] = [];
-      for (const call of incomingToolCalls) {
-        if (controller.signal.aborted) {
-          throw new DOMException("Aborted", "AbortError");
-        }
-        const resItem = await executeRegisteredToolCall(ctx.toolHost, {
-          sessionId,
-          assistantMessage,
-          workspaceRoot: agentCwd,
-          hasBoundWorkspace,
-          boundWorkspaceRoot,
-          projectId: session.projectId,
-          workflowMode: "default",
-          collector,
-          call,
-          controller,
-          maybeFlush,
-        });
-        if (call.name !== "update_steps" && assistantMessage.taskSteps?.length) {
-          const progressNote = buildChecklistProgressNote(assistantMessage.taskSteps);
-          if (progressNote) {
-            resItem.output += progressNote;
-          }
-        }
-        stepToolResults.push(resItem);
-      }
+      const stepToolResults = await runIncomingToolBatch(
+        incomingToolCalls,
+        controller.signal,
+        () => assistantMessage.taskSteps,
+        (call) =>
+          executeRegisteredToolCall(ctx.toolHost, {
+            sessionId,
+            assistantMessage,
+            workspaceRoot: agentCwd,
+            hasBoundWorkspace,
+            boundWorkspaceRoot,
+            projectId: session.projectId,
+            workflowMode: "default",
+            collector,
+            call,
+            controller,
+            maybeFlush,
+          }),
+      );
 
       const nextExecStep: AgentStepRecord = {
         stepIndex: eStep,
@@ -390,6 +381,12 @@ export async function executeDualModelTurn(ctx: TurnModeRuntimeContext): Promise
       execStepsSoFar.push(nextExecStep);
       execContinuationSegments.push({ kind: "agent_step", step: nextExecStep });
       assistantMessage.agentSteps = execStepsSoFar;
+      ctx.emit({
+        type: "trace.updated",
+        sessionId,
+        messageId: assistantMessage.id,
+        agentSteps: [...execStepsSoFar],
+      });
       maybeFlush(true);
     }
 

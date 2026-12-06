@@ -25,18 +25,204 @@ import {
   type TurnModeRuntimeContext,
 } from "./runtime-helpers";
 import {
-  buildChecklistProgressNote,
   buildIncompleteStepsNudgePrompt,
   buildLinearContinuationMessages,
   extractInitialStepsFromPlanText,
+  runIncomingToolBatch,
+  shouldNudgeIncompleteSteps,
   type LinearContinuationSegment,
 } from "./step-checklist";
+
+function buildDefaultTurnTools(extraAllTools: ToolSchemaDef[]): ToolSchemaDef[] {
+  return [
+    ...WORKSPACE_TOOL_DEFS,
+    ...extraAllTools,
+    MEMORY_MANAGE_TOOL_DEF,
+    UPDATE_STEPS_TOOL_DEF,
+    ASK_USER_QUESTION_TOOL_DEF,
+    PUBLISH_ARTIFACT_TOOL_DEF,
+  ];
+}
+
+async function runLinearReActLoop(
+  ctx: TurnModeRuntimeContext,
+  opts: {
+    phase: "single" | "execute";
+    tools: ToolSchemaDef[];
+    systemPrompt?: string;
+    maxSteps: number;
+    enableStepNudge: boolean;
+    initialSegments?: LinearContinuationSegment[];
+  },
+): Promise<void> {
+  const {
+    sessionId,
+    assistantMessage,
+    agentCwd,
+    hasBoundWorkspace,
+    boundWorkspaceRoot,
+    session,
+    frozenHistory,
+    controller,
+    collector,
+    maybeFlush,
+    streamOneStep,
+    connection,
+    apiKey,
+    modelId,
+    reasoningEffort,
+    localPolicy,
+  } = ctx;
+
+  const stepsSoFar = assistantMessage.agentSteps ?? [];
+  const stepOffset = stepsSoFar.length;
+  const continuationSegments: LinearContinuationSegment[] = [...(opts.initialSegments ?? [])];
+  let incompleteStepNudges = 0;
+
+  for (let loopIdx = 0; loopIdx <= opts.maxSteps; loopIdx++) {
+    if (controller.signal.aborted) {
+      throw new DOMException("Aborted", "AbortError");
+    }
+
+    const stepIdx = stepOffset + loopIdx;
+    const isForcedSummary = loopIdx === opts.maxSteps;
+    const stepTools = isForcedSummary ? undefined : opts.tools;
+    const stepMessages = buildLinearContinuationMessages(
+      frozenHistory,
+      assistantMessage,
+      continuationSegments,
+    );
+
+    if (
+      continuationSegments.length > 0 &&
+      assistantMessage.content.trim() &&
+      !assistantMessage.content.endsWith("\n\n")
+    ) {
+      assistantMessage.content += "\n\n";
+      ctx.emit({
+        type: "text.delta",
+        sessionId,
+        messageId: assistantMessage.id,
+        delta: "\n\n",
+      });
+    }
+
+    const { stepReasoning, stepText, incomingToolCalls } = await streamOneStep({
+      phase: opts.phase,
+      stepConnection: connection,
+      stepApiKey: apiKey,
+      stepModelId: modelId,
+      stepEffort: reasoningEffort,
+      stepLocalPolicy: localPolicy,
+      stepMessages,
+      stepTools,
+      stepSystemPrompt: opts.systemPrompt,
+    });
+
+    if (incomingToolCalls.length === 0) {
+      const hasRemainingPending =
+        opts.enableStepNudge &&
+        shouldNudgeIncompleteSteps({
+          isForcedSummary,
+          stepsSoFar,
+          nudgesUsed: incompleteStepNudges,
+          taskSteps: assistantMessage.taskSteps,
+          hasPendingInteraction:
+            ctx.pendingApprovals.has(sessionId) || ctx.pendingQuestions.has(sessionId),
+        });
+      if (hasRemainingPending && assistantMessage.taskSteps) {
+        incompleteStepNudges += 1;
+        continuationSegments.push({
+          kind: "nudge_exchange",
+          assistantText: stepText,
+          userNudge: buildIncompleteStepsNudgePrompt(assistantMessage.taskSteps),
+        });
+        maybeFlush(true);
+        continue;
+      }
+      if (stepsSoFar.length > 0) {
+        stepsSoFar.push({
+          stepIndex: stepIdx,
+          ...(stepReasoning ? { reasoning: stepReasoning } : {}),
+          content: stepText,
+          toolCalls: [],
+        });
+        assistantMessage.agentSteps = stepsSoFar;
+      }
+      break;
+    }
+
+    const stepToolResults = await runIncomingToolBatch(
+      incomingToolCalls,
+      controller.signal,
+      () => assistantMessage.taskSteps,
+      (call) =>
+        executeRegisteredToolCall(ctx.toolHost, {
+          sessionId,
+          assistantMessage,
+          workspaceRoot: agentCwd,
+          hasBoundWorkspace,
+          boundWorkspaceRoot,
+          projectId: session.projectId,
+          workflowMode: "default",
+          collector,
+          call,
+          controller,
+          maybeFlush,
+        }),
+    );
+
+    const nextAgentStep: AgentStepRecord = {
+      stepIndex: stepIdx,
+      ...(stepReasoning ? { reasoning: stepReasoning } : {}),
+      content: stepText,
+      toolCalls: stepToolResults,
+    };
+    stepsSoFar.push(nextAgentStep);
+    continuationSegments.push({ kind: "agent_step", step: nextAgentStep });
+    assistantMessage.agentSteps = stepsSoFar;
+    ctx.emit({
+      type: "trace.updated",
+      sessionId,
+      messageId: assistantMessage.id,
+      agentSteps: [...stepsSoFar],
+    });
+    maybeFlush(true);
+  }
+}
+
+export async function executeRoutedRepairPass(
+  ctx: TurnModeRuntimeContext,
+  correctionPrompt: string,
+): Promise<void> {
+  const { session, assistantMessage, extraAllTools, extraSystemPrompt, approvedPlanArtifact } = ctx;
+  const toolStepsOnly = (assistantMessage.agentSteps ?? []).filter((s) => s.toolCalls.length > 0);
+  if (assistantMessage.agentSteps && assistantMessage.agentSteps.length !== toolStepsOnly.length) {
+    assistantMessage.agentSteps = toolStepsOnly;
+  }
+  const priorText = assistantMessage.content.trim();
+  const initialSegments: LinearContinuationSegment[] = [
+    ...toolStepsOnly.map((step): LinearContinuationSegment => ({ kind: "agent_step", step })),
+    {
+      kind: "nudge_exchange",
+      assistantText: priorText || "（此前未输出有效正文或文件调用）",
+      userNudge: correctionPrompt,
+    },
+  ];
+  await runLinearReActLoop(ctx, {
+    phase: session.dualModelEnabled && !approvedPlanArtifact ? "execute" : "single",
+    tools: buildDefaultTurnTools(extraAllTools),
+    systemPrompt: extraSystemPrompt,
+    maxSteps: 4,
+    enableStepNudge: false,
+    initialSegments,
+  });
+}
 
 export async function executeWorkflowOrSingleTurn(
   ctx: TurnModeRuntimeContext,
 ): Promise<WorkbenchArtifact | undefined> {
   const {
-    db,
     sessionId,
     session,
     assistantMessage,
@@ -181,6 +367,12 @@ export async function executeWorkflowOrSingleTurn(
         toolCalls: stepToolResults,
       });
       assistantMessage.agentSteps = stepsSoFar;
+      ctx.emit({
+        type: "trace.updated",
+        sessionId,
+        messageId: assistantMessage.id,
+        agentSteps: [...stepsSoFar],
+      });
       maybeFlush(true);
 
       if (exitCall || publishedPlan) {
@@ -316,6 +508,12 @@ export async function executeWorkflowOrSingleTurn(
         toolCalls: stepToolResults,
       });
       assistantMessage.agentSteps = stepsSoFar;
+      ctx.emit({
+        type: "trace.updated",
+        sessionId,
+        messageId: assistantMessage.id,
+        agentSteps: [...stepsSoFar],
+      });
       maybeFlush(true);
     }
     resetSessionWorkflowToDefault();
@@ -440,6 +638,12 @@ export async function executeWorkflowOrSingleTurn(
           toolCalls: stepToolResults,
         });
         assistantMessage.agentSteps = stepsSoFar;
+        ctx.emit({
+          type: "trace.updated",
+          sessionId,
+          messageId: assistantMessage.id,
+          agentSteps: [...stepsSoFar],
+        });
         maybeFlush(true);
       }
 
@@ -478,14 +682,7 @@ export async function executeWorkflowOrSingleTurn(
     }
   } else if (!session.dualModelEnabled || approvedPlanArtifact) {
     // 保持同一会话多轮间的工具清单结构恒定，既便于自适应调用 update_steps、通用执行与长期记忆管理，也守护本地/云端 KV 前缀缓存
-    const baseTools: ToolSchemaDef[] = [
-      ...WORKSPACE_TOOL_DEFS,
-      ...extraAllTools,
-      MEMORY_MANAGE_TOOL_DEF,
-      UPDATE_STEPS_TOOL_DEF,
-      ASK_USER_QUESTION_TOOL_DEF,
-      PUBLISH_ARTIFACT_TOOL_DEF,
-    ];
+    const baseTools = buildDefaultTurnTools(extraAllTools);
     const stepSystem = [
       extraSystemPrompt,
       approvedPlanArtifact
@@ -512,118 +709,13 @@ export async function executeWorkflowOrSingleTurn(
       }
     }
 
-    const continuationSegments: LinearContinuationSegment[] = [];
-    let incompleteStepNudges = 0;
-
-    for (let stepIdx = 0; stepIdx <= MAX_AGENT_STEPS; stepIdx++) {
-      if (controller.signal.aborted) {
-        throw new DOMException("Aborted", "AbortError");
-      }
-
-      const isForcedSummary = stepIdx === MAX_AGENT_STEPS;
-      const stepTools = isForcedSummary ? undefined : baseTools;
-      const stepsSoFar = assistantMessage.agentSteps ?? [];
-
-      const stepMessages = buildLinearContinuationMessages(
-        frozenHistory,
-        assistantMessage,
-        continuationSegments,
-      );
-
-      if (continuationSegments.length > 0 && assistantMessage.content.trim()) {
-        assistantMessage.content += "\n\n";
-        ctx.emit({
-          type: "text.delta",
-          sessionId,
-          messageId: assistantMessage.id,
-          delta: "\n\n",
-        });
-      }
-
-      const { stepReasoning, stepText, incomingToolCalls } = await streamOneStep({
-        phase: approvedPlanArtifact ? "execute" : "single",
-        stepConnection: connection,
-        stepApiKey: apiKey,
-        stepModelId: modelId,
-        stepEffort: reasoningEffort,
-        stepLocalPolicy: localPolicy,
-        stepMessages,
-        stepTools,
-        stepSystemPrompt: stepSystem,
-      });
-
-      if (incomingToolCalls.length === 0) {
-        const explicitStepsUsed = stepsSoFar.some((st) =>
-          st.toolCalls.some((tc) => tc.name === "update_steps"),
-        );
-        const hasRemainingPending =
-          !isForcedSummary &&
-          explicitStepsUsed &&
-          incompleteStepNudges < 2 &&
-          Boolean(assistantMessage.taskSteps?.some((s) => s.status === "pending")) &&
-          !assistantMessage.taskSteps?.some((s) => s.status === "failed") &&
-          !ctx.pendingApprovals.has(sessionId) &&
-          !ctx.pendingQuestions.has(sessionId);
-        if (hasRemainingPending && assistantMessage.taskSteps) {
-          incompleteStepNudges += 1;
-          continuationSegments.push({
-            kind: "nudge_exchange",
-            assistantText: stepText,
-            userNudge: buildIncompleteStepsNudgePrompt(assistantMessage.taskSteps),
-          });
-          maybeFlush(true);
-          continue;
-        }
-        if (stepsSoFar.length > 0) {
-          stepsSoFar.push({
-            stepIndex: stepIdx,
-            ...(stepReasoning ? { reasoning: stepReasoning } : {}),
-            content: stepText,
-            toolCalls: [],
-          });
-          assistantMessage.agentSteps = stepsSoFar;
-        }
-        break;
-      }
-
-      const stepToolResults: AgentStepRecord["toolCalls"] = [];
-      for (const call of incomingToolCalls) {
-        if (controller.signal.aborted) {
-          throw new DOMException("Aborted", "AbortError");
-        }
-        const resItem = await executeRegisteredToolCall(ctx.toolHost, {
-          sessionId,
-          assistantMessage,
-          workspaceRoot: agentCwd,
-          hasBoundWorkspace,
-          boundWorkspaceRoot,
-          projectId: session.projectId,
-          workflowMode: "default",
-          collector,
-          call,
-          controller,
-          maybeFlush,
-        });
-        if (call.name !== "update_steps" && assistantMessage.taskSteps?.length) {
-          const progressNote = buildChecklistProgressNote(assistantMessage.taskSteps);
-          if (progressNote) {
-            resItem.output += progressNote;
-          }
-        }
-        stepToolResults.push(resItem);
-      }
-
-      const nextAgentStep: AgentStepRecord = {
-        stepIndex: stepIdx,
-        ...(stepReasoning ? { reasoning: stepReasoning } : {}),
-        content: stepText,
-        toolCalls: stepToolResults,
-      };
-      stepsSoFar.push(nextAgentStep);
-      continuationSegments.push({ kind: "agent_step", step: nextAgentStep });
-      assistantMessage.agentSteps = stepsSoFar;
-      maybeFlush(true);
-    }
+    await runLinearReActLoop(ctx, {
+      phase: approvedPlanArtifact ? "execute" : "single",
+      tools: baseTools,
+      systemPrompt: stepSystem,
+      maxSteps: MAX_AGENT_STEPS,
+      enableStepNudge: true,
+    });
   }
   return completedPlanArtifact;
 }

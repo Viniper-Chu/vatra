@@ -49,21 +49,21 @@ function resolveCommandsDir(scope: "workspace" | "user", workspaceDir?: string |
     if (!workspaceDir || !existsSync(workspaceDir)) {
       throw new Error("工作区未绑定本地目录，无法读写项目级斜杠指令。");
     }
-    return join(resolve(workspaceDir), ".vatre", "commands");
+    return join(resolve(workspaceDir), ".vatra", "commands");
   }
   const home = homedir();
   if (!home) throw new Error("无法确定用户主目录。");
-  return join(home, ".vatre", "commands");
+  return join(home, ".vatra", "commands");
 }
 
 export function scanCustomSlashCommands(workspaceDir?: string | null): CustomSlashCommandItem[] {
   const dirs: Array<{ dir: string; scope: "workspace" | "user" }> = [];
   if (workspaceDir && existsSync(workspaceDir)) {
-    dirs.push({ dir: join(resolve(workspaceDir), ".vatre", "commands"), scope: "workspace" });
+    dirs.push({ dir: join(resolve(workspaceDir), ".vatra", "commands"), scope: "workspace" });
   }
   const home = homedir();
   if (home) {
-    dirs.push({ dir: join(home, ".vatre", "commands"), scope: "user" });
+    dirs.push({ dir: join(home, ".vatra", "commands"), scope: "user" });
   }
 
   const seen = new Set<string>();

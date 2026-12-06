@@ -115,9 +115,58 @@ export function normalizeIncomingSteps(
       typeof rec.id === "string" && rec.id.trim()
         ? rec.id.trim()
         : previous?.[out.length]?.id ?? `step_${out.length + 1}`;
-    out.push({ id, title, status });
+    const dependsOn = Array.isArray(rec.dependsOn)
+      ? rec.dependsOn.map((d) => String(d).trim()).filter(Boolean).slice(0, 6)
+      : undefined;
+    const note = typeof rec.note === "string" && rec.note.trim() ? rec.note.trim().slice(0, 120) : undefined;
+    out.push({
+      id,
+      title,
+      status,
+      ...(dependsOn && dependsOn.length > 0 ? { dependsOn } : {}),
+      ...(note ? { note } : {}),
+    });
   }
   return out;
+}
+
+export function analyzeChecklistTransition(
+  prevSteps: TaskStepItem[] | undefined,
+  nextSteps: TaskStepItem[],
+  explicitReason?: string,
+): { revised: boolean; reason?: string; dependencyWarnings: string[] } {
+  const statusById = new Map<string, TaskStepStatus>();
+  for (const s of nextSteps) {
+    statusById.set(s.id, s.status);
+  }
+  const dependencyWarnings: string[] = [];
+  for (const step of nextSteps) {
+    if (step.status !== "in_progress" || !step.dependsOn?.length) continue;
+    const unmet = step.dependsOn.filter((depId) => {
+      const st = statusById.get(depId);
+      return st !== undefined && st !== "done" && st !== "skipped";
+    });
+    if (unmet.length > 0) {
+      dependencyWarnings.push(`步骤「${step.title}」仍依赖未完成前置项：${unmet.join(", ")}`);
+    }
+  }
+
+  let revised = false;
+  let reason = explicitReason?.trim() || "";
+  if (prevSteps && prevSteps.length > 0) {
+    const prevSig = prevSteps.map((s) => `${s.id}:${s.title}:${(s.dependsOn ?? []).join(",")}`).join("|");
+    const nextSig = nextSteps.map((s) => `${s.id}:${s.title}:${(s.dependsOn ?? []).join(",")}`).join("|");
+    if (prevSig !== nextSig || reason.length > 0) {
+      revised = true;
+      if (!reason) {
+        reason =
+          prevSteps.length !== nextSteps.length
+            ? `依据执行反馈动态调整步骤数量（${prevSteps.length} -> ${nextSteps.length} 步）`
+            : "依据执行反馈调整步骤顺序或依赖关系";
+      }
+    }
+  }
+  return { revised, ...(revised ? { reason } : {}), dependencyWarnings };
 }
 
 export function extractInitialStepsFromPlanText(planText: string): TaskStepItem[] {
@@ -228,4 +277,45 @@ export function buildLinearContinuationMessages(
   }
   flushAgentBuf("tail");
   return out;
+}
+
+export function shouldNudgeIncompleteSteps(opts: {
+  isForcedSummary: boolean;
+  stepsSoFar: AgentStepRecord[];
+  nudgesUsed: number;
+  taskSteps?: TaskStepItem[];
+  hasPendingInteraction: boolean;
+}): boolean {
+  if (opts.isForcedSummary || opts.nudgesUsed >= 2 || opts.hasPendingInteraction) return false;
+  const explicitStepsUsed = opts.stepsSoFar.some((st) =>
+    st.toolCalls.some((tc) => tc.name === "update_steps"),
+  );
+  if (!explicitStepsUsed) return false;
+  const hasPending = Boolean(opts.taskSteps?.some((s) => s.status === "pending"));
+  const hasFailed = Boolean(opts.taskSteps?.some((s) => s.status === "failed"));
+  return hasPending && !hasFailed;
+}
+
+export async function runIncomingToolBatch<TCall extends { id: string; name: string; argsJson: string }>(
+  calls: TCall[],
+  signal: AbortSignal,
+  getTaskSteps: () => TaskStepItem[] | undefined,
+  executeCall: (call: TCall) => Promise<AgentStepRecord["toolCalls"][number]>,
+): Promise<Array<AgentStepRecord["toolCalls"][number]>> {
+  const results: Array<AgentStepRecord["toolCalls"][number]> = [];
+  for (const call of calls) {
+    if (signal.aborted) {
+      throw new DOMException("Aborted", "AbortError");
+    }
+    const resItem = await executeCall(call);
+    const steps = getTaskSteps();
+    if (call.name !== "update_steps" && steps?.length) {
+      const progressNote = buildChecklistProgressNote(steps);
+      if (progressNote) {
+        resItem.output += progressNote;
+      }
+    }
+    results.push(resItem);
+  }
+  return results;
 }

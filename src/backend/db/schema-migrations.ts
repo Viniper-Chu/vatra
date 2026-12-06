@@ -1,9 +1,8 @@
-import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { VENDOR_PRESETS } from "../../shared/model-presets";
 import { safeJsonParse } from "../../shared/path-utils";
 import type { TurnUsage } from "../../shared/protocol";
-import { resolveLocalCuaDriverBinary } from "../mcp-client";
+import { resolveLocalCuaDriverBinary } from "../macos-env";
 
 function ensureColumn(db: DatabaseSync, table: string, column: string, definitionSql: string): void {
   const cols = db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
@@ -171,6 +170,8 @@ export function migrateSchema(db: DatabaseSync, interruptedOnBoot: Array<{ sessi
       question_records_json TEXT NOT NULL DEFAULT '[]',
       artifact_ids_json TEXT NOT NULL DEFAULT '[]',
       blind_verifications_json TEXT NOT NULL DEFAULT '[]',
+      subagent_runs_json TEXT NOT NULL DEFAULT '[]',
+      pattern_trace_json TEXT,
       usage_json TEXT,
       connection_id TEXT,
       model_id TEXT,
@@ -231,7 +232,9 @@ export function migrateSchema(db: DatabaseSync, interruptedOnBoot: Array<{ sessi
     );
   `);
 
-  // 幂等补齐阶段 1A / 1B / 2 / 2B / 第一板块升级新增列
+  // 幂等补齐增量结构列
+  ensureColumn(db, "settings", "theme_mode", "TEXT NOT NULL DEFAULT 'system'");
+  ensureColumn(db, "settings", "sidebar_collapsed", "INTEGER NOT NULL DEFAULT 0");
   ensureColumn(db, "settings", "font_scale", "TEXT NOT NULL DEFAULT 'default'");
   ensureColumn(db, "settings", "sidebar_width", "INTEGER NOT NULL DEFAULT 248");
   ensureColumn(db, "settings", "sidebar_sort_mode", "TEXT NOT NULL DEFAULT 'project'");
@@ -247,7 +250,19 @@ export function migrateSchema(db: DatabaseSync, interruptedOnBoot: Array<{ sessi
   ensureColumn(db, "settings", "default_executor_effort", "TEXT NOT NULL DEFAULT 'low'");
   ensureColumn(db, "settings", "disabled_skill_paths_json", "TEXT NOT NULL DEFAULT '[]'");
   ensureColumn(db, "settings", "question_bank_dirs_json", "TEXT NOT NULL DEFAULT '[]'");
-  ensureColumn(db, "settings", "update_repo", "TEXT NOT NULL DEFAULT 'Viniper-Chu/vatre'");
+  ensureColumn(db, "settings", "update_repo", "TEXT NOT NULL DEFAULT 'Viniper-Chu/vatra'");
+
+  ensureColumn(db, "mcp_servers", "description", "TEXT NOT NULL DEFAULT ''");
+  ensureColumn(db, "mcp_servers", "transport", "TEXT NOT NULL DEFAULT 'stdio'");
+  ensureColumn(db, "mcp_servers", "builtin_id", "TEXT");
+  ensureColumn(db, "mcp_servers", "command", "TEXT");
+  ensureColumn(db, "mcp_servers", "args_json", "TEXT NOT NULL DEFAULT '[]'");
+  ensureColumn(db, "mcp_servers", "url", "TEXT");
+  ensureColumn(db, "mcp_servers", "enabled", "INTEGER NOT NULL DEFAULT 1");
+  ensureColumn(db, "mcp_servers", "tool_names_json", "TEXT NOT NULL DEFAULT '[]'");
+  ensureColumn(db, "mcp_servers", "last_status", "TEXT");
+  ensureColumn(db, "mcp_servers", "last_message", "TEXT");
+  ensureColumn(db, "mcp_servers", "updated_at", "INTEGER NOT NULL DEFAULT 0");
 
   ensureColumn(db, "projects", "custom_instructions", "TEXT NOT NULL DEFAULT ''");
   ensureColumn(db, "projects", "icon_kind", "TEXT NOT NULL DEFAULT 'folder'");
@@ -288,6 +303,7 @@ export function migrateSchema(db: DatabaseSync, interruptedOnBoot: Array<{ sessi
   ensureColumn(db, "messages", "artifact_ids_json", "TEXT NOT NULL DEFAULT '[]'");
   ensureColumn(db, "messages", "blind_verifications_json", "TEXT NOT NULL DEFAULT '[]'");
   ensureColumn(db, "messages", "subagent_runs_json", "TEXT NOT NULL DEFAULT '[]'");
+  ensureColumn(db, "messages", "pattern_trace_json", "TEXT");
   ensureColumn(db, "messages", "steered", "INTEGER NOT NULL DEFAULT 0");
 
   ensureColumn(db, "automations", "last_run_at", "INTEGER");
@@ -320,6 +336,20 @@ export function migrateSchema(db: DatabaseSync, interruptedOnBoot: Array<{ sessi
   reconcileInterruptedStreaming(db, interruptedOnBoot);
   backfillLegacyMessageParents(db);
   backfillLegacyUsageEvents(db);
+  migrateLegacyVatreRows(db);
+}
+
+function migrateLegacyVatreRows(db: DatabaseSync): void {
+  db.exec(`
+    UPDATE settings
+    SET update_repo = 'Viniper-Chu/vatra'
+    WHERE update_repo = 'Viniper-Chu/vatre';
+
+    UPDATE mcp_servers
+    SET builtin_id = REPLACE(builtin_id, 'vatre-', 'vatra-'),
+        name = REPLACE(name, 'vatre-', 'vatra-')
+    WHERE builtin_id LIKE 'vatre-%' OR name LIKE 'vatre-%';
+  `);
 }
 
 function reconcileInterruptedStreaming(db: DatabaseSync, interruptedOnBoot: Array<{ sessionId: string; assistantMessageId: string }>): void {
@@ -372,11 +402,6 @@ function backfillLegacyMessageParents(db: DatabaseSync): void {
       db.prepare("UPDATE sessions SET active_leaf_id = ? WHERE id = ?").run(lastId, sess.id);
     }
   }
-  backfillLegacyMessageParentsEnd();
-}
-
-function backfillLegacyMessageParentsEnd(): void {
-  // 兼容占位，实际回填已内嵌至 backfillLegacyMessageParents
 }
 
 function backfillLegacyUsageEvents(db: DatabaseSync): void {
@@ -513,11 +538,11 @@ export function ensureDatabaseDefaults(db: DatabaseSync): void {
         INSERT INTO mcp_servers (
           id, name, description, transport, builtin_id, command, args_json, url, enabled,
           tool_names_json, last_status, last_message, updated_at
-        ) VALUES (?, ?, ?, 'builtin', 'vatre-math-solver', NULL, '[]', NULL, 1, ?, 'ready', ?, ?)
+        ) VALUES (?, ?, ?, 'builtin', 'vatra-math-solver', NULL, '[]', NULL, 1, ?, 'ready', ?, ?)
       `)
       .run(
         "builtin-math-solver",
-        "vatre-math-solver (SymPy 1.14)",
+        "vatra-math-solver (SymPy 1.14)",
         "内置 Python 3.14 + SymPy 符号计算与精确矢量配图引擎：导数/极值/积分/几何投影精确计算与 SVG/TikZ 绘图。",
         JSON.stringify(solverTools),
         "内置本地求解与配图引擎就绪",
@@ -542,11 +567,11 @@ export function ensureDatabaseDefaults(db: DatabaseSync): void {
         INSERT INTO mcp_servers (
           id, name, description, transport, builtin_id, command, args_json, url, enabled,
           tool_names_json, last_status, last_message, updated_at
-        ) VALUES (?, ?, ?, 'builtin', 'vatre-question-bank', NULL, '[]', NULL, 1, ?, 'ready', ?, ?)
+        ) VALUES (?, ?, ?, 'builtin', 'vatra-question-bank', NULL, '[]', NULL, 1, ?, 'ready', ?, ?)
       `)
       .run(
         "builtin-question-bank",
-        "vatre-question-bank (本地题库查重)",
+        "vatra-question-bank (本地题库查重)",
         "CPU 检索本地 SQLite / TeX / Markdown 数学题库并计算相似度、标出原题定位与配图标记。",
         JSON.stringify(["search_question_bank"]),
         "内置本地检索工具就绪",
@@ -563,11 +588,11 @@ export function ensureDatabaseDefaults(db: DatabaseSync): void {
         INSERT INTO mcp_servers (
           id, name, description, transport, builtin_id, command, args_json, url, enabled,
           tool_names_json, last_status, last_message, updated_at
-        ) VALUES (?, ?, ?, 'builtin', 'vatre-math-doc', NULL, '[]', NULL, 1, ?, 'ready', ?, ?)
+        ) VALUES (?, ?, ?, 'builtin', 'vatra-math-doc', NULL, '[]', NULL, 1, ?, 'ready', ?, ?)
       `)
       .run(
         "builtin-math-doc",
-        "vatre-math-doc (师生双版讲义与办公文档)",
+        "vatra-math-doc (师生双版讲义与办公文档)",
         "Obsidian 排版规范自检与 XeLaTeX 师生双版 PDF（真实学生页码反填）、保留格式 DOCX 局部编辑及通用 Word/Excel/PDF 工具。",
         JSON.stringify(["math_doc_manage", "office_document_tool"]),
         "内置排版与文档引擎就绪",
@@ -584,11 +609,11 @@ export function ensureDatabaseDefaults(db: DatabaseSync): void {
         INSERT INTO mcp_servers (
           id, name, description, transport, builtin_id, command, args_json, url, enabled,
           tool_names_json, last_status, last_message, updated_at
-        ) VALUES (?, ?, ?, 'builtin', 'vatre-shuyanqiao', NULL, '[]', ?, 1, ?, 'ready', ?, ?)
+        ) VALUES (?, ?, ?, 'builtin', 'vatra-shuyanqiao', NULL, '[]', ?, 1, ?, 'ready', ?, ?)
       `)
       .run(
         "builtin-shuyanqiao",
-        "vatre-shuyanqiao (数研桥 18765 对照修复)",
+        "vatra-shuyanqiao (数研桥 18765 对照修复)",
         "直连本机 18765 OCR 与排版规整服务（绕过系统代理），支持原页裁图对照、公式修复与文件/SQLite 写回。",
         "http://127.0.0.1:18765",
         JSON.stringify(["shuyanqiao_ocr_repair"]),

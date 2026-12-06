@@ -1,12 +1,6 @@
 import React from "react";
 import { folderBaseName } from "../../../shared/path-utils";
-import type {
-  ProjectIconKind,
-  ProjectSummary,
-  SessionSummary,
-  SidebarSortMode,
-} from "../../../shared/protocol";
-import type { MainSurface } from "../Sidebar";
+import type { MainSurface, SidebarSortMode, ProjectIconKind, ProjectSummary, SessionSummary } from "../../../shared/protocol";
 import {
   AsymmetricInfinityMark,
   BookClosedIcon,

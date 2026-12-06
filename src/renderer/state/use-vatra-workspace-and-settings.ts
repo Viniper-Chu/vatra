@@ -4,6 +4,7 @@ import type { ReasoningEffort } from "../../shared/model-presets";
 import type {
   AppSettings,
   AppUpdateCheckResult,
+  DraftModelConfig,
   ModelCombo,
   PermissionMode,
   ProjectIconKind,
@@ -11,15 +12,14 @@ import type {
   SandboxStatusDetail,
   SessionDetail,
   SessionSummary,
+  SettingsTab,
   SidebarSortMode,
   ThemeMode,
 } from "../../shared/protocol";
-import type { DraftModelConfig } from "../components/Composer";
-import type { SettingsTab } from "../components/SettingsModal";
 import { callRpc, pickProjectDirectory, setDesktopTheme } from "../lib/desktop-api";
-import { resolveDomTheme, upsertCheckpoint } from "./session-stream-reducer";
+import { upsertCheckpoint } from "./session-stream-reducer";
 
-export interface UseVatreWorkspaceAndSettingsParams {
+export interface UseVatraWorkspaceAndSettingsParams {
   ready: boolean;
   settings: AppSettings;
   setSettings: React.Dispatch<React.SetStateAction<AppSettings>>;
@@ -51,7 +51,7 @@ export interface UseVatreWorkspaceAndSettingsParams {
   initialUpdateCheckedRef: React.MutableRefObject<boolean>;
 }
 
-export function useVatreWorkspaceAndSettings({
+export function useVatraWorkspaceAndSettings({
   ready,
   settings,
   setSettings,
@@ -81,7 +81,7 @@ export function useVatreWorkspaceAndSettings({
   setUpdateModalOpen,
   setUpdateRehearsal,
   initialUpdateCheckedRef,
-}: UseVatreWorkspaceAndSettingsParams) {
+}: UseVatraWorkspaceAndSettingsParams) {
   const handleToggleSidebar = async () => {
     const updated = await callRpc("settings.update", {
       sidebarCollapsed: !settings.sidebarCollapsed,

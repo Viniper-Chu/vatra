@@ -8,7 +8,7 @@ import { runPythonJson, runXelatex } from "./python-runner";
 export const MATH_DOC_MANAGE_TOOL_DEF: ToolSchemaDef = {
   name: "math_doc_manage",
   description:
-    "vatre-math-doc 数学讲义排版与编译引擎：1) lint_typography 按 Obsidian 数学规范自检并规整文本/文件；2) compile_dual_handout 生成师生双版 PDF（XeLaTeX 编译 + 真实学生物理页码反填 + 零泄露校验 + 150 DPI 预览）与配对 DOCX；3) docx_surgical_edit 保留原格式、公式与表格局部替换 Word 文档。",
+    "vatra-math-doc 数学讲义排版与编译引擎：1) lint_typography 按 Obsidian 数学规范自检并规整文本/文件；2) compile_dual_handout 生成师生双版 PDF（XeLaTeX 编译 + 真实学生物理页码反填 + 零泄露校验 + 150 DPI 预览）与配对 DOCX；3) docx_surgical_edit 保留原格式、公式与表格局部替换 Word 文档。",
   inputSchema: {
     type: "object",
     properties: {
@@ -228,10 +228,10 @@ function buildTexPreamble(opts: { title: string; isTeacher: boolean; totalStuden
     "\\linespread{1.34}\\selectfont",
     "\\lineskiplimit=3.5pt",
     "\\lineskip=4.5pt",
-    "\\newwrite\\vatrepgfile",
-    "\\immediate\\openout\\vatrepgfile=\\jobname.pgmap",
+    "\\newwrite\\vatrapgfile",
+    "\\immediate\\openout\\vatrapgfile=\\jobname.pgmap",
     opts.isTeacher
-      ? `\\pagestyle{fancy}\n\\fancyhf{}\n\\renewcommand{\\headrulewidth}{0pt}\n\\fancyhead[C]{\\small\\color{gray} ${escapeLatexProse(opts.title)}（${roleLabel}）}\n\\fancyfoot[C]{\\small 第 \\thepage 页\\quad（对应学生版第 \\VatreStudentPage{\\value{page}} 页）}`
+      ? `\\pagestyle{fancy}\n\\fancyhf{}\n\\renewcommand{\\headrulewidth}{0pt}\n\\fancyhead[C]{\\small\\color{gray} ${escapeLatexProse(opts.title)}（${roleLabel}）}\n\\fancyfoot[C]{\\small 第 \\thepage 页\\quad（对应学生版第 \\VatraStudentPage{\\value{page}} 页）}`
       : `\\pagestyle{fancy}\n\\fancyhf{}\n\\renewcommand{\\headrulewidth}{0pt}\n\\fancyhead[C]{\\small\\color{gray} ${escapeLatexProse(opts.title)}（${roleLabel}）}\n\\fancyfoot[C]{\\small 第 \\thepage 页}`,
   ].join("\n");
 }
@@ -346,7 +346,7 @@ function buildHandoutTexBody(opts: {
 
       // samepage 包裹题干 + 选项 + 题图，保障不跨页拆散
       lines.push(`\n\\begin{samepage}`);
-      lines.push(`\\write\\vatrepgfile{Q:${qIndex}:\\thepage}`);
+      lines.push(`\\write\\vatrapgfile{Q:${qIndex}:\\thepage}`);
       lines.push(`\\noindent ${qHead}${stemTex}${optsTex}`);
 
       const figKey = q.figurePath ? opts.figureMap.get(`fig_${qIndex}`) : undefined;
@@ -388,7 +388,7 @@ function buildHandoutTexBody(opts: {
     }
   }
 
-  lines.push("\n\\clearpage\n\\immediate\\closeout\\vatrepgfile\n\\end{document}");
+  lines.push("\n\\clearpage\n\\immediate\\closeout\\vatrapgfile\n\\end{document}");
   return lines.join("\n");
 }
 
@@ -448,7 +448,7 @@ function buildTeacherStudentPageMacro(
     cases.push(`\\or ${label}`);
   }
 
-  const macroTex = `\\newcommand{\\VatreStudentPage}[1]{\\ifcase#1${cases.join("")}\\else ${lastKnownStudentPage}\\fi}`;
+  const macroTex = `\\newcommand{\\VatraStudentPage}[1]{\\ifcase#1${cases.join("")}\\else ${lastKnownStudentPage}\\fi}`;
   return { macroTex, perPageMapping };
 }
 
@@ -791,7 +791,7 @@ export async function compileDualHandout(params: {
     figureMap,
   });
 
-  const placeholderMacro = "\\newcommand{\\VatreStudentPage}[1]{1}";
+  const placeholderMacro = "\\newcommand{\\VatraStudentPage}[1]{1}";
   writeFileSync(
     teacherTexPath,
     [buildTexPreamble({ title, isTeacher: true }), placeholderMacro, bodyTeacher].join("\n"),

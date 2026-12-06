@@ -1,12 +1,20 @@
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { resolveBranchView } from "../shared/branch-tree";
-import type { VatreRpcMap } from "../shared/protocol";
+import type { ChatStreamEvent, VatraRpcMap } from "../shared/protocol";
+import type { VatraDatabase } from "./db";
 import { executeOfficeDocumentTool } from "./office-doc-tools";
-import type { RpcContext } from "./rpc-router";
 import { ensureDefaultAgentWorkspace } from "./workspace-tools";
 
-function buildSessionMarkdownPayload(ctx: RpcContext, sessionId: string) {
+export interface SessionExportContext {
+  db: VatraDatabase;
+  runs: {
+    runningSessionIds(): ReadonlySet<string>;
+    emit(event: ChatStreamEvent): void;
+  };
+}
+
+function buildSessionMarkdownPayload(ctx: SessionExportContext, sessionId: string) {
   const runningIds = ctx.runs.runningSessionIds();
   const detail = ctx.db.getSessionDetail(sessionId, runningIds);
   if (!detail) throw new Error("会话不存在。");
@@ -25,7 +33,7 @@ function buildSessionMarkdownPayload(ctx: RpcContext, sessionId: string) {
 
   const bodySections: string[] = [];
   for (const msg of branch.visibleMessages) {
-    bodySections.push(msg.role === "user" ? "## 提问" : "## Vatre 解答", "", msg.content.trim() || "（空内容）", "");
+    bodySections.push(msg.role === "user" ? "## 提问" : "## Vatra 解答", "", msg.content.trim() || "（空内容）", "");
     if (msg.role === "assistant" && msg.toolCalls.length > 0) {
       bodySections.push("### 执行工具轨迹", "");
       for (const tc of msg.toolCalls) {
@@ -55,9 +63,9 @@ function buildSessionMarkdownPayload(ctx: RpcContext, sessionId: string) {
 }
 
 export function exportSessionMarkdown(
-  ctx: RpcContext,
+  ctx: SessionExportContext,
   sessionId: string,
-): VatreRpcMap["sessions.exportMarkdown"]["result"] {
+): VatraRpcMap["sessions.exportMarkdown"]["result"] {
   const { detail, exportDir, safeSlug, markdown } = buildSessionMarkdownPayload(ctx, sessionId);
   const filePath = join(exportDir, `${safeSlug}-${Date.now()}.md`);
   writeFileSync(filePath, markdown, "utf8");
@@ -79,10 +87,10 @@ export function exportSessionMarkdown(
 }
 
 export async function exportSessionPdf(
-  ctx: RpcContext,
+  ctx: SessionExportContext,
   sessionId: string,
-): Promise<VatreRpcMap["sessions.exportPdf"]["result"]> {
-  const { detail, baseDir, exportDir, safeSlug, bodyMarkdown } = buildSessionMarkdownPayload(ctx, sessionId);
+): Promise<VatraRpcMap["sessions.exportPdf"]["result"]> {
+  const { detail, baseDir, safeSlug, bodyMarkdown } = buildSessionMarkdownPayload(ctx, sessionId);
   const stamp = Date.now();
   const pdfRel = `exports/${safeSlug}-${stamp}.pdf`;
   const res = await executeOfficeDocumentTool({
@@ -92,7 +100,7 @@ export async function exportSessionPdf(
       outputPath: pdfRel,
       title: detail.summary.title,
       subtitle: `模型：${detail.summary.modelId} · 导出时间：${new Date().toLocaleString("zh-CN")}`,
-      author: "Vatre Desktop",
+      author: "Vatra Desktop",
       markdown: bodyMarkdown || "（当前会话暂无正文消息）",
       keepTex: true,
     },

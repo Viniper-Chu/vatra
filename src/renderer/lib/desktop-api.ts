@@ -1,22 +1,22 @@
-import type { ChatStreamEvent, RpcMethod, ThemeMode, VatreDesktopApi, VatreRpcMap } from "../../shared/protocol";
+import type { ChatStreamEvent, RpcMethod, ThemeMode, VatraDesktopApi, VatraRpcMap } from "../../shared/protocol";
 
 declare global {
   interface Window {
-    vatreDesktop: VatreDesktopApi;
+    vatraDesktop: VatraDesktopApi;
   }
 }
 
-function getApi(): VatreDesktopApi {
-  if (!window.vatreDesktop) {
-    throw new Error("未检测到 Vatre 桌面桥接接口。");
+function getApi(): VatraDesktopApi {
+  if (!window.vatraDesktop) {
+    throw new Error("未检测到 Vatra 桌面桥接接口。");
   }
-  return window.vatreDesktop;
+  return window.vatraDesktop;
 }
 
 export function callRpc<M extends RpcMethod>(
   method: M,
-  params: VatreRpcMap[M]["params"],
-): Promise<VatreRpcMap[M]["result"]> {
+  params: VatraRpcMap[M]["params"],
+): Promise<VatraRpcMap[M]["result"]> {
   return getApi().rpc(method, params);
 }
 

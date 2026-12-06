@@ -3,10 +3,11 @@ import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync }
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  VATRE_APP_VERSION,
+  VATRA_APP_VERSION,
   type AppUpdateCheckResult,
   type AppUpdateInstallResult,
 } from "../shared/protocol";
+import { assertSafeExternalFetchUrl } from "./net-policy";
 
 export function compareSemver(a: string, b: string): number {
   const parse = (raw: string) => {
@@ -28,8 +29,8 @@ export async function checkAppUpdate(opts: {
   simulateVersion?: string;
   apiBaseUrl?: string;
 }): Promise<AppUpdateCheckResult> {
-  const currentVersion = VATRE_APP_VERSION;
-  const repo = (opts.repo || "Viniper-Chu/vatre").trim() || "Viniper-Chu/vatre";
+  const currentVersion = VATRA_APP_VERSION;
+  const repo = (opts.repo || "Viniper-Chu/vatra").trim() || "Viniper-Chu/vatra";
   const checkedAt = Date.now();
 
   if (opts.simulateVersion?.trim()) {
@@ -40,10 +41,10 @@ export async function checkAppUpdate(opts: {
       currentVersion,
       latestVersion: target,
       repo,
-      releaseName: `Vatre v${target}`,
+      releaseName: `Vatra v${target}`,
       releaseNotes: "包含通用 PDF/PPTX 生成、cua-driver 桌面操控常驻 MCP、全软件右键菜单与稳定性升级。",
       releaseUrl: `https://github.com/${repo}/releases/tag/v${target}`,
-      downloadUrl: `simulated://vatre-${target}-mac-arm64.zip`,
+      downloadUrl: `simulated://vatra-${target}-mac-arm64.zip`,
       simulated: true,
       checkedAt,
       statusText: hasUpdate ? `发现新版本 v${target}（演练模式）` : `当前已是最新版本 v${currentVersion}`,
@@ -62,6 +63,10 @@ export async function checkAppUpdate(opts: {
   }
 
   const base = (opts.apiBaseUrl?.trim() || "https://api.github.com").replace(/\/+$/u, "");
+  assertSafeExternalFetchUrl(base, {
+    requireHttps: !opts.apiBaseUrl?.trim(),
+    allowLoopback: Boolean(opts.apiBaseUrl?.trim()),
+  });
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), 6000);
   try {
@@ -69,7 +74,7 @@ export async function checkAppUpdate(opts: {
       method: "GET",
       headers: {
         Accept: "application/vnd.github+json",
-        "User-Agent": `Vatre/${currentVersion}`,
+        "User-Agent": `Vatra/${currentVersion}`,
       },
       signal: ctrl.signal,
     });
@@ -141,7 +146,7 @@ export async function installAppUpdate(opts: {
   targetVersion: string;
   dryRun?: boolean;
 }): Promise<AppUpdateInstallResult> {
-  const targetVersion = opts.targetVersion.trim().replace(/^v/iu, "") || VATRE_APP_VERSION;
+  const targetVersion = opts.targetVersion.trim().replace(/^v/iu, "") || VATRA_APP_VERSION;
   if (opts.dryRun || opts.downloadUrl.startsWith("simulated://")) {
     return {
       ok: true,
@@ -152,13 +157,11 @@ export async function installAppUpdate(opts: {
     };
   }
 
-  if (!/^https:\/\//iu.test(opts.downloadUrl)) {
-    throw new Error("仅支持通过 HTTPS 安全链接下载应用更新包。");
-  }
+  assertSafeExternalFetchUrl(opts.downloadUrl, { requireHttps: true, allowLoopback: false });
 
-  const stageDir = mkdtempSync(join(tmpdir(), "vatre-upd-"));
+  const stageDir = mkdtempSync(join(tmpdir(), "vatra-upd-"));
   try {
-    const zipPath = join(stageDir, `Vatre-${targetVersion}.zip`);
+    const zipPath = join(stageDir, `Vatra-${targetVersion}.zip`);
     const unpackDir = join(stageDir, "unpacked");
     mkdirSync(unpackDir, { recursive: true });
 
@@ -166,7 +169,7 @@ export async function installAppUpdate(opts: {
     const timer = setTimeout(() => ctrl.abort(), 120000);
     try {
       const res = await fetch(opts.downloadUrl, {
-        headers: { "User-Agent": `Vatre/${VATRE_APP_VERSION}` },
+        headers: { "User-Agent": `Vatra/${VATRA_APP_VERSION}` },
         signal: ctrl.signal,
       });
       if (!res.ok) throw new Error(`下载更新包失败（HTTP ${res.status}）。`);
@@ -177,9 +180,9 @@ export async function installAppUpdate(opts: {
     }
 
     execFileSync("/usr/bin/ditto", ["-x", "-k", zipPath, unpackDir], { stdio: "pipe" });
-    const candApp = join(unpackDir, "Vatre.app");
-    if (!existsSync(join(candApp, "Contents", "MacOS", "Vatre"))) {
-      throw new Error("更新压缩包内未找到有效的 Vatre.app。");
+    const candApp = join(unpackDir, "Vatra.app");
+    if (!existsSync(join(candApp, "Contents", "MacOS", "Vatra"))) {
+      throw new Error("更新压缩包内未找到有效的 Vatra.app。");
     }
 
     const bundleId = execFileSync(
@@ -187,16 +190,16 @@ export async function installAppUpdate(opts: {
       ["-c", "Print :CFBundleIdentifier", join(candApp, "Contents", "Info.plist")],
       { encoding: "utf8" },
     ).trim();
-    if (bundleId !== "app.vatre.desktop") {
-      throw new Error(`更新包 Bundle ID (${bundleId}) 与 Vatre 不匹配，已中止替换。`);
+    if (bundleId !== "app.vatra.desktop") {
+      throw new Error(`更新包 Bundle ID (${bundleId}) 与 Vatra 不匹配，已中止替换。`);
     }
     execFileSync("/usr/bin/codesign", ["--verify", "--deep", "--strict", candApp], { stdio: "pipe" });
 
-    const destApp = "/Applications/Vatre.app";
-    const stagedDest = `/Applications/.Vatre-upd-${Date.now()}.app`;
+    const destApp = "/Applications/Vatra.app";
+    const stagedDest = `/Applications/.Vatra-upd-${Date.now()}.app`;
     execFileSync("/usr/bin/ditto", [candApp, stagedDest], { stdio: "pipe" });
     if (existsSync(destApp)) {
-      const backupDest = join(stageDir, "Vatre-prev.app");
+      const backupDest = join(stageDir, "Vatra-prev.app");
       renameSync(destApp, backupDest);
       try {
         renameSync(stagedDest, destApp);
@@ -213,7 +216,7 @@ export async function installAppUpdate(opts: {
       targetVersion,
       dryRun: false,
       restartRequired: true,
-      message: `已将 Vatre v${targetVersion} 安装到 /Applications/Vatre.app，请重新打开应用以切换新版本。`,
+      message: `已将 Vatra v${targetVersion} 安装到 /Applications/Vatra.app，请重新打开应用以切换新版本。`,
     };
   } finally {
     rmSync(stageDir, { recursive: true, force: true });

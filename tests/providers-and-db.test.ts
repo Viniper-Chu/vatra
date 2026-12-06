@@ -6,7 +6,7 @@ import { after, before, test } from "node:test";
 import type { ChatStreamEvent } from "../src/shared/protocol";
 import { createMemorySecretStore } from "../src/backend/keychain";
 import { dispatchRpc } from "../src/backend/rpc-router";
-import { startVatreBackend, type StartedBackendServer } from "../src/backend/server";
+import { startVatraBackend, type StartedBackendServer } from "../src/backend/server";
 
 const tmpDir = join(process.cwd(), "开发维护", "运行残留", `test-unit-${Date.now()}`);
 const secrets = createMemorySecretStore();
@@ -117,7 +117,7 @@ before(async () => {
   assert.ok(addr && typeof addr !== "string");
   mockPort = addr.port;
 
-  backend = await startVatreBackend({
+  backend = await startVatraBackend({
     dataDir: tmpDir,
     secrets,
   });

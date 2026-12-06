@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { after, before, test } from "node:test";
 import type { ChatAttachment, ChatMessage, ChatStreamEvent } from "../src/shared/protocol";
-import { VatreDatabase } from "../src/backend/db";
+import { VatraDatabase } from "../src/backend/db";
 import { createMemorySecretStore } from "../src/backend/keychain";
 import { executeMathSympySolve } from "../src/backend/math-solver";
 import { extractMultimodalPayload } from "../src/backend/providers/types";
@@ -17,10 +17,10 @@ import { RunManager } from "../src/backend/run-manager";
 const tmpRoot = join(process.cwd(), "开发维护", "运行残留", `test-stage4-${Date.now()}`);
 const wsDir = join(tmpRoot, "workspace");
 const qbDir = join(tmpRoot, "question-bank");
-const dbPath = join(tmpRoot, "vatre-stage4.db");
+const dbPath = join(tmpRoot, "vatra-stage4.db");
 
 const secrets = createMemorySecretStore();
-let db: VatreDatabase;
+let db: VatraDatabase;
 let runs: RunManager;
 let ctx: RpcContext;
 let mockServer: http.Server;
@@ -219,7 +219,7 @@ before(async () => {
                           name: "write_file",
                           arguments: JSON.stringify({
                             path: "general-task.txt",
-                            content: "Vatre general desktop agent ok\n",
+                            content: "Vatra general desktop agent ok\n",
                           }),
                         },
                       },
@@ -360,7 +360,7 @@ before(async () => {
     });
   });
 
-  db = new VatreDatabase({ dbPath });
+  db = new VatraDatabase({ dbPath });
   runs = new RunManager(db, secrets);
   ctx = { db, secrets, runs };
 });
@@ -445,7 +445,7 @@ test("1. Skills 启停、工作区规则读写与内置/HTTP MCP 探测", async 
   );
 });
 
-test("2. vatre-math-solver (Python 3.14 + SymPy 1.14) 符号运算与安全沙箱", async () => {
+test("2. vatra-math-solver (Python 3.14 + SymPy 1.14) 符号运算与安全沙箱", async () => {
   const deriv = await executeMathSympySolve({
     operation: "derivative",
     expression: "2*ln(x) + exp(x) - 7*x + 4",
@@ -918,7 +918,7 @@ test("7. 通用无绑定工作区 Agent 工具闭环、Claude 式层级记忆与
     action: "preview",
   });
   assert.equal(previewGeneral.ok, true);
-  assert.ok(previewGeneral.textContent?.includes("Vatre general desktop agent ok"));
+  assert.ok(previewGeneral.textContent?.includes("Vatra general desktop agent ok"));
 
   // 场景 B：AGENT.md 层级规则 + 全局/项目 MEMORY.md 与主题文件保存/注入/删除（确认不加载 CLAUDE.md）
   const memWsDir = join(tmpRoot, "memory-workspace");

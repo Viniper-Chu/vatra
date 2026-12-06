@@ -134,7 +134,7 @@ export const RPC_METHODS = [
 
 export type RpcMethod = (typeof RPC_METHODS)[number];
 
-export interface VatreRpcMap {
+export interface VatraRpcMap {
   "bootstrap.load": {
     params: { activeSessionId?: string };
     result: {
@@ -476,6 +476,7 @@ export interface VatreRpcMap {
       sessionId: string;
       approvalId: string;
       decision: ApprovalDecision;
+      feedback?: string;
     };
     result: { ok: true };
   };

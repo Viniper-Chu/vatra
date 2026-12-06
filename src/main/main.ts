@@ -4,7 +4,7 @@ import { existsSync } from "node:fs";
 import http from "node:http";
 import { join, resolve } from "node:path";
 import { hydrateMacGuiPath } from "../backend/macos-env";
-import { VATRE_APP_VERSION, type ChatStreamEvent, type RpcMethod, type ThemeMode } from "../shared/protocol";
+import { VATRA_APP_VERSION, type ChatStreamEvent, type RpcMethod, type ThemeMode } from "../shared/protocol";
 
 interface BackendConnectionInfo {
   port: number;
@@ -22,7 +22,7 @@ function appRootDir(): string {
 }
 
 function resolveAppIconPath(): string {
-  return join(appRootDir(), "dist", "icons", "vatre-icon.png");
+  return join(appRootDir(), "dist", "icons", "vatra-icon.png");
 }
 
 function isMainFrame(event: Electron.IpcMainInvokeEvent | Electron.IpcMainEvent): boolean {
@@ -33,7 +33,7 @@ function isMainFrame(event: Electron.IpcMainInvokeEvent | Electron.IpcMainEvent)
 async function startBackendProcess(): Promise<BackendConnectionInfo> {
   const root = appRootDir();
   const serverEntry = join(root, "dist", "backend", "server.js");
-  const dataDir = process.env.VATRE_DATA_DIR || app.getPath("userData");
+  const dataDir = process.env.VATRA_DATA_DIR || app.getPath("userData");
   const hydratedPath = hydrateMacGuiPath(process.env);
   process.env.PATH = hydratedPath;
 
@@ -43,7 +43,7 @@ async function startBackendProcess(): Promise<BackendConnectionInfo> {
         ...process.env,
         PATH: hydratedPath,
         ELECTRON_RUN_AS_NODE: "1",
-        VATRE_DATA_DIR: dataDir,
+        VATRA_DATA_DIR: dataDir,
       },
       stdio: ["ignore", "pipe", "pipe"],
     });
@@ -142,7 +142,7 @@ function openBackendStream(subId: string, sessionId: string, webContents: Electr
           if (dataLines.length > 0 && !webContents.isDestroyed()) {
             try {
               const ev = JSON.parse(dataLines.join("\n")) as ChatStreamEvent;
-              webContents.send("vatre:stream-event", { subId, event: ev });
+              webContents.send("vatra:stream-event", { subId, event: ev });
             } catch {
               // 忽略畸形帧
             }
@@ -170,7 +170,7 @@ function applyNativeTheme(mode: ThemeMode): void {
 }
 
 function registerIpc(): void {
-  ipcMain.handle("vatre:rpc", async (event, method: RpcMethod, params: unknown) => {
+  ipcMain.handle("vatra:rpc", async (event, method: RpcMethod, params: unknown) => {
     if (!isMainFrame(event)) {
       throw new Error("未授权的渲染帧请求。");
     }
@@ -184,12 +184,12 @@ function registerIpc(): void {
     return result;
   });
 
-  ipcMain.handle("vatre:set-native-theme", async (event, mode: ThemeMode) => {
+  ipcMain.handle("vatra:set-native-theme", async (event, mode: ThemeMode) => {
     if (!isMainFrame(event)) return;
     applyNativeTheme(mode);
   });
 
-  ipcMain.handle("vatre:pick-directory", async (event) => {
+  ipcMain.handle("vatra:pick-directory", async (event) => {
     if (!isMainFrame(event) || !mainWindow || mainWindow.isDestroyed()) return null;
     const res = await dialog.showOpenDialog(mainWindow, {
       title: "选择项目目录",
@@ -199,14 +199,14 @@ function registerIpc(): void {
     return res.filePaths[0];
   });
 
-  ipcMain.on("vatre:stream-open", (event, payload: { subId: string; sessionId: string }) => {
+  ipcMain.on("vatra:stream-open", (event, payload: { subId: string; sessionId: string }) => {
     if (!isMainFrame(event)) return;
     if (payload?.subId && payload?.sessionId) {
       openBackendStream(payload.subId, payload.sessionId, event.sender);
     }
   });
 
-  ipcMain.on("vatre:stream-close", (event, payload: { subId: string }) => {
+  ipcMain.on("vatra:stream-close", (event, payload: { subId: string }) => {
     if (!isMainFrame(event)) return;
     if (payload?.subId) closeBackendStream(payload.subId);
   });
@@ -224,7 +224,7 @@ async function createMainWindow(): Promise<void> {
     height: 780,
     minWidth: 720,
     minHeight: 520,
-    title: "Vatre",
+    title: "Vatra",
     show: false,
     backgroundColor: nativeTheme.shouldUseDarkColors ? "#12151E" : "#FAFBFD",
     titleBarStyle: process.platform === "darwin" ? "hiddenInset" : "default",
@@ -245,7 +245,7 @@ async function createMainWindow(): Promise<void> {
   });
 
   mainWindow.once("ready-to-show", () => {
-    if (process.env.VATRE_SHOW_INACTIVE === "1") {
+    if (process.env.VATRA_SHOW_INACTIVE === "1") {
       mainWindow?.showInactive();
     } else {
       mainWindow?.show();
@@ -300,9 +300,9 @@ function installApplicationMenu(): void {
     ...(isMac
       ? [
           {
-            label: "Vatre",
+            label: "Vatra",
             submenu: [
-              { label: "关于 Vatre", role: "about" },
+              { label: "关于 Vatra", role: "about" },
               { type: "separator" },
               {
                 label: "设置…",
@@ -314,11 +314,11 @@ function installApplicationMenu(): void {
               { type: "separator" },
               { label: "服务", role: "services" },
               { type: "separator" },
-              { label: "隐藏 Vatre", role: "hide" },
+              { label: "隐藏 Vatra", role: "hide" },
               { label: "隐藏其他应用", role: "hideOthers" },
               { label: "显示全部", role: "unhide" },
               { type: "separator" },
-              { label: "退出 Vatre", role: "quit" },
+              { label: "退出 Vatra", role: "quit" },
             ],
           } satisfies MenuItemConstructorOptions,
         ]
@@ -387,7 +387,7 @@ const singleLock = app.requestSingleInstanceLock();
 if (!singleLock) {
   app.quit();
 } else {
-  app.setName("Vatre");
+  app.setName("Vatra");
 
   app.on("second-instance", () => {
     if (mainWindow) {
@@ -398,10 +398,10 @@ if (!singleLock) {
 
   app.whenReady().then(async () => {
     app.setAboutPanelOptions({
-      applicationName: "Vatre",
-      applicationVersion: VATRE_APP_VERSION,
-      version: VATRE_APP_VERSION,
-      copyright: "Vatre Desktop Workspace",
+      applicationName: "Vatra",
+      applicationVersion: VATRA_APP_VERSION,
+      version: VATRA_APP_VERSION,
+      copyright: "Vatra Desktop Workspace",
     });
     installApplicationMenu();
     backendInfo = await startBackendProcess();

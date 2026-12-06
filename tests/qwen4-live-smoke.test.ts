@@ -5,17 +5,17 @@ import { test } from "node:test";
 import type { ChatStreamEvent } from "../src/shared/protocol";
 import { createMemorySecretStore } from "../src/backend/keychain";
 import { dispatchRpc } from "../src/backend/rpc-router";
-import { startVatreBackend } from "../src/backend/server";
+import { startVatraBackend } from "../src/backend/server";
 
-const liveEnabled = process.env.VATRE_LIVE_QWEN_TEST === "1";
+const liveEnabled = process.env.VATRA_LIVE_QWEN_TEST === "1";
 
 test(
   "真机本地 Qwen4-35B-A3B 流式思考、数学公式与两轮前缀缓存命中",
-  { skip: !liveEnabled ? "仅在显式开启 VATRE_LIVE_QWEN_TEST=1 时执行真机模型冒烟" : false },
+  { skip: !liveEnabled ? "仅在显式开启 VATRA_LIVE_QWEN_TEST=1 时执行真机模型冒烟" : false },
   async () => {
     const tmpDir = join(process.cwd(), "开发维护", "运行残留", `test-qwen4-live-${Date.now()}`);
     const secrets = createMemorySecretStore();
-    const backend = await startVatreBackend({ dataDir: tmpDir, secrets });
+    const backend = await startVatraBackend({ dataDir: tmpDir, secrets });
 
     try {
       const boot = await dispatchRpc({ db: backend.db, secrets, runs: backend.runs }, "bootstrap.load", {});
@@ -85,7 +85,7 @@ test(
 
 test(
   "真机本地 Qwen4 工作区 read_file 原生工具调用实测",
-  { skip: !liveEnabled ? "仅在显式开启 VATRE_LIVE_QWEN_TEST=1 时执行真机模型冒烟" : false },
+  { skip: !liveEnabled ? "仅在显式开启 VATRA_LIVE_QWEN_TEST=1 时执行真机模型冒烟" : false },
   async () => {
     const tmpDir = join(process.cwd(), "开发维护", "运行残留", `test-qwen4-tool-${Date.now()}`);
     const workDir = join(tmpDir, "work");
@@ -97,7 +97,7 @@ test(
     );
 
     const secrets = createMemorySecretStore();
-    const backend = await startVatreBackend({ dataDir: join(tmpDir, "data"), secrets });
+    const backend = await startVatraBackend({ dataDir: join(tmpDir, "data"), secrets });
 
     try {
       const boot = await dispatchRpc({ db: backend.db, secrets, runs: backend.runs }, "bootstrap.load", {});

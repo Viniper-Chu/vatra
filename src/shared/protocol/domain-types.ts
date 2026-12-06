@@ -5,7 +5,7 @@ import type {
   VendorPresetId,
 } from "../model-presets";
 
-export const VATRE_APP_VERSION = "0.0.1";
+export const VATRA_APP_VERSION = "0.0.1";
 
 export type ThemeMode = "light" | "dark" | "system";
 export type ChatFontScale = "compact" | "default" | "comfortable";
@@ -50,6 +50,8 @@ export type MathAndMcpToolName =
   | "web_fetch"
   | "memory_manage"
   | "delegate_subagents"
+  | "run_prompt_chain"
+  | "evaluate_and_optimize"
   | "job_start"
   | "job_list"
   | "job_output"
@@ -150,6 +152,8 @@ export interface TaskStepItem {
   id: string;
   title: string;
   status: TaskStepStatus;
+  dependsOn?: string[];
+  note?: string;
 }
 
 export type ArtifactKind =
@@ -272,7 +276,7 @@ export interface PlanHandoffRecord {
   completedAt?: number;
 }
 
-export type ApprovalDecision = "approve_once" | "approve_session" | "deny";
+export type ApprovalDecision = "approve_once" | "approve_session" | "revise" | "deny";
 
 export interface ToolCallRecord {
   id: string;
@@ -415,7 +419,7 @@ export interface ModelComboSaveInput {
   setAsDefault?: boolean;
 }
 
-export type SubagentRoleId = "researcher" | "math_verifier" | "coder" | "reviewer";
+export type SubagentRoleId = "planner" | "researcher" | "math_verifier" | "coder" | "reviewer";
 
 export interface SubagentRunRecord {
   id: string;
@@ -430,6 +434,8 @@ export interface SubagentRunRecord {
   toolCallCount: number;
   toolSummaries: string[];
   outputSummary: string;
+  wave?: number;
+  retried?: boolean;
   startedAt: number;
   completedAt?: number;
 }
@@ -507,7 +513,7 @@ export interface McpServerConfig {
   name: string;
   description: string;
   transport: McpTransport;
-  builtinId?: "vatre-math-solver" | "vatre-question-bank" | "vatre-math-doc" | "vatre-shuyanqiao";
+  builtinId?: "vatra-math-solver" | "vatra-question-bank" | "vatra-math-doc" | "vatra-shuyanqiao";
   command?: string;
   args?: string[];
   url?: string;
@@ -682,6 +688,99 @@ export interface TurnUsage {
   tokensPerSecond: number | null;
 }
 
+export type TurnRouteKind =
+  | "direct_qa"
+  | "math_reasoning"
+  | "code_engineering"
+  | "doc_publishing"
+  | "research_multi"
+  | "clarify_fallback";
+
+export interface TurnRouteDecision {
+  kind: TurnRouteKind;
+  label: string;
+  confidence: number;
+  reason: string;
+  rerouted?: boolean;
+}
+
+export interface PromptChainStageRecord {
+  index: number;
+  name: string;
+  status: "running" | "passed" | "retrying" | "failed";
+  attempts: number;
+  outputSummary: string;
+  validationNote?: string;
+}
+
+export interface QualityLoopRoundRecord {
+  round: number;
+  mode: "reflection" | "evaluator_optimizer";
+  evaluatorLabel: string;
+  passed: boolean;
+  score: number;
+  issues: string[];
+  revisionSummary?: string;
+  sympyNote?: string;
+}
+
+export interface QualityLoopTrace {
+  mode: "reflection" | "evaluator_optimizer";
+  status: "running" | "passed" | "capped";
+  criteria: string[];
+  rounds: QualityLoopRoundRecord[];
+  unresolvedNote?: string;
+}
+
+export interface MultiAgentCollaborationTrace {
+  mode: "parallel" | "sequential" | "collaborative";
+  concurrency: number;
+  waves: number;
+  sharedBlackboard: Array<{
+    role: SubagentRoleId;
+    roleLabel: string;
+    title: string;
+    summary: string;
+  }>;
+  crossReviewSummary?: string;
+  partialFailureNote?: string;
+}
+
+export interface MemoryTurnTrace {
+  recalled: Array<{
+    slug: string;
+    name: string;
+    scope: MemoryScope;
+    type: MemoryEntryType;
+    score: number;
+  }>;
+  saved: Array<{
+    slug: string;
+    name: string;
+    scope: MemoryScope;
+    deduplicated: boolean;
+  }>;
+}
+
+export interface HitlDecisionRecord {
+  id: string;
+  toolName: ExecutableToolName;
+  title: string;
+  decision: ApprovalDecision | "timeout";
+  feedback?: string;
+  decidedAt: number;
+}
+
+export interface TurnPatternTrace {
+  route?: TurnRouteDecision;
+  planRevisions?: Array<{ revision: number; reason: string; updatedAt: number }>;
+  promptChain?: PromptChainStageRecord[];
+  qualityLoop?: QualityLoopTrace;
+  multiAgent?: MultiAgentCollaborationTrace;
+  memory?: MemoryTurnTrace;
+  hitlDecisions?: HitlDecisionRecord[];
+}
+
 export interface ChatMessage {
   id: string;
   sessionId: string;
@@ -702,6 +801,7 @@ export interface ChatMessage {
   artifactIds?: string[];
   blindVerifications?: BlindVerificationRecord[];
   subagentRuns?: SubagentRunRecord[];
+  patternTrace?: TurnPatternTrace;
   usage?: TurnUsage;
   connectionId?: string;
   modelId?: string;
@@ -853,5 +953,23 @@ export interface VoiceTranscribeResult {
   transcript: string;
   engine: string;
   error?: string;
+}
+
+export type MainSurface = "chat" | "automations" | "extensions";
+export type WorkbenchTab = "preview" | "canvas" | "diff" | "plan" | "jobs";
+export type SettingsTab = "general" | "appearance" | "memory" | "combos" | "connections" | "usage";
+
+export interface DraftModelConfig {
+  comboId: string | null;
+  connectionId: string;
+  modelId: string;
+  reasoningEffort: ReasoningEffort;
+  dualModelEnabled: boolean;
+  plannerConnectionId: string;
+  plannerModelId: string;
+  plannerReasoningEffort: ReasoningEffort;
+  executorConnectionId: string;
+  executorModelId: string;
+  executorReasoningEffort: ReasoningEffort;
 }
 

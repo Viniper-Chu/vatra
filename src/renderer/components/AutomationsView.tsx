@@ -246,7 +246,7 @@ export const AutomationsView: React.FC<AutomationsViewProps> = ({
                 className="v-input"
                 style={{ minHeight: 74, resize: "vertical", padding: "9px 11px", lineHeight: 1.55 }}
                 value={prompt}
-                placeholder="输入到点时交由 Vatre 自动梳理与执行的任务内容…"
+                placeholder="输入到点时交由 Vatra 自动梳理与执行的任务内容…"
                 onChange={(e) => setPrompt(e.target.value)}
               />
             </div>

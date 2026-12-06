@@ -2,6 +2,7 @@ import React from "react";
 import { folderBaseName } from "../../shared/path-utils";
 import type {
   AppUpdateCheckResult,
+  MainSurface,
   SandboxStatusDetail,
   SessionDetail,
 } from "../../shared/protocol";
@@ -12,7 +13,6 @@ import {
   SidebarToggleIcon,
   WorkbenchToggleIcon,
 } from "./Icons";
-import type { MainSurface } from "./Sidebar";
 import { CodexUpdatePill } from "./UpdateControl";
 
 export interface TopbarWorkspaceControlProps {

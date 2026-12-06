@@ -1,21 +1,17 @@
-import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, statSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
-import { basename, extname, isAbsolute, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
-import { resolveBranchView, resolveLatestDescendantLeafId } from "../shared/branch-tree";
+import { existsSync } from "node:fs";
+import { resolveLatestDescendantLeafId } from "../shared/branch-tree";
 import { VENDOR_PRESETS, type ReasoningEffort } from "../shared/model-presets";
 import type {
   ConnectionConfig,
   LocalModelStatus,
   ProjectIconKind,
   RpcMethod,
-  VatreRpcMap,
+  VatraRpcMap,
 } from "../shared/protocol";
-import { ingestAttachment, previewWorkspaceOrLocalFile } from "./attachment-parser";
+import { ingestAttachment } from "./attachment-parser";
 import { previewCheckpoint, restoreCheckpoint } from "./checkpoint-store";
-import type { VatreDatabase } from "./db";
+import type { VatraDatabase } from "./db";
 import { readWorkspaceRuleFile, saveWorkspaceRuleOrSkill, scanDiscoveredSkills } from "./extensions-store";
 import { commitGitChanges, inspectGitFileDiff, inspectGitStatus } from "./git-ops";
 import type { SecretStore } from "./keychain";
@@ -48,7 +44,7 @@ import {
 import { cleanupSandboxWorktree, enableSandbox, inspectSandbox, resolveSandbox } from "./worktree-sandbox";
 
 export interface RpcContext {
-  db: VatreDatabase;
+  db: VatraDatabase;
   secrets: SecretStore;
   runs: RunManager;
   onThemeChange?: (mode: "light" | "dark" | "system") => void;
@@ -137,13 +133,13 @@ function resolveValidatedModelSelection(
 export async function dispatchRpc<M extends RpcMethod>(
   ctx: RpcContext,
   method: M,
-  params: VatreRpcMap[M]["params"],
-): Promise<VatreRpcMap[M]["result"]> {
+  params: VatraRpcMap[M]["params"],
+): Promise<VatraRpcMap[M]["result"]> {
   const runningIds = ctx.runs.runningSessionIds();
 
   switch (method) {
     case "bootstrap.load": {
-      const p = params as VatreRpcMap["bootstrap.load"]["params"];
+      const p = params as VatraRpcMap["bootstrap.load"]["params"];
       const settings = ctx.db.getSettings();
       const rawConnections = ctx.db.listConnections();
       const modelStatuses = await resolveAllLocalStatuses(rawConnections);
@@ -176,25 +172,25 @@ export async function dispatchRpc<M extends RpcMethod>(
         sessions,
         activeSession,
         modelStatuses,
-      } as VatreRpcMap[M]["result"];
+      } as VatraRpcMap[M]["result"];
     }
 
     case "settings.update": {
-      const p = params as VatreRpcMap["settings.update"]["params"];
+      const p = params as VatraRpcMap["settings.update"]["params"];
       const updated = ctx.db.updateSettings(p);
       if (p.themeMode) {
         ctx.onThemeChange?.(updated.themeMode);
       }
-      return updated as VatreRpcMap[M]["result"];
+      return updated as VatraRpcMap[M]["result"];
     }
 
     case "usage.query": {
-      const p = params as VatreRpcMap["usage.query"]["params"];
-      return ctx.db.queryUsageAnalytics(p?.range ?? "7d") as VatreRpcMap[M]["result"];
+      const p = params as VatraRpcMap["usage.query"]["params"];
+      return ctx.db.queryUsageAnalytics(p?.range ?? "7d") as VatraRpcMap[M]["result"];
     }
 
     case "combos.save": {
-      const p = params as VatreRpcMap["combos.save"]["params"];
+      const p = params as VatraRpcMap["combos.save"]["params"];
       const comboName = p.name?.trim();
       if (!comboName) throw new Error("请输入自定义组合名称。");
       const fallback = pickDefaultSelection(
@@ -232,22 +228,22 @@ export async function dispatchRpc<M extends RpcMethod>(
         combos: ctx.db.listModelCombos(),
         settings: ctx.db.getSettings(),
         sessions: ctx.db.listSessions(runningIds),
-      } as VatreRpcMap[M]["result"];
+      } as VatraRpcMap[M]["result"];
     }
 
     case "combos.delete": {
-      const p = params as VatreRpcMap["combos.delete"]["params"];
+      const p = params as VatraRpcMap["combos.delete"]["params"];
       ctx.db.deleteModelCombo(p.id);
       return {
         deletedId: p.id,
         combos: ctx.db.listModelCombos(),
         settings: ctx.db.getSettings(),
         sessions: ctx.db.listSessions(runningIds),
-      } as VatreRpcMap[M]["result"];
+      } as VatraRpcMap[M]["result"];
     }
 
     case "automations.save": {
-      const p = params as VatreRpcMap["automations.save"]["params"];
+      const p = params as VatraRpcMap["automations.save"]["params"];
       const autoName = p.name?.trim();
       const autoPrompt = p.prompt?.trim();
       if (!autoName || !autoPrompt) {
@@ -266,41 +262,41 @@ export async function dispatchRpc<M extends RpcMethod>(
       return {
         automation,
         automations: ctx.db.listAutomations(),
-      } as VatreRpcMap[M]["result"];
+      } as VatraRpcMap[M]["result"];
     }
 
     case "automations.delete": {
-      const p = params as VatreRpcMap["automations.delete"]["params"];
+      const p = params as VatraRpcMap["automations.delete"]["params"];
       ctx.db.deleteAutomation(p.id);
       return {
         deletedId: p.id,
         automations: ctx.db.listAutomations(),
-      } as VatreRpcMap[M]["result"];
+      } as VatraRpcMap[M]["result"];
     }
 
     case "extensions.list": {
-      const p = params as VatreRpcMap["extensions.list"]["params"];
+      const p = params as VatraRpcMap["extensions.list"]["params"];
       return {
         skills: scanDiscoveredSkills(ctx.db, p?.workspaceDir ?? null),
         mcpServers: ctx.db.listMcpServers(),
-      } as VatreRpcMap[M]["result"];
+      } as VatraRpcMap[M]["result"];
     }
 
     case "extensions.toggleSkill": {
-      const p = params as VatreRpcMap["extensions.toggleSkill"]["params"];
+      const p = params as VatraRpcMap["extensions.toggleSkill"]["params"];
       ctx.db.setSkillEnabled(p.skillPath, p.enabled);
       return {
         skills: scanDiscoveredSkills(ctx.db, p.workspaceDir ?? null),
-      } as VatreRpcMap[M]["result"];
+      } as VatraRpcMap[M]["result"];
     }
 
     case "extensions.readRule": {
-      const p = params as VatreRpcMap["extensions.readRule"]["params"];
-      return readWorkspaceRuleFile(p.workspaceDir) as VatreRpcMap[M]["result"];
+      const p = params as VatraRpcMap["extensions.readRule"]["params"];
+      return readWorkspaceRuleFile(p.workspaceDir) as VatraRpcMap[M]["result"];
     }
 
     case "extensions.saveRuleOrSkill": {
-      const p = params as VatreRpcMap["extensions.saveRuleOrSkill"]["params"];
+      const p = params as VatraRpcMap["extensions.saveRuleOrSkill"]["params"];
       return saveWorkspaceRuleOrSkill({
         db: ctx.db,
         targetKind: p.targetKind,
@@ -308,11 +304,11 @@ export async function dispatchRpc<M extends RpcMethod>(
         name: p.name,
         description: p.description,
         content: p.content,
-      }) as VatreRpcMap[M]["result"];
+      }) as VatraRpcMap[M]["result"];
     }
 
     case "mcp.save": {
-      const p = params as VatreRpcMap["mcp.save"]["params"];
+      const p = params as VatraRpcMap["mcp.save"]["params"];
       const name = p.name?.trim();
       if (!name) throw new Error("请填写 MCP 服务名称。");
       const id = p.id?.trim() || `mcp_${randomUUID().slice(0, 8)}`;
@@ -333,22 +329,22 @@ export async function dispatchRpc<M extends RpcMethod>(
       return {
         server,
         mcpServers: ctx.db.listMcpServers(),
-      } as VatreRpcMap[M]["result"];
+      } as VatraRpcMap[M]["result"];
     }
 
     case "mcp.delete": {
-      const p = params as VatreRpcMap["mcp.delete"]["params"];
+      const p = params as VatraRpcMap["mcp.delete"]["params"];
       closeStdioMcpSession(p.id);
       const deleted = ctx.db.deleteMcpServer(p.id);
       if (!deleted) throw new Error("无法删除内置 MCP 服务或目标不存在。");
       return {
         deletedId: p.id,
         mcpServers: ctx.db.listMcpServers(),
-      } as VatreRpcMap[M]["result"];
+      } as VatraRpcMap[M]["result"];
     }
 
     case "mcp.probe": {
-      const p = params as VatreRpcMap["mcp.probe"]["params"];
+      const p = params as VatraRpcMap["mcp.probe"]["params"];
       const target = ctx.db.getMcpServer(p.id);
       if (!target) throw new Error("目标 MCP 服务不存在。");
       const probe = await probeMcpServer(target, {
@@ -373,16 +369,16 @@ export async function dispatchRpc<M extends RpcMethod>(
         ok: probe.ok,
         server: updated,
         mcpServers: ctx.db.listMcpServers(),
-      } as VatreRpcMap[M]["result"];
+      } as VatraRpcMap[M]["result"];
     }
 
     case "attachments.ingest": {
-      const p = params as VatreRpcMap["attachments.ingest"]["params"];
-      return (await ingestAttachment(ctx.db.dataDir, p)) as VatreRpcMap[M]["result"];
+      const p = params as VatraRpcMap["attachments.ingest"]["params"];
+      return (await ingestAttachment(ctx.db.dataDir, p)) as VatraRpcMap[M]["result"];
     }
 
     case "questionBank.search": {
-      const p = params as VatreRpcMap["questionBank.search"]["params"];
+      const p = params as VatraRpcMap["questionBank.search"]["params"];
       const session = p.sessionId ? ctx.db.getSessionSummary(p.sessionId, runningIds) : undefined;
       const wsDir = p.workspaceDir ?? session?.effectiveWorkspaceDir ?? null;
       const dirs = [
@@ -393,11 +389,11 @@ export async function dispatchRpc<M extends RpcMethod>(
         query: p.query,
         dirs,
         limit: p.limit,
-      }) as VatreRpcMap[M]["result"];
+      }) as VatraRpcMap[M]["result"];
     }
 
     case "connections.save": {
-      const p = params as VatreRpcMap["connections.save"]["params"];
+      const p = params as VatraRpcMap["connections.save"]["params"];
       if (!p.name?.trim() || !p.baseUrl?.trim() || !Array.isArray(p.models) || p.models.length === 0) {
         throw new Error("请完整填写连接名称、接口地址与至少一个可用模型。");
       }
@@ -429,11 +425,11 @@ export async function dispatchRpc<M extends RpcMethod>(
       return {
         connection: mergeLocalPolicyIntoConnection(saved, modelStatus),
         modelStatus,
-      } as VatreRpcMap[M]["result"];
+      } as VatraRpcMap[M]["result"];
     }
 
     case "connections.delete": {
-      const p = params as VatreRpcMap["connections.delete"]["params"];
+      const p = params as VatraRpcMap["connections.delete"]["params"];
       const all = ctx.db.listConnections();
       if (all.length <= 1) {
         throw new Error("至少需保留一条模型连接。");
@@ -443,11 +439,11 @@ export async function dispatchRpc<M extends RpcMethod>(
       return {
         deletedId: p.id,
         nextConnections: ctx.db.listConnections(),
-      } as VatreRpcMap[M]["result"];
+      } as VatraRpcMap[M]["result"];
     }
 
     case "connections.test": {
-      const p = params as VatreRpcMap["connections.test"]["params"];
+      const p = params as VatraRpcMap["connections.test"]["params"];
       let conn: ConnectionConfig | undefined;
       let apiKey: string | undefined;
 
@@ -487,21 +483,21 @@ export async function dispatchRpc<M extends RpcMethod>(
           if (!result.detectedModel) result.detectedModel = policy.modelDisplay;
         }
       }
-      return result as VatreRpcMap[M]["result"];
+      return result as VatraRpcMap[M]["result"];
     }
 
     case "models.probeStatus": {
-      const p = params as VatreRpcMap["models.probeStatus"]["params"];
+      const p = params as VatraRpcMap["models.probeStatus"]["params"];
       if (p.connectionId) {
         const conn = ctx.db.getConnection(p.connectionId);
-        if (!conn) return {} as VatreRpcMap[M]["result"];
-        return { [conn.id]: await probeConnectionStatus(conn) } as VatreRpcMap[M]["result"];
+        if (!conn) return {} as VatraRpcMap[M]["result"];
+        return { [conn.id]: await probeConnectionStatus(conn) } as VatraRpcMap[M]["result"];
       }
-      return (await resolveAllLocalStatuses(ctx.db.listConnections())) as VatreRpcMap[M]["result"];
+      return (await resolveAllLocalStatuses(ctx.db.listConnections())) as VatraRpcMap[M]["result"];
     }
 
     case "projects.create": {
-      const p = params as VatreRpcMap["projects.create"]["params"];
+      const p = params as VatraRpcMap["projects.create"]["params"];
       const name = p.name?.trim();
       if (!name) throw new Error("项目名称不能为空。");
       const folderPath = p.folderPath?.trim() ? p.folderPath.trim() : null;
@@ -511,11 +507,11 @@ export async function dispatchRpc<M extends RpcMethod>(
         folderPath,
         customInstructions: p.customInstructions ?? "",
         iconKind: p.iconKind,
-      }) as VatreRpcMap[M]["result"];
+      }) as VatraRpcMap[M]["result"];
     }
 
     case "projects.update": {
-      const p = params as VatreRpcMap["projects.update"]["params"];
+      const p = params as VatraRpcMap["projects.update"]["params"];
       const patch: {
         name?: string;
         folderPath?: string | null;
@@ -542,25 +538,25 @@ export async function dispatchRpc<M extends RpcMethod>(
       }
       const updated = ctx.db.updateProject(p.projectId, patch);
       if (!updated) throw new Error("项目不存在。");
-      return updated as VatreRpcMap[M]["result"];
+      return updated as VatraRpcMap[M]["result"];
     }
 
     case "projects.delete": {
-      const p = params as VatreRpcMap["projects.delete"]["params"];
+      const p = params as VatraRpcMap["projects.delete"]["params"];
       ctx.db.deleteProject(p.projectId);
       return {
         deletedId: p.projectId,
         sessions: ctx.db.listSessions(runningIds),
-      } as VatreRpcMap[M]["result"];
+      } as VatraRpcMap[M]["result"];
     }
 
     case "projects.reorder": {
-      const p = params as VatreRpcMap["projects.reorder"]["params"];
-      return ctx.db.reorderProjects(p.projectIds ?? []) as VatreRpcMap[M]["result"];
+      const p = params as VatraRpcMap["projects.reorder"]["params"];
+      return ctx.db.reorderProjects(p.projectIds ?? []) as VatraRpcMap[M]["result"];
     }
 
     case "sessions.create": {
-      const p = params as VatreRpcMap["sessions.create"]["params"];
+      const p = params as VatraRpcMap["sessions.create"]["params"];
       const settings = ctx.db.getSettings();
       const connections = ctx.db.listConnections();
       const statuses = await resolveAllLocalStatuses(connections);
@@ -615,29 +611,29 @@ export async function dispatchRpc<M extends RpcMethod>(
         artifacts: [],
         pendingApproval: null,
         pendingQuestion: null,
-      } as VatreRpcMap[M]["result"];
+      } as VatraRpcMap[M]["result"];
     }
 
     case "sessions.get": {
-      const p = params as VatreRpcMap["sessions.get"]["params"];
+      const p = params as VatraRpcMap["sessions.get"]["params"];
       const detail = ctx.db.getSessionDetail(p.sessionId, runningIds);
       if (!detail) throw new Error("会话不存在或已被删除。");
       detail.pendingApproval = ctx.runs.getPendingApproval(p.sessionId);
       detail.pendingQuestion = ctx.runs.getPendingQuestion(p.sessionId);
-      return detail as VatreRpcMap[M]["result"];
+      return detail as VatraRpcMap[M]["result"];
     }
 
     case "sessions.rename": {
-      const p = params as VatreRpcMap["sessions.rename"]["params"];
+      const p = params as VatraRpcMap["sessions.rename"]["params"];
       const title = p.title.trim();
       if (!title) throw new Error("会话名称不能为空。");
       const summary = ctx.db.renameSession(p.sessionId, title, runningIds);
       if (!summary) throw new Error("会话不存在。");
-      return summary as VatreRpcMap[M]["result"];
+      return summary as VatraRpcMap[M]["result"];
     }
 
     case "sessions.delete": {
-      const p = params as VatreRpcMap["sessions.delete"]["params"];
+      const p = params as VatraRpcMap["sessions.delete"]["params"];
       if (ctx.runs.isRunning(p.sessionId)) {
         throw new Error("当前会话仍在运行，请先停止生成后再删除。");
       }
@@ -652,11 +648,11 @@ export async function dispatchRpc<M extends RpcMethod>(
         }).catch(() => undefined);
       }
       ctx.db.deleteSession(p.sessionId);
-      return { deletedId: p.sessionId } as VatreRpcMap[M]["result"];
+      return { deletedId: p.sessionId } as VatraRpcMap[M]["result"];
     }
 
     case "sessions.updateModel": {
-      const p = params as VatreRpcMap["sessions.updateModel"]["params"];
+      const p = params as VatraRpcMap["sessions.updateModel"]["params"];
       const existing = ctx.db.getSessionSummary(p.sessionId, runningIds);
       if (!existing) throw new Error("会话不存在。");
 
@@ -743,11 +739,11 @@ export async function dispatchRpc<M extends RpcMethod>(
 
       const summary = ctx.db.updateSessionModel(p.sessionId, patch, runningIds);
       if (!summary) throw new Error("会话不存在。");
-      return summary as VatreRpcMap[M]["result"];
+      return summary as VatraRpcMap[M]["result"];
     }
 
     case "sessions.updateAccess": {
-      const p = params as VatreRpcMap["sessions.updateAccess"]["params"];
+      const p = params as VatraRpcMap["sessions.updateAccess"]["params"];
       const current = ctx.db.getSessionSummary(p.sessionId, runningIds);
       if (!current) throw new Error("会话不存在。");
       if (p.workspaceDir !== undefined && current.sandboxPath) {
@@ -762,11 +758,11 @@ export async function dispatchRpc<M extends RpcMethod>(
         runningIds,
       );
       if (!updated) throw new Error("会话不存在。");
-      return updated as VatreRpcMap[M]["result"];
+      return updated as VatraRpcMap[M]["result"];
     }
 
     case "sessions.updateWorkflow": {
-      const p = params as VatreRpcMap["sessions.updateWorkflow"]["params"];
+      const p = params as VatraRpcMap["sessions.updateWorkflow"]["params"];
       const updated = ctx.db.updateSessionWorkflow(
         p.sessionId,
         { workflowMode: p.workflowMode, clearGoal: p.clearGoal },
@@ -779,54 +775,54 @@ export async function dispatchRpc<M extends RpcMethod>(
         goalState: updated.goalState,
         workflowMode: updated.workflowMode,
       });
-      return updated as VatreRpcMap[M]["result"];
+      return updated as VatraRpcMap[M]["result"];
     }
 
     case "sessions.organize": {
-      const p = params as VatreRpcMap["sessions.organize"]["params"];
-      return ctx.db.organizeSessions(p, runningIds) as VatreRpcMap[M]["result"];
+      const p = params as VatraRpcMap["sessions.organize"]["params"];
+      return ctx.db.organizeSessions(p, runningIds) as VatraRpcMap[M]["result"];
     }
 
     case "sessions.saveDraft": {
-      const p = params as VatreRpcMap["sessions.saveDraft"]["params"];
+      const p = params as VatraRpcMap["sessions.saveDraft"]["params"];
       ctx.db.saveDraft(p.sessionId ?? null, p.draftText ?? "");
-      return { ok: true } as VatreRpcMap[M]["result"];
+      return { ok: true } as VatraRpcMap[M]["result"];
     }
 
     case "workspace.searchFiles": {
-      const p = params as VatreRpcMap["workspace.searchFiles"]["params"];
-      return handleWorkspaceSearchFiles(ctx.db, runningIds, p) as VatreRpcMap[M]["result"];
+      const p = params as VatraRpcMap["workspace.searchFiles"]["params"];
+      return handleWorkspaceSearchFiles(ctx.db, runningIds, p) as VatraRpcMap[M]["result"];
     }
 
     case "workspace.fileAction": {
-      const p = params as VatreRpcMap["workspace.fileAction"]["params"];
-      return (await handleWorkspaceFileAction(ctx.db, runningIds, p)) as VatreRpcMap[M]["result"];
+      const p = params as VatraRpcMap["workspace.fileAction"]["params"];
+      return (await handleWorkspaceFileAction(ctx.db, runningIds, p)) as VatraRpcMap[M]["result"];
     }
 
     case "tools.respondApproval": {
-      const p = params as VatreRpcMap["tools.respondApproval"]["params"];
-      ctx.runs.respondApproval(p.sessionId, p.approvalId, p.decision);
-      return { ok: true } as VatreRpcMap[M]["result"];
+      const p = params as VatraRpcMap["tools.respondApproval"]["params"];
+      ctx.runs.respondApproval(p.sessionId, p.approvalId, p.decision, p.feedback);
+      return { ok: true } as VatraRpcMap[M]["result"];
     }
 
     case "questions.respond": {
-      const p = params as VatreRpcMap["questions.respond"]["params"];
+      const p = params as VatraRpcMap["questions.respond"]["params"];
       const record = ctx.runs.respondQuestion(p.sessionId, p.questionRequestId, p.answers, Boolean(p.skipped));
-      return { ok: true, record } as VatreRpcMap[M]["result"];
+      return { ok: true, record } as VatraRpcMap[M]["result"];
     }
 
     case "checkpoints.preview": {
-      const p = params as VatreRpcMap["checkpoints.preview"]["params"];
-      return previewCheckpoint(ctx.db, p.checkpointId) as VatreRpcMap[M]["result"];
+      const p = params as VatraRpcMap["checkpoints.preview"]["params"];
+      return previewCheckpoint(ctx.db, p.checkpointId) as VatraRpcMap[M]["result"];
     }
 
     case "checkpoints.restore": {
-      const p = params as VatreRpcMap["checkpoints.restore"]["params"];
-      return restoreCheckpoint(ctx.db, p.checkpointId) as VatreRpcMap[M]["result"];
+      const p = params as VatraRpcMap["checkpoints.restore"]["params"];
+      return restoreCheckpoint(ctx.db, p.checkpointId) as VatraRpcMap[M]["result"];
     }
 
     case "artifacts.save": {
-      const p = params as VatreRpcMap["artifacts.save"]["params"];
+      const p = params as VatraRpcMap["artifacts.save"]["params"];
       const existingSession = ctx.db.getSessionSummary(p.sessionId, runningIds);
       if (!existingSession) throw new Error("会话不存在。");
       const artifact = ctx.db.upsertArtifact({
@@ -846,26 +842,26 @@ export async function dispatchRpc<M extends RpcMethod>(
       });
       const artifacts = ctx.db.listArtifacts(p.sessionId);
       const summary = ctx.db.getSessionSummary(p.sessionId, runningIds)!;
-      return { artifact, artifacts, summary } as VatreRpcMap[M]["result"];
+      return { artifact, artifacts, summary } as VatraRpcMap[M]["result"];
     }
 
     case "artifacts.delete": {
-      const p = params as VatreRpcMap["artifacts.delete"]["params"];
+      const p = params as VatraRpcMap["artifacts.delete"]["params"];
       const existingSession = ctx.db.getSessionSummary(p.sessionId, runningIds);
       if (!existingSession) throw new Error("会话不存在。");
       ctx.db.deleteArtifact(p.sessionId, p.artifactId);
       const artifacts = ctx.db.listArtifacts(p.sessionId);
       const summary = ctx.db.getSessionSummary(p.sessionId, runningIds)!;
-      return { deletedId: p.artifactId, artifacts, summary } as VatreRpcMap[M]["result"];
+      return { deletedId: p.artifactId, artifacts, summary } as VatraRpcMap[M]["result"];
     }
 
     case "plans.approve": {
-      const p = params as VatreRpcMap["plans.approve"]["params"];
-      return (await ctx.runs.approvePlan(p.sessionId, p.artifactId, p.note)) as VatreRpcMap[M]["result"];
+      const p = params as VatraRpcMap["plans.approve"]["params"];
+      return (await ctx.runs.approvePlan(p.sessionId, p.artifactId, p.note)) as VatraRpcMap[M]["result"];
     }
 
     case "sandbox.enable": {
-      const p = params as VatreRpcMap["sandbox.enable"]["params"];
+      const p = params as VatraRpcMap["sandbox.enable"]["params"];
       if (ctx.runs.isRunning(p.sessionId)) {
         throw new Error("当前会话正在生成中，请先停止后再开启安全副本沙盒。");
       }
@@ -888,22 +884,22 @@ export async function dispatchRpc<M extends RpcMethod>(
         baseDir: updated.sandboxBaseDir,
         branch: updated.sandboxBranch,
       });
-      return { summary: updated, sandbox } as VatreRpcMap[M]["result"];
+      return { summary: updated, sandbox } as VatraRpcMap[M]["result"];
     }
 
     case "sandbox.inspect": {
-      const p = params as VatreRpcMap["sandbox.inspect"]["params"];
+      const p = params as VatraRpcMap["sandbox.inspect"]["params"];
       const session = ctx.db.getSessionSummary(p.sessionId, runningIds);
       if (!session) throw new Error("会话不存在。");
       return (await inspectSandbox({
         sandboxPath: session.sandboxPath,
         baseDir: session.sandboxBaseDir,
         branch: session.sandboxBranch,
-      })) as VatreRpcMap[M]["result"];
+      })) as VatraRpcMap[M]["result"];
     }
 
     case "sandbox.resolve": {
-      const p = params as VatreRpcMap["sandbox.resolve"]["params"];
+      const p = params as VatraRpcMap["sandbox.resolve"]["params"];
       if (ctx.runs.isRunning(p.sessionId)) {
         throw new Error("当前会话正在生成中，请先停止后再同步或丢弃副本。");
       }
@@ -915,56 +911,56 @@ export async function dispatchRpc<M extends RpcMethod>(
         dataDir: ctx.db.dataDir,
         db: ctx.db,
         runningIds,
-      })) as VatreRpcMap[M]["result"];
+      })) as VatraRpcMap[M]["result"];
     }
 
     case "chat.send": {
-      const p = params as VatreRpcMap["chat.send"]["params"];
+      const p = params as VatraRpcMap["chat.send"]["params"];
       return (await ctx.runs.startRun(p.sessionId, p.content, {
         quotedText: p.quotedText,
         workflowMode: p.workflowMode,
         attachments: p.attachments,
-      })) as VatreRpcMap[M]["result"];
+      })) as VatraRpcMap[M]["result"];
     }
 
     case "chat.stop": {
-      const p = params as VatreRpcMap["chat.stop"]["params"];
-      return ctx.runs.stopRun(p.sessionId) as VatreRpcMap[M]["result"];
+      const p = params as VatraRpcMap["chat.stop"]["params"];
+      return ctx.runs.stopRun(p.sessionId) as VatraRpcMap[M]["result"];
     }
 
     case "chat.enqueue": {
-      const p = params as VatreRpcMap["chat.enqueue"]["params"];
-      return (await ctx.runs.enqueue(p.sessionId, p.content)) as VatreRpcMap[M]["result"];
+      const p = params as VatraRpcMap["chat.enqueue"]["params"];
+      return (await ctx.runs.enqueue(p.sessionId, p.content)) as VatraRpcMap[M]["result"];
     }
 
     case "chat.updateQueue": {
-      const p = params as VatreRpcMap["chat.updateQueue"]["params"];
-      return ctx.runs.updateQueue(p.sessionId, p.action, p.queueItemId) as VatreRpcMap[M]["result"];
+      const p = params as VatraRpcMap["chat.updateQueue"]["params"];
+      return ctx.runs.updateQueue(p.sessionId, p.action, p.queueItemId) as VatraRpcMap[M]["result"];
     }
 
     case "chat.steer": {
-      const p = params as VatreRpcMap["chat.steer"]["params"];
+      const p = params as VatraRpcMap["chat.steer"]["params"];
       return (await ctx.runs.steer(p.sessionId, {
         content: p.content,
         queueItemId: p.queueItemId,
         quotedText: p.quotedText,
         workflowMode: p.workflowMode,
         attachments: p.attachments,
-      })) as VatreRpcMap[M]["result"];
+      })) as VatraRpcMap[M]["result"];
     }
 
     case "chat.regenerate": {
-      const p = params as VatreRpcMap["chat.regenerate"]["params"];
-      return (await ctx.runs.regenerate(p.sessionId, p.assistantMessageId)) as VatreRpcMap[M]["result"];
+      const p = params as VatraRpcMap["chat.regenerate"]["params"];
+      return (await ctx.runs.regenerate(p.sessionId, p.assistantMessageId)) as VatraRpcMap[M]["result"];
     }
 
     case "chat.editAndResend": {
-      const p = params as VatreRpcMap["chat.editAndResend"]["params"];
-      return (await ctx.runs.editAndResend(p.sessionId, p.userMessageId, p.content)) as VatreRpcMap[M]["result"];
+      const p = params as VatraRpcMap["chat.editAndResend"]["params"];
+      return (await ctx.runs.editAndResend(p.sessionId, p.userMessageId, p.content)) as VatraRpcMap[M]["result"];
     }
 
     case "chat.switchBranch": {
-      const p = params as VatreRpcMap["chat.switchBranch"]["params"];
+      const p = params as VatraRpcMap["chat.switchBranch"]["params"];
       const allMessages = ctx.db.listMessages(p.sessionId);
       const leafId = resolveLatestDescendantLeafId(allMessages, p.targetMessageId);
       ctx.db.setActiveLeaf(p.sessionId, leafId);
@@ -972,16 +968,16 @@ export async function dispatchRpc<M extends RpcMethod>(
       if (!detail) throw new Error("会话不存在。");
       detail.pendingApproval = ctx.runs.getPendingApproval(p.sessionId);
       detail.pendingQuestion = ctx.runs.getPendingQuestion(p.sessionId);
-      return detail as VatreRpcMap[M]["result"];
+      return detail as VatraRpcMap[M]["result"];
     }
 
     case "chat.resumeInterrupted": {
-      const p = params as VatreRpcMap["chat.resumeInterrupted"]["params"];
-      return (await ctx.runs.resumeInterrupted(p.sessionId, p.assistantMessageId)) as VatreRpcMap[M]["result"];
+      const p = params as VatraRpcMap["chat.resumeInterrupted"]["params"];
+      return (await ctx.runs.resumeInterrupted(p.sessionId, p.assistantMessageId)) as VatraRpcMap[M]["result"];
     }
 
     case "memory.list": {
-      const p = params as VatreRpcMap["memory.list"]["params"];
+      const p = params as VatraRpcMap["memory.list"]["params"];
       const wsDir =
         p.workspaceDir && existsSync(p.workspaceDir) ? p.workspaceDir : null;
       return {
@@ -1000,11 +996,11 @@ export async function dispatchRpc<M extends RpcMethod>(
           workspaceDir: wsDir,
           projectId: p.projectId,
         }),
-      } as VatreRpcMap[M]["result"];
+      } as VatraRpcMap[M]["result"];
     }
 
     case "memory.save": {
-      const p = params as VatreRpcMap["memory.save"]["params"];
+      const p = params as VatraRpcMap["memory.save"]["params"];
       const wsDir =
         p.workspaceDir && existsSync(p.workspaceDir) ? p.workspaceDir : null;
       const entry = saveMemoryEntry({
@@ -1027,11 +1023,11 @@ export async function dispatchRpc<M extends RpcMethod>(
           workspaceDir: wsDir,
           projectId: p.projectId,
         }),
-      } as VatreRpcMap[M]["result"];
+      } as VatraRpcMap[M]["result"];
     }
 
     case "memory.delete": {
-      const p = params as VatreRpcMap["memory.delete"]["params"];
+      const p = params as VatraRpcMap["memory.delete"]["params"];
       const wsDir =
         p.workspaceDir && existsSync(p.workspaceDir) ? p.workspaceDir : null;
       deleteMemoryEntry({
@@ -1050,159 +1046,159 @@ export async function dispatchRpc<M extends RpcMethod>(
           workspaceDir: wsDir,
           projectId: p.projectId,
         }),
-      } as VatreRpcMap[M]["result"];
+      } as VatraRpcMap[M]["result"];
     }
 
     case "chat.blindVerify": {
-      const p = params as VatreRpcMap["chat.blindVerify"]["params"];
-      return (await ctx.runs.blindVerify(p.sessionId, p.assistantMessageId)) as VatreRpcMap[M]["result"];
+      const p = params as VatraRpcMap["chat.blindVerify"]["params"];
+      return (await ctx.runs.blindVerify(p.sessionId, p.assistantMessageId)) as VatraRpcMap[M]["result"];
     }
 
     case "chat.compact": {
-      const p = params as VatreRpcMap["chat.compact"]["params"];
-      return (await ctx.runs.compactSession(p.sessionId, p.focusHint)) as VatreRpcMap[M]["result"];
+      const p = params as VatraRpcMap["chat.compact"]["params"];
+      return (await ctx.runs.compactSession(p.sessionId, p.focusHint)) as VatraRpcMap[M]["result"];
     }
 
     case "shuyanqiao.normalize": {
-      const p = params as VatreRpcMap["shuyanqiao.normalize"]["params"];
-      const shuyan = ctx.db.listMcpServers().find((s) => s.builtinId === "vatre-shuyanqiao");
+      const p = params as VatraRpcMap["shuyanqiao.normalize"]["params"];
+      const shuyan = ctx.db.listMcpServers().find((s) => s.builtinId === "vatra-shuyanqiao");
       return (await normalizeWithShuyanqiao({
         text: p.text,
         mode: p.mode,
         endpointUrl: p.endpointUrl ?? shuyan?.url,
-      })) as VatreRpcMap[M]["result"];
+      })) as VatraRpcMap[M]["result"];
     }
 
     case "shuyanqiao.applyRepair": {
-      const p = params as VatreRpcMap["shuyanqiao.applyRepair"]["params"];
+      const p = params as VatraRpcMap["shuyanqiao.applyRepair"]["params"];
       return (await applyShuyanqiaoRepair({
         db: ctx.db,
         sessionId: p.sessionId,
         artifactId: p.artifactId,
         repairedText: p.repairedText,
         targetWriteback: p.targetWriteback,
-      })) as VatreRpcMap[M]["result"];
+      })) as VatraRpcMap[M]["result"];
     }
 
     case "jobs.list": {
-      const p = params as VatreRpcMap["jobs.list"]["params"];
+      const p = params as VatraRpcMap["jobs.list"]["params"];
       return {
         jobs: ctx.runs.jobs.listJobs(p?.sessionId ?? null),
-      } as VatreRpcMap[M]["result"];
+      } as VatraRpcMap[M]["result"];
     }
 
     case "jobs.kill": {
-      const p = params as VatreRpcMap["jobs.kill"]["params"];
+      const p = params as VatraRpcMap["jobs.kill"]["params"];
       const killed = await ctx.runs.jobs.killJob(p.jobId);
       return {
         ok: killed.ok,
         jobs: ctx.runs.jobs.listJobs(null),
-      } as VatreRpcMap[M]["result"];
+      } as VatraRpcMap[M]["result"];
     }
 
     case "automations.runNow": {
-      const p = params as VatreRpcMap["automations.runNow"]["params"];
+      const p = params as VatraRpcMap["automations.runNow"]["params"];
       const triggered = await ctx.runs.triggerAutomationNow(p.id, { scheduled: false });
       if (!triggered) {
         throw new Error("当前无法执行该自动化任务。");
       }
-      return triggered as VatreRpcMap[M]["result"];
+      return triggered as VatraRpcMap[M]["result"];
     }
 
     case "automations.markRead": {
-      const p = params as VatreRpcMap["automations.markRead"]["params"];
+      const p = params as VatraRpcMap["automations.markRead"]["params"];
       const automationRuns = ctx.db.markAutomationRunsRead({
         runId: p?.runId,
         all: p?.all,
       });
       ctx.runs.emitAutomationState();
-      return { automationRuns } as VatreRpcMap[M]["result"];
+      return { automationRuns } as VatraRpcMap[M]["result"];
     }
 
     case "automations.deleteRun": {
-      const p = params as VatreRpcMap["automations.deleteRun"]["params"];
+      const p = params as VatraRpcMap["automations.deleteRun"]["params"];
       ctx.db.deleteAutomationRun(p.runId);
       ctx.runs.emitAutomationState();
       return {
         deletedId: p.runId,
         automationRuns: ctx.db.listAutomationRuns(),
-      } as VatreRpcMap[M]["result"];
+      } as VatraRpcMap[M]["result"];
     }
 
     case "sessions.search": {
-      const p = params as VatreRpcMap["sessions.search"]["params"];
-      return { hits: ctx.db.searchSessions(p.query ?? "", p.limit) } as VatreRpcMap[M]["result"];
+      const p = params as VatraRpcMap["sessions.search"]["params"];
+      return { hits: ctx.db.searchSessions(p.query ?? "", p.limit) } as VatraRpcMap[M]["result"];
     }
 
     case "sessions.exportMarkdown": {
-      const p = params as VatreRpcMap["sessions.exportMarkdown"]["params"];
-      return exportSessionMarkdown(ctx, p.sessionId) as VatreRpcMap[M]["result"];
+      const p = params as VatraRpcMap["sessions.exportMarkdown"]["params"];
+      return exportSessionMarkdown(ctx, p.sessionId) as VatraRpcMap[M]["result"];
     }
 
     case "sessions.exportPdf": {
-      const p = params as VatreRpcMap["sessions.exportPdf"]["params"];
-      return (await exportSessionPdf(ctx, p.sessionId)) as VatreRpcMap[M]["result"];
+      const p = params as VatraRpcMap["sessions.exportPdf"]["params"];
+      return (await exportSessionPdf(ctx, p.sessionId)) as VatraRpcMap[M]["result"];
     }
 
     case "commands.list": {
-      const p = (params ?? {}) as VatreRpcMap["commands.list"]["params"];
-      return { commands: scanCustomSlashCommands(p.workspaceDir) } as VatreRpcMap[M]["result"];
+      const p = (params ?? {}) as VatraRpcMap["commands.list"]["params"];
+      return { commands: scanCustomSlashCommands(p.workspaceDir) } as VatraRpcMap[M]["result"];
     }
 
     case "commands.save": {
-      const p = params as VatreRpcMap["commands.save"]["params"];
-      return saveCustomSlashCommand(p) as VatreRpcMap[M]["result"];
+      const p = params as VatraRpcMap["commands.save"]["params"];
+      return saveCustomSlashCommand(p) as VatraRpcMap[M]["result"];
     }
 
     case "commands.delete": {
-      const p = params as VatreRpcMap["commands.delete"]["params"];
-      return deleteCustomSlashCommand(p) as VatreRpcMap[M]["result"];
+      const p = params as VatraRpcMap["commands.delete"]["params"];
+      return deleteCustomSlashCommand(p) as VatraRpcMap[M]["result"];
     }
 
     case "voice.transcribe": {
-      const p = params as VatreRpcMap["voice.transcribe"]["params"];
-      return (await transcribeOfflineWavBase64(p.wavBase64)) as VatreRpcMap[M]["result"];
+      const p = params as VatraRpcMap["voice.transcribe"]["params"];
+      return (await transcribeOfflineWavBase64(p.wavBase64)) as VatraRpcMap[M]["result"];
     }
 
     case "git.status": {
-      const p = (params ?? {}) as VatreRpcMap["git.status"]["params"];
+      const p = (params ?? {}) as VatraRpcMap["git.status"]["params"];
       const sessDir = p.sessionId ? ctx.db.getSessionSummary(p.sessionId, runningIds)?.effectiveWorkspaceDir : null;
-      return inspectGitStatus(sessDir ?? p.workspaceDir ?? null) as VatreRpcMap[M]["result"];
+      return inspectGitStatus(sessDir ?? p.workspaceDir ?? null) as VatraRpcMap[M]["result"];
     }
 
     case "git.diff": {
-      const p = params as VatreRpcMap["git.diff"]["params"];
+      const p = params as VatraRpcMap["git.diff"]["params"];
       const sessDir = p.sessionId ? ctx.db.getSessionSummary(p.sessionId, runningIds)?.effectiveWorkspaceDir : null;
       const root = sessDir ?? p.workspaceDir;
       if (!root) throw new Error("当前会话尚未绑定本地 Git 目录。");
-      return inspectGitFileDiff(root, p.relativePath) as VatreRpcMap[M]["result"];
+      return inspectGitFileDiff(root, p.relativePath) as VatraRpcMap[M]["result"];
     }
 
     case "git.commit": {
-      const p = params as VatreRpcMap["git.commit"]["params"];
+      const p = params as VatraRpcMap["git.commit"]["params"];
       const sessDir = p.sessionId ? ctx.db.getSessionSummary(p.sessionId, runningIds)?.effectiveWorkspaceDir : null;
       const root = sessDir ?? p.workspaceDir;
       if (!root) throw new Error("当前会话尚未绑定本地 Git 目录。");
-      return commitGitChanges({ workspaceRoot: root, message: p.message, paths: p.paths }) as VatreRpcMap[M]["result"];
+      return commitGitChanges({ workspaceRoot: root, message: p.message, paths: p.paths }) as VatraRpcMap[M]["result"];
     }
 
     case "app.checkUpdate": {
-      const p = (params ?? {}) as VatreRpcMap["app.checkUpdate"]["params"];
+      const p = (params ?? {}) as VatraRpcMap["app.checkUpdate"]["params"];
       const repo = ctx.db.getSettings().updateRepo;
       return (await checkAppUpdate({
         repo,
         simulateVersion: p.simulateVersion,
         apiBaseUrl: p.apiBaseUrl,
-      })) as VatreRpcMap[M]["result"];
+      })) as VatraRpcMap[M]["result"];
     }
 
     case "app.installUpdate": {
-      const p = params as VatreRpcMap["app.installUpdate"]["params"];
+      const p = params as VatraRpcMap["app.installUpdate"]["params"];
       return (await installAppUpdate({
         downloadUrl: p.downloadUrl,
         targetVersion: p.targetVersion,
         dryRun: p.dryRun,
-      })) as VatreRpcMap[M]["result"];
+      })) as VatraRpcMap[M]["result"];
     }
 
     default: {

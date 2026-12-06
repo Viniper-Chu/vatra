@@ -271,6 +271,14 @@ export function applyStreamEventToAllMessages(
       };
     }
 
+    if (event.type === "trace.updated") {
+      return {
+        ...m,
+        ...(event.patternTrace ? { patternTrace: event.patternTrace } : {}),
+        ...(event.agentSteps ? { agentSteps: event.agentSteps } : {}),
+      };
+    }
+
     if (event.type === "run.completed" || event.type === "run.stopped" || event.type === "run.error") {
       return event.message;
     }

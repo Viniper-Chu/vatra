@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { after, before, test } from "node:test";
 import type { ChatStreamEvent, WorkbenchArtifact } from "../src/shared/protocol";
-import { VatreDatabase } from "../src/backend/db";
+import { VatraDatabase } from "../src/backend/db";
 import { createMemorySecretStore } from "../src/backend/keychain";
 import { executeMathDocManage } from "../src/backend/math-doc-engine";
 import { executeMathGeneratePlot } from "../src/backend/math-plot-engine";
@@ -19,10 +19,10 @@ import { executeWebFetch } from "../src/backend/web-tools";
 
 const tmpRoot = join(process.cwd(), "开发维护", "运行残留", `test-stage5-${Date.now()}`);
 const wsDir = join(tmpRoot, "workspace");
-const dbPath = join(tmpRoot, "vatre-stage5.db");
+const dbPath = join(tmpRoot, "vatra-stage5.db");
 
 const secrets = createMemorySecretStore();
-let db: VatreDatabase;
+let db: VatraDatabase;
 let runs: RunManager;
 let ctx: RpcContext;
 let mockServer: http.Server;
@@ -260,7 +260,7 @@ before(async () => {
     });
   });
 
-  db = new VatreDatabase({ dbPath });
+  db = new VatraDatabase({ dbPath });
   runs = new RunManager(db, secrets);
   ctx = { db, secrets, runs };
 });
@@ -350,7 +350,7 @@ test("1. 阶段 4 遗留风险加固：web_fetch SSRF、MEMORY.md 防撞与只�
   assert.equal(afterMemList.globalEntries.some((e) => e.slug === "blocked-in-plan"), false);
 });
 
-test("2. vatre-math-doc 排版自检、XeLaTeX 师生双版真实页码反填、零泄露校验与 DOCX 保留格式修改", async () => {
+test("2. vatra-math-doc 排版自检、XeLaTeX 师生双版真实页码反填、零泄露校验与 DOCX 保留格式修改", async () => {
   const sampleRaw = "15. (13分) 已知函数满足 $2ln x + x/2$ 且直线 $l_1 \\parallel l_2$，其取值。\n（  ）\nA. $1/2$";
   const lint = normalizeMathTypography(sampleRaw, "text");
   assert.equal(lint.changed, true);
@@ -560,7 +560,7 @@ test("3. math_generate_plot SymPy 2D 导数切线空心点与 3D 棱去重投影
   assert.ok(plot3d.tikzPath && existsSync(plot3d.tikzPath));
 });
 
-test("4. vatre-shuyanqiao 代理免疫直连 18765、OCR 对照规整与文件/SQLite 写回", async () => {
+test("4. vatra-shuyanqiao 代理免疫直连 18765、OCR 对照规整与文件/SQLite 写回", async () => {
   const prevHttpProxy = process.env.HTTP_PROXY;
   const prevHttpsProxy = process.env.HTTPS_PROXY;
   process.env.HTTP_PROXY = "http://127.0.0.1:9";
@@ -732,8 +732,8 @@ test("5. 通用办公文档/Excel 表格生成与内置 4 大 MCP 引擎注册�
   ]) {
     assert.ok(ext.mcpServers.some((s) => s.id === id), `extensions.list 应包含 ${id}`);
   }
-  assert.ok(ext.skills.some((s) => s.name === "vatre-math-doc"));
-  assert.ok(ext.skills.some((s) => s.name === "vatre-shuyanqiao"));
+  assert.ok(ext.skills.some((s) => s.name === "vatra-math-doc"));
+  assert.ok(ext.skills.some((s) => s.name === "vatra-shuyanqiao"));
 
   const probedDoc = await dispatchRpc(ctx, "mcp.probe", {
     id: "builtin-math-doc",

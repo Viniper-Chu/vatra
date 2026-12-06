@@ -14,7 +14,7 @@ import {
   PERMISSION_MODES,
   PERMISSION_MODE_DESCRIPTIONS,
   PERMISSION_MODE_LABELS,
-  VATRE_APP_VERSION,
+  VATRA_APP_VERSION,
   type AppSettings,
   type AppUpdateCheckResult,
   type ChatFontScale,
@@ -28,6 +28,7 @@ import {
   type ModelCombo,
   type ModelComboSaveInput,
   type PermissionMode,
+  type SettingsTab,
   type ThemeMode,
   type UsageAnalyticsSummary,
   type UsageRangeKey,
@@ -46,10 +47,8 @@ import {
   PlusIcon,
   SlidersIcon,
   SplitModelIcon,
-  VatreMark,
+  VatraMark,
 } from "./Icons";
-
-export type SettingsTab = "general" | "appearance" | "memory" | "combos" | "connections" | "usage";
 
 interface SettingsModalProps {
   open: boolean;
@@ -219,10 +218,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onPreviewUpdateAnimation,
 }) => {
   const [activeTab, setActiveTab] = useState<SettingsTab>(initialTab);
-  const [repoDraft, setRepoDraft] = useState(settings.updateRepo || "Viniper-Chu/vatre");
+  const [repoDraft, setRepoDraft] = useState(settings.updateRepo || "Viniper-Chu/vatra");
 
   useEffect(() => {
-    setRepoDraft(settings.updateRepo || "Viniper-Chu/vatre");
+    setRepoDraft(settings.updateRepo || "Viniper-Chu/vatra");
   }, [settings.updateRepo]);
 
   // 规划与执行自定义组合编辑态
@@ -517,15 +516,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     <div className="v-grouped-row">
                       <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
                         <span style={{ color: "var(--accent)", display: "inline-flex", flexShrink: 0 }}>
-                          <VatreMark size={24} animated={Boolean(updateInfo?.hasUpdate)} />
+                          <VatraMark size={24} animated={Boolean(updateInfo?.hasUpdate)} />
                         </span>
                         <div style={{ minWidth: 0 }}>
                           <div style={{ display: "flex", alignItems: "center", gap: 7, flexWrap: "wrap" }}>
-                            <span style={{ fontWeight: 600 }}>Vatre Desktop</span>
-                            <span className="v-update-ver-pill v-tabular">v{VATRE_APP_VERSION}</span>
+                            <span style={{ fontWeight: 600 }}>Vatra Desktop</span>
+                            <span className="v-update-ver-pill v-tabular">v{VATRA_APP_VERSION}</span>
                           </div>
                           <div style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 2 }}>
-                            {updateInfo?.statusText || `当前版本 v${VATRE_APP_VERSION}，支持 GitHub Releases 检查更新`}
+                            {updateInfo?.statusText || `当前版本 v${VATRA_APP_VERSION}，支持 GitHub Releases 检查更新`}
                           </div>
                         </div>
                       </div>
@@ -566,18 +565,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         className="v-input"
                         style={{ width: 200, fontSize: 12.5 }}
                         aria-label="GitHub 发布仓库"
-                        placeholder="Viniper-Chu/vatre"
+                        placeholder="Viniper-Chu/vatra"
                         value={repoDraft}
                         onChange={(e) => setRepoDraft(e.target.value)}
                         onBlur={() => {
-                          const clean = repoDraft.trim() || "Viniper-Chu/vatre";
+                          const clean = repoDraft.trim() || "Viniper-Chu/vatra";
                           if (clean !== settings.updateRepo) {
                             void onUpdateSettings({ updateRepo: clean });
                           }
                         }}
                         onKeyDown={(e) => {
                           if (e.key === "Enter") {
-                            const clean = repoDraft.trim() || "Viniper-Chu/vatre";
+                            const clean = repoDraft.trim() || "Viniper-Chu/vatra";
                             if (clean !== settings.updateRepo) {
                               void onUpdateSettings({ updateRepo: clean });
                             }

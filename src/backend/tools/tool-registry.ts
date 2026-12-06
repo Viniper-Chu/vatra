@@ -10,16 +10,16 @@ import type {
   ExecutableToolName,
   GoalCriterionItem,
   MathCanvasSpec,
-  McpServerConfig,
   SessionGoalState,
   SessionSummary,
   ToolCallRecord,
+  TurnPatternTrace,
   WorkbenchArtifact,
   WorkflowMode,
   WorkspaceToolName,
 } from "../../shared/protocol";
 import type { TurnCheckpointCollector } from "../checkpoint-store";
-import type { VatreDatabase } from "../db";
+import type { VatraDatabase } from "../db";
 import type { BackgroundJobManager } from "../job-manager";
 import { resolveLocalPolicy } from "../local-qwen-probe";
 import { executeMathDocManage } from "../math-doc-engine";
@@ -29,7 +29,11 @@ import { callExternalMcpTool, isReadOnlyExternalMcpTool } from "../mcp-client";
 import { executeMemoryManageTool } from "../memory-store";
 import { executeOfficeDocumentTool } from "../office-doc-tools";
 import { searchLocalQuestionBank } from "../question-bank";
-import { normalizeIncomingSteps } from "../runtime/step-checklist";
+import {
+  executeEvaluateAndOptimizeTool,
+  executePromptChainTool,
+} from "../runtime/quality-loops";
+import { analyzeChecklistTransition, normalizeIncomingSteps } from "../runtime/step-checklist";
 import { executeShuyanqiaoOcrRepair } from "../shuyanqiao-bridge";
 import { executeDelegateSubagents } from "../subagent-runner";
 import { executeWebFetch, executeWebSearch } from "../web-tools";
@@ -39,36 +43,14 @@ import {
   isHardBlockedDestructiveCommand,
   needsUserApproval,
 } from "../workspace-tools";
-export { buildAgentRuntimeContext } from "./runtime-context";
-
-export const WORKSPACE_TOOL_NAMES = new Set<string>([
-  "list_files",
-  "search_text",
-  "read_file",
-  "write_file",
-  "edit_file",
-  "run_command",
-]);
-
-const EXTENDED_TOOL_NAMES = new Set<string>([
-  "math_sympy_solve",
-  "math_generate_plot",
-  "math_doc_manage",
-  "office_document_tool",
-  "shuyanqiao_ocr_repair",
-  "delegate_subagents",
-  "job_start",
-  "job_list",
-  "job_output",
-  "job_kill",
-  "search_question_bank",
-  "mcp_call_tool",
-  "web_search",
-  "web_fetch",
-]);
+import {
+  EXTENDED_TOOL_NAMES,
+  isMutatingToolCall,
+  WORKSPACE_TOOL_NAMES,
+} from "./tool-policy";
 
 export interface ToolRuntimeHost {
-  db: VatreDatabase;
+  db: VatraDatabase;
   jobs: BackgroundJobManager;
   runningSessionIds(): ReadonlySet<string>;
   emit(event: ChatStreamEvent): void;
@@ -86,40 +68,13 @@ export interface ToolRuntimeHost {
     toolCall: ToolCallRecord,
     preview: string,
     signal: AbortSignal,
-  ): Promise<ApprovalDecision>;
+  ): Promise<{ decision: ApprovalDecision | "timeout"; feedback?: string }>;
   waitForUserQuestion(opts: {
     sessionId: string;
     assistantMessage: ChatMessage;
     call: { id: string; argsJson: string };
     signal: AbortSignal;
   }): Promise<AgentStepRecord["toolCalls"][number]>;
-}
-
-/**
- * 统一判定任意工具调用是否会产生写盘、进程或外部状态变更（只读规划/访谈阶段禁行）。
- */
-export function isMutatingToolCall(name: string, parsedArgs: Record<string, unknown>): boolean {
-  if (name === "write_file" || name === "edit_file" || name === "run_command") return true;
-  const action = String(parsedArgs.action ?? "");
-  if (name === "memory_manage") return action === "save" || action === "delete";
-  if (name === "math_generate_plot") return true;
-  if (name === "math_doc_manage") return action !== "lint_typography";
-  if (name === "office_document_tool") {
-    return (
-      action === "create_pdf" ||
-      action === "create_docx" ||
-      action === "create_xlsx" ||
-      action === "create_pptx"
-    );
-  }
-  if (name === "shuyanqiao_ocr_repair") return action === "ocr_and_normalize";
-  if (name === "mcp_call_tool") {
-    return !isReadOnlyExternalMcpTool(
-      String(parsedArgs.toolName ?? ""),
-      Boolean(parsedArgs.inspectSchema),
-    );
-  }
-  return name === "job_start" || name === "job_kill";
 }
 
 function executePublishArtifact(
@@ -256,6 +211,24 @@ function executeUpdateGoal(
   };
 }
 
+function mutatePatternTrace(
+  host: ToolRuntimeHost,
+  assistantMessage: ChatMessage,
+  sessionId: string,
+  updater: (trace: TurnPatternTrace) => void,
+): void {
+  const nextTrace: TurnPatternTrace = { ...(assistantMessage.patternTrace ?? {}) };
+  updater(nextTrace);
+  assistantMessage.patternTrace = nextTrace;
+  host.db.updateMessagePatternTrace(assistantMessage.id, nextTrace);
+  host.emit({
+    type: "trace.updated",
+    sessionId,
+    messageId: assistantMessage.id,
+    patternTrace: { ...nextTrace },
+  });
+}
+
 function executeUpdateSteps(
   host: ToolRuntimeHost,
   opts: {
@@ -267,7 +240,11 @@ function executeUpdateSteps(
 ): AgentStepRecord["toolCalls"][number] {
   const { sessionId, assistantMessage, call, maybeFlush } = opts;
   const raw = safeJsonParseObj(call.argsJson);
-  const nextSteps = normalizeIncomingSteps(raw, assistantMessage.taskSteps);
+  const prevSteps = assistantMessage.taskSteps;
+  const nextSteps = normalizeIncomingSteps(raw, prevSteps);
+  const explicitReason = typeof raw.adjustmentReason === "string" ? raw.adjustmentReason : undefined;
+  const transition = analyzeChecklistTransition(prevSteps, nextSteps, explicitReason);
+
   if (nextSteps.length > 0) {
     assistantMessage.taskSteps = nextSteps;
     host.emit({
@@ -276,6 +253,17 @@ function executeUpdateSteps(
       messageId: assistantMessage.id,
       steps: nextSteps,
     });
+    if (transition.revised && transition.reason) {
+      mutatePatternTrace(host, assistantMessage, sessionId, (tr) => {
+        const list = [...(tr.planRevisions ?? [])];
+        list.push({
+          revision: list.length + 1,
+          reason: transition.reason!,
+          updatedAt: Date.now(),
+        });
+        tr.planRevisions = list;
+      });
+    }
     maybeFlush(true);
   }
   return {
@@ -287,6 +275,8 @@ function executeUpdateSteps(
       total: nextSteps.length,
       done: nextSteps.filter((s) => s.status === "done").length,
       inProgress: nextSteps.filter((s) => s.status === "in_progress").length,
+      ...(transition.revised ? { planRevised: true, reason: transition.reason } : {}),
+      ...(transition.dependencyWarnings.length > 0 ? { dependencyWarnings: transition.dependencyWarnings } : {}),
     }),
   };
 }
@@ -335,7 +325,7 @@ async function requestApprovalGate(
   });
   maybeFlush(true);
 
-  const decision = await host.waitForUserApproval(
+  const approvalRes = await host.waitForUserApproval(
     sessionId,
     assistantMessage.id,
     record,
@@ -345,10 +335,23 @@ async function requestApprovalGate(
   if (signal.aborted) {
     throw new DOMException("Aborted", "AbortError");
   }
-  if (decision === "deny") {
+  mutatePatternTrace(host, assistantMessage, sessionId, (tr) => {
+    const list = [...(tr.hitlDecisions ?? [])];
+    list.push({
+      id: record.id,
+      toolName: record.name,
+      title: record.title,
+      decision: approvalRes.decision,
+      ...(approvalRes.feedback ? { feedback: approvalRes.feedback } : {}),
+      decidedAt: Date.now(),
+    });
+    tr.hitlDecisions = list;
+  });
+
+  if (approvalRes.decision === "revise") {
     record.status = "denied";
     record.isError = true;
-    record.output = denyMessage;
+    record.output = `[人工审核：修改方案] 用户要求按以下意见调整方案与参数后再执行：${approvalRes.feedback || "请重新评估或调整参数"}`;
     record.endedAt = Date.now();
     host.emit({
       type: "tool.completed",
@@ -367,7 +370,32 @@ async function requestApprovalGate(
       },
     };
   }
-  if (decision === "approve_session") {
+  if (approvalRes.decision === "deny" || approvalRes.decision === "timeout") {
+    record.status = "denied";
+    record.isError = true;
+    record.output =
+      approvalRes.decision === "timeout"
+        ? "人工审核超时未响应，已安全中止该操作。"
+        : denyMessage;
+    record.endedAt = Date.now();
+    host.emit({
+      type: "tool.completed",
+      sessionId,
+      messageId: assistantMessage.id,
+      toolCall: { ...record },
+    });
+    return {
+      allowed: false,
+      deniedResult: {
+        id: record.id,
+        name: record.name,
+        argsJson: record.argsJson,
+        output: record.output,
+        isError: true,
+      },
+    };
+  }
+  if (approvalRes.decision === "approve_session") {
     let set = host.sessionApprovedCategories.get(sessionId);
     if (!set) {
       set = new Set<string>();
@@ -413,7 +441,11 @@ function buildExtendedToolMetadata(
               ? `数研桥 18765 对照修复（${actionTag || "health"}）`
               : name === "delegate_subagents"
                 ? `多子智能体协同（${Array.isArray(args.tasks) ? args.tasks.length : 0} 个角色）`
-                : name === "job_start"
+                : name === "run_prompt_chain"
+                  ? `提示词链多阶段处理「${String(args.goal ?? "").slice(0, 24)}」`
+                  : name === "evaluate_and_optimize"
+                    ? `${args.mode === "reflection" ? "自我反思审校" : "独立评估与优化闭环"}`
+                    : name === "job_start"
                   ? `启动后台进程 ${String(args.command ?? "").slice(0, 32)}`
                   : name === "job_list"
                     ? "列出托管后台进程"
@@ -447,7 +479,11 @@ function buildExtendedToolMetadata(
           ? String(args.filePath ?? args.outputPath ?? actionTag).slice(0, 60)
           : name === "delegate_subagents"
             ? String(args.mode ?? "parallel")
-            : name === "job_start"
+            : name === "run_prompt_chain"
+              ? String(args.goal ?? "prompt_chain").slice(0, 60)
+              : name === "evaluate_and_optimize"
+                ? String(args.mode ?? "evaluator_optimizer")
+                : name === "job_start"
               ? String(args.command ?? "").slice(0, 80)
               : name === "job_list" || name === "job_output" || name === "job_kill"
                 ? String(args.jobId ?? "all").slice(0, 60)
@@ -647,7 +683,7 @@ async function executeExtendedToolCall(
       });
     }
   } else if (call.name === "shuyanqiao_ocr_repair") {
-    const shuyanServer = host.db.listMcpServers().find((s) => s.builtinId === "vatre-shuyanqiao");
+    const shuyanServer = host.db.listMcpServers().find((s) => s.builtinId === "vatra-shuyanqiao");
     const ocrRes = await executeShuyanqiaoOcrRepair({
       workspaceRoot: agentWorkspaceRoot,
       endpointUrl: shuyanServer?.url,
@@ -686,6 +722,10 @@ async function executeExtendedToolCall(
       host.sessionApprovedCategories.set(sessionId, subApproved);
     }
 
+    const existingWaves = (assistantMessage.subagentRuns ?? []).reduce(
+      (maxW, item) => Math.max(maxW, item.wave ?? 1),
+      0,
+    );
     const subRes = await executeDelegateSubagents({
       sessionId,
       assistantMessageId: assistantMessage.id,
@@ -706,6 +746,8 @@ async function executeExtendedToolCall(
       db: host.db,
       jobManager: host.jobs,
       args,
+      waveNumber: existingWaves + 1,
+      existingRecords: assistantMessage.subagentRuns ?? [],
       requestApproval: async (reqOpts) => {
         const subRec: ToolCallRecord = {
           id: reqOpts.toolCallId,
@@ -725,14 +767,29 @@ async function executeExtendedToolCall(
           toolCall: { ...subRec },
         });
         maybeFlush(true);
-        const decision = await host.waitForUserApproval(
+        const resApproval = await host.waitForUserApproval(
           sessionId,
           assistantMessage.id,
           subRec,
           reqOpts.preview,
           controller.signal,
         );
-        subRec.status = decision === "deny" ? "denied" : "completed";
+        mutatePatternTrace(host, assistantMessage, sessionId, (tr) => {
+          const list = [...(tr.hitlDecisions ?? [])];
+          list.push({
+            id: subRec.id,
+            toolName: subRec.name,
+            title: subRec.title,
+            decision: resApproval.decision,
+            ...(resApproval.feedback ? { feedback: resApproval.feedback } : {}),
+            decidedAt: Date.now(),
+          });
+          tr.hitlDecisions = list;
+        });
+        subRec.status =
+          resApproval.decision === "deny" || resApproval.decision === "timeout" || resApproval.decision === "revise"
+            ? "denied"
+            : "completed";
         subRec.endedAt = Date.now();
         host.emit({
           type: "tool.completed",
@@ -740,7 +797,7 @@ async function executeExtendedToolCall(
           messageId: assistantMessage.id,
           toolCall: { ...subRec },
         });
-        return decision;
+        return resApproval;
       },
       onSubagentUpdated: (sub) => {
         const list = assistantMessage.subagentRuns ? [...assistantMessage.subagentRuns] : [];
@@ -756,6 +813,11 @@ async function executeExtendedToolCall(
         });
         host.db.updateMessageSubagentRuns(assistantMessage.id, list);
       },
+      onMultiAgentUpdated: (collab) => {
+        mutatePatternTrace(host, assistantMessage, sessionId, (tr) => {
+          tr.multiAgent = collab;
+        });
+      },
       onArtifactPublished: (art) => pushArtifactToWorkbench(art),
       onCheckpointCreated: (cp) => {
         host.emit({
@@ -767,6 +829,40 @@ async function executeExtendedToolCall(
       },
     });
     execRes = { output: subRes.output, isError: !subRes.ok };
+  } else if (call.name === "run_prompt_chain" || call.name === "evaluate_and_optimize") {
+    const target = await host.resolveSessionExecutionTarget(sessionId);
+    const loopTarget = {
+      db: host.db,
+      sessionId,
+      assistantMessageId: assistantMessage.id,
+      phase: (readOnlyWorkspace ? "plan" : target.session.dualModelEnabled ? "execute" : "single") as "plan" | "execute" | "single",
+      connection: target.connection,
+      apiKey: target.apiKey,
+      modelId: target.session.dualModelEnabled ? target.session.executorModelId : target.session.modelId,
+      reasoningEffort: target.session.dualModelEnabled
+        ? target.session.executorReasoningEffort
+        : target.session.reasoningEffort,
+      evaluatorConnection: target.session.dualModelEnabled ? target.plannerConnection : undefined,
+      evaluatorApiKey: target.session.dualModelEnabled ? target.plannerApiKey : undefined,
+      evaluatorModelId: target.session.dualModelEnabled ? target.session.plannerModelId : undefined,
+      evaluatorEffort: target.session.dualModelEnabled ? target.session.plannerReasoningEffort : undefined,
+      signal: controller.signal,
+    };
+    if (call.name === "run_prompt_chain") {
+      const chainRes = await executePromptChainTool(loopTarget, args, (stages) => {
+        mutatePatternTrace(host, assistantMessage, sessionId, (tr) => {
+          tr.promptChain = stages;
+        });
+      });
+      execRes = { output: chainRes.output, isError: chainRes.isError };
+    } else {
+      const qlRes = await executeEvaluateAndOptimizeTool(loopTarget, args, (qTrace) => {
+        mutatePatternTrace(host, assistantMessage, sessionId, (tr) => {
+          tr.qualityLoop = qTrace;
+        });
+      });
+      execRes = { output: qlRes.output, isError: qlRes.isError };
+    }
   } else if (call.name === "job_start") {
     const jr = host.jobs.startJob({
       sessionId,
@@ -1045,6 +1141,19 @@ export async function executeRegisteredToolCall(
     memRecord.isError = res.isError;
     memRecord.output = res.output;
     memRecord.endedAt = Date.now();
+    if (res.savedTrace) {
+      const savedEntry = res.savedTrace;
+      mutatePatternTrace(host, assistantMessage, sessionId, (tr) => {
+        const prev = tr.memory ?? { recalled: [], saved: [] };
+        const filtered = prev.saved.filter(
+          (item) => !(item.scope === savedEntry.scope && item.slug === savedEntry.slug),
+        );
+        tr.memory = {
+          recalled: prev.recalled,
+          saved: [...filtered, savedEntry],
+        };
+      });
+    }
     host.emit({ type: "tool.completed", sessionId, messageId: assistantMessage.id, toolCall: { ...memRecord } });
     maybeFlush();
     return {

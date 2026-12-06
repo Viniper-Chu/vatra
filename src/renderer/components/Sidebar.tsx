@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { folderBaseName } from "../../shared/path-utils";
-import type { ProjectIconKind, ProjectSummary, SessionSummary, SidebarSortMode } from "../../shared/protocol";
+import type { MainSurface, ProjectIconKind, ProjectSummary, SessionSummary, SidebarSortMode } from "../../shared/protocol";
 import {
   AutomationClockIcon,
   CheckIcon,
@@ -26,7 +26,6 @@ import {
 import { openContextMenu, type ContextMenuItem } from "./ContextMenu";
 import { PROJECT_ICON_OPTIONS, ProjectCreateForm, renderProjectGlyph, SessionItemRow, SORT_LABELS } from "./sidebar/SidebarSubcomponents";
 
-export type MainSurface = "chat" | "automations" | "extensions";
 
 interface SidebarProps {
   width: number;

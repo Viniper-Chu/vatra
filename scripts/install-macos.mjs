@@ -5,11 +5,11 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const rootDir = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const productName = "Vatre";
-const expectedAppId = "app.vatre.desktop";
+const productName = "Vatra";
+const expectedAppId = "app.vatra.desktop";
 
 if (process.platform !== "darwin" || process.arch !== "arm64") {
-  throw new Error("Vatre macOS 安装脚本目前仅支持 Apple Silicon (darwin arm64)。");
+  throw new Error("Vatra macOS 安装脚本目前仅支持 Apple Silicon (darwin arm64)。");
 }
 
 function run(command, args, options = {}) {
@@ -35,14 +35,14 @@ if (
   !sourceApp.startsWith(`${packageOutRoot}/`) ||
   !existsSync(join(sourceApp, "Contents", "MacOS", productName))
 ) {
-  throw new Error("未找到有效的本地 Vatre.app 打包产物，请先运行 npm run package:macos。");
+  throw new Error("未找到有效的本地 Vatra.app 打包产物，请先运行 npm run package:macos。");
 }
 
 run("/usr/bin/codesign", ["--verify", "--deep", "--strict", sourceApp]);
 
 const destinationApp = join("/Applications", `${productName}.app`);
 const replaceRunning = process.argv.includes("--replace-running");
-const listRunningVatrePids = () => {
+const listRunningVatraPids = () => {
   const psOut = run("/bin/ps", ["-axo", "pid=,comm="]);
   const pids = [];
   for (const line of psOut.split(/\r?\n/u)) {
@@ -59,10 +59,10 @@ const listRunningVatrePids = () => {
   return pids;
 };
 
-const runningPids = listRunningVatrePids();
+const runningPids = listRunningVatraPids();
 if (runningPids.length > 0) {
   if (!replaceRunning) {
-    throw new Error("/Applications/Vatre.app 正在运行；请先退出或追加 --replace-running 再安装。");
+    throw new Error("/Applications/Vatra.app 正在运行；请先退出或追加 --replace-running 再安装。");
   }
   for (const pid of runningPids) {
     try {
@@ -72,10 +72,10 @@ if (runningPids.length > 0) {
     }
   }
   const deadline = Date.now() + 4000;
-  while (Date.now() < deadline && listRunningVatrePids().length > 0) {
+  while (Date.now() < deadline && listRunningVatraPids().length > 0) {
     await new Promise((r) => setTimeout(r, 150));
   }
-  for (const pid of listRunningVatrePids()) {
+  for (const pid of listRunningVatraPids()) {
     try {
       process.kill(pid, "SIGKILL");
     } catch {
@@ -85,7 +85,7 @@ if (runningPids.length > 0) {
 }
 
 const stamp = new Date().toISOString().replace(/[:.]/gu, "-");
-const stagedDestination = join("/Applications", `.Vatre-install-${stamp}.app`);
+const stagedDestination = join("/Applications", `.Vatra-install-${stamp}.app`);
 const backupRoot = join(rootDir, "开发维护", "工作输出", "macos-install-backups", stamp);
 let backupApp = null;
 
@@ -130,7 +130,7 @@ run(
 run("/usr/bin/codesign", ["--verify", "--deep", "--strict", destinationApp]);
 
 const result = {
-  status: "VATRE_MACOS_INSTALLED",
+  status: "VATRA_MACOS_INSTALLED",
   application: destinationApp,
   appId: expectedAppId,
   version: manifest.version,

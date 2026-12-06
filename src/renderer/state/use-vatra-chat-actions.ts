@@ -3,16 +3,16 @@ import type React from "react";
 import type {
   AppSettings,
   ChatAttachment,
+  DraftModelConfig,
   PermissionMode,
   SessionDetail,
   SessionSummary,
   WorkflowMode,
 } from "../../shared/protocol";
-import type { DraftModelConfig } from "../components/Composer";
 import { callRpc } from "../lib/desktop-api";
 import { readFileAsBase64 } from "./session-stream-reducer";
 
-export interface UseVatreChatActionsParams {
+export interface UseVatraChatActionsParams {
   activeSession: SessionDetail | null;
   activeSessionId: string | null;
   setActiveSession: React.Dispatch<React.SetStateAction<SessionDetail | null>>;
@@ -30,7 +30,7 @@ export interface UseVatreChatActionsParams {
   handleDraftChange: (nextText: string) => void;
 }
 
-export function useVatreChatActions({
+export function useVatraChatActions({
   activeSession,
   activeSessionId,
   setActiveSession,
@@ -46,7 +46,7 @@ export function useVatreChatActions({
   draftTimerRef,
   latestDraftRef,
   handleDraftChange,
-}: UseVatreChatActionsParams) {
+}: UseVatraChatActionsParams) {
   const handleSearchWorkspaceFiles = useCallback(
     async (query: string) => {
       return callRpc("workspace.searchFiles", {

@@ -1,119 +1,48 @@
 import { randomUUID } from "node:crypto";
-import { existsSync } from "node:fs";
 import { collectAncestorChain, resolveBranchView } from "../shared/branch-tree";
-import {
-  buildChecklistProgressNote,
-  buildIncompleteStepsNudgePrompt,
-  buildLinearContinuationMessages,
-  extractInitialStepsFromPlanText,
-  normalizeIncomingQuestions,
-  parseSlashPrefix,
-  type LinearContinuationSegment,
-} from "./runtime/step-checklist";
-import {
-  buildAgentRuntimeContext,
-  executeRegisteredToolCall,
-  type ToolRuntimeHost,
-} from "./tools/tool-registry";
-export { extractInitialStepsFromPlanText } from "./runtime/step-checklist";
+import { normalizeIncomingQuestions, parseSlashPrefix } from "./runtime/step-checklist";
+import { type ToolRuntimeHost } from "./tools/tool-registry";
 import { safeJsonParseObj } from "../shared/path-utils";
 import type {
-  AgentPhase,
   AgentStepRecord,
-  AgentToolName,
   ApprovalDecision,
-  ArtifactKind,
-  AutomationItem,
-  AutomationRunItem,
   BlindVerificationRecord,
   ChatAttachment,
   ChatMessage,
   ChatStreamEvent,
   CompletedQuestionRecord,
   ConnectionConfig,
-  ExecutableToolName,
-  GoalCriterionItem,
-  MathCanvasSpec,
-  McpServerConfig,
   PendingToolApproval,
   PendingUserQuestion,
-  PlanHandoffRecord,
   QueuedMessage,
-  SessionGoalState,
-  SubagentRunRecord,
-  TaskStepItem,
-  TaskStepStatus,
-  ThinkingSegment,
   ToolCallRecord,
-  TurnUsage,
   UserQuestionAnswer,
-  UserQuestionItem,
   WorkbenchArtifact,
   WorkflowMode,
-  WorkspaceToolName,
 } from "../shared/protocol";
-import { TurnCheckpointCollector } from "./checkpoint-store";
-import { computeNextAutomationRun, type VatreDatabase } from "./db";
-import {
-  BackgroundJobManager,
-} from "./job-manager";
+import { type VatraDatabase } from "./db";
+import { BackgroundJobManager } from "./job-manager";
 import type { SecretStore } from "./keychain";
-import { probeConnectionStatus, resolveLocalPolicy, type ResolvedLocalPolicy } from "./local-qwen-probe";
-import { isLocalConnectionEndpoint } from "./net-policy";
-import { executeMathSympySolve, MATH_SYMPY_SOLVE_TOOL_DEF } from "./math-solver";
-import {
-  closeStdioMcpSession,
-} from "./mcp-client";
-import {
-  MEMORY_MANAGE_TOOL_DEF,
-} from "./memory-store";
-import { getProtocolAdapter } from "./providers";
-import type { ToolSchemaDef } from "./providers/types";
+import { resolveLocalPolicy } from "./local-qwen-probe";
+import { closeStdioMcpSession } from "./mcp-client";
 import { expandCustomSlashCommand } from "./slash-commands-store";
-import {
-} from "./web-tools";
-import {
-  ASK_USER_QUESTION_TOOL_DEF,
-  ensureDefaultAgentWorkspace,
-  ENTER_PLAN_MODE_TOOL_DEF,
-  EXIT_PLAN_MODE_TOOL_DEF,
-  extractReferencedFiles,
-  PUBLISH_ARTIFACT_TOOL_DEF,
-  READ_ONLY_WORKSPACE_TOOL_DEFS,
-  UPDATE_GOAL_STATE_TOOL_DEF,
-  UPDATE_STEPS_TOOL_DEF,
-  WORKSPACE_TOOL_DEFS,
-} from "./workspace-tools";
+import { extractReferencedFiles } from "./workspace-tools";
 
-export {
-  estimateMessageContextTokens,
-  estimateTokens,
-  microcompactStaleToolOutputs,
-} from "./runtime/context-compactor";
-export { deriveAutoTitle } from "./runtime/runtime-helpers";
+import {
+  deriveAutoTitle,
+  type ActiveRun,
+  type ApprovalDecisionPayload,
+  type PendingApprovalEntry,
+  type PendingQuestionEntry,
+} from "./runtime/runtime-helpers";
 import {
   runTickDueAutomations,
   runTriggerAutomationNow,
   type AutomationSchedulerHost,
 } from "./runtime/automation-scheduler";
 import { runBlindVerification } from "./runtime/blind-verifier";
-import {
-  compactMessagesInternal,
-  estimateMessageContextTokens,
-  estimateTokens,
-  microcompactStaleToolOutputs,
-  runCompactSession,
-} from "./runtime/context-compactor";
+import { runCompactSession } from "./runtime/context-compactor";
 import { executeSessionRun } from "./runtime/turn-runner";
-import {
-  deriveAutoTitle,
-  formatConnectionError,
-  resolveModelLabel,
-  type ActiveRun,
-  type PendingApprovalEntry,
-  type PendingQuestionEntry,
-  type TurnModeRuntimeContext,
-} from "./runtime/runtime-helpers";
 import {
   runAutoResumeInterruptedSessions,
   runEditAndResend,
@@ -121,7 +50,6 @@ import {
   runResumeInterrupted,
   type SessionBranchHost,
 } from "./runtime/session-branch-ops";
-import { executeWorkflowOrSingleTurn } from "./runtime/turn-modes";
 export class RunManager {
   readonly jobs: BackgroundJobManager;
   private readonly activeRuns = new Map<string, ActiveRun>();
@@ -132,11 +60,14 @@ export class RunManager {
   private readonly activeBlindVerifications = new Set<string>();
   private automationTimer: ReturnType<typeof setInterval> | null = null;
   private disposed = false;
+  private readonly approvalTimeoutMs: number;
 
   constructor(
-    private readonly db: VatreDatabase,
+    private readonly db: VatraDatabase,
     private readonly secrets: SecretStore,
+    options?: { approvalTimeoutMs?: number },
   ) {
+    this.approvalTimeoutMs = Math.max(50, options?.approvalTimeoutMs ?? 15 * 60_000);
     this.jobs = new BackgroundJobManager({
       onJobUpdated: (job) => {
         if (this.disposed) return;
@@ -169,13 +100,21 @@ export class RunManager {
     return this.pendingQuestions.get(sessionId)?.question ?? null;
   }
 
-  respondApproval(sessionId: string, approvalId: string, decision: ApprovalDecision): void {
+  respondApproval(
+    sessionId: string,
+    approvalId: string,
+    decision: ApprovalDecision,
+    feedback?: string,
+  ): void {
     const entry = this.pendingApprovals.get(sessionId);
     if (!entry || entry.approval.id !== approvalId) {
       throw new Error("未找到对应的审批请求，可能已超时或被停止。");
     }
     this.pendingApprovals.delete(sessionId);
-    entry.resolve(decision);
+    entry.resolve({
+      decision,
+      ...(typeof feedback === "string" && feedback.trim() ? { feedback: feedback.trim() } : {}),
+    });
   }
 
   respondQuestion(
@@ -224,7 +163,7 @@ export class RunManager {
     this.jobs.dispose();
     for (const [sid, pending] of this.pendingApprovals.entries()) {
       this.pendingApprovals.delete(sid);
-      pending.resolve("deny");
+      pending.resolve({ decision: "deny" });
     }
     for (const [sid, qPending] of this.pendingQuestions.entries()) {
       this.pendingQuestions.delete(sid);
@@ -379,7 +318,7 @@ export class RunManager {
   }
 
   private launchAssistantStream(args: {
-    session: NonNullable<ReturnType<VatreDatabase["getSessionSummary"]>>;
+    session: NonNullable<ReturnType<VatraDatabase["getSessionSummary"]>>;
     connection: ConnectionConfig;
     apiKey?: string;
     plannerConnection?: ConnectionConfig;
@@ -707,7 +646,7 @@ export class RunManager {
     const pending = this.pendingApprovals.get(sessionId);
     if (pending) {
       this.pendingApprovals.delete(sessionId);
-      pending.resolve("deny");
+      pending.resolve({ decision: "deny" });
     }
     const qPending = this.pendingQuestions.get(sessionId);
     if (qPending) {
@@ -786,7 +725,7 @@ export class RunManager {
       const pending = this.pendingApprovals.get(sessionId);
       if (pending) {
         this.pendingApprovals.delete(sessionId);
-        pending.resolve("deny");
+        pending.resolve({ decision: "deny" });
       }
       const qPending = this.pendingQuestions.get(sessionId);
       if (qPending) {
@@ -813,7 +752,7 @@ export class RunManager {
     toolCall: ToolCallRecord,
     preview: string,
     signal: AbortSignal,
-  ): Promise<ApprovalDecision> {
+  ): Promise<ApprovalDecisionPayload> {
     const approval: PendingToolApproval = {
       id: `apr_${randomUUID().slice(0, 8)}`,
       sessionId,
@@ -827,36 +766,41 @@ export class RunManager {
       createdAt: Date.now(),
     };
 
-    return new Promise<ApprovalDecision>((resolve) => {
+    return new Promise<ApprovalDecisionPayload>((resolve) => {
+      let settled = false;
+      let timer: ReturnType<typeof setTimeout> | null = null;
       const cleanup = () => {
+        if (timer) {
+          clearTimeout(timer);
+          timer = null;
+        }
         signal.removeEventListener("abort", onAbort);
         this.pendingApprovals.delete(sessionId);
       };
-      const onAbort = () => {
+      const finish = (res: ApprovalDecisionPayload) => {
+        if (settled) return;
+        settled = true;
         cleanup();
+        const wireDecision: ApprovalDecision = res.decision === "timeout" ? "deny" : res.decision;
         this.emit({
           type: "tool.approval.resolved",
           sessionId,
           messageId,
           approvalId: approval.id,
-          decision: "deny",
+          decision: wireDecision,
+          ...(res.feedback ? { feedback: res.feedback } : {}),
         });
-        resolve("deny");
+        resolve(res);
       };
+      const onAbort = () => finish({ decision: "deny" });
+      timer = setTimeout(() => {
+        finish({ decision: "timeout", feedback: "等待人工审批超时，已自动安全中止。" });
+      }, this.approvalTimeoutMs);
+      timer.unref?.();
 
       this.pendingApprovals.set(sessionId, {
         approval,
-        resolve: (decision) => {
-          cleanup();
-          this.emit({
-            type: "tool.approval.resolved",
-            sessionId,
-            messageId,
-            approvalId: approval.id,
-            decision,
-          });
-          resolve(decision);
-        },
+        resolve: (payload) => finish(payload),
       });
       signal.addEventListener("abort", onAbort, { once: true });
 

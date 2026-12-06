@@ -2,7 +2,8 @@ import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, relative, resolve } from "node:path";
 import type { CheckpointDetail, WorkspaceCheckpoint } from "../shared/protocol";
-import type { StoredFileSnapshot, VatreDatabase } from "./db";
+import type { VatraDatabase } from "./db";
+import type { StoredFileSnapshot } from "./db/row-mappers";
 
 function splitLines(text: string): string[] {
   if (!text) return [];
@@ -118,7 +119,7 @@ export class TurnCheckpointCollector {
   private persisted = false;
 
   constructor(
-    private readonly db: VatreDatabase,
+    private readonly db: VatraDatabase,
     private readonly sessionId: string,
     private readonly messageId: string | null,
     private readonly workspaceRoot: string,
@@ -204,7 +205,7 @@ export class TurnCheckpointCollector {
   }
 }
 
-export function previewCheckpoint(db: VatreDatabase, checkpointId: string): CheckpointDetail {
+export function previewCheckpoint(db: VatraDatabase, checkpointId: string): CheckpointDetail {
   const row = db.getCheckpointDetail(checkpointId);
   if (!row) {
     throw new Error("找不到指定检查点，可能已被删除。");
@@ -230,7 +231,7 @@ export function previewCheckpoint(db: VatreDatabase, checkpointId: string): Chec
 }
 
 export function restoreCheckpoint(
-  db: VatreDatabase,
+  db: VatraDatabase,
   checkpointId: string,
 ): { checkpoint: WorkspaceCheckpoint; restoredFiles: string[] } {
   const row = db.getCheckpointDetail(checkpointId);

@@ -9,6 +9,7 @@ import type {
   SandboxStatusDetail,
   WorkbenchArtifact,
   WorkbenchArtifactMeta,
+  WorkbenchTab,
   WorkspaceCheckpoint,
 } from "../../shared/protocol";
 import { renderMarkdownHtml, sanitizeSvgHtml } from "../lib/markdown";
@@ -17,23 +18,17 @@ import {
   ChevronLeftIcon,
   ChevronRightIcon,
   CloseIcon,
-  CompassPlanIcon,
   CopyIcon,
-  DiffSplitIcon,
   ExternalOpenIcon,
   FileTextIcon,
   FolderOpenIcon,
   RefreshIcon,
-  MathCurveIcon,
-  TerminalIcon,
   TrashDeleteIcon,
   UndoIcon,
 } from "./Icons";
 import { openContextMenu, type ContextMenuItem } from "./ContextMenu";
 import { WorkbenchCanvasPane } from "./workbench/WorkbenchCanvasPane";
 import { WorkbenchDiffPane, WorkbenchJobsPane, WorkbenchPlanPane } from "./workbench/WorkbenchDiffAndJobsPanes";
-
-export type WorkbenchTab = "preview" | "canvas" | "diff" | "plan" | "jobs";
 
 const TYPOGRAPHY_RULE_LABELS: Record<string, string> = {
   upright_log_operator: "直立对数算子",

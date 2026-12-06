@@ -6,10 +6,10 @@ import { DatabaseSync } from "node:sqlite";
 import { after, before, test } from "node:test";
 import { resolveBranchView } from "../src/shared/branch-tree";
 import type { ChatStreamEvent } from "../src/shared/protocol";
-import { VatreDatabase } from "../src/backend/db";
+import { VatraDatabase } from "../src/backend/db";
 import { createMemorySecretStore } from "../src/backend/keychain";
 import { dispatchRpc } from "../src/backend/rpc-router";
-import { startVatreBackend, type StartedBackendServer } from "../src/backend/server";
+import { startVatraBackend, type StartedBackendServer } from "../src/backend/server";
 
 const tmpRoot = join(process.cwd(), "开发维护", "运行残留", `test-stage1b-${Date.now()}`);
 const secrets = createMemorySecretStore();
@@ -104,7 +104,7 @@ before(async () => {
   assert.ok(addr && typeof addr !== "string");
   mockPort = addr.port;
 
-  backend = await startVatreBackend({
+  backend = await startVatraBackend({
     dataDir: join(tmpRoot, "main"),
     secrets,
   });
@@ -197,7 +197,7 @@ test("1. 旧版 1A SQLite 数据库平滑升级与残留流式状态收敛", () 
   `);
   rawDb.close();
 
-  const migrated = new VatreDatabase({ dbPath: legacyDbPath });
+  const migrated = new VatraDatabase({ dbPath: legacyDbPath });
   try {
     assert.equal(migrated.interruptedOnBoot.length, 1);
     assert.equal(migrated.interruptedOnBoot[0].assistantMessageId, "m2");
@@ -350,7 +350,7 @@ test("4. 进程重启断点自动拉起续写 + 离线手动继续生成", async
   const memSecrets = createMemorySecretStore();
 
   // 先写入一条含部分正文且状态仍为 streaming 的未完成任务
-  const firstBoot = await startVatreBackend({ dataDir: resumeDir, secrets: memSecrets });
+  const firstBoot = await startVatraBackend({ dataDir: resumeDir, secrets: memSecrets });
   const conn = await dispatchRpc({ db: firstBoot.db, secrets: memSecrets, runs: firstBoot.runs }, "connections.save", {
     name: "Resume Mock",
     presetId: "openai",
@@ -397,7 +397,7 @@ test("4. 进程重启断点自动拉起续写 + 离线手动继续生成", async
   await firstBoot.close();
 
   // 二次冷启动应自动探测到中断消息并自动续写完成
-  const secondBoot = await startVatreBackend({ dataDir: resumeDir, secrets: memSecrets });
+  const secondBoot = await startVatraBackend({ dataDir: resumeDir, secrets: memSecrets });
   try {
     let finished = false;
     for (let i = 0; i < 40; i++) {
@@ -471,7 +471,7 @@ test("4. 进程重启断点自动拉起续写 + 离线手动继续生成", async
     secondBoot.db.setActiveLeaf(sidManual, "a_man");
     await secondBoot.close();
 
-    const thirdBoot = await startVatreBackend({ dataDir: resumeDir, secrets: memSecrets });
+    const thirdBoot = await startVatraBackend({ dataDir: resumeDir, secrets: memSecrets });
     try {
       const paused = await dispatchRpc(
         { db: thirdBoot.db, secrets: memSecrets, runs: thirdBoot.runs },

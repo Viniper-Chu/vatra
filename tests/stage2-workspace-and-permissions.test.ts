@@ -6,10 +6,10 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { after, before, test } from "node:test";
 import type { ChatStreamEvent } from "../src/shared/protocol";
-import { VatreDatabase } from "../src/backend/db";
+import { VatraDatabase } from "../src/backend/db";
 import { createMemorySecretStore } from "../src/backend/keychain";
 import { dispatchRpc } from "../src/backend/rpc-router";
-import { startVatreBackend, type StartedBackendServer } from "../src/backend/server";
+import { startVatraBackend, type StartedBackendServer } from "../src/backend/server";
 import { isSafeAutoCommand, needsUserApproval } from "../src/backend/workspace-tools";
 
 const tmpRoot = join(process.cwd(), "开发维护", "运行残留", `test-stage2-${Date.now()}`);
@@ -222,7 +222,7 @@ before(async () => {
   assert.ok(addr && typeof addr !== "string");
   mockPort = addr.port;
 
-  backend = await startVatreBackend({
+  backend = await startVatraBackend({
     dataDir: join(tmpRoot, "backend-data"),
     secrets,
   });
@@ -280,7 +280,7 @@ test("1. 阶段 1B 到阶段 2 SQLite 无损迁移与默认访问模式持久化
   `);
   raw.close();
 
-  const db2 = new VatreDatabase({ dbPath: legacyPath });
+  const db2 = new VatraDatabase({ dbPath: legacyPath });
   try {
     assert.equal(db2.getSettings().defaultPermissionMode, "ask");
     db2.updateSettings({ defaultPermissionMode: "sensitive" });
@@ -316,7 +316,7 @@ test("2. 四档权限网关判定矩阵与安全命令白名单", () => {
 test("3. 实时审批挂起、大白话检查点撤回、项目规范、@引用与局部追问", async () => {
   const ctx = { db: backend.db, secrets, runs: backend.runs };
   const workDir = join(tmpRoot, "math-workspace");
-  mkdirSync(join(workDir, ".vatre"), { recursive: true });
+  mkdirSync(join(workDir, ".vatra"), { recursive: true });
   writeFileSync(join(workDir, "AGENTS.md"), "目录规范：数学结论使用精确分数。", "utf8");
   writeFileSync(join(workDir, "notes.md"), "# 第1题\n旧结论：无解\n", "utf8");
   writeFileSync(join(workDir, ".env"), "SECRET=12345\n", "utf8");
@@ -555,8 +555,8 @@ test("4. Git Worktree 安全副本沙盒：隔离修改、查看、同步与检�
   writeFileSync(join(gitRepo, "notes.md"), "旧结论：无解\n", "utf8");
 
   execFileSync("git", ["-C", gitRepo, "init", "-b", "main"]);
-  execFileSync("git", ["-C", gitRepo, "config", "user.email", "vatre@example.com"]);
-  execFileSync("git", ["-C", gitRepo, "config", "user.name", "VatreTest"]);
+  execFileSync("git", ["-C", gitRepo, "config", "user.email", "vatra@example.com"]);
+  execFileSync("git", ["-C", gitRepo, "config", "user.name", "VatraTest"]);
   execFileSync("git", ["-C", gitRepo, "add", "."]);
   execFileSync("git", ["-C", gitRepo, "commit", "-m", "init"]);
 
@@ -642,7 +642,7 @@ test("4. Git Worktree 安全副本沙盒：隔离修改、查看、同步与检�
   assert.match(readFileSync(join(gitRepo, "notes.md"), "utf8"), /旧结论：无解/u);
 
   const branches = execFileSync("git", ["-C", gitRepo, "branch"]).toString("utf8");
-  assert.equal(branches.includes("vatre/sandbox-"), false);
+  assert.equal(branches.includes("vatra/sandbox-"), false);
 
   await dispatchRpc(ctx, "sessions.delete", { sessionId: sid });
 });

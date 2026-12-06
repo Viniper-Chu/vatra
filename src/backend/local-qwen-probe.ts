@@ -39,11 +39,11 @@ export function normalizeOrigin(rawUrl: string): string | undefined {
 }
 
 function candidateProfilePaths(): string[] {
-  const fromEnv = process.env.VATRE_LOCAL_MODEL_PROFILE?.trim();
+  const fromEnv = process.env.VATRA_LOCAL_MODEL_PROFILE?.trim();
   if (fromEnv) return [fromEnv];
   const home = homedir();
   return [
-    join(home, ".vatre", "local-model-profile.json"),
+    join(home, ".vatra", "local-model-profile.json"),
     join(home, "本地模型", "开发维护", "server-profile.json"),
   ];
 }

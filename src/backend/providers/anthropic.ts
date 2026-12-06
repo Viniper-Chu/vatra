@@ -1,3 +1,4 @@
+import { safeJsonParseObj } from "../../shared/path-utils";
 import type {
   AgentToolName,
   ChatMessage,
@@ -11,7 +12,7 @@ import {
   readHttpErrorText,
   resolveModelSupportsVision,
   trimBaseUrl,
-  VATRE_BASE_SYSTEM_PROMPT,
+  VATRA_BASE_SYSTEM_PROMPT,
   type ProtocolAdapter,
   type ProviderDeltaEvent,
   type ProviderStreamOptions,
@@ -54,17 +55,6 @@ interface AnthropicEvent {
     cache_read_input_tokens?: number;
     cache_creation_input_tokens?: number;
   };
-}
-
-function safeJsonObject(raw: string): Record<string, unknown> {
-  try {
-    const parsed = JSON.parse(raw || "{}");
-    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
-      ? (parsed as Record<string, unknown>)
-      : {};
-  } catch {
-    return {};
-  }
 }
 
 function toAnthropicMessages(
@@ -116,7 +106,7 @@ function toAnthropicMessages(
             type: "tool_use",
             id: tc.id,
             name: tc.name,
-            input: safeJsonObject(tc.argsJson),
+            input: safeJsonParseObj(tc.argsJson),
           });
         }
         pushBlocks("assistant", assistantBlocks);
@@ -158,8 +148,8 @@ export const anthropicAdapter: ProtocolAdapter = {
     }
 
     const systemText = extraSystemPrompt?.trim()
-      ? `${VATRE_BASE_SYSTEM_PROMPT}\n\n${extraSystemPrompt.trim()}`
-      : VATRE_BASE_SYSTEM_PROMPT;
+      ? `${VATRA_BASE_SYSTEM_PROMPT}\n\n${extraSystemPrompt.trim()}`
+      : VATRA_BASE_SYSTEM_PROMPT;
     const hasTools = Boolean(tools && tools.length > 0);
     const supportsVision = resolveModelSupportsVision(connection, modelId);
 

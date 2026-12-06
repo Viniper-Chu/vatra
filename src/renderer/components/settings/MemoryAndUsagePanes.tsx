@@ -130,7 +130,7 @@ export const MemorySettingsPane: React.FC<MemorySettingsPaneProps> = ({
           </div>
         ) : (
           <div className="v-grouped-panel" style={{ padding: "12px 14px", fontSize: 12.5, color: "var(--text-muted)" }}>
-            暂未检测到 ~/.vatre/AGENT.md 或工作区 AGENT.md 规范文件
+            暂未检测到 ~/.vatra/AGENT.md 或工作区 AGENT.md 规范文件
           </div>
         )}
       </div>

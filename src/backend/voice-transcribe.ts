@@ -16,8 +16,8 @@ function run() {
 
 function resolveSttPythonBinary(): string | null {
   const candidates: string[] = [];
-  if (process.env.VATRE_STT_PYTHON?.trim()) {
-    candidates.push(process.env.VATRE_STT_PYTHON.trim());
+  if (process.env.VATRA_STT_PYTHON?.trim()) {
+    candidates.push(process.env.VATRA_STT_PYTHON.trim());
   }
   const home = homedir();
   if (home) {
@@ -60,8 +60,8 @@ export async function transcribeOfflineWavBase64(wavBase64: string): Promise<{
   engine: string;
   error?: string;
 }> {
-  if (process.env.VATRE_MOCK_STT_TEXT !== undefined) {
-    const simplified = await simplifyChineseText(process.env.VATRE_MOCK_STT_TEXT);
+  if (process.env.VATRA_MOCK_STT_TEXT !== undefined) {
+    const simplified = await simplifyChineseText(process.env.VATRA_MOCK_STT_TEXT);
     return { ok: true, transcript: simplified, engine: "mock-stt" };
   }
 
@@ -84,7 +84,7 @@ export async function transcribeOfflineWavBase64(wavBase64: string): Promise<{
     };
   }
 
-  const workDir = mkdtempSync(join(tmpdir(), "vatre-stt-"));
+  const workDir = mkdtempSync(join(tmpdir(), "vatra-stt-"));
   const wavPath = join(workDir, "input.wav");
   try {
     writeFileSync(wavPath, buf);

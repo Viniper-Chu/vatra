@@ -6,10 +6,10 @@ import { fileURLToPath } from "node:url";
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const outDir = join(root, "dist", "icons");
 mkdirSync(outDir, { recursive: true });
-const out512 = join(outDir, "vatre-icon.png");
-const out256 = join(outDir, "vatre-icon-256.png");
-const iconsetDir = join(outDir, "Vatre.iconset");
-const outIcns = join(outDir, "Vatre.icns");
+const out512 = join(outDir, "vatra-icon.png");
+const out256 = join(outDir, "vatra-icon-256.png");
+const iconsetDir = join(outDir, "Vatra.iconset");
+const outIcns = join(outDir, "Vatra.icns");
 rmSync(iconsetDir, { recursive: true, force: true });
 mkdirSync(iconsetDir, { recursive: true });
 

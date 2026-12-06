@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { resolveBranchView } from "../shared/branch-tree";
-import type { ReasoningEffort } from "../shared/model-presets";
 import type {
   AppSettings,
   AppUpdateCheckResult,
@@ -12,8 +11,10 @@ import type {
   ConnectionConfig,
   CustomSlashCommandItem,
   DiscoveredSkillItem,
+  DraftModelConfig,
   GitWorkspaceStatus,
   LocalModelStatus,
+  MainSurface,
   McpServerConfig,
   ModelCombo,
   PermissionMode,
@@ -21,26 +22,27 @@ import type {
   SandboxStatusDetail,
   SessionDetail,
   SessionSummary,
+  SettingsTab,
+  WorkbenchTab,
   WorkflowMode,
 } from "../shared/protocol";
 import { AutomationsView } from "./components/AutomationsView";
 import { CommandPalette } from "./components/CommandPalette";
-import { Composer, type DraftModelConfig } from "./components/Composer";
+import { Composer } from "./components/Composer";
 import { GlobalContextMenuLayer } from "./components/ContextMenu";
 import { ExtensionsView } from "./components/ExtensionsView";
 import { GoalBanner } from "./components/GoalBanner";
 import { GlobalTooltipLayer } from "./components/HoverTooltip";
 import { MessageList } from "./components/MessageList";
 import { ProjectSettingsModal } from "./components/ProjectSettingsModal";
-import { SettingsModal, type SettingsTab } from "./components/SettingsModal";
-import { Sidebar, type MainSurface } from "./components/Sidebar";
+import { SettingsModal } from "./components/SettingsModal";
+import { Sidebar } from "./components/Sidebar";
 import { TopbarWorkspaceControl } from "./components/TopbarWorkspaceControl";
 import { UpdateModalAndAnimation } from "./components/UpdateControl";
-import { WorkbenchPanel, type WorkbenchTab } from "./components/WorkbenchPanel";
+import { WorkbenchPanel } from "./components/WorkbenchPanel";
 import {
   callRpc,
   pickProjectDirectory,
-  setDesktopTheme,
   subscribeSessionStream,
 } from "./lib/desktop-api";
 import {
@@ -48,14 +50,11 @@ import {
   resolveDomTheme,
   upsertArtifact,
   upsertBackgroundJob,
-  upsertBlindVerification,
   upsertCheckpoint,
-  upsertPlanHandoff,
-  upsertSubagentRun,
 } from "./state/session-stream-reducer";
-import { useVatreChatActions } from "./state/use-vatre-chat-actions";
-import { useVatreDomainActions } from "./state/use-vatre-domain-actions";
-import { useVatreWorkspaceAndSettings } from "./state/use-vatre-workspace-and-settings";
+import { useVatraChatActions } from "./state/use-vatra-chat-actions";
+import { useVatraDomainActions } from "./state/use-vatra-domain-actions";
+import { useVatraWorkspaceAndSettings } from "./state/use-vatra-workspace-and-settings";
 
 export const App: React.FC = () => {
   const [settings, setSettings] = useState<AppSettings>({
@@ -75,7 +74,7 @@ export const App: React.FC = () => {
     defaultExecutorModelId: "qwen4-35b-a3b",
     defaultExecutorEffort: "low",
     questionBankDirs: [],
-    updateRepo: "Viniper-Chu/vatre",
+    updateRepo: "Viniper-Chu/vatra",
   });
   const [connections, setConnections] = useState<ConnectionConfig[]>([]);
   const [modelStatuses, setModelStatuses] = useState<Record<string, LocalModelStatus>>({});
@@ -667,7 +666,7 @@ export const App: React.FC = () => {
     handleEnableSandbox,
     handleResolveSandbox,
     handleOpenWorkspaceMenu,
-  } = useVatreWorkspaceAndSettings({
+  } = useVatraWorkspaceAndSettings({
     ready,
     settings,
     setSettings,
@@ -713,7 +712,7 @@ export const App: React.FC = () => {
     handleEditAndResend,
     handleSwitchBranch,
     handleResumeInterrupted,
-  } = useVatreChatActions({
+  } = useVatraChatActions({
     activeSession,
     activeSessionId,
     setActiveSession,
@@ -776,7 +775,7 @@ export const App: React.FC = () => {
     handleDeleteMcp,
     handleProbeMcp,
     handleSearchQuestionBank,
-  } = useVatreDomainActions({
+  } = useVatraDomainActions({
     ready,
     mainSurface,
     settings,

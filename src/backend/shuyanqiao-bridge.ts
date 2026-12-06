@@ -4,7 +4,7 @@ import { basename, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { OcrRepairMeta, OcrRepairTargetWriteback, WorkspaceCheckpoint } from "../shared/protocol";
 import { TurnCheckpointCollector } from "./checkpoint-store";
-import type { VatreDatabase } from "./db";
+import type { VatraDatabase } from "./db";
 import { normalizeMathTypography, type TypographyMode } from "./math-typography";
 import { isLoopbackUrl } from "./net-policy";
 import type { ToolSchemaDef } from "./providers/types";
@@ -15,7 +15,7 @@ export const DEFAULT_SHUYANQIAO_ENDPOINT = "http://127.0.0.1:18765";
 export const SHUYANQIAO_OCR_REPAIR_TOOL_DEF: ToolSchemaDef = {
   name: "shuyanqiao_ocr_repair",
   description:
-    "vatre-shuyanqiao (18765) 数研桥本地数学 OCR 与题库公式修复工具：自动绕过系统代理直连 127.0.0.1:18765，提供 1) health 探测识别引擎状态；2) ocr_and_normalize 送检图片/PDF 并提取题面、原页裁图与 Obsidian 排版规整；3) repair_text 对题库错题或原文本进行对照修复并推送右侧对照工作台。",
+    "vatra-shuyanqiao (18765) 数研桥本地数学 OCR 与题库公式修复工具：自动绕过系统代理直连 127.0.0.1:18765，提供 1) health 探测识别引擎状态；2) ocr_and_normalize 送检图片/PDF 并提取题面、原页裁图与 Obsidian 排版规整；3) repair_text 对题库错题或原文本进行对照修复并推送右侧对照工作台。",
   inputSchema: {
     type: "object",
     properties: {
@@ -214,7 +214,7 @@ export async function normalizeWithShuyanqiao(params: {
         warnings?: string[];
       };
       if (typeof data.text === "string") {
-        // 用 Vatre 最新规则再核查一遍兜底
+        // 用 Vatra 最新规则再核查一遍兜底
         const merged = normalizeMathTypography(data.text, mode);
         return {
           text: merged.text,
@@ -260,7 +260,7 @@ function buildMultipartBody(params: {
   mode: string;
   pages: string;
 }): { body: Buffer; contentType: string } {
-  const boundary = `----VatreOcrBoundary${Date.now().toString(16)}`;
+  const boundary = `----VatraOcrBoundary${Date.now().toString(16)}`;
   const chunks: Buffer[] = [];
   const pushText = (s: string) => chunks.push(Buffer.from(s, "utf8"));
 
@@ -447,7 +447,7 @@ export async function executeShuyanqiaoOcrRepair(params: {
       ocrRepair,
       artifactTitle: "公式排版对照修复",
       output: [
-        `已完成题面与公式对照规整（引擎来源：${norm.source === "shuyanqiao" ? "18765 /api/normalize" : "Vatre 内置规则引擎"}）：`,
+        `已完成题面与公式对照规整（引擎来源：${norm.source === "shuyanqiao" ? "18765 /api/normalize" : "Vatra 内置规则引擎"}）：`,
         `- 规则命中：${Object.entries(norm.counts).map(([k, v]) => `${k}=${v}`).join("、") || "已符合规范"}`,
         ...(norm.warnings.length ? [`- 提示：${norm.warnings.join("；")}`] : []),
         "",
@@ -468,15 +468,15 @@ function assertSafeIdentifier(id: string, label: string): string {
 }
 
 export async function applyShuyanqiaoRepair(params: {
-  db: VatreDatabase;
+  db: VatraDatabase;
   sessionId: string;
   artifactId: string;
   repairedText: string;
   targetWriteback?: OcrRepairTargetWriteback;
 }): Promise<{
   ok: boolean;
-  artifact: ReturnType<VatreDatabase["listArtifacts"]>[number];
-  artifacts: ReturnType<VatreDatabase["listArtifacts"]>;
+  artifact: ReturnType<VatraDatabase["listArtifacts"]>[number];
+  artifacts: ReturnType<VatraDatabase["listArtifacts"]>;
   writtenTarget?: string;
   checkpoint?: WorkspaceCheckpoint;
 }> {
@@ -519,7 +519,7 @@ export async function applyShuyanqiaoRepair(params: {
         throw new Error(`目标 SQLite 题库不存在：${dbFile}`);
       }
       if (resolve(dbFile) === resolve(params.db.dbPath)) {
-        throw new Error("禁止通过修复接口直接覆写 Vatre 主数据库。");
+        throw new Error("禁止通过修复接口直接覆写 Vatra 主数据库。");
       }
       const backupDir = join(params.db.dataDir, "backups");
       mkdirSync(backupDir, { recursive: true });

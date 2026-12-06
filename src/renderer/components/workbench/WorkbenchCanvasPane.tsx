@@ -125,7 +125,6 @@ export const WorkbenchCanvasPane: React.FC<WorkbenchCanvasPaneProps> = ({
     const style = getComputedStyle(document.documentElement);
     const accent = style.getPropertyValue("--accent").trim() || "#254B85";
     const gold = style.getPropertyValue("--gold").trim() || "#B78327";
-    const muted = style.getPropertyValue("--text-muted").trim() || "#64748B";
     const hairline = style.getPropertyValue("--border-hairline").trim() || "rgba(15,23,42,0.12)";
     const textSecondary = style.getPropertyValue("--text-secondary").trim() || "#475569";
 

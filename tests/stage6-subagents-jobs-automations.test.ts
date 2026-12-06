@@ -5,7 +5,8 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { after, before, test } from "node:test";
 import type { ChatStreamEvent } from "../src/shared/protocol";
-import { computeNextAutomationRun, VatreDatabase } from "../src/backend/db";
+import { VatraDatabase } from "../src/backend/db";
+import { computeNextAutomationRun } from "../src/backend/db/row-mappers";
 import { createMemorySecretStore } from "../src/backend/keychain";
 import { dispatchRpc, type RpcContext } from "../src/backend/rpc-router";
 import { RunManager } from "../src/backend/run-manager";
@@ -13,10 +14,10 @@ import { RunManager } from "../src/backend/run-manager";
 const tmpRoot = join(process.cwd(), "开发维护", "运行残留", `test-stage6-${Date.now()}`);
 const wsDir = join(tmpRoot, "workspace");
 const projDir = join(tmpRoot, "auto-project");
-const dbPath = join(tmpRoot, "vatre-stage6.db");
+const dbPath = join(tmpRoot, "vatra-stage6.db");
 
 const secrets = createMemorySecretStore();
-let db: VatreDatabase;
+let db: VatraDatabase;
 let runs: RunManager;
 let ctx: RpcContext;
 let mockServer: http.Server;
@@ -421,7 +422,7 @@ before(async () => {
     });
   });
 
-  db = new VatreDatabase({ dbPath });
+  db = new VatraDatabase({ dbPath });
   runs = new RunManager(db, secrets);
   ctx = { db, secrets, runs };
 });
@@ -480,7 +481,7 @@ test("1. 阶段 6 SQLite 旧库无损迁移与自动化周期推演、收件箱�
   `);
   raw.close();
 
-  const migrated = new VatreDatabase({ dbPath: legacyDbPath });
+  const migrated = new VatraDatabase({ dbPath: legacyDbPath });
   try {
     const autos = migrated.listAutomations();
     assert.equal(autos.length, 1);

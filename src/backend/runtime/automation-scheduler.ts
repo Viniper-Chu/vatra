@@ -1,12 +1,13 @@
 import { randomUUID } from "node:crypto";
 import type { AutomationItem, AutomationRunItem, ChatMessage, ConnectionConfig } from "../../shared/protocol";
-import { computeNextAutomationRun, type VatreDatabase } from "../db";
+import type { VatraDatabase } from "../db";
+import { computeNextAutomationRun } from "../db/row-mappers";
 import type { SecretStore } from "../keychain";
 import { isLocalConnectionEndpoint } from "../net-policy";
 import type { ActiveRun } from "./runtime-helpers";
 
 export async function pickAutomationConnection(
-deps: { db: VatreDatabase; secrets: SecretStore; runningSessionIds: () => ReadonlySet<string> },
+deps: { db: VatraDatabase; secrets: SecretStore; runningSessionIds: () => ReadonlySet<string> },
 projectId: string | null): Promise<{
   connection: ConnectionConfig;
   modelId: string;
@@ -50,7 +51,7 @@ projectId: string | null): Promise<{
 }
 
 export interface AutomationSchedulerHost {
-db: VatreDatabase;
+db: VatraDatabase;
 secrets: SecretStore;
 activeRuns: Map<string, ActiveRun>;
 runningSessionIds(): ReadonlySet<string>;
@@ -68,7 +69,7 @@ host: AutomationSchedulerHost,
   run: AutomationRunItem;
   automations: AutomationItem[];
   automationRuns: AutomationRunItem[];
-  sessions: ReturnType<VatreDatabase["listSessions"]>;
+  sessions: ReturnType<VatraDatabase["listSessions"]>;
 } | null> {
   if (host.isDisposed()) return null;
   const auto = host.db.getAutomation(automationId);

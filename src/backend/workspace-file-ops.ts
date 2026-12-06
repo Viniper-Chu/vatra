@@ -3,9 +3,9 @@ import { existsSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, extname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { VatreRpcMap } from "../shared/protocol";
+import type { VatraRpcMap } from "../shared/protocol";
 import { previewWorkspaceOrLocalFile } from "./attachment-parser";
-import type { VatreDatabase } from "./db";
+import type { VatraDatabase } from "./db";
 import {
   ensureDefaultAgentWorkspace,
   isCredentialSecretPath,
@@ -15,10 +15,10 @@ import {
 } from "./workspace-tools";
 
 export function handleWorkspaceSearchFiles(
-  db: VatreDatabase,
+  db: VatraDatabase,
   runningIds: ReadonlySet<string>,
-  p: VatreRpcMap["workspace.searchFiles"]["params"],
-): VatreRpcMap["workspace.searchFiles"]["result"] {
+  p: VatraRpcMap["workspace.searchFiles"]["params"],
+): VatraRpcMap["workspace.searchFiles"]["result"] {
   let workspaceRoot: string | null = null;
   if (p.sessionId) {
     workspaceRoot = db.getSessionSummary(p.sessionId, runningIds)?.effectiveWorkspaceDir ?? null;
@@ -32,10 +32,10 @@ export function handleWorkspaceSearchFiles(
 }
 
 export async function handleWorkspaceFileAction(
-  db: VatreDatabase,
+  db: VatraDatabase,
   runningIds: ReadonlySet<string>,
-  p: VatreRpcMap["workspace.fileAction"]["params"],
-): Promise<VatreRpcMap["workspace.fileAction"]["result"]> {
+  p: VatraRpcMap["workspace.fileAction"]["params"],
+): Promise<VatraRpcMap["workspace.fileAction"]["result"]> {
   const summary = p.sessionId ? db.getSessionSummary(p.sessionId, runningIds) : undefined;
   const boundWorkspaceRoot =
     summary?.effectiveWorkspaceDir && existsSync(summary.effectiveWorkspaceDir)

@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import type { ToolSchemaDef } from "./providers/types";
 import { runPythonJson } from "./python-runner";
@@ -6,7 +6,7 @@ import { runPythonJson } from "./python-runner";
 export const MATH_GENERATE_PLOT_TOOL_DEF: ToolSchemaDef = {
   name: "math_generate_plot",
   description:
-    "vatre-math-solver 精确数学矢量配图引擎（Python + SymPy 1.14）：支持 function_2d（函数/导数/切线/渐近线/空心排除点/交点）、geometry_2d（平面几何/圆锥曲线/向量/直角弧角标注）、solid_3d（立体几何棱面斜二测/正交投影 + 重叠棱去重 + 可见实线/遮挡虚线），自动输出 SVG + PNG（可选 TikZ）并推送右侧工作台预览。",
+    "vatra-math-solver 精确数学矢量配图引擎（Python + SymPy 1.14）：支持 function_2d（函数/导数/切线/渐近线/空心排除点/交点）、geometry_2d（平面几何/圆锥曲线/向量/直角弧角标注）、solid_3d（立体几何棱面斜二测/正交投影 + 重叠棱去重 + 可见实线/遮挡虚线），自动输出 SVG + PNG（可选 TikZ）并推送右侧工作台预览。",
   inputSchema: {
     type: "object",
     properties: {

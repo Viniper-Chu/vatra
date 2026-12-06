@@ -12,12 +12,12 @@ import type {
   SessionSummary,
   TurnUsage,
 } from "../../shared/protocol";
-import type { VatreDatabase } from "../db";
+import type { VatraDatabase } from "../db";
 import { resolveLocalPolicy } from "../local-qwen-probe";
 import { executeMathSympySolve, MATH_SYMPY_SOLVE_TOOL_DEF } from "../math-solver";
 import { getProtocolAdapter } from "../providers";
 import { extractReferencedFiles } from "../workspace-tools";
-import { estimateTokens } from "./context-compactor";
+import { estimateTokens } from "./token-estimator";
 import { formatConnectionError, resolveModelLabel } from "./runtime-helpers";
 
 export function extractLastBoxed(text: string): string | null {
@@ -72,7 +72,7 @@ export function normalizeComparableAnswer(raw: string): string {
 
 export async function runBlindVerification(
 host: {
-  db: VatreDatabase;
+  db: VatraDatabase;
   activeBlindVerifications: Set<string>;
   resolveSessionExecutionTarget: (sessionId: string) => Promise<{
     session: SessionSummary;
@@ -174,7 +174,7 @@ host: {
   const controller = new AbortController();
   const mcpServers = host.db.listMcpServers();
   const mathSolverOn = mcpServers.some(
-    (s) => s.builtinId === "vatre-math-solver" && s.enabled,
+    (s) => s.builtinId === "vatra-math-solver" && s.enabled,
   );
   const blindTools = mathSolverOn ? [MATH_SYMPY_SOLVE_TOOL_DEF] : undefined;
   const blindSystemPrompt =

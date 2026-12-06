@@ -1180,3 +1180,221 @@ html[data-resolved-theme="dark"] .v-trace-ext-pill[data-tone="py"] {
   min-width: 0;
 }
 
+/* ---- 12 种 Agent 设计模式拓扑胶囊、ReAct 轨迹、质量闭环与三路 HITL ---- */
+.v-pattern-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 4px;
+}
+.v-pattern-pill,
+.v-pattern-pill-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  line-height: 1.45;
+  font-weight: 500;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+}
+.v-pattern-pill[data-tone="route"] {
+  background: var(--accent-soft);
+  border-color: transparent;
+  color: var(--accent);
+}
+.v-pattern-pill[data-tone="success"] {
+  background: var(--success-soft);
+  border-color: transparent;
+  color: var(--success);
+}
+.v-pattern-pill[data-tone="warn"] {
+  background: rgba(183, 131, 39, 0.14);
+  border-color: rgba(183, 131, 39, 0.25);
+  color: var(--gold);
+}
+.v-pattern-subtag {
+  padding: 0 4px;
+  border-radius: 4px;
+  font-size: 10px;
+  background: rgba(183, 131, 39, 0.18);
+  color: var(--gold);
+}
+.v-pattern-pill-btn[data-active="true"] {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.v-react-timeline {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-sidebar);
+  margin-bottom: 6px;
+}
+.v-react-step {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-bottom: 7px;
+  border-bottom: 1px solid var(--border-hairline);
+}
+.v-react-step:last-child {
+  padding-bottom: 0;
+  border-bottom: none;
+}
+.v-react-step-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+.v-react-step-index {
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.v-react-call-group {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.v-react-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+.v-react-tag {
+  flex-shrink: 0;
+  padding: 0 5px;
+  border-radius: 5px;
+  font-size: 10.5px;
+  font-weight: 600;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
+  color: var(--text-secondary);
+}
+.v-react-row[data-kind="act"] .v-react-tag {
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-color: transparent;
+}
+.v-react-row[data-kind="error"] .v-react-tag {
+  color: var(--danger);
+  background: var(--danger-soft);
+  border-color: transparent;
+}
+.v-react-text {
+  min-width: 0;
+  word-break: break-word;
+}
+.v-pattern-card,
+.v-memory-trace-strip {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.v-pattern-card-body {
+  margin-left: 4px;
+  padding: 8px 12px;
+  border-left: 2px solid var(--accent-soft);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.v-pattern-criteria-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.v-pattern-stage-row {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 6px 9px;
+  border-radius: 8px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-surface);
+}
+.v-pattern-stage-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.v-pattern-stage-badge {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+.v-pattern-stage-note,
+.v-pattern-stage-summary {
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+.v-pattern-issues {
+  margin: 2px 0 0 16px;
+  padding: 0;
+  font-size: 11.5px;
+  color: var(--danger);
+}
+.v-steps-revision-banner {
+  padding: 5px 9px;
+  border-radius: 7px;
+  font-size: 11.5px;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.v-steps-revision-banner[data-tone="warn"] {
+  background: rgba(183, 131, 39, 0.14);
+  color: var(--gold);
+}
+.v-steps-title-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+}
+.v-steps-deps,
+.v-steps-note {
+  padding: 1px 6px;
+  border-radius: 5px;
+  font-size: 10.5px;
+  background: var(--bg-sidebar);
+  border: 1px solid var(--border-hairline);
+  color: var(--text-muted);
+}
+.v-subagent-blackboard {
+  margin-top: 2px;
+}
+.v-approval-revise-box {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-top: 4px;
+}
+.v-approval-revise-input {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  padding: 5px 9px;
+  border-radius: 7px;
+  border: 1px solid var(--border-composer);
+  background: var(--bg-sidebar);
+}
+

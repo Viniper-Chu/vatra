@@ -7,15 +7,15 @@ import type {
   ApprovalDecision,
   ChatMessage,
   ConnectionConfig,
+  MultiAgentCollaborationTrace,
   PermissionMode,
-  SubagentRoleId,
   SubagentRunRecord,
   TurnUsage,
   WorkbenchArtifact,
   WorkspaceCheckpoint,
 } from "../shared/protocol";
 import type { TurnCheckpointCollector } from "./checkpoint-store";
-import type { VatreDatabase } from "./db";
+import type { VatraDatabase } from "./db";
 import type { BackgroundJobManager } from "./job-manager";
 import { JOB_LIST_TOOL_DEF, JOB_OUTPUT_TOOL_DEF } from "./job-manager";
 import { type ResolvedLocalPolicy } from "./local-qwen-probe";
@@ -27,7 +27,16 @@ import { executeOfficeDocumentTool, OFFICE_DOCUMENT_TOOL_DEF } from "./office-do
 import { getProtocolAdapter } from "./providers";
 import type { ToolSchemaDef } from "./providers/types";
 import { SEARCH_QUESTION_BANK_TOOL_DEF, searchLocalQuestionBank } from "./question-bank";
+import {
+  buildCollaborationTrace,
+  normalizeRole,
+  ROLE_META,
+  runMultiAgentCrossReview,
+  summarizeArgsSnippet,
+} from "./runtime/multi-agent-board";
+import { estimateTokens } from "./runtime/token-estimator";
 import { executeShuyanqiaoOcrRepair, SHUYANQIAO_OCR_REPAIR_TOOL_DEF } from "./shuyanqiao-bridge";
+import { isMutatingToolCall } from "./tools/tool-policy";
 import { executeWebFetch, executeWebSearch, WEB_FETCH_TOOL_DEF, WEB_SEARCH_TOOL_DEF } from "./web-tools";
 import {
   describeToolCall,
@@ -40,14 +49,22 @@ import {
 export const DELEGATE_SUBAGENTS_TOOL_DEF: ToolSchemaDef = {
   name: "delegate_subagents",
   description:
-    "将复杂多面任务拆解委派给多个专职子智能体协同完成（最多 4 个角色：researcher 调研、math_verifier 数学验算、coder 编写实现、reviewer 审校验收）。云端模型自动并发调度，本地单槽模型自动串行排队以守护 KV 缓存与显存。",
+    "将复杂多面任务拆解委派给多个专职子智能体协同完成（最多 4 个角色：planner 规划拆解、researcher 调研、math_verifier 数学验算、coder 编写实现、reviewer 审校验收）。支持 parallel 并行、sequential 顺序接力或 collaborative 共享黑板与集成交叉审查；异常分支自动重试一次并保留部分成功结果；主协调者可按波次动态追加委派。",
   inputSchema: {
     type: "object",
     properties: {
       mode: {
         type: "string",
-        enum: ["parallel", "sequential"],
-        description: "调度模式：parallel（默认，云端并发 / 本地自动单槽排队）或 sequential（前序结果传入后续角色）",
+        enum: ["parallel", "sequential", "collaborative"],
+        description: "调度模式：parallel（默认并发）、sequential（顺序接力）或 collaborative（共享上下文+交叉审查）",
+      },
+      sharedContext: {
+        type: "string",
+        description: "可选向全部子智能体广播的初始共享背景与公共约束",
+      },
+      crossReview: {
+        type: "boolean",
+        description: "是否在所有分支完成后由交叉审查员统一比对校验结论（collaborative 模式默认开启）",
       },
       tasks: {
         type: "array",
@@ -59,12 +76,12 @@ export const DELEGATE_SUBAGENTS_TOOL_DEF: ToolSchemaDef = {
           properties: {
             role: {
               type: "string",
-              enum: ["researcher", "math_verifier", "coder", "reviewer"],
+              enum: ["planner", "researcher", "math_verifier", "coder", "reviewer"],
               description: "角色分工",
             },
             title: { type: "string", description: "简短子任务标题（用于 UI 展示）" },
             prompt: { type: "string", description: "给该子智能体的明确任务指令与交付要求" },
-            readOnly: { type: "boolean", description: "是否强制只读（researcher / math_verifier / reviewer 始终只读）" },
+            readOnly: { type: "boolean", description: "是否强制只读（planner / researcher / math_verifier / reviewer 始终只读）" },
           },
           required: ["role", "title", "prompt"],
         },
@@ -74,46 +91,7 @@ export const DELEGATE_SUBAGENTS_TOOL_DEF: ToolSchemaDef = {
   },
 };
 
-const ROLE_META: Record<SubagentRoleId, { label: string; guidance: string; alwaysReadOnly: boolean }> = {
-  researcher: {
-    label: "调研员",
-    guidance: "你担任只读调研子智能体（Researcher）。请检索工作区代码、文档、本地题库或网络资料，给出带精确路径或出处依据的简明发现摘要，禁止尝试修改文件。",
-    alwaysReadOnly: true,
-  },
-  math_verifier: {
-    label: "数学验算员",
-    guidance: "你担任数学符号验算子智能体（Math Verifier）。请优先调用 math_sympy_solve 对导数、极值、方程根、不等式或立体几何坐标作精确符号/数值验证，结论清晰严谨。",
-    alwaysReadOnly: true,
-  },
-  coder: {
-    label: "执行编写员",
-    guidance: "你担任实现编写子智能体（Coder）。可在授权范围内创建或修改目标文件、编写文档与脚本，并主动运行轻量检查验证结果。",
-    alwaysReadOnly: false,
-  },
-  reviewer: {
-    label: "审校员",
-    guidance: "你担任质量审校子智能体（Reviewer）。请只读检查代码逻辑、边界条件或数学排版规范（可用 math_doc_manage lint_typography），给出可验证的审校结论，不直接改写文件。",
-    alwaysReadOnly: true,
-  },
-};
-
 const MAX_SUBAGENT_STEPS = 6;
-
-function approxTokens(text: string): number {
-  if (!text) return 0;
-  return Math.max(1, Math.round(text.length / 2.2));
-}
-
-function normalizeRole(raw: unknown): SubagentRoleId {
-  if (raw === "math_verifier" || raw === "coder" || raw === "reviewer") return raw;
-  return "researcher";
-}
-
-function summarizeArgsSnippet(name: string, args: Record<string, unknown>): string {
-  const hint =
-    args.path ?? args.filePath ?? args.pattern ?? args.expression ?? args.query ?? args.command ?? args.action ?? "";
-  return hint ? `${name}(${String(hint).slice(0, 36)})` : name;
-}
 
 export interface DelegateSubagentsParams {
   sessionId: string;
@@ -132,9 +110,11 @@ export interface DelegateSubagentsParams {
   collector?: TurnCheckpointCollector;
   approvedCategories?: Set<string>;
   signal: AbortSignal;
-  db: VatreDatabase;
+  db: VatraDatabase;
   jobManager: BackgroundJobManager;
   args: Record<string, unknown>;
+  waveNumber?: number;
+  existingRecords?: SubagentRunRecord[];
   requestApproval?: (opts: {
     toolName: AgentToolName;
     toolCallId: string;
@@ -142,8 +122,9 @@ export interface DelegateSubagentsParams {
     target: string;
     preview: string;
     riskLevel: "write" | "command" | "sensitive";
-  }) => Promise<ApprovalDecision>;
+  }) => Promise<{ decision: ApprovalDecision | "timeout"; feedback?: string }>;
   onSubagentUpdated?: (record: SubagentRunRecord) => void;
+  onMultiAgentUpdated?: (trace: MultiAgentCollaborationTrace) => void;
   onArtifactPublished?: (input: {
     kind: WorkbenchArtifact["kind"];
     title: string;
@@ -191,7 +172,15 @@ export async function executeDelegateSubagents(
     };
   }
 
-  const requestedMode = args.mode === "sequential" ? "sequential" : "parallel";
+  const requestedMode: MultiAgentCollaborationTrace["mode"] =
+    args.mode === "sequential"
+      ? "sequential"
+      : args.mode === "collaborative"
+        ? "collaborative"
+        : "parallel";
+  const wantCrossReview = Boolean(args.crossReview) || requestedMode === "collaborative";
+  const sharedContext = typeof args.sharedContext === "string" ? args.sharedContext.trim() : "";
+  const waveNumber = Math.max(1, params.waveNumber ?? 1);
   const isLocalSlot = isLocalConnectionEndpoint(connection);
   const effectiveConcurrency =
     requestedMode === "sequential" || isLocalSlot ? 1 : Math.min(3, rawTasks.length);
@@ -224,6 +213,7 @@ export async function executeDelegateSubagents(
       toolCallCount: 0,
       toolSummaries: [],
       outputSummary: "",
+      wave: waveNumber,
       startedAt: Date.now(),
     };
     return { record, role, meta, forcedReadOnly, title, prompt };
@@ -235,6 +225,15 @@ export async function executeDelegateSubagents(
 
   for (const spec of taskSpecs) {
     emitRecord(spec.record);
+  }
+
+  const sharedBoardList: string[] = sharedContext ? [`[初始共享上下文]\n${sharedContext}`] : [];
+  if (params.existingRecords?.length) {
+    const prevSummary = params.existingRecords
+      .filter((r) => r.status === "completed" && r.outputSummary.trim())
+      .map((r) => `- [第 ${r.wave ?? 1} 波 · ${r.roleLabel}] ${r.title}：${r.outputSummary.slice(0, 180)}`)
+      .join("\n");
+    if (prevSummary) sharedBoardList.push(`[前序波次成果]\n${prevSummary}`);
   }
 
   const runSingleSubagent = async (
@@ -278,10 +277,8 @@ export async function executeDelegateSubagents(
           JOB_OUTPUT_TOOL_DEF,
         ];
 
-    const priorContext =
-      priorSummaries.length > 0
-        ? `\n\n[前序子智能体结论供参考]\n${priorSummaries.join("\n\n")}`
-        : "";
+    const sharedText = [...sharedBoardList, ...priorSummaries].filter(Boolean).join("\n\n");
+    const priorContext = sharedText ? `\n\n[共享上下文与前序协作信息]\n${sharedText}` : "";
     const systemPrompt = [
       spec.meta.guidance,
       `当前工作区：${workspaceRoot}。${spec.forcedReadOnly ? "严格只读：不得写入/编辑文件或执行变更命令。" : "可在授权后读写工作区文件；如无必要勿执行无关破坏命令。"}`,
@@ -360,8 +357,8 @@ export async function executeDelegateSubagents(
 
         if (stepUsage || stepText || stepReason) {
           totalIn = stepUsage?.inputTokens || totalIn;
-          totalOut += stepUsage?.outputTokens || approxTokens(stepText);
-          totalReason += stepUsage?.reasoningTokens || approxTokens(stepReason);
+          totalOut += stepUsage?.outputTokens || estimateTokens(stepText);
+          totalReason += stepUsage?.reasoningTokens || estimateTokens(stepReason);
           totalCache = stepUsage?.cacheReadTokens || totalCache;
         }
 
@@ -397,6 +394,9 @@ export async function executeDelegateSubagents(
           if ((c.name as string) === "delegate_subagents") {
             outText = "子智能体禁止再次委派子智能体（防止递归风暴），请直接完成职责内工作。";
             isError = true;
+          } else if (spec.forcedReadOnly && isMutatingToolCall(c.name, parsed)) {
+            outText = `当前子智能体（${spec.meta.label}）处于只读约束，禁止执行写入/写盘或命令工具（${c.name}）。`;
+            isError = true;
           } else if (
             c.name === "list_files" ||
             c.name === "search_text" ||
@@ -405,11 +405,7 @@ export async function executeDelegateSubagents(
             c.name === "edit_file" ||
             c.name === "run_command"
           ) {
-            const isMutating = c.name === "write_file" || c.name === "edit_file" || c.name === "run_command";
-            if (spec.forcedReadOnly && isMutating) {
-              outText = `当前子智能体（${spec.meta.label}）处于只读约束，禁止执行 ${c.name}。`;
-              isError = true;
-            } else {
+            {
               const desc = describeToolCall(workspaceRoot, c.name, c.argsJson, Boolean(boundWorkspaceRoot));
               const cmd = c.name === "run_command" ? String(parsed.command ?? "") : undefined;
               let allowed = true;
@@ -418,7 +414,7 @@ export async function executeDelegateSubagents(
                 needsUserApproval(permissionMode, desc.riskLevel, cmd, approvedCategories)
               ) {
                 if (params.requestApproval) {
-                  const decision = await params.requestApproval({
+                  const resApproval = await params.requestApproval({
                     toolName: c.name,
                     toolCallId: c.id,
                     title: `[子智能体 ${spec.meta.label}] ${desc.title}`,
@@ -426,11 +422,18 @@ export async function executeDelegateSubagents(
                     preview: desc.preview,
                     riskLevel: desc.riskLevel,
                   });
-                  if (decision === "deny") {
+                  if (resApproval.decision === "deny" || resApproval.decision === "timeout") {
                     allowed = false;
-                    outText = "用户拒绝子智能体执行该修改或命令。";
+                    outText =
+                      resApproval.decision === "timeout"
+                        ? "人工审核超时，已安全终止子智能体该次操作。"
+                        : "用户拒绝子智能体执行该修改或命令。";
                     isError = true;
-                  } else if (decision === "approve_session") {
+                  } else if (resApproval.decision === "revise") {
+                    allowed = false;
+                    outText = `[人工审核：修改方案] 用户意见：「${resApproval.feedback || "请调整参数后再执行"}」。`;
+                    isError = true;
+                  } else if (resApproval.decision === "approve_session") {
                     approvedCategories?.add(desc.riskLevel);
                   }
                 } else {
@@ -481,77 +484,54 @@ export async function executeDelegateSubagents(
             outText = r.output;
             isError = Boolean(r.isError);
           } else if (c.name === "math_doc_manage") {
-            const action = String(parsed.action ?? "lint_typography");
-            if (spec.forcedReadOnly && action !== "lint_typography") {
-              outText = `只读子智能体仅允许 lint_typography，禁止执行 ${action}。`;
-              isError = true;
-            } else {
-              const r = await executeMathDocManage({
-                dataDir: db.dataDir,
-                workspaceRoot,
-                args: parsed,
-                signal,
+            const r = await executeMathDocManage({
+              dataDir: db.dataDir,
+              workspaceRoot,
+              args: parsed,
+              signal,
+            });
+            outText = r.output;
+            isError = !r.ok;
+            if (r.ok && r.docBundle && params.onArtifactPublished) {
+              const firstEd = r.docBundle.editions[0];
+              params.onArtifactPublished({
+                kind: "doc-bundle",
+                title: r.bundleTitle || "师生双版讲义",
+                content: r.output,
+                meta: {
+                  filePath: firstEd?.pdfPath || firstEd?.docxPath,
+                  docBundle: r.docBundle,
+                },
               });
-              outText = r.output;
-              isError = !r.ok;
-              if (r.ok && r.docBundle && params.onArtifactPublished) {
-                const firstEd = r.docBundle.editions[0];
-                params.onArtifactPublished({
-                  kind: "doc-bundle",
-                  title: r.bundleTitle || "师生双版讲义",
-                  content: r.output,
-                  meta: {
-                    filePath: firstEd?.pdfPath || firstEd?.docxPath,
-                    docBundle: r.docBundle,
-                  },
-                });
-              }
             }
           } else if (c.name === "math_generate_plot") {
-            if (spec.forcedReadOnly) {
-              outText = "只读子智能体禁止生成绘图写盘文件。";
-              isError = true;
-            } else {
-              const r = await executeMathGeneratePlot({ workspaceRoot, args: parsed, signal });
-              outText = r.output;
-              isError = !r.ok;
-              if (r.ok && r.svgContent && params.onArtifactPublished) {
-                params.onArtifactPublished({
-                  kind: "svg",
-                  title: r.title || "数学矢量配图",
-                  content: r.svgContent,
-                  meta: {
-                    ...(r.pngPath ? { filePath: r.pngPath } : r.svgPath ? { filePath: r.svgPath } : {}),
-                  },
-                });
-              }
+            const r = await executeMathGeneratePlot({ workspaceRoot, args: parsed, signal });
+            outText = r.output;
+            isError = !r.ok;
+            if (r.ok && r.svgContent && params.onArtifactPublished) {
+              params.onArtifactPublished({
+                kind: "svg",
+                title: r.title || "数学矢量配图",
+                content: r.svgContent,
+                meta: {
+                  ...(r.pngPath ? { filePath: r.pngPath } : r.svgPath ? { filePath: r.svgPath } : {}),
+                },
+              });
             }
           } else if (c.name === "office_document_tool") {
-            const action = String(parsed.action ?? "inspect_document");
-            if (spec.forcedReadOnly && (action === "create_docx" || action === "create_xlsx")) {
-              outText = `只读子智能体禁止执行 ${action}。`;
-              isError = true;
-            } else {
-              const r = await executeOfficeDocumentTool({ workspaceRoot, args: parsed, signal });
-              outText = r.output;
-              isError = !r.ok;
-            }
+            const r = await executeOfficeDocumentTool({ workspaceRoot, args: parsed, signal });
+            outText = r.output;
+            isError = !r.ok;
           } else if (c.name === "shuyanqiao_ocr_repair") {
-            const action = String(parsed.action ?? "health");
-            if (spec.forcedReadOnly && action === "ocr_and_normalize") {
-              outText = "只读子智能体仅允许 health / repair_text，禁止落盘裁图。";
-              isError = true;
-            } else {
-              const srv = db.listMcpServers().find((s) => s.builtinId === "vatre-shuyanqiao");
-              const r = await executeShuyanqiaoOcrRepair({
-                workspaceRoot,
-                endpointUrl: srv?.url,
-                args: parsed,
-                signal,
-              });
-              outText = r.output;
-              isError = !r.ok;
-            }
+            const srv = db.listMcpServers().find((s) => s.builtinId === "vatra-shuyanqiao");
+            const r = await executeShuyanqiaoOcrRepair({
+              workspaceRoot,
+              endpointUrl: srv?.url,
+              args: parsed,
+              signal,
+            });
+            outText = r.output;
+            isError = !r.ok;
           } else if (c.name === "job_list") {
             const jobs = jobManager.listJobs(parsed.allSessions ? undefined : sessionId);
             outText = JSON.stringify(jobs, null, 2);
@@ -616,11 +596,19 @@ export async function executeDelegateSubagents(
     }
   };
 
+  const runWithRetry = async (spec: (typeof taskSpecs)[number], priorSummaries: string[]) => {
+    await runSingleSubagent(spec, priorSummaries);
+    if (spec.record.status === "error" && !signal.aborted) {
+      spec.record.retried = true;
+      await runSingleSubagent(spec, priorSummaries);
+    }
+  };
+
   if (effectiveConcurrency === 1) {
     const collectedPrior: string[] = [];
     for (const spec of taskSpecs) {
-      await runSingleSubagent(spec, requestedMode === "sequential" ? collectedPrior : []);
-      if (spec.record.outputSummary) {
+      await runWithRetry(spec, requestedMode === "sequential" || requestedMode === "collaborative" ? collectedPrior : []);
+      if (spec.record.status === "completed" && spec.record.outputSummary) {
         collectedPrior.push(`### ${spec.record.roleLabel}（${spec.record.title}）\n${spec.record.outputSummary}`);
       }
     }
@@ -629,27 +617,61 @@ export async function executeDelegateSubagents(
     const workers = Array.from({ length: effectiveConcurrency }, async () => {
       while (cursor < taskSpecs.length) {
         const idx = cursor++;
-        await runSingleSubagent(taskSpecs[idx]!, []);
+        await runWithRetry(taskSpecs[idx]!, []);
       }
     });
     await Promise.all(workers);
   }
 
   const finalRecords = taskSpecs.map((s) => s.record);
+  const allSessionRecords = [...(params.existingRecords ?? []), ...finalRecords];
+  let crossReviewSummary: string | undefined;
+  if (wantCrossReview && !signal.aborted) {
+    try {
+      crossReviewSummary = await runMultiAgentCrossReview({
+        db,
+        sessionId,
+        assistantMessageId,
+        parentPhase,
+        connection,
+        apiKey,
+        modelId,
+        reasoningEffort,
+        records: allSessionRecords,
+        signal,
+      });
+    } catch {
+      // 交叉审查异常不影响既有子分支交付
+    }
+  }
+
+  const collabTrace = buildCollaborationTrace({
+    mode: requestedMode,
+    concurrency: effectiveConcurrency,
+    waves: waveNumber,
+    records: allSessionRecords,
+    crossReviewSummary,
+  });
+  params.onMultiAgentUpdated?.(collabTrace);
+
   const completedCount = finalRecords.filter((r) => r.status === "completed").length;
   const dispatchNote = isLocalSlot
     ? "本地单槽自适应串行排队"
     : requestedMode === "sequential"
       ? "顺序接力"
-      : `云端并发 (${effectiveConcurrency} 槽)`;
+      : requestedMode === "collaborative"
+        ? `协同共享 (${effectiveConcurrency} 槽)`
+        : `云端并发 (${effectiveConcurrency} 槽)`;
 
   const output = [
-    `多子智能体协同完成 ${completedCount}/${finalRecords.length} 项角色任务（调度方式：${dispatchNote}）：`,
+    `多子智能体第 ${waveNumber} 波完成 ${completedCount}/${finalRecords.length} 项角色任务（调度方式：${dispatchNote}）：`,
+    ...(collabTrace.partialFailureNote ? [`[部分失败容错提示] ${collabTrace.partialFailureNote}`] : []),
     "",
     ...finalRecords.map(
       (r, idx) =>
-        `### ${idx + 1}. [${r.roleLabel}] ${r.title} (${r.status} / 工具调用 ${r.toolCallCount} 次)\n${r.outputSummary}`,
+        `### ${idx + 1}. [${r.roleLabel}] ${r.title} (${r.status}${r.retried ? "/已自动重试" : ""} / 工具调用 ${r.toolCallCount} 次)\n${r.outputSummary}`,
     ),
+    ...(crossReviewSummary ? ["", "### 集成与交叉审查结论", crossReviewSummary] : []),
   ].join("\n");
 
   return {

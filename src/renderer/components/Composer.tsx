@@ -2,7 +2,6 @@ import React, { useEffect, useRef, useState } from "react";
 import {
   REASONING_EFFORT_LABELS,
   type ModelDescriptor,
-  type ReasoningEffort,
 } from "../../shared/model-presets";
 import {
   PERMISSION_MODES,
@@ -12,10 +11,12 @@ import {
   type ChatMessage,
   type ConnectionConfig,
   type CustomSlashCommandItem,
+  type DraftModelConfig,
   type LocalModelStatus,
   type ModelCombo,
   type PermissionMode,
   type QueuedMessage,
+  type SettingsTab,
   type VoiceTranscribeResult,
   type WorkflowMode,
   type WorkspaceFileItem,
@@ -35,7 +36,6 @@ import {
 } from "./composer/ComposerPopovers";
 import { ContextTelemetry } from "./ContextTelemetry";
 import { FullAccessConfirmModal } from "./FullAccessConfirmModal";
-import type { SettingsTab } from "./SettingsModal";
 import { startWavRecording, type WavRecorderSession } from "../lib/wav-recorder";
 import {
   AlertTriangleIcon,
@@ -44,7 +44,6 @@ import {
   ChevronDownIcon,
   CloseIcon,
   CompassPlanIcon,
-  FileTextIcon,
   FolderIcon,
   GrillChatIcon,
   MicIcon,
@@ -57,20 +56,6 @@ import {
   StopSquareIcon,
   TargetGoalIcon,
 } from "./Icons";
-
-export interface DraftModelConfig {
-  comboId: string | null;
-  connectionId: string;
-  modelId: string;
-  reasoningEffort: ReasoningEffort;
-  dualModelEnabled: boolean;
-  plannerConnectionId: string;
-  plannerModelId: string;
-  plannerReasoningEffort: ReasoningEffort;
-  executorConnectionId: string;
-  executorModelId: string;
-  executorReasoningEffort: ReasoningEffort;
-}
 
 interface ComposerProps {
   connections: ConnectionConfig[];

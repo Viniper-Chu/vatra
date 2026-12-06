@@ -1,0 +1,24 @@
+<svg width="512" height="512" viewBox="0 0 512 512" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="vatraPlate" x1="256" y1="50" x2="256" y2="462" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" />
+      <stop offset="100%" stop-color="#F1F5FB" />
+    </linearGradient>
+    <linearGradient id="vatraIndigo" x1="120" y1="120" x2="392" y2="412" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#193464" />
+      <stop offset="52%" stop-color="#254B85" />
+      <stop offset="100%" stop-color="#3E74EA" />
+    </linearGradient>
+    <linearGradient id="vatraCobalt" x1="180" y1="120" x2="360" y2="290" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#2B5AA8" />
+      <stop offset="100%" stop-color="#6094F6" />
+    </linearGradient>
+  </defs>
+  <rect x="50" y="50" width="412" height="412" rx="94" fill="url(#vatraPlate)" />
+  <rect x="51" y="51" width="410" height="410" rx="93" stroke="#0F172A" stroke-opacity="0.09" stroke-width="2" />
+  <g transform="translate(106, 106) scale(4.6875)">
+    <path fill="url(#vatraIndigo)" fill-rule="nonzero" d="M 6.8 16.2 C 6.3 14.9, 9.4 12.1, 11.4 12.4 C 13.8 12.8, 15.6 15.8, 18.2 21.0 C 21.8 28.4, 25.6 35.8, 29.8 41.8 C 30.6 42.9, 31.6 42.9, 32.4 41.6 C 36.8 34.4, 42.6 25.0, 50.8 14.8 C 52.8 12.3, 54.5 10.4, 55.9 9.7 C 56.9 9.2, 58.3 10.2, 57.9 11.3 C 57.1 13.5, 54.6 17.5, 51.4 22.8 C 45.2 33.1, 39.2 43.4, 33.4 51.8 C 31.8 54.1, 29.8 54.9, 27.9 54.3 C 26.2 53.7, 24.8 51.8, 23.1 48.6 C 18.4 39.6, 13.2 29.0, 7.6 18.2 C 7.1 17.2, 7.0 16.7, 6.8 16.2 Z" />
+    <path fill="url(#vatraCobalt)" fill-rule="nonzero" d="M 21.2 13.4 C 21.0 12.1, 23.5 10.6, 25.2 11.2 C 26.8 11.8, 28.0 14.2, 29.5 17.8 C 30.8 20.9, 31.8 24.4, 32.4 27.6 C 32.6 28.9, 31.6 29.8, 30.5 29.3 C 29.2 28.7, 27.8 26.8, 26.0 23.4 C 24.1 19.8, 22.2 16.2, 21.4 14.3 C 21.3 13.9, 21.2 13.6, 21.2 13.4 Z" />
+    <path fill="url(#vatraCobalt)" fill-rule="nonzero" d="M 35.2 27.9 C 35.8 25.6, 37.8 21.3, 40.1 17.1 C 41.9 13.8, 43.6 11.5, 44.8 10.8 C 45.6 10.4, 46.6 11.1, 46.2 12.1 C 45.5 13.8, 43.9 16.7, 42.0 20.0 C 39.9 23.5, 38.0 26.7, 36.7 28.7 C 35.9 29.7, 34.8 29.1, 35.2 27.9 Z" />
+  </g>
+</svg>

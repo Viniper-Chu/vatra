@@ -5,11 +5,11 @@ import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const rootDir = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const productName = "Vatre";
-const appBundleId = "app.vatre.desktop";
+const productName = "Vatra";
+const appBundleId = "app.vatra.desktop";
 
 if (process.platform !== "darwin" || process.arch !== "arm64") {
-  throw new Error("Vatre macOS 打包目前仅支持 Apple Silicon (darwin arm64)。");
+  throw new Error("Vatra macOS 打包目前仅支持 Apple Silicon (darwin arm64)。");
 }
 
 function run(command, args, options = {}) {
@@ -38,7 +38,7 @@ for (const reqFile of [
   join(rootDir, "dist", "main", "main.js"),
   join(rootDir, "dist", "backend", "server.js"),
   join(rootDir, "dist", "renderer", "index.html"),
-  join(rootDir, "dist", "icons", "Vatre.icns"),
+  join(rootDir, "dist", "icons", "Vatra.icns"),
 ]) {
   if (!existsSync(reqFile)) {
     throw new Error(`缺少构建产物 ${reqFile}，请先执行 npm run build。`);
@@ -72,7 +72,7 @@ await writeFile(
   join(appPayloadDir, "package.json"),
   `${JSON.stringify(
     {
-      name: "vatre",
+      name: "vatra",
       version: pkgMeta.version,
       private: true,
       description: pkgMeta.description,
@@ -84,7 +84,7 @@ await writeFile(
   "utf8",
 );
 
-await cp(join(rootDir, "dist", "icons", "Vatre.icns"), join(resourcesDir, "Vatre.icns"));
+await cp(join(rootDir, "dist", "icons", "Vatra.icns"), join(resourcesDir, "Vatra.icns"));
 
 const plistPath = join(contentsDir, "Info.plist");
 const plistUpdates = {
@@ -94,10 +94,10 @@ const plistUpdates = {
   CFBundleExecutable: productName,
   CFBundleShortVersionString: String(pkgMeta.version),
   CFBundleVersion: String(pkgMeta.version),
-  CFBundleIconFile: "Vatre.icns",
+  CFBundleIconFile: "Vatra.icns",
   LSApplicationCategoryType: "public.app-category.productivity",
-  NSHumanReadableCopyright: "Vatre Desktop Workspace",
-  NSMicrophoneUsageDescription: "Vatre 使用麦克风进行本地离线 Whisper 中文语音输入（音频仅在本机识别，不上传任何服务器）。",
+  NSHumanReadableCopyright: "Vatra Desktop Workspace",
+  NSMicrophoneUsageDescription: "Vatra 使用麦克风进行本地离线 Whisper 中文语音输入（音频仅在本机识别，不上传任何服务器）。",
 };
 
 for (const [key, value] of Object.entries(plistUpdates)) {
@@ -138,11 +138,11 @@ function collectSigningTargets(rootBundle) {
   return targets;
 }
 
-const signingIdentity = String(process.env.VATRE_MACOS_SIGNING_IDENTITY || "-").trim() || "-";
+const signingIdentity = String(process.env.VATRA_MACOS_SIGNING_IDENTITY || "-").trim() || "-";
 const targets = collectSigningTargets(appPath);
 for (let i = 0; i < targets.length; i++) {
   const t = targets[i];
-  process.stdout.write(`[macOS signing ${i + 1}/${targets.length}] ${relative(appPath, t) || "Vatre.app"}\n`);
+  process.stdout.write(`[macOS signing ${i + 1}/${targets.length}] ${relative(appPath, t) || "Vatra.app"}\n`);
   run("/usr/bin/codesign", ["--force", "--sign", signingIdentity, "--timestamp=none", t]);
 }
 
@@ -151,7 +151,7 @@ const requirementOut = run("/usr/bin/codesign", ["-d", "-r-", appPath]);
 const designatedRequirement = requirementOut.match(/^(?:#\s*)?designated => (.+)$/mu)?.[1] ?? "adhoc";
 
 const manifest = {
-  status: "VATRE_MACOS_PACKAGE_READY",
+  status: "VATRA_MACOS_PACKAGE_READY",
   product: productName,
   appId: appBundleId,
   version: String(pkgMeta.version),

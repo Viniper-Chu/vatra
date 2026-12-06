@@ -1,7 +1,17 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import type { BranchSiblingInfo } from "../../../shared/branch-tree";
-import { baseFileName, fileExtBadge, isImagePath } from "../../../shared/path-utils";
-import type { ApprovalDecision, PendingToolApproval, PlanHandoffRecord, SubagentRunRecord, TaskStepItem, ThinkingSegment, ToolCallRecord, WorkspaceCheckpoint } from "../../../shared/protocol";
+import { baseFileName, fileExtBadge, isImagePath, safeJsonParseObj } from "../../../shared/path-utils";
+import type {
+  ApprovalDecision,
+  MultiAgentCollaborationTrace,
+  PendingToolApproval,
+  PlanHandoffRecord,
+  SubagentRunRecord,
+  TaskStepItem,
+  ThinkingSegment,
+  ToolCallRecord,
+  WorkspaceCheckpoint,
+} from "../../../shared/protocol";
 import { renderMarkdownHtml } from "../../lib/markdown";
 import { openContextMenu, type ContextMenuItem } from "../ContextMenu";
 import { ArrowRightMiniIcon, AsymmetricInfinityMark, BookOpenIcon, ChevronIcon, ChevronLeftIcon, ChevronRightIcon, CodeOpenIcon, CopyIcon, ExternalOpenIcon, FileTextIcon, FolderIcon, FolderOpenIcon, HistoryUndoIcon, ImageFileIcon, MathDifferentialIcon, OpenInPanelIcon, SearchGlassIcon, ShieldIcon, SplitModelIcon, StepDoneCircleIcon, StepFailedCircleIcon, StepPendingCircleIcon, TerminalIcon } from "../Icons";
@@ -355,17 +365,6 @@ export const FileTypeGlyph: React.FC<{ filePath: string }> = ({ filePath }) => {
   return <FileTextIcon size={12} />;
 };
 
-export function parseArgsFallback(argsJson: string): Record<string, unknown> {
-  try {
-    const parsed = JSON.parse(argsJson || "{}");
-    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
-      ? (parsed as Record<string, unknown>)
-      : {};
-  } catch {
-    return {};
-  }
-}
-
 export const ToolCallsBlock: React.FC<{
   toolCalls: ToolCallRecord[];
   userImageCount?: number;
@@ -472,7 +471,7 @@ export const ToolCallsBlock: React.FC<{
       {expanded ? (
         <div className="v-trace-list">
           {toolCalls.map((tc) => {
-            const parsedArgs = !tc.filePath || !tc.searchQuery ? parseArgsFallback(tc.argsJson) : null;
+            const parsedArgs = !tc.filePath || !tc.searchQuery ? safeJsonParseObj(tc.argsJson) : null;
             const filePath =
               tc.filePath ||
               (typeof parsedArgs?.path === "string" ? parsedArgs.path : "") ||
@@ -711,10 +710,11 @@ export const ToolCallsBlock: React.FC<{
 
 export const TaskStepsBlock: React.FC<{
   steps: TaskStepItem[];
+  planRevisions?: Array<{ revision: number; reason: string; updatedAt: number }>;
   isStreaming: boolean;
   createdAt: number;
   updatedAt: number;
-}> = ({ steps, isStreaming, createdAt, updatedAt }) => {
+}> = ({ steps, planRevisions, isStreaming, createdAt, updatedAt }) => {
   const hasActive = steps.some((s) => s.status === "in_progress" || s.status === "pending");
   const [expanded, setExpanded] = useState<boolean>(() => isStreaming || hasActive);
   const [userToggled, setUserToggled] = useState(false);
@@ -769,12 +769,17 @@ export const TaskStepsBlock: React.FC<{
 
       {expanded ? (
         <div className="v-steps-card">
+          {planRevisions && planRevisions.length > 0 ? (
+            <div className="v-steps-revision-banner">
+              计划已根据执行反馈动态调整 {planRevisions.length} 次：{planRevisions[planRevisions.length - 1]!.reason}
+            </div>
+          ) : null}
           {steps.map((step) => (
             <div
               key={step.id}
               className="v-steps-row"
               data-status={step.status}
-              data-tip={step.title}
+              data-tip={step.note ? `${step.title} (${step.note})` : step.title}
             >
               <span className="v-steps-icon" aria-hidden="true">
                 {step.status === "done" ? (
@@ -789,7 +794,13 @@ export const TaskStepsBlock: React.FC<{
                   <StepPendingCircleIcon size={16} />
                 )}
               </span>
-              <span className="v-steps-title">{step.title}</span>
+              <span className="v-steps-title-wrap">
+                <span className="v-steps-title">{step.title}</span>
+                {step.dependsOn?.length ? (
+                  <span className="v-steps-deps v-tabular">依赖 {step.dependsOn.join(", ")}</span>
+                ) : null}
+                {step.note ? <span className="v-steps-note">{step.note}</span> : null}
+              </span>
             </div>
           ))}
         </div>
@@ -808,15 +819,20 @@ const SUBAGENT_STATUS_LABELS: Record<SubagentRunRecord["status"], string> = {
 
 export const SubagentBoard: React.FC<{
   runs: SubagentRunRecord[];
+  multiAgent?: MultiAgentCollaborationTrace;
   isStreaming: boolean;
-}> = ({ runs, isStreaming }) => {
+}> = ({ runs, multiAgent, isStreaming }) => {
   const [expanded, setExpanded] = useState(true);
   const [openSummaries, setOpenSummaries] = useState<Record<string, boolean>>({});
+  const [boardOpen, setBoardOpen] = useState(false);
   if (runs.length === 0) return null;
 
   const doneCount = runs.filter((r) => r.status === "completed").length;
   const activeCount = runs.filter((r) => r.status === "running" || r.status === "queued").length;
   const running = isStreaming && activeCount > 0;
+  const hasBlackboard = Boolean(
+    multiAgent && (multiAgent.sharedBlackboard.length > 0 || multiAgent.crossReviewSummary),
+  );
 
   return (
     <div className="v-subagent-board">
@@ -831,11 +847,17 @@ export const SubagentBoard: React.FC<{
           {running
             ? `多子智能体协同中 (${doneCount}/${runs.length} 完成)`
             : `多子智能体协同已完成 (${doneCount}/${runs.length})`}
+          {multiAgent && multiAgent.waves > 1 ? ` - 第 ${multiAgent.waves} 波` : ""}
         </span>
       </button>
 
       {expanded ? (
         <div className="v-subagent-list">
+          {multiAgent?.partialFailureNote ? (
+            <div className="v-steps-revision-banner" data-tone="warn">
+              {multiAgent.partialFailureNote}
+            </div>
+          ) : null}
           {runs.map((r) => {
             const hasSummary = Boolean(r.outputSummary?.trim());
             const isOpen = openSummaries[r.id] ?? r.status === "completed";
@@ -845,6 +867,10 @@ export const SubagentBoard: React.FC<{
                   <div style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0, flex: 1 }}>
                     <span className="v-subagent-role-badge">{r.roleLabel}</span>
                     {r.readOnly ? <span className="v-subagent-readonly-tag">只读</span> : null}
+                    {(r.wave ?? 1) > 1 ? (
+                      <span className="v-subagent-readonly-tag v-tabular">第 {r.wave} 波</span>
+                    ) : null}
+                    {r.retried ? <span className="v-subagent-readonly-tag">已自动重试</span> : null}
                     <span className="v-subagent-title" title={r.title}>
                       {r.title}
                     </span>
@@ -862,9 +888,9 @@ export const SubagentBoard: React.FC<{
                   </div>
                 </div>
 
-                {r.toolSummaries.length > 0 ? (
+                {(r.toolSummaries?.length ?? 0) > 0 ? (
                   <div className="v-subagent-tools">
-                    {r.toolSummaries.slice(-4).map((t, i) => (
+                    {(r.toolSummaries ?? []).slice(-4).map((t, i) => (
                       <span key={i} className="v-mcp-tool-pill">
                         {t}
                       </span>
@@ -896,6 +922,35 @@ export const SubagentBoard: React.FC<{
               </div>
             );
           })}
+          {hasBlackboard && multiAgent ? (
+            <div className="v-subagent-blackboard">
+              <button
+                type="button"
+                className="v-ghost-btn"
+                style={{ padding: "2px 6px", fontSize: 11.5, color: "var(--text-muted)" }}
+                onClick={() => setBoardOpen((v) => !v)}
+              >
+                <ChevronIcon size={10} rotated={boardOpen} />
+                <span>
+                  {boardOpen ? "收起共享上下文与交叉审查" : "查看共享上下文与交叉审查"}
+                </span>
+              </button>
+              {boardOpen ? (
+                <div className="v-pattern-card-body">
+                  {multiAgent.sharedBlackboard.map((b, i) => (
+                    <div key={i} className="v-pattern-stage-summary">
+                      [{b.roleLabel}] {b.title}：{b.summary}
+                    </div>
+                  ))}
+                  {multiAgent.crossReviewSummary ? (
+                    <div className="v-pattern-stage-note">
+                      集成与交叉审查：{multiAgent.crossReviewSummary}
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
+            </div>
+          ) : null}
         </div>
       ) : null}
     </div>
@@ -904,14 +959,16 @@ export const SubagentBoard: React.FC<{
 
 export const ApprovalCard: React.FC<{
   approval: PendingToolApproval;
-  onRespond: (approvalId: string, decision: ApprovalDecision) => Promise<void>;
+  onRespond: (approvalId: string, decision: ApprovalDecision, feedback?: string) => Promise<void>;
 }> = ({ approval, onRespond }) => {
   const [submitting, setSubmitting] = useState(false);
+  const [revising, setRevising] = useState(false);
+  const [feedbackDraft, setFeedbackDraft] = useState("");
 
-  const act = async (decision: ApprovalDecision) => {
+  const act = async (decision: ApprovalDecision, feedback?: string) => {
     setSubmitting(true);
     try {
-      await onRespond(approval.id, decision);
+      await onRespond(approval.id, decision, feedback);
     } finally {
       setSubmitting(false);
     }
@@ -929,6 +986,44 @@ export const ApprovalCard: React.FC<{
         </span>
       </div>
       <pre className="v-approval-preview v-scroll">{approval.preview}</pre>
+
+      {revising ? (
+        <div className="v-approval-revise-box">
+          <input
+            type="text"
+            className="v-row-input v-approval-revise-input"
+            value={feedbackDraft}
+            placeholder="输入修改要求或参数调整意见，发回 Vatra 调整后再审核…"
+            disabled={submitting}
+            onChange={(e) => setFeedbackDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && feedbackDraft.trim() && !submitting) {
+                e.preventDefault();
+                void act("revise", feedbackDraft);
+              }
+            }}
+          />
+          <button
+            type="button"
+            className="v-ghost-btn"
+            style={{ padding: "5px 10px", fontSize: 12 }}
+            disabled={submitting}
+            onClick={() => setRevising(false)}
+          >
+            取消
+          </button>
+          <button
+            type="button"
+            className="v-primary-btn"
+            style={{ padding: "5px 12px", fontSize: 12 }}
+            disabled={submitting || !feedbackDraft.trim()}
+            onClick={() => void act("revise", feedbackDraft)}
+          >
+            发回修改
+          </button>
+        </div>
+      ) : null}
+
       <div className="v-approval-actions">
         <button
           type="button"
@@ -938,6 +1033,15 @@ export const ApprovalCard: React.FC<{
           onClick={() => void act("deny")}
         >
           拒绝
+        </button>
+        <button
+          type="button"
+          className="v-ghost-btn"
+          style={{ padding: "5px 11px", fontSize: 12.5 }}
+          disabled={submitting}
+          onClick={() => setRevising((v) => !v)}
+        >
+          修改方案
         </button>
         <button
           type="button"

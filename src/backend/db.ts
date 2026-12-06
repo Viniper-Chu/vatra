@@ -4,29 +4,19 @@ import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { resolveBranchView } from "../shared/branch-tree";
 import { safeJsonParse } from "../shared/path-utils";
-import { VENDOR_PRESETS, type ModelDescriptor, type ProviderProtocol, type ReasoningEffort, type VendorPresetId } from "../shared/model-presets";
+import type { ReasoningEffort } from "../shared/model-presets";
 import {
-  PERMISSION_MODES,
-  type AgentPhase,
-  type AgentStepRecord,
   type AppSettings,
   type ArtifactKind,
-  type AutomationFrequency,
   type AutomationItem,
   type AutomationRunItem,
   type BlindVerificationRecord,
-  type ChatAttachment,
-  type ChatFontScale,
   type ChatMessage,
-  type CheckpointFileSummary,
-  type CompletedQuestionRecord,
   type ConnectionConfig,
   type ConnectionSaveInput,
   type McpServerConfig,
-  type McpTransport,
   type ModelCombo,
   type PermissionMode,
-  type PlanHandoffRecord,
   type ProjectIconKind,
   type ProjectSummary,
   type QueuedMessage,
@@ -34,24 +24,16 @@ import {
   type SessionGoalState,
   type SessionSearchHit,
   type SessionSummary,
-  type SidebarSortMode,
   type SubagentRunRecord,
-  type TaskStepItem,
   type ThemeMode,
-  type ThinkingSegment,
-  type ToolCallRecord,
-  type TurnUsage,
+  type TurnPatternTrace,
   type UsageAnalyticsSummary,
-  type UsageDailyBucket,
-  type UsageModelRow,
-  type UsagePhaseBreakdown,
   type UsageRangeKey,
   type WorkbenchArtifact,
   type WorkbenchArtifactMeta,
   type WorkflowMode,
   type WorkspaceCheckpoint,
 } from "../shared/protocol";
-import { REASONING_EFFORTS } from "../shared/model-presets";
 import {
   deleteAutomationRunSql,
   deleteAutomationSql,
@@ -100,10 +82,8 @@ import {
   searchSessionsSql,
   upsertCheckpointSql,
 } from "./db/usage-and-checkpoints";
-export { computeNextAutomationRun } from "./db/row-mappers";
-export type { StoredFileSnapshot } from "./db/row-mappers";
 
-export interface VatreDatabaseOptions {
+export interface VatraDatabaseOptions {
   dbPath: string;
 }
 
@@ -112,20 +92,20 @@ export interface InterruptedBootRecord {
   assistantMessageId: string;
 }
 
-export function defaultDataDir(appName = "Vatre"): string {
+export function defaultDataDir(appName = "Vatra"): string {
   if (process.platform === "darwin") {
     return join(process.env.HOME || "", "Library", "Application Support", appName);
   }
   return join(process.env.APPDATA || process.env.HOME || ".", appName);
 }
 
-export class VatreDatabase {
+export class VatraDatabase {
   readonly db: DatabaseSync;
   readonly dbPath: string;
   readonly dataDir: string;
   readonly interruptedOnBoot: InterruptedBootRecord[] = [];
 
-  constructor(options: VatreDatabaseOptions) {
+  constructor(options: VatraDatabaseOptions) {
     this.dbPath = options.dbPath;
     this.dataDir = dirname(options.dbPath);
     mkdirSync(this.dataDir, { recursive: true });
@@ -169,7 +149,7 @@ export class VatreDatabase {
       questionBankDirs: safeJsonParse<string[]>(row?.question_bank_dirs_json, []).filter(
         (x) => typeof x === "string" && x.trim().length > 0,
       ),
-      updateRepo: row?.update_repo == null ? "Viniper-Chu/vatre" : String(row.update_repo).trim() || "Viniper-Chu/vatre",
+      updateRepo: row?.update_repo == null ? "Viniper-Chu/vatra" : String(row.update_repo).trim() || "Viniper-Chu/vatra",
     };
   }
 
@@ -201,7 +181,7 @@ export class VatreDatabase {
       questionBankDirs: Array.isArray(patch.questionBankDirs)
         ? [...new Set(patch.questionBankDirs.map((d) => d.trim()).filter(Boolean))]
         : current.questionBankDirs,
-      updateRepo: patch.updateRepo !== undefined ? patch.updateRepo.trim() || "Viniper-Chu/vatre" : current.updateRepo,
+      updateRepo: patch.updateRepo !== undefined ? patch.updateRepo.trim() || "Viniper-Chu/vatra" : current.updateRepo,
     };
     this.db
       .prepare(
@@ -996,10 +976,10 @@ export class VatreDatabase {
           id, session_id, parent_id, role, content, quoted_text, referenced_files_json, attachments_json,
           reasoning_raw, thinking_segments_json, tool_calls_json, plan_handoffs_json, agent_steps_json,
           workflow_mode, task_steps_json, question_records_json, artifact_ids_json, blind_verifications_json,
-          subagent_runs_json,
+          subagent_runs_json, pattern_trace_json,
           usage_json, connection_id, model_id, reasoning_effort, status, steered, error_text,
           created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `)
       .run(
         msg.id,
@@ -1021,6 +1001,7 @@ export class VatreDatabase {
         JSON.stringify(msg.artifactIds ?? []),
         JSON.stringify(msg.blindVerifications ?? []),
         JSON.stringify(msg.subagentRuns ?? []),
+        msg.patternTrace ? JSON.stringify(msg.patternTrace) : null,
         msg.usage ? JSON.stringify(msg.usage) : null,
         msg.connectionId ?? null,
         msg.modelId ?? null,
@@ -1041,7 +1022,7 @@ export class VatreDatabase {
           content = ?, reasoning_raw = ?, thinking_segments_json = ?,
           tool_calls_json = ?, plan_handoffs_json = ?, agent_steps_json = ?,
           workflow_mode = ?, task_steps_json = ?, question_records_json = ?, artifact_ids_json = ?,
-          blind_verifications_json = ?, subagent_runs_json = ?,
+          blind_verifications_json = ?, subagent_runs_json = ?, pattern_trace_json = ?,
           usage_json = ?, status = ?, steered = ?, error_text = ?, updated_at = ?
         WHERE id = ?
       `)
@@ -1058,6 +1039,7 @@ export class VatreDatabase {
         JSON.stringify(msg.artifactIds ?? []),
         JSON.stringify(msg.blindVerifications ?? []),
         JSON.stringify(msg.subagentRuns ?? []),
+        msg.patternTrace ? JSON.stringify(msg.patternTrace) : null,
         msg.usage ? JSON.stringify(msg.usage) : null,
         msg.status,
         msg.steered ? 1 : 0,
@@ -1086,6 +1068,13 @@ export class VatreDatabase {
     this.db
       .prepare("UPDATE messages SET subagent_runs_json = ?, updated_at = ? WHERE id = ?")
       .run(JSON.stringify(runs), now, messageId);
+  }
+
+  updateMessagePatternTrace(messageId: string, patternTrace: TurnPatternTrace): void {
+    const now = Date.now();
+    this.db
+      .prepare("UPDATE messages SET pattern_trace_json = ?, updated_at = ? WHERE id = ?")
+      .run(JSON.stringify(patternTrace), now, messageId);
   }
 
   // ---- 模型用量账本（Codex 式多维聚合） ----

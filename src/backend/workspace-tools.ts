@@ -8,7 +8,7 @@ import type {
   WorkspaceFileItem,
   WorkspaceToolName,
 } from "../shared/protocol";
-import type { TurnCheckpointCollector } from "./checkpoint-store";
+import { computeLineDelta, type TurnCheckpointCollector } from "./checkpoint-store";
 import { hydrateMacGuiPath } from "./macos-env";
 import type { ToolSchemaDef } from "./providers/types";
 
@@ -262,10 +262,14 @@ export const UPDATE_GOAL_STATE_TOOL_DEF: ToolSchemaDef = {
 export const UPDATE_STEPS_TOOL_DEF: ToolSchemaDef = {
   name: "update_steps",
   description:
-    "向回答界面实时呈现并同步多步任务的执行步骤进度表单（不阻断执行）。仅当任务需要 3 步及以上（如多文件勘察修改、多问数学推导与 SymPy 验算、讲义排版与配图、系统命令排查）时主动调用：首步即先调用 update_steps 列出 2 至 10 步表单（第 1 步 in_progress，其余 pending），随后逐步推进并在每步完成后立即更新为 done 且将下一步设为 in_progress；1～2 步简单问答直接回复即可。",
+    "向回答界面实时呈现并同步多步任务的执行步骤进度表单（不阻断执行）。支持通过 dependsOn 声明步骤前置依赖、通过 note 标注结果/反馈说明，并在结果偏离预期时通过 adjustmentReason 动态调整计划。仅当任务需要 3 步及以上时主动调用；1～2 步简单问答直接回复即可。",
   inputSchema: {
     type: "object",
     properties: {
+      adjustmentReason: {
+        type: "string",
+        description: "如中途根据执行反馈动态增删、重排或修改了后续步骤，填写调整原因",
+      },
       steps: {
         type: "array",
         description: "完整有序的 2 至 10 个步骤（标题简明，不带前置编号）",
@@ -277,6 +281,15 @@ export const UPDATE_STEPS_TOOL_DEF: ToolSchemaDef = {
             status: {
               type: "string",
               enum: ["pending", "in_progress", "done", "skipped", "failed"],
+            },
+            dependsOn: {
+              type: "array",
+              items: { type: "string" },
+              description: "可选前置依赖步骤 ID 列表（如 [\"step_1\"]）",
+            },
+            note: {
+              type: "string",
+              description: "可选该步骤的检查产出或偏离说明",
             },
           },
           required: ["title", "status"],
@@ -420,57 +433,6 @@ export function isSafeAutoCommand(cmd: string): boolean {
     /^pytest(\s|$)/u,
   ];
   return allowedLeading.some((re) => re.test(trimmed));
-}
-
-function computeLineDiffStat(
-  beforeText: string,
-  afterText: string,
-): { added: number; removed: number } {
-  const beforeLines = beforeText === "" ? [] : beforeText.split(/\r?\n/u);
-  const afterLines = afterText === "" ? [] : afterText.split(/\r?\n/u);
-  let start = 0;
-  while (
-    start < beforeLines.length &&
-    start < afterLines.length &&
-    beforeLines[start] === afterLines[start]
-  ) {
-    start++;
-  }
-  let beforeEnd = beforeLines.length - 1;
-  let afterEnd = afterLines.length - 1;
-  while (
-    beforeEnd >= start &&
-    afterEnd >= start &&
-    beforeLines[beforeEnd] === afterLines[afterEnd]
-  ) {
-    beforeEnd--;
-    afterEnd--;
-  }
-  const remSlice = beforeLines.slice(start, beforeEnd + 1);
-  const addSlice = afterLines.slice(start, afterEnd + 1);
-  const m = remSlice.length;
-  const n = addSlice.length;
-  if (m === 0 || n === 0) {
-    return { added: n, removed: m };
-  }
-  if (m <= 300 && n <= 300) {
-    let prev = new Array<number>(n + 1).fill(0);
-    let curr = new Array<number>(n + 1).fill(0);
-    for (let i = 1; i <= m; i++) {
-      for (let j = 1; j <= n; j++) {
-        curr[j] =
-          remSlice[i - 1] === addSlice[j - 1]
-            ? prev[j - 1] + 1
-            : Math.max(prev[j], curr[j - 1]);
-      }
-      const tmp = prev;
-      prev = curr;
-      curr = tmp;
-    }
-    const common = prev[n];
-    return { added: n - common, removed: m - common };
-  }
-  return { added: n, removed: m };
 }
 
 export function describeToolCall(
@@ -807,12 +769,13 @@ export async function executeWorkspaceTool(args: {
       const checkpointUpdate = target.insideWorkspace
         ? collector?.recordAfter(target.absPath, target.relativePath, false)
         : undefined;
+      const diffDelta = computeLineDelta(prevContent, content);
       return {
         output: `已写入 ${displayPath}（${content.split(/\r?\n/u).length} 行）`,
         checkpointUpdate,
         meta: {
           filePath: displayPath,
-          diffStat: computeLineDiffStat(prevContent, content),
+          diffStat: { added: diffDelta.addedLines, removed: diffDelta.removedLines },
         },
       };
     }
@@ -851,12 +814,13 @@ export async function executeWorkspaceTool(args: {
       const checkpointUpdate = target.insideWorkspace
         ? collector?.recordAfter(target.absPath, target.relativePath, false)
         : undefined;
+      const diffDelta = computeLineDelta(current, updated);
       return {
         output: `已修改 ${displayPath}（替换 ${replaceAll ? count : 1} 处）`,
         checkpointUpdate,
         meta: {
           filePath: displayPath,
-          diffStat: computeLineDiffStat(current, updated),
+          diffStat: { added: diffDelta.addedLines, removed: diffDelta.removedLines },
         },
       };
     }
@@ -1053,34 +1017,4 @@ export function extractReferencedFiles(
       ? `[用户通过 @ 引用的工作区文件内容]\n${sections.join("\n\n")}`
       : "",
   };
-}
-
-export function loadWorkspaceInstructions(
-  workspaceRoot: string | null,
-  projectCustomInstructions?: string,
-): string {
-  const blocks: string[] = [];
-  if (projectCustomInstructions?.trim()) {
-    blocks.push(`[当前项目专属指令]\n${projectCustomInstructions.trim().slice(0, 4000)}`);
-  }
-
-  if (workspaceRoot && existsSync(workspaceRoot)) {
-    blocks.push(
-      `[工作区环境]\n当前绑定的工作目录：${workspaceRoot}\n你可以使用 list_files / search_text / read_file / write_file / edit_file / run_command 在该工作区内按需查阅与编辑文件；禁止臆造未实际读取过的文件内容或未运行验证过的结果。`,
-    );
-    for (const relName of ["AGENT.md", "AGENTS.md", join(".vatre", "rules.md")]) {
-      const candidate = join(workspaceRoot, relName);
-      if (!existsSync(candidate)) continue;
-      try {
-        const text = readFileSync(candidate, "utf8").trim();
-        if (text) {
-          blocks.push(`[目录规范 ${relName}]\n${text.slice(0, 6000)}`);
-        }
-      } catch {
-        // 忽略不可读规范文件
-      }
-    }
-  }
-
-  return blocks.join("\n\n");
 }

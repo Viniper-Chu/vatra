@@ -625,36 +625,36 @@ html[data-font-scale="comfortable"] {
   padding: 0 4px;
 }
 
-/* 5. 非对称无穷艺术符号与金属扫光 + 动态流线 Vatre 标志 */
-.v-vatre-mark {
+/* 5. 非对称无穷艺术符号与金属扫光 + 动态流线 Vatra 标志 */
+.v-vatra-mark {
   display: inline-block;
   flex-shrink: 0;
   transition: transform 280ms var(--ease-spring);
 }
-.v-vatre-mark[data-animated="true"]:hover {
+.v-vatra-mark[data-animated="true"]:hover {
   transform: translateY(-2px) rotate(-3deg) scale(1.04);
 }
-.v-vatre-mark[data-animated="true"] .v-vatre-wing-main {
+.v-vatra-mark[data-animated="true"] .v-vatra-wing-main {
   transform-origin: 32px 34px;
-  animation: v-vatre-breathe 3.8s ease-in-out infinite;
+  animation: v-vatra-breathe 3.8s ease-in-out infinite;
 }
-.v-vatre-mark[data-animated="true"] .v-vatre-wing-echo {
+.v-vatra-mark[data-animated="true"] .v-vatra-wing-echo {
   transform-origin: 27px 20px;
-  animation: v-vatre-float-echo 3.8s ease-in-out infinite;
+  animation: v-vatra-float-echo 3.8s ease-in-out infinite;
 }
-.v-vatre-mark[data-animated="true"] .v-vatre-wing-wake {
+.v-vatra-mark[data-animated="true"] .v-vatra-wing-wake {
   transform-origin: 41px 20px;
-  animation: v-vatre-float-wake 3.8s ease-in-out infinite;
+  animation: v-vatra-float-wake 3.8s ease-in-out infinite;
 }
-@keyframes v-vatre-breathe {
+@keyframes v-vatra-breathe {
   0%, 100% { transform: translateY(0) scale(1); }
   50% { transform: translateY(-1.1px) scale(1.015); }
 }
-@keyframes v-vatre-float-echo {
+@keyframes v-vatra-float-echo {
   0%, 100% { transform: translate(0, 0); opacity: 0.76; }
   50% { transform: translate(-0.8px, -1.6px); opacity: 0.94; }
 }
-@keyframes v-vatre-float-wake {
+@keyframes v-vatra-float-wake {
   0%, 100% { transform: translate(0, 0); opacity: 0.66; }
   50% { transform: translate(1.2px, -2.1px); opacity: 0.96; }
 }

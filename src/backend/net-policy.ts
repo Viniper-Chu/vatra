@@ -71,3 +71,31 @@ export function isLocalConnectionEndpoint(conn: {
 }): boolean {
   return Boolean(conn.isLocal) || (!conn.requiresApiKey && isLoopbackUrl(conn.baseUrl));
 }
+
+/** 校验外发请求 URL，按场景强制 HTTPS 或拦截元数据和私网地址。 */
+export function assertSafeExternalFetchUrl(
+  rawUrl: string,
+  opts?: { requireHttps?: boolean; allowLoopback?: boolean },
+): URL {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    throw new Error(`无效的目标 URL：${rawUrl}`);
+  }
+  if (opts?.requireHttps) {
+    if (parsed.protocol !== "https:") {
+      throw new Error("仅支持通过 HTTPS 安全链接访问目标资源。");
+    }
+  } else if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw new Error(`不支持的请求协议：${parsed.protocol}`);
+  }
+  const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/gu, "");
+  if (host === "metadata.google.internal" || host === "169.254.169.254" || host === "0.0.0.0") {
+    throw new Error(`安全策略拦截受保护的地址：${host}`);
+  }
+  if (!opts?.allowLoopback && isBlockedPrivateUrl(parsed)) {
+    throw new Error(`安全策略拦截内网或本机私有地址：${parsed.hostname}`);
+  }
+  return parsed;
+}

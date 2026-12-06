@@ -14,7 +14,7 @@ import {
   readHttpErrorText,
   resolveModelSupportsVision,
   trimBaseUrl,
-  VATRE_BASE_SYSTEM_PROMPT,
+  VATRA_BASE_SYSTEM_PROMPT,
   type ProtocolAdapter,
   type ProviderDeltaEvent,
   type ProviderStreamOptions,
@@ -55,7 +55,7 @@ interface OpenAIChunk {
 }
 
 function buildSystemPrompt(localPolicy?: ResolvedLocalPolicy, extraSystemPrompt?: string): string {
-  const parts = [VATRE_BASE_SYSTEM_PROMPT];
+  const parts = [VATRA_BASE_SYSTEM_PROMPT];
   const mathExtra = localPolicy?.mathOutputGuidance?.trim();
   if (mathExtra) parts.push(mathExtra);
   if (extraSystemPrompt?.trim()) parts.push(extraSystemPrompt.trim());

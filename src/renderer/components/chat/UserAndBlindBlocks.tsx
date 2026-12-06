@@ -18,6 +18,7 @@ export const UserMessageItem: React.FC<{
   const [draft, setDraft] = useState(message.content);
   const [copied, setCopied] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const userGroupRef = useRef<HTMLDivElement>(null);
 
   const handleCopy = async () => {
     await navigator.clipboard.writeText(message.content);
@@ -84,8 +85,6 @@ export const UserMessageItem: React.FC<{
       </div>
     );
   }
-
-  const userGroupRef = useRef<HTMLDivElement>(null);
 
   const handleUserContextMenu = (e: React.MouseEvent<HTMLDivElement>) => {
     e.preventDefault();

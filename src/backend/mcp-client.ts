@@ -1,8 +1,6 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { existsSync, statSync } from "node:fs";
-import { homedir } from "node:os";
-import { join } from "node:path";
-import { VATRE_APP_VERSION, type McpServerConfig } from "../shared/protocol";
+import { VATRA_APP_VERSION, type McpServerConfig } from "../shared/protocol";
+import { assertSafeExternalFetchUrl } from "./net-policy";
 import type { ToolSchemaDef } from "./providers/types";
 import { resolveXelatexBinary, runPythonJson } from "./python-runner";
 import { DEFAULT_SHUYANQIAO_ENDPOINT, probeShuyanqiaoHealth } from "./shuyanqiao-bridge";
@@ -41,27 +39,6 @@ export const MCP_CALL_TOOL_DEF: ToolSchemaDef = {
   },
 };
 
-export function resolveLocalCuaDriverBinary(): string | null {
-  const candidates: string[] = [];
-  const home = homedir();
-  if (home) {
-    candidates.push(join(home, ".local", "bin", "cua-driver"));
-  }
-  candidates.push("/Applications/CuaDriver.app/Contents/MacOS/cua-driver");
-  for (const dir of (process.env.PATH ?? "").split(":").filter(Boolean)) {
-    candidates.push(join(dir, "cua-driver"));
-  }
-  for (const cand of candidates) {
-    try {
-      if (cand && existsSync(cand) && statSync(cand).isFile()) {
-        return cand;
-      }
-    } catch {
-      // ignore
-    }
-  }
-  return null;
-}
 
 export function isReadOnlyExternalMcpTool(toolName: string, inspectSchema = false): boolean {
   if (inspectSchema) return true;
@@ -287,7 +264,7 @@ class StdioMcpSessionPool {
         {
           protocolVersion: "2024-11-05",
           capabilities: {},
-          clientInfo: { name: "Vatre", version: VATRE_APP_VERSION },
+          clientInfo: { name: "Vatra", version: VATRA_APP_VERSION },
         },
         10000,
         signal,
@@ -395,6 +372,7 @@ async function runHttpJsonRpc(
   signal?.addEventListener("abort", onAbort, { once: true });
 
   try {
+    assertSafeExternalFetchUrl(url, { requireHttps: false, allowLoopback: true });
     const res = await fetch(url, {
       method: "POST",
       headers: {
@@ -439,7 +417,7 @@ export async function probeMcpServer(
   contextDirs: { workspaceDir?: string | null; questionBankDirs: string[] },
 ): Promise<{ ok: boolean; toolNames: string[]; message: string }> {
   if (server.transport === "builtin") {
-    if (server.builtinId === "vatre-math-solver") {
+    if (server.builtinId === "vatra-math-solver") {
       const res = await runPythonJson<{ version?: string }>(
         `import json, sympy\nprint(json.dumps({"ok": True, "version": sympy.__version__}))`,
         {},
@@ -459,7 +437,7 @@ export async function probeMcpServer(
       };
     }
 
-    if (server.builtinId === "vatre-math-doc") {
+    if (server.builtinId === "vatra-math-doc") {
       const texBin = resolveXelatexBinary();
       const pyRes = await runPythonJson<{ pymupdf?: boolean }>(
         `import json\ntry:\n import pymupdf\n print(json.dumps({"ok": True, "pymupdf": True}))\nexcept Exception:\n print(json.dumps({"ok": True, "pymupdf": False}))`,
@@ -482,7 +460,7 @@ export async function probeMcpServer(
       };
     }
 
-    if (server.builtinId === "vatre-shuyanqiao") {
+    if (server.builtinId === "vatra-shuyanqiao") {
       const h = await probeShuyanqiaoHealth(server.url || DEFAULT_SHUYANQIAO_ENDPOINT);
       return {
         ok: true,
@@ -529,7 +507,7 @@ export async function probeMcpServer(
     {
       protocolVersion: "2024-11-05",
       capabilities: {},
-      clientInfo: { name: "Vatre", version: VATRE_APP_VERSION },
+      clientInfo: { name: "Vatra", version: VATRA_APP_VERSION },
     },
     1,
   );
@@ -575,7 +553,7 @@ export async function inspectExternalMcpSchema(
         {
           protocolVersion: "2024-11-05",
           capabilities: {},
-          clientInfo: { name: "Vatre", version: VATRE_APP_VERSION },
+          clientInfo: { name: "Vatra", version: VATRA_APP_VERSION },
         },
         1,
         signal,

@@ -5,10 +5,10 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { after, before, test } from "node:test";
 import type { ChatStreamEvent } from "../src/shared/protocol";
-import { VatreDatabase } from "../src/backend/db";
+import { VatraDatabase } from "../src/backend/db";
 import { createMemorySecretStore } from "../src/backend/keychain";
 import { dispatchRpc } from "../src/backend/rpc-router";
-import { startVatreBackend, type StartedBackendServer } from "../src/backend/server";
+import { startVatraBackend, type StartedBackendServer } from "../src/backend/server";
 
 const tmpRoot = join(process.cwd(), "开发维护", "运行残留", `test-stage2b-${Date.now()}`);
 const secrets = createMemorySecretStore();
@@ -220,7 +220,7 @@ before(async () => {
     });
   });
 
-  backend = await startVatreBackend({
+  backend = await startVatraBackend({
     dataDir: join(tmpRoot, "app-data"),
     secrets,
   });
@@ -295,7 +295,7 @@ test("1. 阶段 2 到阶段 2B SQLite 无损迁移与历史 Token 账本回填",
   `);
   raw.close();
 
-  const migrated = new VatreDatabase({ dbPath: legacyPath });
+  const migrated = new VatraDatabase({ dbPath: legacyPath });
   try {
     const settings = migrated.getSettings();
     assert.equal(settings.defaultDualModelEnabled, false);

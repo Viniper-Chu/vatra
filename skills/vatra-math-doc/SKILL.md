@@ -1,9 +1,9 @@
 ---
-name: vatre-math-doc
+name: vatra-math-doc
 description: 制作、检查或批量修复高中数学讲义与试卷（Obsidian 排版规范自检、XeLaTeX 师生双版 PDF 真实学生页码反填、保留格式 DOCX 局部编辑及师生隔离审校）。
 ---
 
-# vatre-math-doc 使用规范
+# vatra-math-doc 使用规范
 
 1. **排版先自检**：正式生成讲义前，先调用 `math_doc_manage(action="lint_typography")` 对题干、选项、答案、解析按 Obsidian 规范自检并规整（对数正体 `x\ln x`、平行双斜杠 `\mathrel{/\!/}`、全角选择括号 `（\u3000\u3000）` 居题末、分数上下排 `\frac`、句末实心点 `.`）。
 2. **师生双版编译 (`compile_dual_handout`)**：

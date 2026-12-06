@@ -1,8 +1,10 @@
 import { randomBytes } from "node:crypto";
+import { copyFileSync, cpSync, existsSync, mkdirSync } from "node:fs";
 import http from "node:http";
-import { join } from "node:path";
+import { homedir } from "node:os";
+import { dirname, join } from "node:path";
 import { RPC_METHODS, type ChatStreamEvent, type RpcMethod } from "../shared/protocol";
-import { defaultDataDir, VatreDatabase } from "./db";
+import { defaultDataDir, VatraDatabase } from "./db";
 import { createMacKeychainStore, type SecretStore } from "./keychain";
 import { dispatchRpc } from "./rpc-router";
 import { RunManager } from "./run-manager";
@@ -19,18 +21,59 @@ export interface StartedBackendServer {
   port: number;
   token: string;
   url: string;
-  db: VatreDatabase;
+  db: VatraDatabase;
   runs: RunManager;
   close(): Promise<void>;
 }
 
 const VALID_METHODS = new Set<string>(RPC_METHODS);
 
-export async function startVatreBackend(options: BackendServerOptions = {}): Promise<StartedBackendServer> {
-  const dataDir = options.dataDir ?? process.env.VATRE_DATA_DIR ?? defaultDataDir("Vatre");
-  const dbPath = options.dbPath ?? join(dataDir, "vatre.sqlite");
-  const db = new VatreDatabase({ dbPath });
-  const secrets = options.secrets ?? createMacKeychainStore("app.vatre.credentials");
+function migrateLegacyVatreStorage(dataDir: string, dbPath: string, useHostFallback: boolean): void {
+  if (!existsSync(dbPath)) {
+    const legacyDbCandidates = [join(dataDir, "vatre.sqlite")];
+    if (useHostFallback) {
+      legacyDbCandidates.push(join(defaultDataDir("Vatre"), "vatre.sqlite"));
+    }
+    for (const cand of legacyDbCandidates) {
+      if (cand !== dbPath && existsSync(cand)) {
+        mkdirSync(dirname(dbPath), { recursive: true });
+        copyFileSync(cand, dbPath);
+        for (const suffix of ["-wal", "-shm"]) {
+          if (existsSync(`${cand}${suffix}`)) {
+            copyFileSync(`${cand}${suffix}`, `${dbPath}${suffix}`);
+          }
+        }
+        break;
+      }
+    }
+  }
+  if (useHostFallback) {
+    const home = homedir();
+    if (home) {
+      const legacyDot = join(home, ".vatre");
+      const targetDot = join(home, ".vatra");
+      if (existsSync(legacyDot) && !existsSync(targetDot)) {
+        cpSync(legacyDot, targetDot, { recursive: true });
+      }
+    }
+  }
+}
+
+export async function startVatraBackend(options: BackendServerOptions = {}): Promise<StartedBackendServer> {
+  const useHostFallback =
+    !options.dataDir &&
+    !options.dbPath &&
+    !process.env.VATRA_DATA_DIR &&
+    !process.env.VATRE_DATA_DIR;
+  const dataDir =
+    options.dataDir ??
+    process.env.VATRA_DATA_DIR ??
+    process.env.VATRE_DATA_DIR ??
+    defaultDataDir("Vatra");
+  const dbPath = options.dbPath ?? join(dataDir, "vatra.sqlite");
+  migrateLegacyVatreStorage(dataDir, dbPath, useHostFallback);
+  const db = new VatraDatabase({ dbPath });
+  const secrets = options.secrets ?? createMacKeychainStore("app.vatra.credentials");
   const runs = new RunManager(db, secrets);
   const token = options.token ?? randomBytes(24).toString("hex");
 
@@ -145,7 +188,7 @@ function readBody(req: http.IncomingMessage): Promise<string> {
 }
 
 if (require.main === module) {
-  startVatreBackend()
+  startVatraBackend()
     .then((started) => {
       process.stdout.write(`${JSON.stringify({ ready: true, port: started.port, token: started.token })}\n`);
       const shutdown = () => {
@@ -155,7 +198,7 @@ if (require.main === module) {
       process.on("SIGINT", shutdown);
     })
     .catch((err) => {
-      process.stderr.write(`Vatre backend startup error: ${err instanceof Error ? err.stack : String(err)}\n`);
+      process.stderr.write(`Vatra backend startup error: ${err instanceof Error ? err.stack : String(err)}\n`);
       process.exit(1);
     });
 }

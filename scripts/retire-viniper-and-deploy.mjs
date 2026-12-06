@@ -14,8 +14,9 @@ if (process.platform !== "darwin" || process.arch !== "arm64") {
 
 const home = homedir();
 const oldViniperApp = "/Applications/Viniper.app";
+const legacyVatreApp = "/Applications/Vatre.app";
 const oldAppSupportDir = join(home, "Library", "Application Support", "Viniper workstation");
-const vatreApp = "/Applications/Vatre.app";
+const vatraApp = "/Applications/Vatra.app";
 const stamp = new Date().toISOString().replace(/[:.]/gu, "-");
 const backupDir = join(rootDir, "开发维护", "归档备份", `retire-viniper-${stamp}`);
 
@@ -39,10 +40,13 @@ const preflight = {
   confirmRetire,
   oldViniperAppExists: existsSync(oldViniperApp),
   oldViniperRunningPids: findRunningPids(oldViniperApp),
+  legacyVatreAppExists: existsSync(legacyVatreApp),
+  legacyVatreRunningPids: findRunningPids(legacyVatreApp),
   preservedUserDataDir: oldAppSupportDir,
   preservedUserDataExists: existsSync(oldAppSupportDir),
-  currentVatreInstalled: existsSync(vatreApp),
+  currentVatraInstalled: existsSync(vatraApp),
   backupTargetForOldApp: existsSync(oldViniperApp) ? join(backupDir, "Viniper.app") : null,
+  backupTargetForLegacyVatre: existsSync(legacyVatreApp) ? join(backupDir, "Vatre.app") : null,
 };
 
 if (!confirmRetire) {
@@ -60,9 +64,9 @@ if (!confirmRetire) {
   process.exit(0);
 }
 
-// 1. 仅退出旧版 Viniper.app 进程，绝对保留旧版 Application Support 用户数据与凭据
-if (preflight.oldViniperRunningPids.length > 0) {
-  for (const pid of preflight.oldViniperRunningPids) {
+const stopAndArchive = async (bundlePath, archiveName) => {
+  const running = findRunningPids(bundlePath);
+  for (const pid of running) {
     try {
       process.kill(pid, "SIGTERM");
     } catch {
@@ -70,33 +74,36 @@ if (preflight.oldViniperRunningPids.length > 0) {
     }
   }
   const deadline = Date.now() + 4500;
-  while (Date.now() < deadline && findRunningPids(oldViniperApp).length > 0) {
+  while (Date.now() < deadline && findRunningPids(bundlePath).length > 0) {
     await new Promise((r) => setTimeout(r, 150));
   }
-  for (const pid of findRunningPids(oldViniperApp)) {
+  for (const pid of findRunningPids(bundlePath)) {
     try {
       process.kill(pid, "SIGKILL");
     } catch {
       // ignore
     }
   }
-}
+  if (existsSync(bundlePath)) {
+    await mkdir(backupDir, { recursive: true });
+    const archived = join(backupDir, archiveName);
+    await rename(bundlePath, archived);
+    return archived;
+  }
+  return null;
+};
 
-// 2. 以可恢复方式移出旧版 /Applications/Viniper.app（不误删用户数据与工作区）
-let archivedViniperApp = null;
-if (existsSync(oldViniperApp)) {
-  await mkdir(backupDir, { recursive: true });
-  archivedViniperApp = join(backupDir, "Viniper.app");
-  await rename(oldViniperApp, archivedViniperApp);
-}
+// 1-2. 以可恢复方式移出旧版 /Applications/Viniper.app 与临时 /Applications/Vatre.app（保留用户数据与工作区）
+const archivedViniperApp = await stopAndArchive(oldViniperApp, "Viniper.app");
+const archivedLegacyVatreApp = await stopAndArchive(legacyVatreApp, "Vatre.app");
 
-// 3. 重新打包并安装签名版 /Applications/Vatre.app (v0.0.1)
+// 3. 重新打包并安装签名版 /Applications/Vatra.app (v0.0.1)
 const pkgRes = spawnSync(process.execPath, [join(rootDir, "scripts", "package-macos.mjs"), "--build"], {
   cwd: rootDir,
   stdio: "inherit",
 });
 if (pkgRes.status !== 0) {
-  throw new Error(`打包 Vatre 失败，退出码 ${pkgRes.status}`);
+  throw new Error(`打包 Vatra 失败，退出码 ${pkgRes.status}`);
 }
 
 const instRes = spawnSync(process.execPath, [join(rootDir, "scripts", "install-macos.mjs"), "--replace-running"], {
@@ -104,7 +111,7 @@ const instRes = spawnSync(process.execPath, [join(rootDir, "scripts", "install-m
   stdio: "inherit",
 });
 if (instRes.status !== 0) {
-  throw new Error(`安装 /Applications/Vatre.app 失败，退出码 ${instRes.status}`);
+  throw new Error(`安装 /Applications/Vatra.app 失败，退出码 ${instRes.status}`);
 }
 
 console.log(
@@ -112,8 +119,9 @@ console.log(
     {
       mode: "retired-and-deployed",
       archivedViniperApp,
+      archivedLegacyVatreApp,
       preservedUserDataDir: oldAppSupportDir,
-      deployedApp: vatreApp,
+      deployedApp: vatraApp,
     },
     null,
     2,

@@ -1,9 +1,9 @@
 import { contextBridge, ipcRenderer } from "electron";
-import type { ChatStreamEvent, RpcMethod, ThemeMode, VatreDesktopApi, VatreRpcMap } from "../shared/protocol";
+import type { ChatStreamEvent, RpcMethod, ThemeMode, VatraDesktopApi, VatraRpcMap } from "../shared/protocol";
 
-const api: VatreDesktopApi = {
-  rpc<M extends RpcMethod>(method: M, params: VatreRpcMap[M]["params"]) {
-    return ipcRenderer.invoke("vatre:rpc", method, params) as Promise<VatreRpcMap[M]["result"]>;
+const api: VatraDesktopApi = {
+  rpc<M extends RpcMethod>(method: M, params: VatraRpcMap[M]["params"]) {
+    return ipcRenderer.invoke("vatra:rpc", method, params) as Promise<VatraRpcMap[M]["result"]>;
   },
 
   subscribeStream(sessionId: string, onEvent: (event: ChatStreamEvent) => void): () => void {
@@ -13,22 +13,22 @@ const api: VatreDesktopApi = {
         onEvent(payload.event);
       }
     };
-    ipcRenderer.on("vatre:stream-event", handler);
-    ipcRenderer.send("vatre:stream-open", { subId, sessionId });
+    ipcRenderer.on("vatra:stream-event", handler);
+    ipcRenderer.send("vatra:stream-open", { subId, sessionId });
 
     return () => {
-      ipcRenderer.removeListener("vatre:stream-event", handler);
-      ipcRenderer.send("vatre:stream-close", { subId });
+      ipcRenderer.removeListener("vatra:stream-event", handler);
+      ipcRenderer.send("vatra:stream-close", { subId });
     };
   },
 
   setNativeTheme(mode: ThemeMode) {
-    return ipcRenderer.invoke("vatre:set-native-theme", mode) as Promise<void>;
+    return ipcRenderer.invoke("vatra:set-native-theme", mode) as Promise<void>;
   },
 
   pickDirectory() {
-    return ipcRenderer.invoke("vatre:pick-directory") as Promise<string | null>;
+    return ipcRenderer.invoke("vatra:pick-directory") as Promise<string | null>;
   },
 };
 
-contextBridge.exposeInMainWorld("vatreDesktop", api);
+contextBridge.exposeInMainWorld("vatraDesktop", api);

@@ -29,6 +29,7 @@ import {
   type TaskStepItem,
   type ThinkingSegment,
   type ToolCallRecord,
+  type TurnPatternTrace,
   type TurnUsage,
   type UsageDailyBucket,
   type UsageRangeKey,
@@ -428,6 +429,9 @@ export function rowToMessage(row: Record<string, unknown>): ChatMessage {
   const attachments = safeJsonParse<ChatAttachment[]>(row.attachments_json, []);
   const blindVerifications = safeJsonParse<BlindVerificationRecord[]>(row.blind_verifications_json, []);
   const subagentRuns = safeJsonParse<SubagentRunRecord[]>(row.subagent_runs_json, []);
+  const patternTrace = row.pattern_trace_json
+    ? safeJsonParse<TurnPatternTrace | undefined>(row.pattern_trace_json, undefined)
+    : undefined;
   return {
     id: String(row.id),
     sessionId: String(row.session_id),
@@ -448,6 +452,7 @@ export function rowToMessage(row: Record<string, unknown>): ChatMessage {
     ...(artifactIds.length > 0 ? { artifactIds } : {}),
     ...(blindVerifications.length > 0 ? { blindVerifications } : {}),
     ...(subagentRuns.length > 0 ? { subagentRuns } : {}),
+    ...(patternTrace ? { patternTrace } : {}),
     usage: row.usage_json ? safeJsonParse<TurnUsage | undefined>(row.usage_json, undefined) : undefined,
     connectionId: row.connection_id == null ? undefined : String(row.connection_id),
     modelId: row.model_id == null ? undefined : String(row.model_id),
@@ -466,10 +471,10 @@ export function rowToMcpServer(row: Record<string, unknown>): McpServerConfig {
     tRaw === "builtin" || tRaw === "http" ? tRaw : "stdio";
   const bRaw = row.builtin_id == null ? undefined : String(row.builtin_id);
   const builtinId: McpServerConfig["builtinId"] =
-    bRaw === "vatre-math-solver" ||
-    bRaw === "vatre-question-bank" ||
-    bRaw === "vatre-math-doc" ||
-    bRaw === "vatre-shuyanqiao"
+    bRaw === "vatra-math-solver" ||
+    bRaw === "vatra-question-bank" ||
+    bRaw === "vatra-math-doc" ||
+    bRaw === "vatra-shuyanqiao"
       ? bRaw
       : undefined;
   return {

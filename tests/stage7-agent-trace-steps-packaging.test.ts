@@ -5,25 +5,23 @@ import http from "node:http";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import type { ChatMessage, ChatStreamEvent, ConnectionConfig } from "../src/shared/protocol";
-import { VatreDatabase } from "../src/backend/db";
+import { VatraDatabase } from "../src/backend/db";
 import { createMemorySecretStore } from "../src/backend/keychain";
 import { hydrateMacGuiPath } from "../src/backend/macos-env";
 import { anthropicAdapter } from "../src/backend/providers/anthropic";
 import { dispatchRpc, type RpcContext } from "../src/backend/rpc-router";
-import {
-  estimateMessageContextTokens,
-  extractInitialStepsFromPlanText,
-  microcompactStaleToolOutputs,
-  RunManager,
-} from "../src/backend/run-manager";
+import { RunManager } from "../src/backend/run-manager";
+import { microcompactStaleToolOutputs } from "../src/backend/runtime/context-compactor";
+import { extractInitialStepsFromPlanText } from "../src/backend/runtime/step-checklist";
+import { estimateMessageContextTokens } from "../src/backend/runtime/token-estimator";
 import { describeToolCall, executeWorkspaceTool } from "../src/backend/workspace-tools";
 
 const tmpRoot = join(process.cwd(), "开发维护", "运行残留", `test-stage7-${Date.now()}`);
 const wsDir = join(tmpRoot, "workspace");
-const dbPath = join(tmpRoot, "vatre-stage7.db");
+const dbPath = join(tmpRoot, "vatra-stage7.db");
 
 const secrets = createMemorySecretStore();
-let db: VatreDatabase;
+let db: VatraDatabase;
 let runs: RunManager;
 let ctx: RpcContext;
 let mockServer: http.Server;
@@ -228,7 +226,7 @@ before(async () => {
     });
   });
 
-  db = new VatreDatabase({ dbPath });
+  db = new VatraDatabase({ dbPath });
   runs = new RunManager(db, secrets);
   ctx = { db, secrets, runs };
 });

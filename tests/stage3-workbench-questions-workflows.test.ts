@@ -5,10 +5,10 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { after, before, test } from "node:test";
 import type { ChatStreamEvent } from "../src/shared/protocol";
-import { VatreDatabase } from "../src/backend/db";
+import { VatraDatabase } from "../src/backend/db";
 import { createMemorySecretStore } from "../src/backend/keychain";
 import { dispatchRpc } from "../src/backend/rpc-router";
-import { startVatreBackend, type StartedBackendServer } from "../src/backend/server";
+import { startVatraBackend, type StartedBackendServer } from "../src/backend/server";
 import {
   compileMathExpression,
   findLevelCrossings,
@@ -327,7 +327,7 @@ before(async () => {
     });
   });
 
-  backend = await startVatreBackend({
+  backend = await startVatraBackend({
     dataDir: join(tmpRoot, "app-data"),
     secrets,
   });
@@ -398,7 +398,7 @@ test("1. 阶段 2B 到阶段 3 SQLite 无损迁移与零 eval 数学表达式解
   `);
   raw.close();
 
-  const migrated = new VatreDatabase({ dbPath: legacyPath });
+  const migrated = new VatraDatabase({ dbPath: legacyPath });
   try {
     const sum = migrated.getSessionSummary("sess_old", new Set())!;
     assert.equal(sum.workflowMode, "default");

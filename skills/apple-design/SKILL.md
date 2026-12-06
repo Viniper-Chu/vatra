@@ -1,13 +1,13 @@
 ---
 name: apple-design
 description: >
-  Vatre macOS 桌面端 Apple HIG 与流体交互设计规范技能（融合 GitHub 上游
+  Vatra macOS 桌面端 Apple HIG 与流体交互设计规范技能（融合 GitHub 上游
   emilkowalski/skills apple-design、naplesblue/apple-design-skill apple-liquid-glass
-  与 dickwu/apple-design-skill macOS HIG 指南）。在设计、实现或审查任何 Vatre
+  与 dickwu/apple-design-skill macOS HIG 指南）。在设计、实现或审查任何 Vatra
   前端组件、样式、弹窗与动效时强制遵循。
 ---
 
-# Vatre Apple Design Skill
+# Vatra Apple Design Skill
 
 > 上游依据（2026-12 检索引入）：
 > 1. `emilkowalski/skills`（`skills/apple-design/SKILL.md`）：WWDC *Designing Fluid Interfaces* 响应延迟、弹簧阻尼参数、可中断过渡与光学排版。

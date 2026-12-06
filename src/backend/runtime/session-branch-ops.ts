@@ -1,14 +1,14 @@
 import { randomUUID } from "node:crypto";
 import { collectAncestorChain, resolveBranchView } from "../../shared/branch-tree";
 import type { ChatMessage, ConnectionConfig, SessionSummary, WorkbenchArtifact, WorkflowMode } from "../../shared/protocol";
-import type { VatreDatabase } from "../db";
+import type { VatraDatabase } from "../db";
 import type { SecretStore } from "../keychain";
 import { probeConnectionStatus } from "../local-qwen-probe";
 import { extractReferencedFiles } from "../workspace-tools";
 import { INTERRUPTED_CONTINUE_PROMPT, type ActiveRun } from "./runtime-helpers";
 
 export interface SessionBranchHost {
-  db: VatreDatabase;
+  db: VatraDatabase;
   secrets: SecretStore;
   activeRuns: Map<string, ActiveRun>;
   isDisposed(): boolean;

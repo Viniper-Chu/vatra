@@ -131,7 +131,7 @@ export const ProjectSettingsModal: React.FC<ProjectSettingsModalProps> = ({
             <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 8 }}>
               <span style={{ fontSize: 13, fontWeight: 500 }}>项目专属指令与约定</span>
               <span style={{ fontSize: 11.5, color: "var(--text-muted)" }}>
-                工作区内 AGENT.md 与 .vatre/rules.md 也会自动生效
+                工作区内 AGENT.md 与 .vatra/rules.md 也会自动生效
               </span>
             </div>
             <textarea

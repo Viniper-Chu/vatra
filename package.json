@@ -1,8 +1,8 @@
 {
-  "name": "vatre",
+  "name": "vatra",
   "version": "0.0.1",
   "private": true,
-  "description": "Vatre — minimalist desktop math & agent workspace",
+  "description": "Vatra — minimalist desktop math & agent workspace",
   "main": "dist/main/main.js",
   "scripts": {
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.tests.json",

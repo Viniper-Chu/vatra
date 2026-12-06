@@ -5,15 +5,15 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import type { McpServerConfig } from "../src/shared/protocol";
-import { VatreDatabase } from "../src/backend/db";
+import { VatraDatabase } from "../src/backend/db";
 import { scanDiscoveredSkills } from "../src/backend/extensions-store";
 import { createMemorySecretStore } from "../src/backend/keychain";
+import { resolveLocalCuaDriverBinary } from "../src/backend/macos-env";
 import {
   callExternalMcpTool,
   closeStdioMcpSession,
   isReadOnlyExternalMcpTool,
   probeMcpServer,
-  resolveLocalCuaDriverBinary,
 } from "../src/backend/mcp-client";
 import { executeOfficeDocumentTool } from "../src/backend/office-doc-tools";
 import { dispatchRpc, type RpcContext } from "../src/backend/rpc-router";
@@ -22,16 +22,16 @@ import { compareSemver } from "../src/backend/updater";
 
 const tmpRoot = join(process.cwd(), "开发维护", "运行残留", `test-stage8-${Date.now()}`);
 const wsDir = join(tmpRoot, "workspace");
-const dbPath = join(tmpRoot, "vatre-stage8.db");
+const dbPath = join(tmpRoot, "vatra-stage8.db");
 
 const secrets = createMemorySecretStore();
-let db: VatreDatabase;
+let db: VatraDatabase;
 let runs: RunManager;
 let ctx: RpcContext;
 
 before(() => {
   mkdirSync(wsDir, { recursive: true });
-  db = new VatreDatabase({ dbPath });
+  db = new VatraDatabase({ dbPath });
   runs = new RunManager(db, secrets);
   ctx = { db, secrets, runs };
 });
@@ -44,15 +44,15 @@ after(() => {
 });
 
 test("1. 原生 create_pdf 与 create_pptx 生成、预览渲染及 inspect 结构校验", async () => {
-  const pdfOut = join(wsDir, "docs", "vatre-demo.pdf");
+  const pdfOut = join(wsDir, "docs", "vatra-demo.pdf");
   const pdfRes = await executeOfficeDocumentTool({
     workspaceRoot: wsDir,
     args: {
       action: "create_pdf",
-      outputPath: "docs/vatre-demo.pdf",
+      outputPath: "docs/vatra-demo.pdf",
       title: "导数与不等式专题简报",
-      subtitle: "Vatre 原生 PDF 排版引擎测试",
-      author: "Vatre Desktop",
+      subtitle: "Vatra 原生 PDF 排版引擎测试",
+      author: "Vatra Desktop",
       markdown: [
         "# 核心结论",
         "",
@@ -80,20 +80,20 @@ test("1. 原生 create_pdf 与 create_pptx 生成、预览渲染及 inspect 结�
 
   const inspectPdf = await executeOfficeDocumentTool({
     workspaceRoot: wsDir,
-    args: { action: "inspect", filePath: "docs/vatre-demo.pdf" },
+    args: { action: "inspect", filePath: "docs/vatra-demo.pdf" },
   });
   assert.equal(inspectPdf.ok, true, inspectPdf.output);
   assert.match(inspectPdf.output, /导数|PDF/u);
 
-  const pptOut = join(wsDir, "decks", "vatre-demo.pptx");
+  const pptOut = join(wsDir, "decks", "vatra-demo.pptx");
   const pptRes = await executeOfficeDocumentTool({
     workspaceRoot: wsDir,
     args: {
       action: "create_pptx",
-      outputPath: "decks/vatre-demo.pptx",
+      outputPath: "decks/vatra-demo.pptx",
       slides: [
         {
-          title: "Vatre v0.0.1 发布总览",
+          title: "Vatra v0.0.1 发布总览",
           bullets: ["支持 PDF 与 PPTX 原生生成", "支持 cua-driver 常驻 MCP 操控", "全应用毛玻璃右键菜单"],
           notes: "第一页演讲备注",
         },
@@ -109,10 +109,10 @@ test("1. 原生 create_pdf 与 create_pptx 生成、预览渲染及 inspect 结�
 
   const inspectPpt = await executeOfficeDocumentTool({
     workspaceRoot: wsDir,
-    args: { action: "inspect", filePath: "decks/vatre-demo.pptx" },
+    args: { action: "inspect", filePath: "decks/vatra-demo.pptx" },
   });
   assert.equal(inspectPpt.ok, true, inspectPpt.output);
-  assert.match(inspectPpt.output, /Vatre v0\.0\.1|cua-driver/u);
+  assert.match(inspectPpt.output, /Vatra v0\.0\.1|cua-driver/u);
 });
 
 test("2. stdio MCP 常驻长连接会话池保留跨步状态、inspectSchema 查询及权限分类", async () => {
@@ -256,13 +256,13 @@ test("4. GitHub Release 更新检测、干跑安装演练与会话 Markdown 导�
     res.end(
       JSON.stringify({
         tag_name: "v0.0.2",
-        name: "Vatre v0.0.2",
+        name: "Vatra v0.0.2",
         body: "测试更新说明：优化右键菜单与更新动画。",
-        html_url: "https://github.com/Viniper-Chu/vatre/releases/tag/v0.0.2",
+        html_url: "https://github.com/Viniper-Chu/vatra/releases/tag/v0.0.2",
         assets: [
           {
-            name: "Vatre-0.0.2-mac-arm64.zip",
-            browser_download_url: "https://example.com/Vatre-0.0.2-mac-arm64.zip",
+            name: "Vatra-0.0.2-mac-arm64.zip",
+            browser_download_url: "https://example.com/Vatra-0.0.2-mac-arm64.zip",
           },
         ],
       }),
@@ -278,7 +278,7 @@ test("4. GitHub Release 更新检测、干跑安装演练与会话 Markdown 导�
     assert.equal(upAvailable.hasUpdate, true);
     assert.equal(upAvailable.currentVersion, "0.0.1");
     assert.equal(upAvailable.latestVersion, "0.0.2");
-    assert.equal(upAvailable.downloadUrl, "https://example.com/Vatre-0.0.2-mac-arm64.zip");
+    assert.equal(upAvailable.downloadUrl, "https://example.com/Vatra-0.0.2-mac-arm64.zip");
 
     returnNotFound = true;
     const noRel = await dispatchRpc(ctx, "app.checkUpdate", { apiBaseUrl });

@@ -1,3 +1,4 @@
+import { safeJsonParseObj } from "../../shared/path-utils";
 import type {
   AgentToolName,
   ChatMessage,
@@ -11,7 +12,7 @@ import {
   readHttpErrorText,
   resolveModelSupportsVision,
   trimBaseUrl,
-  VATRE_BASE_SYSTEM_PROMPT,
+  VATRA_BASE_SYSTEM_PROMPT,
   type ProtocolAdapter,
   type ProviderDeltaEvent,
   type ProviderStreamOptions,
@@ -42,17 +43,6 @@ interface GeminiChunk {
     thoughtsTokenCount?: number;
     cachedContentTokenCount?: number;
   };
-}
-
-function safeJsonObject(raw: string): Record<string, unknown> {
-  try {
-    const parsed = JSON.parse(raw || "{}");
-    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
-      ? (parsed as Record<string, unknown>)
-      : {};
-  } catch {
-    return {};
-  }
 }
 
 function toGeminiContents(
@@ -101,7 +91,7 @@ function toGeminiContents(
           modelParts.push({
             functionCall: {
               name: tc.name,
-              args: safeJsonObject(tc.argsJson),
+              args: safeJsonParseObj(tc.argsJson),
             },
           });
         }
@@ -147,8 +137,8 @@ export const geminiAdapter: ProtocolAdapter = {
     }
 
     const systemText = extraSystemPrompt?.trim()
-      ? `${VATRE_BASE_SYSTEM_PROMPT}\n\n${extraSystemPrompt.trim()}`
-      : VATRE_BASE_SYSTEM_PROMPT;
+      ? `${VATRA_BASE_SYSTEM_PROMPT}\n\n${extraSystemPrompt.trim()}`
+      : VATRA_BASE_SYSTEM_PROMPT;
     const hasTools = Boolean(tools && tools.length > 0);
     const supportsVision = resolveModelSupportsVision(connection, modelId);
 

@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import {
-  VATRE_APP_VERSION,
+  VATRA_APP_VERSION,
   type AppUpdateCheckResult,
   type AppUpdateInstallResult,
 } from "../../shared/protocol";
@@ -10,7 +10,7 @@ import {
   CloseIcon,
   RefreshIcon,
   StepDoneCircleIcon,
-  VatreMark,
+  VatraMark,
 } from "./Icons";
 
 export const CodexUpdatePill: React.FC<{
@@ -117,7 +117,7 @@ export const UpdateModalAndAnimation: React.FC<{
     try {
       const [res] = await Promise.all([
         onExecuteInstall({
-          downloadUrl: updateInfo?.downloadUrl || `simulated://vatre-${targetVersion}-mac-arm64.zip`,
+          downloadUrl: updateInfo?.downloadUrl || `simulated://vatra-${targetVersion}-mac-arm64.zip`,
           targetVersion,
           dryRun: forceDryRun,
         }),
@@ -142,7 +142,7 @@ export const UpdateModalAndAnimation: React.FC<{
       className="v-modal-backdrop"
       role="dialog"
       aria-modal="true"
-      aria-label="Vatre 软件更新"
+      aria-label="Vatra 软件更新"
       onClick={() => {
         if (phase !== "downloading" && phase !== "verifying") onClose();
       }}
@@ -169,15 +169,15 @@ export const UpdateModalAndAnimation: React.FC<{
           <div className="v-update-body">
             <div className="v-update-hero">
               <div className="v-update-brand-core" data-updating="false">
-                <VatreMark size={38} animated={hasUpdate} />
+                <VatraMark size={38} animated={hasUpdate} />
               </div>
               <div style={{ display: "flex", flexDirection: "column", gap: 4, minWidth: 0 }}>
                 <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
                   <span style={{ fontSize: 15.5, fontWeight: 600 }}>
-                    {hasUpdate ? `Vatre v${targetVersion} 已就绪` : `Vatre 当前为 v${VATRE_APP_VERSION}`}
+                    {hasUpdate ? `Vatra v${targetVersion} 已就绪` : `Vatra 当前为 v${VATRA_APP_VERSION}`}
                   </span>
                   <span className="v-update-ver-pill v-tabular">
-                    {hasUpdate ? `v${VATRE_APP_VERSION} -> v${targetVersion}` : `v${VATRE_APP_VERSION}`}
+                    {hasUpdate ? `v${VATRA_APP_VERSION} -> v${targetVersion}` : `v${VATRA_APP_VERSION}`}
                   </span>
                 </div>
                 <span style={{ fontSize: 12.5, color: "var(--text-muted)" }}>
@@ -267,7 +267,7 @@ export const UpdateModalAndAnimation: React.FC<{
               ) : phase === "verifying" ? (
                 <>
                   <div className="v-update-brand-core" data-updating="true">
-                    <VatreMark size={44} animated />
+                    <VatraMark size={44} animated />
                   </div>
                   <div className="v-update-infinity-bar">
                     <AsymmetricInfinityMark size={20} active />
@@ -281,7 +281,7 @@ export const UpdateModalAndAnimation: React.FC<{
                     <StepDoneCircleIcon size={40} />
                   </div>
                   <div className="v-update-stage-title">
-                    {installResult?.dryRun ? "更新动画演练完成" : `已就绪 Vatre v${targetVersion}`}
+                    {installResult?.dryRun ? "更新动画演练完成" : `已就绪 Vatra v${targetVersion}`}
                   </div>
                   <div className="v-update-stage-sub">
                     {installResult?.message || "更新已校验完成"}

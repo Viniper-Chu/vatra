@@ -654,7 +654,7 @@ else:
     }
     const hasFormula = /\$[^$\n]+\$|\$\$[\s\S]+?\$\$|\\(?:frac|dfrac|int|sum|sqrt|begin\{)/u.test(rawMd);
     if (hasFormula && resolveXelatexBinary()) {
-      const tmpBuildDir = mkdtempSync(join(tmpdir(), "vatre-pdf-"));
+      const tmpBuildDir = mkdtempSync(join(tmpdir(), "vatra-pdf-"));
       try {
         const texFile = join(tmpBuildDir, "doc.tex");
         writeFileSync(texFile, texSource, "utf8");

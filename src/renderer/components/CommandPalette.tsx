@@ -1,10 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import type {
+  MainSurface,
   ProjectSummary,
   SessionDetail,
   SessionSearchHit,
   SessionSummary,
   ThemeMode,
+  WorkbenchTab,
 } from "../../shared/protocol";
 import {
   ArrowRightMiniIcon,
@@ -18,8 +20,6 @@ import {
   SearchGlassIcon,
   SettingsGearIcon,
 } from "./Icons";
-import type { MainSurface } from "./Sidebar";
-import type { WorkbenchTab } from "./WorkbenchPanel";
 
 interface CommandPaletteProps {
   open: boolean;

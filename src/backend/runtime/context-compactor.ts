@@ -1,32 +1,8 @@
-import type { ChatMessage, ConnectionConfig, TurnUsage } from "../../shared/protocol";
-import type { VatreDatabase } from "../db";
+import type { ChatMessage, ConnectionConfig } from "../../shared/protocol";
+import type { VatraDatabase } from "../db";
 import type { SecretStore } from "../keychain";
 import { getProtocolAdapter } from "../providers";
 import type { ActiveRun } from "./runtime-helpers";
-
-export function estimateTokens(text: string): number {
-  if (!text) return 0;
-  let ascii = 0;
-  let nonAscii = 0;
-  for (let i = 0; i < text.length; i++) {
-    if (text.charCodeAt(i) < 128) ascii++;
-    else nonAscii++;
-  }
-  return Math.max(1, Math.round(ascii / 3.8 + nonAscii * 0.72));
-}
-
-export function estimateMessageContextTokens(msg: ChatMessage): number {
-  let total = estimateTokens(msg.content) + 16;
-  for (const step of msg.agentSteps ?? []) {
-    if (step.content) {
-      total += estimateTokens(step.content);
-    }
-    for (const tc of step.toolCalls ?? []) {
-      total += estimateTokens(tc.argsJson) + estimateTokens(tc.output) + 12;
-    }
-  }
-  return total;
-}
 
 export function microcompactStaleToolOutputs(
   messages: ChatMessage[],
@@ -80,7 +56,7 @@ export function microcompactStaleToolOutputs(
 }
 
 
-export async function compactMessagesInternal(db: VatreDatabase, params: {
+export async function compactMessagesInternal(db: VatraDatabase, params: {
   sessionId: string;
   messages: ChatMessage[];
   keepTail: number;
@@ -172,7 +148,7 @@ export async function compactMessagesInternal(db: VatreDatabase, params: {
 }
 
 export async function runCompactSession(
-deps: { db: VatreDatabase; secrets: SecretStore; activeRuns: Map<string, ActiveRun>; runningSessionIds: () => ReadonlySet<string> },
+deps: { db: VatraDatabase; secrets: SecretStore; activeRuns: Map<string, ActiveRun>; runningSessionIds: () => ReadonlySet<string> },
 
   sessionId: string,
   focusHint?: string,
@@ -180,7 +156,7 @@ deps: { db: VatreDatabase; secrets: SecretStore; activeRuns: Map<string, ActiveR
   ok: boolean;
   summaryText: string;
   compactedCount: number;
-  session: NonNullable<ReturnType<VatreDatabase["getSessionDetail"]>>;
+  session: NonNullable<ReturnType<VatraDatabase["getSessionDetail"]>>;
 }> {
   if (deps.activeRuns.has(sessionId)) {
     throw new Error("当前会话正在生成中，请先停止或等待完成后再压缩上下文。");
