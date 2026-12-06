@@ -1,0 +1,231 @@
+import type {
+  AgentStepRecord,
+  ChatMessage,
+  TaskStepItem,
+  TaskStepStatus,
+  UserQuestionItem,
+  WorkflowMode,
+} from "../../shared/protocol";
+
+export function parseSlashPrefix(raw: string): { modeOverride?: WorkflowMode; cleanedContent: string } {
+  const trimmed = raw.trim();
+  const match = /^\/(plan|goal|grill-me|grill)(?=\s|$)([\s\S]*)$/iu.exec(trimmed);
+  if (!match) {
+    return { cleanedContent: trimmed };
+  }
+  const cmd = match[1].toLowerCase();
+  const body = match[2].trim();
+  if (cmd === "plan") {
+    return {
+      modeOverride: "plan",
+      cleanedContent: body || "请先对当前问题或工作区只读勘察并产出分步执行方案，交给我确认后再落地。",
+    };
+  }
+  if (cmd === "goal") {
+    return {
+      modeOverride: "goal",
+      cleanedContent: body || "请明确验收清单并在工作区内持续推进和验证，直到达成目标。",
+    };
+  }
+  return {
+    modeOverride: "grill",
+    cleanedContent: body || "请通过结构化提问帮我澄清当前任务的核心需求、约束与边界取舍。",
+  };
+}
+
+export function normalizeIncomingQuestions(rawArgs: Record<string, unknown>): {
+  title?: string;
+  questions: UserQuestionItem[];
+} {
+  const title = typeof rawArgs.title === "string" && rawArgs.title.trim() ? rawArgs.title.trim() : undefined;
+  const rawList = Array.isArray(rawArgs.questions) ? rawArgs.questions : [];
+  const questions: UserQuestionItem[] = rawList.slice(0, 4).map((item, qIdx) => {
+    const rec = item && typeof item === "object" ? (item as Record<string, unknown>) : {};
+    const qId = typeof rec.id === "string" && rec.id.trim() ? rec.id.trim() : `q_${qIdx + 1}`;
+    const header = typeof rec.header === "string" && rec.header.trim() ? rec.header.trim() : undefined;
+    const questionText =
+      typeof rec.question === "string" && rec.question.trim()
+        ? rec.question.trim()
+        : `请确认第 ${qIdx + 1} 项选择`;
+    const rawOpts = Array.isArray(rec.options) ? rec.options : [];
+    const options = rawOpts.slice(0, 5).map((opt, oIdx) => {
+      const o = opt && typeof opt === "object" ? (opt as Record<string, unknown>) : {};
+      return {
+        id: typeof o.id === "string" && o.id.trim() ? o.id.trim() : `opt_${oIdx + 1}`,
+        label: typeof o.label === "string" && o.label.trim() ? o.label.trim() : `选项 ${oIdx + 1}`,
+        ...(typeof o.description === "string" && o.description.trim()
+          ? { description: o.description.trim() }
+          : {}),
+        ...(o.recommended ? { recommended: true } : {}),
+      };
+    });
+    while (options.length < 2) {
+      options.push({
+        id: `opt_${options.length + 1}`,
+        label: options.length === 0 ? "采用推荐方案" : "由我补充说明",
+      });
+    }
+    return {
+      id: qId,
+      ...(header ? { header } : {}),
+      question: questionText,
+      multiSelect: Boolean(rec.multiSelect),
+      allowCustom: rec.allowCustom === undefined ? true : Boolean(rec.allowCustom),
+      options,
+    };
+  });
+
+  if (questions.length === 0) {
+    questions.push({
+      id: "q_1",
+      header: "方向确认",
+      question: "请确认接下来希望优先推进的处理方式：",
+      multiSelect: false,
+      allowCustom: true,
+      options: [
+        { id: "opt_1", label: "按推荐默认路径推进", recommended: true },
+        { id: "opt_2", label: "我补充更具体的约束说明" },
+      ],
+    });
+  }
+  return { title, questions };
+}
+
+export function normalizeIncomingSteps(
+  rawArgs: Record<string, unknown>,
+  previous?: TaskStepItem[],
+): TaskStepItem[] {
+  const rawSteps = Array.isArray(rawArgs.steps) ? rawArgs.steps : [];
+  const validStatuses = new Set<TaskStepStatus>(["pending", "in_progress", "done", "skipped", "failed"]);
+  const out: TaskStepItem[] = [];
+  for (let i = 0; i < rawSteps.length && out.length < 12; i++) {
+    const item = rawSteps[i];
+    if (!item || typeof item !== "object") continue;
+    const rec = item as Record<string, unknown>;
+    const rawTitle = typeof rec.title === "string" ? rec.title.trim() : "";
+    const cleanedTitle = rawTitle
+      .replace(/^(?:\d+[.、)）]\s*|step\s*\d+[:：.\-\s]*|步骤[一二三四五六七八九十\d]+[:：.\-\s]*)/iu, "")
+      .trim();
+    const title = cleanedTitle || `步骤 ${out.length + 1}`;
+    const statusRaw = typeof rec.status === "string" ? rec.status.trim() : "pending";
+    const status: TaskStepStatus = validStatuses.has(statusRaw as TaskStepStatus)
+      ? (statusRaw as TaskStepStatus)
+      : "pending";
+    const id =
+      typeof rec.id === "string" && rec.id.trim()
+        ? rec.id.trim()
+        : previous?.[out.length]?.id ?? `step_${out.length + 1}`;
+    out.push({ id, title, status });
+  }
+  return out;
+}
+
+export function extractInitialStepsFromPlanText(planText: string): TaskStepItem[] {
+  const lines = String(planText ?? "").split(/\r?\n/u);
+  const titles: string[] = [];
+  const seen = new Set<string>();
+  for (const line of lines) {
+    const indentMatch = /^\s*/u.exec(line);
+    const indentLen = indentMatch ? indentMatch[0].length : 0;
+    if (indentLen > 2) continue;
+    const itemMatch = /^\s*(?:\d{1,2}[.、)）]|[-*]\s*\[[ xX]\])\s+(.+)$/u.exec(line);
+    if (!itemMatch) continue;
+    let raw = itemMatch[1]
+      .replace(/\*\*([^*]+)\*\*/gu, "$1")
+      .replace(/__([^_]+)__/gu, "$1")
+      .replace(/`([^`]+)`/gu, "$1")
+      .replace(/\[([^\]]+)\]\([^)]+\)/gu, "$1")
+      .replace(/^[:：\-\s]+/u, "")
+      .trim();
+    if (!raw || raw.length < 2) continue;
+    if (raw.length > 60) raw = `${raw.slice(0, 58)}…`;
+    if (seen.has(raw)) continue;
+    seen.add(raw);
+    titles.push(raw);
+    if (titles.length >= 10) break;
+  }
+  if (titles.length < 2) return [];
+  return titles.map((title, idx) => ({
+    id: `step_${idx + 1}`,
+    title,
+    status: idx === 0 ? "in_progress" : "pending",
+  }));
+}
+
+export function buildChecklistProgressNote(steps?: TaskStepItem[]): string {
+  if (!steps || steps.length === 0) return "";
+  const doneCount = steps.filter((s) => s.status === "done" || s.status === "skipped").length;
+  const current = steps.find((s) => s.status === "in_progress") ?? steps.find((s) => s.status === "pending");
+  const pendingList = steps.filter((s) => s.status === "pending");
+  if (!current && pendingList.length === 0) return "";
+  const parts = [`已完成 ${doneCount}/${steps.length} 步`];
+  if (current) parts.push(`当前执行：${current.title}`);
+  if (pendingList.length > 0) {
+    parts.push(`待执行：${pendingList.slice(0, 3).map((s) => s.title).join("、")}`);
+  }
+  return `\n\n[分步表单进度提醒：${parts.join(" | ")} — 完成本步或转入下一步时请调用 update_steps 更新表单状态]`;
+}
+
+export function buildIncompleteStepsNudgePrompt(steps: TaskStepItem[]): string {
+  const pending = steps.filter((s) => s.status === "pending" || s.status === "in_progress");
+  const pendingNames = pending
+    .slice(0, 5)
+    .map((s) => `「${s.title}」(${s.status})`)
+    .join("、");
+  return `[系统分步执行校验] 当前分步表单中尚有未收口步骤：${pendingNames}。请不要提前结束回答，继续依次推进并执行剩余步骤；全部核验完成后请调用 update_steps 将步骤全部标为 done（或确不适用标为 skipped），然后再给出最终总结。`;
+}
+
+export type LinearContinuationSegment =
+  | { kind: "agent_step"; step: AgentStepRecord }
+  | { kind: "nudge_exchange"; assistantText: string; userNudge: string };
+
+export function buildLinearContinuationMessages(
+  frozenHistory: ChatMessage[],
+  assistantTemplate: ChatMessage,
+  segments: LinearContinuationSegment[],
+): ChatMessage[] {
+  if (segments.length === 0) return frozenHistory;
+  const out: ChatMessage[] = [...frozenHistory];
+  let agentBuf: AgentStepRecord[] = [];
+  const flushAgentBuf = (suffix: string) => {
+    if (agentBuf.length === 0) return;
+    out.push({
+      ...assistantTemplate,
+      id: `${assistantTemplate.id}_seg_${suffix}`,
+      content: "",
+      reasoningRaw: "",
+      agentSteps: agentBuf,
+    });
+    agentBuf = [];
+  };
+  for (let i = 0; i < segments.length; i++) {
+    const seg = segments[i];
+    if (seg.kind === "agent_step") {
+      agentBuf.push(seg.step);
+    } else {
+      flushAgentBuf(String(i));
+      out.push({
+        ...assistantTemplate,
+        id: `${assistantTemplate.id}_nudge_a_${i}`,
+        content: seg.assistantText.trim() || "已完成阶段性推进，准备继续下一步。",
+        reasoningRaw: "",
+        agentSteps: undefined,
+      });
+      out.push({
+        id: `${assistantTemplate.id}_nudge_u_${i}`,
+        sessionId: assistantTemplate.sessionId,
+        parentId: assistantTemplate.id,
+        role: "user",
+        content: seg.userNudge,
+        reasoningRaw: "",
+        thinkingSegments: [],
+        toolCalls: [],
+        status: "completed",
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+      });
+    }
+  }
+  flushAgentBuf("tail");
+  return out;
+}

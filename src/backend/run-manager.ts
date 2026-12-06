@@ -1,6 +1,21 @@
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { collectAncestorChain, resolveBranchView } from "../shared/branch-tree";
+import {
+  buildChecklistProgressNote,
+  buildIncompleteStepsNudgePrompt,
+  buildLinearContinuationMessages,
+  extractInitialStepsFromPlanText,
+  normalizeIncomingQuestions,
+  parseSlashPrefix,
+  type LinearContinuationSegment,
+} from "./runtime/step-checklist";
+import {
+  buildAgentRuntimeContext,
+  executeRegisteredToolCall,
+  type ToolRuntimeHost,
+} from "./tools/tool-registry";
+export { extractInitialStepsFromPlanText } from "./runtime/step-checklist";
 import { safeJsonParseObj } from "../shared/path-utils";
 import type {
   AgentPhase,
@@ -39,54 +54,30 @@ import type {
 } from "../shared/protocol";
 import { TurnCheckpointCollector } from "./checkpoint-store";
 import { computeNextAutomationRun, type VatreDatabase } from "./db";
-import { scanDiscoveredSkills } from "./extensions-store";
 import {
   BackgroundJobManager,
-  JOB_KILL_TOOL_DEF,
-  JOB_LIST_TOOL_DEF,
-  JOB_OUTPUT_TOOL_DEF,
-  JOB_START_TOOL_DEF,
 } from "./job-manager";
 import type { SecretStore } from "./keychain";
 import { probeConnectionStatus, resolveLocalPolicy, type ResolvedLocalPolicy } from "./local-qwen-probe";
 import { isLocalConnectionEndpoint } from "./net-policy";
-import { executeMathDocManage, MATH_DOC_MANAGE_TOOL_DEF } from "./math-doc-engine";
-import { executeMathGeneratePlot, MATH_GENERATE_PLOT_TOOL_DEF } from "./math-plot-engine";
 import { executeMathSympySolve, MATH_SYMPY_SOLVE_TOOL_DEF } from "./math-solver";
 import {
-  callExternalMcpTool,
   closeStdioMcpSession,
-  isReadOnlyExternalMcpTool,
-  MCP_CALL_TOOL_DEF,
 } from "./mcp-client";
 import {
-  buildClaudeStyleMemoryPrompt,
-  executeMemoryManageTool,
   MEMORY_MANAGE_TOOL_DEF,
 } from "./memory-store";
-import { executeOfficeDocumentTool, OFFICE_DOCUMENT_TOOL_DEF } from "./office-doc-tools";
 import { getProtocolAdapter } from "./providers";
 import type { ToolSchemaDef } from "./providers/types";
-import { SEARCH_QUESTION_BANK_TOOL_DEF, searchLocalQuestionBank } from "./question-bank";
-import { executeShuyanqiaoOcrRepair, SHUYANQIAO_OCR_REPAIR_TOOL_DEF } from "./shuyanqiao-bridge";
 import { expandCustomSlashCommand } from "./slash-commands-store";
-import { DELEGATE_SUBAGENTS_TOOL_DEF, executeDelegateSubagents } from "./subagent-runner";
 import {
-  executeWebFetch,
-  executeWebSearch,
-  WEB_FETCH_TOOL_DEF,
-  WEB_SEARCH_TOOL_DEF,
 } from "./web-tools";
 import {
   ASK_USER_QUESTION_TOOL_DEF,
-  describeToolCall,
   ensureDefaultAgentWorkspace,
   ENTER_PLAN_MODE_TOOL_DEF,
-  executeWorkspaceTool,
   EXIT_PLAN_MODE_TOOL_DEF,
   extractReferencedFiles,
-  isHardBlockedDestructiveCommand,
-  needsUserApproval,
   PUBLISH_ARTIFACT_TOOL_DEF,
   READ_ONLY_WORKSPACE_TOOL_DEFS,
   UPDATE_GOAL_STATE_TOOL_DEF,
@@ -97,15 +88,6 @@ import {
 function resolveModelLabel(connection: ConnectionConfig, modelId: string): string {
   return connection.models.find((m) => m.id === modelId)?.label ?? modelId;
 }
-
-const WORKSPACE_TOOL_NAMES = new Set<string>([
-  "list_files",
-  "search_text",
-  "read_file",
-  "write_file",
-  "edit_file",
-  "run_command",
-]);
 
 export function estimateTokens(text: string): number {
   if (!text) return 0;
@@ -189,257 +171,6 @@ export function deriveAutoTitle(text: string): string {
   return firstLine.length > 24 ? `${firstLine.slice(0, 24)}…` : firstLine;
 }
 
-function parseSlashPrefix(raw: string): { modeOverride?: WorkflowMode; cleanedContent: string } {
-  const trimmed = raw.trim();
-  const match = /^\/(plan|goal|grill-me|grill)(?=\s|$)([\s\S]*)$/iu.exec(trimmed);
-  if (!match) {
-    return { cleanedContent: trimmed };
-  }
-  const cmd = match[1].toLowerCase();
-  const body = match[2].trim();
-  if (cmd === "plan") {
-    return {
-      modeOverride: "plan",
-      cleanedContent: body || "请先对当前问题或工作区只读勘察并产出分步执行方案，交给我确认后再落地。",
-    };
-  }
-  if (cmd === "goal") {
-    return {
-      modeOverride: "goal",
-      cleanedContent: body || "请明确验收清单并在工作区内持续推进和验证，直到达成目标。",
-    };
-  }
-  return {
-    modeOverride: "grill",
-    cleanedContent: body || "请通过结构化提问帮我澄清当前任务的核心需求、约束与边界取舍。",
-  };
-}
-
-function normalizeIncomingQuestions(rawArgs: Record<string, unknown>): {
-  title?: string;
-  questions: UserQuestionItem[];
-} {
-  const title = typeof rawArgs.title === "string" && rawArgs.title.trim() ? rawArgs.title.trim() : undefined;
-  const rawList = Array.isArray(rawArgs.questions) ? rawArgs.questions : [];
-  const questions: UserQuestionItem[] = rawList.slice(0, 4).map((item, qIdx) => {
-    const rec = item && typeof item === "object" ? (item as Record<string, unknown>) : {};
-    const qId = typeof rec.id === "string" && rec.id.trim() ? rec.id.trim() : `q_${qIdx + 1}`;
-    const header = typeof rec.header === "string" && rec.header.trim() ? rec.header.trim() : undefined;
-    const questionText =
-      typeof rec.question === "string" && rec.question.trim()
-        ? rec.question.trim()
-        : `请确认第 ${qIdx + 1} 项选择`;
-    const rawOpts = Array.isArray(rec.options) ? rec.options : [];
-    const options = rawOpts.slice(0, 5).map((opt, oIdx) => {
-      const o = opt && typeof opt === "object" ? (opt as Record<string, unknown>) : {};
-      return {
-        id: typeof o.id === "string" && o.id.trim() ? o.id.trim() : `opt_${oIdx + 1}`,
-        label: typeof o.label === "string" && o.label.trim() ? o.label.trim() : `选项 ${oIdx + 1}`,
-        ...(typeof o.description === "string" && o.description.trim()
-          ? { description: o.description.trim() }
-          : {}),
-        ...(o.recommended ? { recommended: true } : {}),
-      };
-    });
-    while (options.length < 2) {
-      options.push({
-        id: `opt_${options.length + 1}`,
-        label: options.length === 0 ? "采用推荐方案" : "由我补充说明",
-      });
-    }
-    return {
-      id: qId,
-      ...(header ? { header } : {}),
-      question: questionText,
-      multiSelect: Boolean(rec.multiSelect),
-      allowCustom: rec.allowCustom === undefined ? true : Boolean(rec.allowCustom),
-      options,
-    };
-  });
-
-  if (questions.length === 0) {
-    questions.push({
-      id: "q_1",
-      header: "方向确认",
-      question: "请确认接下来希望优先推进的处理方式：",
-      multiSelect: false,
-      allowCustom: true,
-      options: [
-        { id: "opt_1", label: "按推荐默认路径推进", recommended: true },
-        { id: "opt_2", label: "我补充更具体的约束说明" },
-      ],
-    });
-  }
-  return { title, questions };
-}
-
-function normalizeIncomingSteps(
-  rawArgs: Record<string, unknown>,
-  previous?: TaskStepItem[],
-): TaskStepItem[] {
-  const rawSteps = Array.isArray(rawArgs.steps) ? rawArgs.steps : [];
-  const validStatuses = new Set<TaskStepStatus>(["pending", "in_progress", "done", "skipped", "failed"]);
-  const out: TaskStepItem[] = [];
-  for (let i = 0; i < rawSteps.length && out.length < 12; i++) {
-    const item = rawSteps[i];
-    if (!item || typeof item !== "object") continue;
-    const rec = item as Record<string, unknown>;
-    const rawTitle = typeof rec.title === "string" ? rec.title.trim() : "";
-    const cleanedTitle = rawTitle
-      .replace(/^(?:\d+[.、)）]\s*|step\s*\d+[:：.\-\s]*|步骤[一二三四五六七八九十\d]+[:：.\-\s]*)/iu, "")
-      .trim();
-    const title = cleanedTitle || `步骤 ${out.length + 1}`;
-    const statusRaw = typeof rec.status === "string" ? rec.status.trim() : "pending";
-    const status: TaskStepStatus = validStatuses.has(statusRaw as TaskStepStatus)
-      ? (statusRaw as TaskStepStatus)
-      : "pending";
-    const id =
-      typeof rec.id === "string" && rec.id.trim()
-        ? rec.id.trim()
-        : previous?.[out.length]?.id ?? `step_${out.length + 1}`;
-    out.push({ id, title, status });
-  }
-  return out;
-}
-
-interface PendingApprovalEntry {
-  approval: PendingToolApproval;
-  resolve: (decision: ApprovalDecision) => void;
-}
-
-interface PendingQuestionEntry {
-  question: PendingUserQuestion;
-  assistantMessage: ChatMessage;
-  resolve: (record: CompletedQuestionRecord) => void;
-  abortResolve: () => void;
-}
-
-interface ActiveRun {
-  runId: string;
-  sessionId: string;
-  assistantMessageId: string;
-  controller: AbortController;
-  steerRequested: boolean;
-  donePromise: Promise<void>;
-}
-
-const INTERRUPTED_CONTINUE_PROMPT =
-  "上一条回答在生成中途中断，请紧接上文末尾直接续写剩余部分，不要重复已经输出的内容。";
-
-const MAX_AGENT_STEPS = 32;
-const MAX_PLAN_STEPS = 10;
-const MAX_GOAL_ITERATIONS = 3;
-
-export function extractInitialStepsFromPlanText(planText: string): TaskStepItem[] {
-  const lines = String(planText ?? "").split(/\r?\n/u);
-  const titles: string[] = [];
-  const seen = new Set<string>();
-  for (const line of lines) {
-    const indentMatch = /^\s*/u.exec(line);
-    const indentLen = indentMatch ? indentMatch[0].length : 0;
-    if (indentLen > 2) continue;
-    const itemMatch = /^\s*(?:\d{1,2}[.、)）]|[-*]\s*\[[ xX]\])\s+(.+)$/u.exec(line);
-    if (!itemMatch) continue;
-    let raw = itemMatch[1]
-      .replace(/\*\*([^*]+)\*\*/gu, "$1")
-      .replace(/__([^_]+)__/gu, "$1")
-      .replace(/`([^`]+)`/gu, "$1")
-      .replace(/\[([^\]]+)\]\([^)]+\)/gu, "$1")
-      .replace(/^[:：\-\s]+/u, "")
-      .trim();
-    if (!raw || raw.length < 2) continue;
-    if (raw.length > 60) raw = `${raw.slice(0, 58)}…`;
-    if (seen.has(raw)) continue;
-    seen.add(raw);
-    titles.push(raw);
-    if (titles.length >= 10) break;
-  }
-  if (titles.length < 2) return [];
-  return titles.map((title, idx) => ({
-    id: `step_${idx + 1}`,
-    title,
-    status: idx === 0 ? "in_progress" : "pending",
-  }));
-}
-
-function buildChecklistProgressNote(steps?: TaskStepItem[]): string {
-  if (!steps || steps.length === 0) return "";
-  const doneCount = steps.filter((s) => s.status === "done" || s.status === "skipped").length;
-  const current = steps.find((s) => s.status === "in_progress") ?? steps.find((s) => s.status === "pending");
-  const pendingList = steps.filter((s) => s.status === "pending");
-  if (!current && pendingList.length === 0) return "";
-  const parts = [`已完成 ${doneCount}/${steps.length} 步`];
-  if (current) parts.push(`当前执行：${current.title}`);
-  if (pendingList.length > 0) {
-    parts.push(`待执行：${pendingList.slice(0, 3).map((s) => s.title).join("、")}`);
-  }
-  return `\n\n[分步表单进度提醒：${parts.join(" | ")} — 完成本步或转入下一步时请调用 update_steps 更新表单状态]`;
-}
-
-function buildIncompleteStepsNudgePrompt(steps: TaskStepItem[]): string {
-  const pending = steps.filter((s) => s.status === "pending" || s.status === "in_progress");
-  const pendingNames = pending
-    .slice(0, 5)
-    .map((s) => `「${s.title}」(${s.status})`)
-    .join("、");
-  return `[系统分步执行校验] 当前分步表单中尚有未收口步骤：${pendingNames}。请不要提前结束回答，继续依次推进并执行剩余步骤；全部核验完成后请调用 update_steps 将步骤全部标为 done（或确不适用标为 skipped），然后再给出最终总结。`;
-}
-
-type LinearContinuationSegment =
-  | { kind: "agent_step"; step: AgentStepRecord }
-  | { kind: "nudge_exchange"; assistantText: string; userNudge: string };
-
-function buildLinearContinuationMessages(
-  frozenHistory: ChatMessage[],
-  assistantTemplate: ChatMessage,
-  segments: LinearContinuationSegment[],
-): ChatMessage[] {
-  if (segments.length === 0) return frozenHistory;
-  const out: ChatMessage[] = [...frozenHistory];
-  let agentBuf: AgentStepRecord[] = [];
-  const flushAgentBuf = (suffix: string) => {
-    if (agentBuf.length === 0) return;
-    out.push({
-      ...assistantTemplate,
-      id: `${assistantTemplate.id}_seg_${suffix}`,
-      content: "",
-      reasoningRaw: "",
-      agentSteps: agentBuf,
-    });
-    agentBuf = [];
-  };
-  for (let i = 0; i < segments.length; i++) {
-    const seg = segments[i];
-    if (seg.kind === "agent_step") {
-      agentBuf.push(seg.step);
-    } else {
-      flushAgentBuf(String(i));
-      out.push({
-        ...assistantTemplate,
-        id: `${assistantTemplate.id}_nudge_a_${i}`,
-        content: seg.assistantText.trim() || "已完成阶段性推进，准备继续下一步。",
-        reasoningRaw: "",
-        agentSteps: undefined,
-      });
-      out.push({
-        id: `${assistantTemplate.id}_nudge_u_${i}`,
-        sessionId: assistantTemplate.sessionId,
-        parentId: assistantTemplate.id,
-        role: "user",
-        content: seg.userNudge,
-        reasoningRaw: "",
-        thinkingSegments: [],
-        toolCalls: [],
-        status: "completed",
-        createdAt: Date.now(),
-        updatedAt: Date.now(),
-      });
-    }
-  }
-  flushAgentBuf("tail");
-  return out;
-}
-
 function extractLastBoxed(text: string): string | null {
   const idx = text.lastIndexOf("\\boxed{");
   if (idx < 0) return null;
@@ -488,6 +219,34 @@ function normalizeComparableAnswer(raw: string): string {
     .replace(/\s+/gu, "")
     .toLowerCase();
 }
+
+interface PendingApprovalEntry {
+  approval: PendingToolApproval;
+  resolve: (decision: ApprovalDecision) => void;
+}
+
+interface PendingQuestionEntry {
+  question: PendingUserQuestion;
+  assistantMessage: ChatMessage;
+  resolve: (record: CompletedQuestionRecord) => void;
+  abortResolve: () => void;
+}
+
+interface ActiveRun {
+  runId: string;
+  sessionId: string;
+  assistantMessageId: string;
+  controller: AbortController;
+  steerRequested: boolean;
+  donePromise: Promise<void>;
+}
+
+const INTERRUPTED_CONTINUE_PROMPT =
+  "上一条回答在生成中途中断，请紧接上文末尾直接续写剩余部分，不要重复已经输出的内容。";
+
+const MAX_AGENT_STEPS = 32;
+const MAX_PLAN_STEPS = 10;
+const MAX_GOAL_ITERATIONS = 3;
 
 export class RunManager {
   readonly jobs: BackgroundJobManager;
@@ -1604,1160 +1363,17 @@ export class RunManager {
     });
   }
 
-  private executePublishArtifactCall(opts: {
-    sessionId: string;
-    assistantMessage: ChatMessage;
-    workflowMode: WorkflowMode;
-    call: { id: string; argsJson: string };
-    maybeFlush: (force?: boolean) => void;
-    onPublished?: (artifact: WorkbenchArtifact) => void;
-  }): AgentStepRecord["toolCalls"][number] {
-    const { sessionId, assistantMessage, workflowMode, call, maybeFlush, onPublished } = opts;
-    const raw = safeJsonParseObj(call.argsJson);
-    const kindRaw = String(raw.kind ?? "markdown");
-    const kind: ArtifactKind =
-      kindRaw === "latex" || kindRaw === "math-canvas" || kindRaw === "svg" || kindRaw === "plan"
-        ? kindRaw
-        : "markdown";
-    const title = typeof raw.title === "string" && raw.title.trim() ? raw.title.trim() : "工作台内容";
-    const content = typeof raw.content === "string" ? raw.content : "";
-    const awaitApproval =
-      kind === "plan" ? raw.awaitApproval === true || workflowMode === "plan" : false;
-    const mathSpec =
-      kind === "math-canvas" && raw.mathSpec && typeof raw.mathSpec === "object"
-        ? (raw.mathSpec as MathCanvasSpec)
-        : undefined;
-
-    const artifact = this.db.upsertArtifact({
-      ...(typeof raw.id === "string" && raw.id.trim() ? { id: raw.id.trim() } : {}),
-      sessionId,
-      messageId: assistantMessage.id,
-      kind,
-      title,
-      content,
-      meta: {
-        ...(awaitApproval ? { approvalStatus: "awaiting_approval" } : {}),
-        ...(mathSpec ? { mathSpec } : {}),
-      },
-    });
-    const prevIds = assistantMessage.artifactIds ?? [];
-    if (!prevIds.includes(artifact.id)) {
-      assistantMessage.artifactIds = [...prevIds, artifact.id];
-      maybeFlush(true);
-    }
-    this.emit({
-      type: "artifact.upserted",
-      sessionId,
-      messageId: assistantMessage.id,
-      artifact,
-    });
-    onPublished?.(artifact);
+  private get toolHost(): ToolRuntimeHost {
     return {
-      id: call.id,
-      name: "publish_artifact",
-      argsJson: call.argsJson,
-      output: JSON.stringify({
-        ok: true,
-        artifactId: artifact.id,
-        kind: artifact.kind,
-        title: artifact.title,
-        approvalStatus: artifact.meta.approvalStatus,
-      }),
-    };
-  }
-
-  private executeUpdateGoalCall(opts: {
-    sessionId: string;
-    currentGoal: SessionGoalState;
-    call: { id: string; argsJson: string };
-    onGoalChange: (next: SessionGoalState) => void;
-  }): AgentStepRecord["toolCalls"][number] {
-    const { sessionId, currentGoal, call, onGoalChange } = opts;
-    const raw = safeJsonParseObj(call.argsJson);
-    const statusRaw = String(raw.status ?? currentGoal.status);
-    const status: SessionGoalState["status"] =
-      statusRaw === "verifying" ||
-      statusRaw === "achieved" ||
-      statusRaw === "paused" ||
-      statusRaw === "failed" ||
-      statusRaw === "active"
-        ? statusRaw
-        : currentGoal.status;
-    const criteriaList: GoalCriterionItem[] = Array.isArray(raw.criteria)
-      ? raw.criteria.map((c, idx) => {
-          const item = c && typeof c === "object" ? (c as Record<string, unknown>) : {};
-          const stRaw = String(item.status ?? "pending");
-          const st: GoalCriterionItem["status"] =
-            stRaw === "in_progress" || stRaw === "passed" || stRaw === "failed" || stRaw === "pending"
-              ? stRaw
-              : "pending";
-          return {
-            id: typeof item.id === "string" && item.id.trim() ? item.id.trim() : `c_${idx + 1}`,
-            title:
-              typeof item.title === "string" && item.title.trim()
-                ? item.title.trim()
-                : `验收项 ${idx + 1}`,
-            status: st,
-            ...(typeof item.evidence === "string" && item.evidence.trim()
-              ? { evidence: item.evidence.trim() }
-              : {}),
-          };
-        })
-      : currentGoal.criteria;
-
-    const nextGoal: SessionGoalState = {
-      ...currentGoal,
-      objective:
-        typeof raw.objective === "string" && raw.objective.trim()
-          ? raw.objective.trim()
-          : currentGoal.objective,
-      status,
-      criteria: criteriaList,
-      ...(typeof raw.summary === "string" ? { summary: raw.summary.trim() } : {}),
-      updatedAt: Date.now(),
-    };
-    const updated = this.db.updateSessionGoalState(sessionId, nextGoal, this.runningSessionIds());
-    onGoalChange(nextGoal);
-    this.emit({
-      type: "goal.updated",
-      sessionId,
-      goalState: nextGoal,
-      workflowMode: updated?.workflowMode ?? "goal",
-    });
-    return {
-      id: call.id,
-      name: "update_goal_state",
-      argsJson: call.argsJson,
-      output: JSON.stringify(nextGoal),
-    };
-  }
-
-  private executeUpdateStepsCall(opts: {
-    sessionId: string;
-    assistantMessage: ChatMessage;
-    call: { id: string; argsJson: string };
-    maybeFlush: (force?: boolean) => void;
-  }): AgentStepRecord["toolCalls"][number] {
-    const { sessionId, assistantMessage, call, maybeFlush } = opts;
-    const raw = safeJsonParseObj(call.argsJson);
-    const nextSteps = normalizeIncomingSteps(raw, assistantMessage.taskSteps);
-    if (nextSteps.length > 0) {
-      assistantMessage.taskSteps = nextSteps;
-      this.emit({
-        type: "steps.updated",
-        sessionId,
-        messageId: assistantMessage.id,
-        steps: nextSteps,
-      });
-      maybeFlush(true);
-    }
-    return {
-      id: call.id,
-      name: "update_steps",
-      argsJson: call.argsJson,
-      output: JSON.stringify({
-        ok: true,
-        total: nextSteps.length,
-        done: nextSteps.filter((s) => s.status === "done").length,
-        inProgress: nextSteps.filter((s) => s.status === "in_progress").length,
-      }),
-    };
-  }
-
-  private buildStage4RuntimeContext(
-    boundWorkspaceRoot: string | null,
-    agentCwd: string,
-    projectId?: string | null,
-    projectCustomInstructions?: string,
-  ): {
-    extraSystemPrompt?: string;
-    stage4ReadOnlyTools: ToolSchemaDef[];
-    stage4AllTools: ToolSchemaDef[];
-    mcpServers: McpServerConfig[];
-  } {
-    const promptBlocks: string[] = [];
-    const memoryAndRules = buildClaudeStyleMemoryPrompt({
-      dataDir: this.db.dataDir,
-      workspaceRoot: boundWorkspaceRoot,
-      projectId,
-      projectCustomInstructions,
-    });
-    if (memoryAndRules) promptBlocks.push(memoryAndRules);
-
-    promptBlocks.push(
-      boundWorkspaceRoot
-        ? `[当前工作环境]\n已绑定工作目录：${boundWorkspaceRoot}\n可执行文件读写搜索（list_files / search_text / read_file / write_file / edit_file）与 zsh 终端命令（run_command）。`
-        : `[当前默认 Agent 工作目录]\n尚未绑定指定项目目录，默认终端与文件工作区位于：${agentCwd}\n你依然具备完整通用 Agent 能力：可读取本机文件/技能（read_file）、执行截屏/脚本/CLI 等命令（run_command）、联网搜索与抓网页（web_search / web_fetch），并在权限网关授权下完成各类非数学与日常桌面任务。`,
-    );
-
-    const enabledSkills = scanDiscoveredSkills(this.db, boundWorkspaceRoot)
-      .filter((s) => s.enabled)
-      .sort((a, b) => {
-        const rank = { workspace: 0, builtin: 1, user: 2 } as const;
-        return rank[a.scope] - rank[b.scope];
-      })
-      .slice(0, 28);
-
-    if (enabledSkills.length > 0) {
-      const skillLines = enabledSkills.map(
-        (s) => `- **${s.name}** (${s.scope}) [SKILL.md: ${s.filePath}]: ${s.description.slice(0, 140)}`,
-      );
-      promptBlocks.push(
-        `[已激活技能清单（遇对应场景可直接用 read_file 读取 SKILL.md 按指引执行）]\n${skillLines.join("\n")}`,
-      );
-    }
-
-    const settings = this.db.getSettings();
-    const mcpServers = this.db.listMcpServers();
-    const stage4ReadOnlyTools: ToolSchemaDef[] = [
-      WEB_SEARCH_TOOL_DEF,
-      WEB_FETCH_TOOL_DEF,
-      DELEGATE_SUBAGENTS_TOOL_DEF,
-      JOB_LIST_TOOL_DEF,
-      JOB_OUTPUT_TOOL_DEF,
-    ];
-    const stage4AllTools: ToolSchemaDef[] = [
-      WEB_SEARCH_TOOL_DEF,
-      WEB_FETCH_TOOL_DEF,
-      DELEGATE_SUBAGENTS_TOOL_DEF,
-      JOB_START_TOOL_DEF,
-      JOB_LIST_TOOL_DEF,
-      JOB_OUTPUT_TOOL_DEF,
-      JOB_KILL_TOOL_DEF,
-    ];
-
-    const mathSolverOn = mcpServers.some(
-      (s) => s.builtinId === "vatre-math-solver" && s.enabled,
-    );
-    if (mathSolverOn) {
-      stage4ReadOnlyTools.push(MATH_SYMPY_SOLVE_TOOL_DEF);
-      stage4AllTools.push(MATH_SYMPY_SOLVE_TOOL_DEF, MATH_GENERATE_PLOT_TOOL_DEF);
-    }
-
-    const mathDocOn = mcpServers.some(
-      (s) => s.builtinId === "vatre-math-doc" && s.enabled,
-    );
-    if (mathDocOn) {
-      stage4AllTools.push(MATH_DOC_MANAGE_TOOL_DEF, OFFICE_DOCUMENT_TOOL_DEF);
-    } else {
-      // 通用办公文档读写转换对所有对话保持可用
-      stage4AllTools.push(OFFICE_DOCUMENT_TOOL_DEF);
-    }
-
-    const shuyanqiaoOn = mcpServers.some(
-      (s) => s.builtinId === "vatre-shuyanqiao" && s.enabled,
-    );
-    if (shuyanqiaoOn) {
-      stage4AllTools.push(SHUYANQIAO_OCR_REPAIR_TOOL_DEF);
-    }
-
-    const questionBankOn = mcpServers.some(
-      (s) => s.builtinId === "vatre-question-bank" && s.enabled,
-    );
-    const hasSearchDirs = settings.questionBankDirs.length > 0 || Boolean(boundWorkspaceRoot);
-    if (questionBankOn && hasSearchDirs) {
-      stage4ReadOnlyTools.push(SEARCH_QUESTION_BANK_TOOL_DEF);
-      stage4AllTools.push(SEARCH_QUESTION_BANK_TOOL_DEF);
-    }
-
-    const readyExternalMcps = mcpServers.filter(
-      (s) => s.transport !== "builtin" && s.enabled && s.toolNames.length > 0,
-    );
-    if (readyExternalMcps.length > 0) {
-      stage4AllTools.push(MCP_CALL_TOOL_DEF);
-      const mcpLines = readyExternalMcps.map(
-        (s) => `- 服务 ID \`${s.id}\`（${s.name}）：暴露工具 ${s.toolNames.join("、")}`,
-      );
-      if (readyExternalMcps.some((s) => s.id === "local-cua-driver")) {
-        mcpLines.push(
-          "- 桌面 GUI 操控（local-cua-driver）推荐闭环：先调 `get_accessibility_tree` 获取实时窗口元素快照 token，不确定参数可先设 `inspectSchema: true`，再执行点击/键入并再次核验窗口状态。",
-        );
-      }
-      promptBlocks.push(`[已就绪外部 MCP 服务]\n${mcpLines.join("\n")}`);
-    }
-
-    promptBlocks.push(
-      [
-        "[自适应分步表单与长输出落地准则]",
-        "- 1～2 步即可直接解答的简单提问或寒暄，直接给出答案，不要调用 update_steps；",
-        "- 遇到需要 3 步及以上的复杂任务（如多步数学推导与 SymPy 验算、跨文件阅读编辑、图像/题库对照、讲义排版配图或系统排查），请在第 1 步先调用 update_steps 建立 2 至 10 步进度表单（第 1 步设为 in_progress，其余 pending），即使当前模型每次仅允许单工具调用也先建表，随后按表单逐步调用工具并在推进每一步时更新 update_steps（in_progress -> done）；",
-        "- 参考 DSH 分段落地实践：编写长文档、讲义或长脚本时优先分段写入并读回末尾核对，防止单步截断；",
-        "- 若回答涉及工作区生成或保存的图片与文件，请在正文中给出合法 Markdown 链接或图片语法（如 `![图注](相对路径或绝对路径)`、`[文件名](相对路径或绝对路径)`），前端将自动提供内嵌浏览、点击放大、工作台预览与访达定位。",
-      ].join("\n"),
-    );
-
-    return {
-      extraSystemPrompt: promptBlocks.length > 0 ? promptBlocks.join("\n\n") : undefined,
-      stage4ReadOnlyTools,
-      stage4AllTools,
-      mcpServers,
-    };
-  }
-
-  private async executeStage4ToolCall(opts: {
-    sessionId: string;
-    assistantMessage: ChatMessage;
-    agentWorkspaceRoot: string;
-    boundWorkspaceRoot: string | null;
-    readOnlyWorkspace?: boolean;
-    collector?: TurnCheckpointCollector;
-    call: { id: string; name: ExecutableToolName; argsJson: string };
-    controller: AbortController;
-    maybeFlush: (force?: boolean) => void;
-    onPublished?: (artifact: WorkbenchArtifact) => void;
-  }): Promise<AgentStepRecord["toolCalls"][number]> {
-    const {
-      sessionId,
-      assistantMessage,
-      agentWorkspaceRoot,
-      boundWorkspaceRoot,
-      readOnlyWorkspace,
-      collector,
-      call,
-      controller,
-      maybeFlush,
-      onPublished,
-    } = opts;
-    const args = safeJsonParseObj(call.argsJson);
-    const isExternalMcp = call.name === "mcp_call_tool";
-    const actionTag = String(args.action ?? "");
-    const title =
-      call.name === "math_sympy_solve"
-        ? `SymPy 符号验算（${String(args.operation ?? "simplify")}）`
-        : call.name === "math_generate_plot"
-          ? `SymPy 矢量配图（${String(args.mode ?? "function_2d")}）`
-          : call.name === "math_doc_manage"
-            ? `数学讲义排版引擎（${actionTag || "lint_typography"}）`
-            : call.name === "office_document_tool"
-              ? `办公文档与表格工具（${actionTag || "inspect"}）`
-              : call.name === "shuyanqiao_ocr_repair"
-                ? `数研桥 18765 对照修复（${actionTag || "health"}）`
-                : call.name === "delegate_subagents"
-                  ? `多子智能体协同（${Array.isArray(args.tasks) ? args.tasks.length : 0} 个角色）`
-                  : call.name === "job_start"
-                    ? `启动后台进程 ${String(args.command ?? "").slice(0, 32)}`
-                    : call.name === "job_list"
-                      ? "列出托管后台进程"
-                      : call.name === "job_output"
-                        ? `查看后台进程输出 (${String(args.jobId ?? "")})`
-                        : call.name === "job_kill"
-                          ? `终止后台进程 (${String(args.jobId ?? "")})`
-                          : call.name === "search_question_bank"
-                            ? `检索本地题库「${String(args.query ?? "").slice(0, 24)}」`
-                            : call.name === "web_search"
-                              ? `联网搜索「${String(args.query ?? "").slice(0, 24)}」`
-                              : call.name === "web_fetch"
-                                ? `抓取网页 ${String(args.url ?? "").slice(0, 42)}`
-                                : `调用 MCP 工具 ${String(args.toolName ?? "")}`;
-
-    const isJobMutating = call.name === "job_start" || call.name === "job_kill";
-    const externalInspectSchema = isExternalMcp && Boolean(args.inspectSchema);
-    const externalMcpRiskLevel: "read" | "command" =
-      isExternalMcp && isReadOnlyExternalMcpTool(String(args.toolName ?? ""), externalInspectSchema)
-        ? "read"
-        : "command";
-    const stage4FilePath =
-      call.name === "math_doc_manage" ||
-      call.name === "office_document_tool" ||
-      call.name === "shuyanqiao_ocr_repair"
-        ? String(args.filePath ?? args.outputPath ?? "").trim()
-        : call.name === "math_generate_plot"
-          ? String(args.outputPath ?? args.slug ?? "").trim()
-          : "";
-    const record: ToolCallRecord = {
-      id: call.id,
-      name: call.name,
-      argsJson: call.argsJson,
-      title,
-      target:
-        call.name === "math_sympy_solve"
-          ? String(args.expression ?? "").slice(0, 60)
-          : call.name === "math_generate_plot" || call.name === "math_doc_manage"
-            ? String(args.title ?? args.slug ?? args.filePath ?? "").slice(0, 60)
-            : call.name === "office_document_tool" || call.name === "shuyanqiao_ocr_repair"
-              ? String(args.filePath ?? args.outputPath ?? actionTag).slice(0, 60)
-              : call.name === "delegate_subagents"
-                ? String(args.mode ?? "parallel")
-                : call.name === "job_start"
-                  ? String(args.command ?? "").slice(0, 80)
-                  : call.name === "job_list" || call.name === "job_output" || call.name === "job_kill"
-                    ? String(args.jobId ?? "all").slice(0, 60)
-                    : call.name === "search_question_bank" || call.name === "web_search"
-                      ? String(args.query ?? "").slice(0, 60)
-                      : call.name === "web_fetch"
-                        ? String(args.url ?? "").slice(0, 80)
-                        : `${String(args.serverId ?? "")}:${String(args.toolName ?? "")}`,
-      ...(stage4FilePath ? { filePath: stage4FilePath } : {}),
-      ...(call.name === "search_question_bank" || call.name === "web_search"
-        ? { searchQuery: String(args.query ?? "").slice(0, 80) }
-        : {}),
-      riskLevel: isJobMutating
-        ? "command"
-        : isExternalMcp
-          ? externalMcpRiskLevel
-          : call.name === "math_generate_plot" ||
-              (call.name === "math_doc_manage" && actionTag !== "lint_typography") ||
-              (call.name === "office_document_tool" &&
-                (actionTag === "create_pdf" ||
-                  actionTag === "create_docx" ||
-                  actionTag === "create_xlsx" ||
-                  actionTag === "create_pptx"))
-            ? "write"
-            : "read",
-      status: "running",
-      startedAt: Date.now(),
-    };
-    assistantMessage.toolCalls.push(record);
-    this.emit({
-      type: "tool.started",
-      sessionId,
-      messageId: assistantMessage.id,
-      toolCall: { ...record },
-    });
-
-    if (isExternalMcp || isJobMutating) {
-      const latestSession = this.db.getSessionSummary(sessionId, this.runningSessionIds());
-      const permMode = latestSession?.permissionMode ?? "ask";
-      const approvedCats = this.sessionApprovedCategories.get(sessionId);
-      const jobCmd = call.name === "job_start" ? String(args.command ?? "") : undefined;
-      if (jobCmd && isHardBlockedDestructiveCommand(jobCmd)) {
-        record.status = "denied";
-        record.isError = true;
-        record.output = `安全拦截：命令「${jobCmd}」属于高危破坏性操作，禁止后台启动。`;
-        record.endedAt = Date.now();
-        this.emit({
-          type: "tool.completed",
-          sessionId,
-          messageId: assistantMessage.id,
-          toolCall: { ...record },
-        });
-        return {
-          id: call.id,
-          name: call.name,
-          argsJson: call.argsJson,
-          output: record.output,
-          isError: true,
-        };
-      }
-      const gateRiskLevel = isJobMutating ? "command" : externalMcpRiskLevel;
-      if (needsUserApproval(permMode, gateRiskLevel, jobCmd, approvedCats)) {
-        record.status = "awaiting_approval";
-        this.emit({
-          type: "tool.started",
-          sessionId,
-          messageId: assistantMessage.id,
-          toolCall: { ...record },
-        });
-        maybeFlush(true);
-        const approvalDesc = isJobMutating
-          ? call.name === "job_start"
-            ? `启动后台进程：\n工作目录：${agentWorkspaceRoot}\n命令：${String(args.command ?? "")}`
-            : `终止后台进程：${String(args.jobId ?? "")}`
-          : `MCP 服务：${String(args.serverId ?? "")}\n工具名：${String(args.toolName ?? "")}\n参数：\n${JSON.stringify(args.arguments ?? {}, null, 2)}`;
-        const decision = await this.waitForUserApproval(
-          sessionId,
-          assistantMessage.id,
-          record,
-          approvalDesc,
-          controller.signal,
-        );
-        if (controller.signal.aborted) {
-          throw new DOMException("Aborted", "AbortError");
-        }
-        if (decision === "deny") {
-          record.status = "denied";
-          record.isError = true;
-          record.output = isJobMutating ? "用户拒绝执行后台进程管理操作。" : "用户拒绝执行外部 MCP 工具调用。";
-          record.endedAt = Date.now();
-          this.emit({
-            type: "tool.completed",
-            sessionId,
-            messageId: assistantMessage.id,
-            toolCall: { ...record },
-          });
-          return {
-            id: call.id,
-            name: call.name,
-            argsJson: call.argsJson,
-            output: record.output,
-            isError: true,
-          };
-        }
-        if (decision === "approve_session") {
-          let set = this.sessionApprovedCategories.get(sessionId);
-          if (!set) {
-            set = new Set<string>();
-            this.sessionApprovedCategories.set(sessionId, set);
-          }
-          set.add("command");
-        }
-        record.status = "running";
-        this.emit({
-          type: "tool.started",
-          sessionId,
-          messageId: assistantMessage.id,
-          toolCall: { ...record },
-        });
-      }
-    }
-
-    const pushArtifactToWorkbench = (input: {
-      kind: ArtifactKind;
-      title: string;
-      content: string;
-      meta?: Record<string, unknown>;
-    }) => {
-      const artifact = this.db.upsertArtifact({
-        sessionId,
-        messageId: assistantMessage.id,
-        kind: input.kind,
-        title: input.title,
-        content: input.content,
-        meta: input.meta,
-      });
-      const prevIds = assistantMessage.artifactIds ?? [];
-      if (!prevIds.includes(artifact.id)) {
-        assistantMessage.artifactIds = [...prevIds, artifact.id];
-      }
-      this.emit({
-        type: "artifact.upserted",
-        sessionId,
-        messageId: assistantMessage.id,
-        artifact,
-      });
-      onPublished?.(artifact);
-    };
-
-    let execRes: { output: string; isError?: boolean };
-    if (call.name === "math_sympy_solve") {
-      execRes = await executeMathSympySolve(args, controller.signal);
-    } else if (call.name === "math_generate_plot") {
-      const plotRes = await executeMathGeneratePlot({
-        workspaceRoot: agentWorkspaceRoot,
-        args,
-        signal: controller.signal,
-      });
-      execRes = { output: plotRes.output, isError: !plotRes.ok };
-      if (plotRes.ok && plotRes.svgContent) {
-        pushArtifactToWorkbench({
-          kind: "svg",
-          title: plotRes.title || "数学矢量配图",
-          content: plotRes.svgContent,
-          meta: {
-            ...(plotRes.pngPath ? { filePath: plotRes.pngPath } : plotRes.svgPath ? { filePath: plotRes.svgPath } : {}),
-          },
-        });
-      }
-    } else if (call.name === "math_doc_manage") {
-      const docRes = await executeMathDocManage({
-        dataDir: this.db.dataDir,
-        workspaceRoot: agentWorkspaceRoot,
-        args,
-        signal: controller.signal,
-      });
-      execRes = { output: docRes.output, isError: !docRes.ok };
-      if (docRes.ok && docRes.docBundle) {
-        const firstEd = docRes.docBundle.editions[0];
-        pushArtifactToWorkbench({
-          kind: "doc-bundle",
-          title: docRes.bundleTitle || "师生双版讲义",
-          content: docRes.output,
-          meta: {
-            filePath: firstEd?.pdfPath || firstEd?.docxPath,
-            docBundle: docRes.docBundle,
-          },
-        });
-      }
-    } else if (call.name === "office_document_tool") {
-      const offRes = await executeOfficeDocumentTool({
-        workspaceRoot: agentWorkspaceRoot,
-        args,
-        signal: controller.signal,
-      });
-      execRes = { output: offRes.output, isError: !offRes.ok };
-      if (offRes.ok && offRes.docBundle) {
-        const firstEd = offRes.docBundle.editions[0];
-        pushArtifactToWorkbench({
-          kind: "doc-bundle",
-          title: offRes.bundleTitle || "文档与表格审校",
-          content: offRes.docBundle.tableMarkdown || offRes.output,
-          meta: {
-            filePath: firstEd?.pdfPath || firstEd?.xlsxPath,
-            docBundle: offRes.docBundle,
-          },
-        });
-      }
-    } else if (call.name === "shuyanqiao_ocr_repair") {
-      const shuyanServer = this.db.listMcpServers().find((s) => s.builtinId === "vatre-shuyanqiao");
-      const ocrRes = await executeShuyanqiaoOcrRepair({
-        workspaceRoot: agentWorkspaceRoot,
-        endpointUrl: shuyanServer?.url,
-        args,
-        signal: controller.signal,
-      });
-      execRes = { output: ocrRes.output, isError: !ocrRes.ok };
-      if (ocrRes.ok && ocrRes.ocrRepair) {
-        pushArtifactToWorkbench({
-          kind: "ocr-repair",
-          title: ocrRes.artifactTitle || "数研桥公式对照修复",
-          content: ocrRes.ocrRepair.repairedText,
-          meta: {
-            filePath: ocrRes.ocrRepair.cropImagePath || ocrRes.ocrRepair.sourcePath,
-            ocrRepair: ocrRes.ocrRepair,
-          },
-        });
-      }
-    } else if (call.name === "delegate_subagents") {
-      const target = await this.resolveSessionExecutionTarget(sessionId);
-      const usePlanner = Boolean(readOnlyWorkspace && target.session.dualModelEnabled);
-      const subConn = usePlanner ? target.plannerConnection : target.connection;
-      const subApiKey = usePlanner ? target.plannerApiKey : target.apiKey;
-      const subModelId = usePlanner
-        ? target.session.plannerModelId
-        : target.session.dualModelEnabled
-          ? target.session.executorModelId
-          : target.session.modelId;
-      const subEffort = usePlanner
-        ? target.session.plannerReasoningEffort
-        : target.session.dualModelEnabled
-          ? target.session.executorReasoningEffort
-          : target.session.reasoningEffort;
-      const subApproved = this.sessionApprovedCategories.get(sessionId) ?? new Set<string>();
-      if (!this.sessionApprovedCategories.has(sessionId)) {
-        this.sessionApprovedCategories.set(sessionId, subApproved);
-      }
-
-      const subRes = await executeDelegateSubagents({
-        sessionId,
-        assistantMessageId: assistantMessage.id,
-        parentToolCallId: call.id,
-        parentPhase: usePlanner ? "plan" : target.session.dualModelEnabled ? "execute" : "single",
-        permissionMode: target.session.permissionMode,
-        readOnlyWorkspace,
-        workspaceRoot: agentWorkspaceRoot,
-        boundWorkspaceRoot,
-        connection: subConn,
-        apiKey: subApiKey,
-        modelId: subModelId,
-        reasoningEffort: subEffort,
-        localPolicy: resolveLocalPolicy(subConn),
-        collector,
-        approvedCategories: subApproved,
-        signal: controller.signal,
-        db: this.db,
-        jobManager: this.jobs,
-        args,
-        requestApproval: async (reqOpts) => {
-          const subRec: ToolCallRecord = {
-            id: reqOpts.toolCallId,
-            name: reqOpts.toolName as ExecutableToolName,
-            argsJson: "{}",
-            title: reqOpts.title,
-            target: reqOpts.target,
-            riskLevel: reqOpts.riskLevel,
-            status: "awaiting_approval",
-            startedAt: Date.now(),
-          };
-          assistantMessage.toolCalls.push(subRec);
-          this.emit({
-            type: "tool.started",
-            sessionId,
-            messageId: assistantMessage.id,
-            toolCall: { ...subRec },
-          });
-          maybeFlush(true);
-          const decision = await this.waitForUserApproval(
-            sessionId,
-            assistantMessage.id,
-            subRec,
-            reqOpts.preview,
-            controller.signal,
-          );
-          subRec.status = decision === "deny" ? "denied" : "completed";
-          subRec.endedAt = Date.now();
-          this.emit({
-            type: "tool.completed",
-            sessionId,
-            messageId: assistantMessage.id,
-            toolCall: { ...subRec },
-          });
-          return decision;
-        },
-        onSubagentUpdated: (sub) => {
-          const list = assistantMessage.subagentRuns ? [...assistantMessage.subagentRuns] : [];
-          const idx = list.findIndex((x) => x.id === sub.id);
-          if (idx >= 0) list[idx] = sub;
-          else list.push(sub);
-          assistantMessage.subagentRuns = list;
-          this.emit({
-            type: "subagent.updated",
-            sessionId,
-            messageId: assistantMessage.id,
-            subagent: sub,
-          });
-          this.db.updateMessageSubagentRuns(assistantMessage.id, list);
-        },
-        onArtifactPublished: (art) => pushArtifactToWorkbench(art),
-        onCheckpointCreated: (cp) => {
-          this.emit({
-            type: cp.isNew ? "checkpoint.created" : "checkpoint.updated",
-            sessionId,
-            messageId: assistantMessage.id,
-            checkpoint: cp.checkpoint,
-          });
-        },
-      });
-      execRes = { output: subRes.output, isError: !subRes.ok };
-    } else if (call.name === "job_start") {
-      const jr = this.jobs.startJob({
-        sessionId,
-        workspaceRoot: agentWorkspaceRoot,
-        command: String(args.command ?? ""),
-        cwd: typeof args.cwd === "string" ? args.cwd : undefined,
-      });
-      execRes = { output: jr.output, isError: !jr.ok };
-    } else if (call.name === "job_list") {
-      const list = this.jobs.listJobs(args.allSessions ? undefined : sessionId);
-      execRes = { output: JSON.stringify(list, null, 2) };
-    } else if (call.name === "job_output") {
-      const jr = this.jobs.getJobOutput(String(args.jobId ?? ""), Number(args.tailChars ?? 4000));
-      execRes = { output: jr.output, isError: !jr.ok };
-    } else if (call.name === "job_kill") {
-      const jr = await this.jobs.killJob(String(args.jobId ?? ""));
-      execRes = { output: jr.output, isError: !jr.ok };
-    } else if (call.name === "search_question_bank") {
-      const dirs = [
-        ...this.db.getSettings().questionBankDirs,
-        ...(boundWorkspaceRoot ? [boundWorkspaceRoot] : []),
-      ];
-      const searchRes = searchLocalQuestionBank({
-        query: String(args.query ?? ""),
-        dirs,
-        limit: Number(args.limit ?? 8) || 8,
-      });
-      execRes = {
-        output: JSON.stringify(searchRes, null, 2),
-      };
-    } else if (call.name === "web_search") {
-      execRes = await executeWebSearch(args, controller.signal);
-    } else if (call.name === "web_fetch") {
-      execRes = await executeWebFetch(args, controller.signal);
-    } else {
-      const serverId = String(args.serverId ?? "").trim();
-      const toolName = String(args.toolName ?? "").trim();
-      const server = this.db.getMcpServer(serverId);
-      if (!server || !server.enabled) {
-        execRes = {
-          output: `未找到或未启用 ID 为「${serverId}」的 MCP 服务。`,
-          isError: true,
-        };
-      } else {
-        const toolArgs =
-          args.arguments && typeof args.arguments === "object" && !Array.isArray(args.arguments)
-            ? (args.arguments as Record<string, unknown>)
-            : {};
-        execRes = await callExternalMcpTool(
-          server,
-          toolName,
-          toolArgs,
-          controller.signal,
-          externalInspectSchema,
-        );
-      }
-    }
-
-    record.status = execRes.isError ? "error" : "completed";
-    record.isError = execRes.isError;
-    record.output = execRes.output;
-    record.endedAt = Date.now();
-    this.emit({
-      type: "tool.completed",
-      sessionId,
-      messageId: assistantMessage.id,
-      toolCall: { ...record },
-    });
-
-    return {
-      id: call.id,
-      name: call.name,
-      argsJson: call.argsJson,
-      output: execRes.output,
-      ...(execRes.isError ? { isError: true } : {}),
-    };
-  }
-
-  private async executeStage3OrWorkspaceCall(opts: {
-    sessionId: string;
-    assistantMessage: ChatMessage;
-    workspaceRoot: string;
-    hasBoundWorkspace: boolean;
-    boundWorkspaceRoot: string | null;
-    projectId?: string | null;
-    readOnlyWorkspace?: boolean;
-    workflowMode: WorkflowMode;
-    collector?: TurnCheckpointCollector;
-    call: { id: string; name: AgentToolName; argsJson: string };
-    controller: AbortController;
-    maybeFlush: (force?: boolean) => void;
-    currentGoal?: SessionGoalState;
-    onGoalChange?: (next: SessionGoalState) => void;
-    onPublished?: (artifact: WorkbenchArtifact) => void;
-  }): Promise<AgentStepRecord["toolCalls"][number]> {
-    const {
-      sessionId,
-      assistantMessage,
-      workspaceRoot,
-      hasBoundWorkspace,
-      boundWorkspaceRoot,
-      projectId,
-      readOnlyWorkspace,
-      workflowMode,
-      collector,
-      call,
-      controller,
-      maybeFlush,
-      currentGoal,
-      onGoalChange,
-      onPublished,
-    } = opts;
-
-    if (call.name === "ask_user_question") {
-      return this.waitForUserQuestion({
-        sessionId,
-        assistantMessage,
-        call,
-        signal: controller.signal,
-      });
-    }
-    if (call.name === "publish_artifact") {
-      return this.executePublishArtifactCall({
-        sessionId,
-        assistantMessage,
-        workflowMode,
-        call,
-        maybeFlush,
-        onPublished,
-      });
-    }
-    if (call.name === "update_steps") {
-      return this.executeUpdateStepsCall({
-        sessionId,
-        assistantMessage,
-        call,
-        maybeFlush,
-      });
-    }
-    if (call.name === "update_goal_state" && currentGoal && onGoalChange) {
-      return this.executeUpdateGoalCall({
-        sessionId,
-        currentGoal,
-        call,
-        onGoalChange,
-      });
-    }
-    if (call.name === "memory_manage") {
-      const memArgs = safeJsonParseObj(call.argsJson);
-      const memAction = String(memArgs.action ?? "list");
-      if (readOnlyWorkspace && (memAction === "save" || memAction === "delete")) {
-        return {
-          id: call.id,
-          name: call.name,
-          argsJson: call.argsJson,
-          output: `当前处于只读规划/访谈阶段，禁止直接执行记忆写入/删除（memory_manage ${memAction}），请先读取（list/read）或待进入执行阶段后保存。`,
-          isError: true,
-        };
-      }
-      const memRecord: ToolCallRecord = {
-        id: call.id,
-        name: "memory_manage",
-        argsJson: call.argsJson,
-        title: `整理持久记忆 (${memAction})`,
-        target: String(memArgs.slug ?? memArgs.name ?? memArgs.scope ?? "global").slice(0, 50),
-        riskLevel: memAction === "save" || memAction === "delete" ? "write" : "read",
-        status: "running",
-        startedAt: Date.now(),
-      };
-      assistantMessage.toolCalls.push(memRecord);
-      this.emit({
-        type: "tool.started",
-        sessionId,
-        messageId: assistantMessage.id,
-        toolCall: { ...memRecord },
-      });
-      const res = executeMemoryManageTool({
-        dataDir: this.db.dataDir,
-        workspaceRoot: boundWorkspaceRoot,
-        projectId,
-        args: memArgs,
-      });
-      memRecord.status = res.isError ? "error" : "completed";
-      memRecord.isError = res.isError;
-      memRecord.output = res.output;
-      memRecord.endedAt = Date.now();
-      this.emit({
-        type: "tool.completed",
-        sessionId,
-        messageId: assistantMessage.id,
-        toolCall: { ...memRecord },
-      });
-      maybeFlush();
-      return {
-        id: call.id,
-        name: call.name,
-        argsJson: call.argsJson,
-        output: res.output,
-        ...(res.isError ? { isError: true } : {}),
-      };
-    }
-    if (
-      call.name === "math_sympy_solve" ||
-      call.name === "math_generate_plot" ||
-      call.name === "math_doc_manage" ||
-      call.name === "office_document_tool" ||
-      call.name === "shuyanqiao_ocr_repair" ||
-      call.name === "delegate_subagents" ||
-      call.name === "job_start" ||
-      call.name === "job_list" ||
-      call.name === "job_output" ||
-      call.name === "job_kill" ||
-      call.name === "search_question_bank" ||
-      call.name === "mcp_call_tool" ||
-      call.name === "web_search" ||
-      call.name === "web_fetch"
-    ) {
-      if (readOnlyWorkspace) {
-        const parsedArgs = safeJsonParseObj(call.argsJson);
-        const parsedAction = String(parsedArgs.action ?? "");
-        const parsedMcpTool = String(parsedArgs.toolName ?? "");
-        const isMutatingStage5Or6 =
-          call.name === "math_generate_plot" ||
-          (call.name === "math_doc_manage" && parsedAction !== "lint_typography") ||
-          (call.name === "office_document_tool" &&
-            (parsedAction === "create_pdf" ||
-              parsedAction === "create_docx" ||
-              parsedAction === "create_xlsx" ||
-              parsedAction === "create_pptx")) ||
-          (call.name === "shuyanqiao_ocr_repair" && parsedAction === "ocr_and_normalize") ||
-          (call.name === "mcp_call_tool" &&
-            !isReadOnlyExternalMcpTool(parsedMcpTool, Boolean(parsedArgs.inspectSchema))) ||
-          call.name === "job_start" ||
-          call.name === "job_kill";
-        if (isMutatingStage5Or6) {
-          return {
-            id: call.id,
-            name: call.name,
-            argsJson: call.argsJson,
-            output: `当前处于只读规划/访谈阶段，禁止直接执行生成、进程写控制或落盘工具（${call.name} ${parsedAction}）。`,
-            isError: true,
-          };
-        }
-      }
-      return this.executeStage4ToolCall({
-        sessionId,
-        assistantMessage,
-        agentWorkspaceRoot: workspaceRoot,
-        boundWorkspaceRoot,
-        readOnlyWorkspace,
-        collector,
-        call: { id: call.id, name: call.name, argsJson: call.argsJson },
-        controller,
-        maybeFlush,
-        onPublished,
-      });
-    }
-    if (
-      readOnlyWorkspace &&
-      (call.name === "write_file" || call.name === "edit_file" || call.name === "run_command")
-    ) {
-      return {
-        id: call.id,
-        name: call.name,
-        argsJson: call.argsJson,
-        output: `当前处于只读规划/访谈阶段，禁止直接执行修改或命令工具（${call.name}）。`,
-        isError: true,
-      };
-    }
-    return this.executeWorkspaceToolCall({
-      sessionId,
-      assistantMessage,
-      workspaceRoot,
-      hasBoundWorkspace,
-      collector: hasBoundWorkspace ? collector : undefined,
-      call,
-      controller,
-      maybeFlush,
-    });
-  }
-
-  private async executeWorkspaceToolCall(opts: {
-    sessionId: string;
-    assistantMessage: ChatMessage;
-    workspaceRoot: string;
-    hasBoundWorkspace: boolean;
-    collector?: TurnCheckpointCollector;
-    call: { id: string; name: AgentToolName; argsJson: string };
-    controller: AbortController;
-    maybeFlush: (force?: boolean) => void;
-  }): Promise<AgentStepRecord["toolCalls"][number]> {
-    const { sessionId, assistantMessage, workspaceRoot, hasBoundWorkspace, collector, call, controller, maybeFlush } =
-      opts;
-    if (!WORKSPACE_TOOL_NAMES.has(call.name)) {
-      return {
-        id: call.id,
-        name: call.name,
-        argsJson: call.argsJson,
-        output: `未识别的工作区工具：${call.name}`,
-        isError: true,
-      };
-    }
-
-    const wsName = call.name as WorkspaceToolName;
-    const meta = describeToolCall(workspaceRoot, wsName, call.argsJson, hasBoundWorkspace);
-    const record: ToolCallRecord = {
-      id: call.id,
-      name: wsName,
-      argsJson: call.argsJson,
-      title: meta.title,
-      target: meta.target,
-      ...(meta.filePath ? { filePath: meta.filePath } : {}),
-      ...(meta.lineRange ? { lineRange: meta.lineRange } : {}),
-      ...(meta.searchQuery ? { searchQuery: meta.searchQuery } : {}),
-      riskLevel: meta.riskLevel,
-      status: "running",
-      startedAt: Date.now(),
-    };
-    assistantMessage.toolCalls.push(record);
-    this.emit({
-      type: "tool.started",
-      sessionId,
-      messageId: assistantMessage.id,
-      toolCall: { ...record },
-    });
-
-    const cmdStr = wsName === "run_command" ? String(meta.args.command ?? "") : undefined;
-
-    if (cmdStr && isHardBlockedDestructiveCommand(cmdStr)) {
-      record.status = "denied";
-      record.isError = true;
-      record.output = "系统安全策略拦截：禁止执行高危系统级破坏命令。";
-      record.endedAt = Date.now();
-      this.emit({
-        type: "tool.completed",
-        sessionId,
-        messageId: assistantMessage.id,
-        toolCall: { ...record },
-      });
-      return {
-        id: call.id,
-        name: wsName,
-        argsJson: call.argsJson,
-        output: record.output,
-        isError: true,
-      };
-    }
-
-    const latestSession = this.db.getSessionSummary(sessionId, this.runningSessionIds());
-    const permMode = latestSession?.permissionMode ?? "ask";
-    const approvedCats = this.sessionApprovedCategories.get(sessionId);
-
-    if (needsUserApproval(permMode, meta.riskLevel, cmdStr, approvedCats)) {
-      record.status = "awaiting_approval";
-      this.emit({
-        type: "tool.started",
-        sessionId,
-        messageId: assistantMessage.id,
-        toolCall: { ...record },
-      });
-      maybeFlush(true);
-
-      const decision = await this.waitForUserApproval(
-        sessionId,
-        assistantMessage.id,
-        record,
-        meta.preview,
-        controller.signal,
-      );
-
-      if (controller.signal.aborted) {
-        throw new DOMException("Aborted", "AbortError");
-      }
-
-      if (decision === "deny") {
-        record.status = "denied";
-        record.isError = true;
-        record.output = "用户拒绝执行此工作区操作。";
-        record.endedAt = Date.now();
-        this.emit({
-          type: "tool.completed",
-          sessionId,
-          messageId: assistantMessage.id,
-          toolCall: { ...record },
-        });
-        return {
-          id: call.id,
-          name: wsName,
-          argsJson: call.argsJson,
-          output: record.output,
-          isError: true,
-        };
-      }
-
-      if (decision === "approve_session") {
-        let set = this.sessionApprovedCategories.get(sessionId);
-        if (!set) {
-          set = new Set<string>();
-          this.sessionApprovedCategories.set(sessionId, set);
-        }
-        set.add(meta.riskLevel);
-      }
-
-      record.status = "running";
-      this.emit({
-        type: "tool.started",
-        sessionId,
-        messageId: assistantMessage.id,
-        toolCall: { ...record },
-      });
-    }
-
-    const execRes = await executeWorkspaceTool({
-      workspaceRoot,
-      name: wsName,
-      parsedArgs: meta.args,
-      collector,
-      signal: controller.signal,
-    });
-
-    record.status = execRes.isError ? "error" : "completed";
-    record.isError = execRes.isError;
-    record.output = execRes.output;
-    if (execRes.meta?.filePath) record.filePath = execRes.meta.filePath;
-    if (execRes.meta?.lineRange) record.lineRange = execRes.meta.lineRange;
-    if (execRes.meta?.diffStat) record.diffStat = execRes.meta.diffStat;
-    record.endedAt = Date.now();
-    if (execRes.checkpointUpdate) {
-      record.checkpointId = execRes.checkpointUpdate.checkpoint.id;
-      this.emit({
-        type: execRes.checkpointUpdate.isNew ? "checkpoint.created" : "checkpoint.updated",
-        sessionId,
-        messageId: assistantMessage.id,
-        checkpoint: execRes.checkpointUpdate.checkpoint,
-      });
-    }
-
-    this.emit({
-      type: "tool.completed",
-      sessionId,
-      messageId: assistantMessage.id,
-      toolCall: { ...record },
-    });
-
-    return {
-      id: call.id,
-      name: wsName,
-      argsJson: call.argsJson,
-      output: execRes.output,
-      ...(execRes.isError ? { isError: true } : {}),
+      db: this.db,
+      jobs: this.jobs,
+      runningSessionIds: () => this.runningSessionIds(),
+      emit: (event) => this.emit(event),
+      sessionApprovedCategories: this.sessionApprovedCategories,
+      resolveSessionExecutionTarget: (sessionId) => this.resolveSessionExecutionTarget(sessionId),
+      waitForUserApproval: (sessionId, messageId, toolCall, preview, signal) =>
+        this.waitForUserApproval(sessionId, messageId, toolCall, preview, signal),
+      waitForUserQuestion: (opts) => this.waitForUserQuestion(opts),
     };
   }
 
@@ -2815,13 +1431,14 @@ export class RunManager {
     const agentCwd = boundWorkspaceRoot ?? ensureDefaultAgentWorkspace(this.db.dataDir);
     const hasBoundWorkspace = Boolean(boundWorkspaceRoot);
     const project = session.projectId ? this.db.getProject(session.projectId) : undefined;
-    const { extraSystemPrompt, stage4ReadOnlyTools, stage4AllTools, mcpServers } =
-      this.buildStage4RuntimeContext(
+    const { extraSystemPrompt, extraReadOnlyTools, extraAllTools, mcpServers } =
+      buildAgentRuntimeContext({
+        db: this.db,
         boundWorkspaceRoot,
         agentCwd,
-        session.projectId,
-        project?.customInstructions,
-      );
+        projectId: session.projectId,
+        projectCustomInstructions: project?.customInstructions,
+      });
     const collector = boundWorkspaceRoot
       ? new TurnCheckpointCollector(this.db, sessionId, assistantMessage.id, boundWorkspaceRoot)
       : undefined;
@@ -3120,7 +1737,7 @@ export class RunManager {
 
         const planTools: ToolSchemaDef[] = [
           ...READ_ONLY_WORKSPACE_TOOL_DEFS,
-          ...stage4ReadOnlyTools,
+          ...extraReadOnlyTools,
           MEMORY_MANAGE_TOOL_DEF,
           UPDATE_STEPS_TOOL_DEF,
           ASK_USER_QUESTION_TOOL_DEF,
@@ -3187,7 +1804,7 @@ export class RunManager {
               throw new DOMException("Aborted", "AbortError");
             }
             stepToolResults.push(
-              await this.executeStage3OrWorkspaceCall({
+              await executeRegisteredToolCall(this.toolHost, {
                 sessionId,
                 assistantMessage,
                 workspaceRoot: agentCwd,
@@ -3274,7 +1891,7 @@ export class RunManager {
 
         const grillTools: ToolSchemaDef[] = [
           ...READ_ONLY_WORKSPACE_TOOL_DEFS,
-          ...stage4ReadOnlyTools,
+          ...extraReadOnlyTools,
           MEMORY_MANAGE_TOOL_DEF,
           UPDATE_STEPS_TOOL_DEF,
           ASK_USER_QUESTION_TOOL_DEF,
@@ -3337,7 +1954,7 @@ export class RunManager {
               throw new DOMException("Aborted", "AbortError");
             }
             stepToolResults.push(
-              await this.executeStage3OrWorkspaceCall({
+              await executeRegisteredToolCall(this.toolHost, {
                 sessionId,
                 assistantMessage,
                 workspaceRoot: agentCwd,
@@ -3389,7 +2006,7 @@ export class RunManager {
 
         const goalTools: ToolSchemaDef[] = [
           ...WORKSPACE_TOOL_DEFS,
-          ...stage4AllTools,
+          ...extraAllTools,
           MEMORY_MANAGE_TOOL_DEF,
           UPDATE_STEPS_TOOL_DEF,
           UPDATE_GOAL_STATE_TOOL_DEF,
@@ -3458,7 +2075,7 @@ export class RunManager {
                 throw new DOMException("Aborted", "AbortError");
               }
               stepToolResults.push(
-                await this.executeStage3OrWorkspaceCall({
+                await executeRegisteredToolCall(this.toolHost, {
                   sessionId,
                   assistantMessage,
                   workspaceRoot: agentCwd,
@@ -3524,7 +2141,7 @@ export class RunManager {
         // 保持同一会话多轮间的工具清单结构恒定，既便于自适应调用 update_steps、通用执行与长期记忆管理，也守护本地/云端 KV 前缀缓存
         const baseTools: ToolSchemaDef[] = [
           ...WORKSPACE_TOOL_DEFS,
-          ...stage4AllTools,
+          ...extraAllTools,
           MEMORY_MANAGE_TOOL_DEF,
           UPDATE_STEPS_TOOL_DEF,
           ASK_USER_QUESTION_TOOL_DEF,
@@ -3635,7 +2252,7 @@ export class RunManager {
             if (controller.signal.aborted) {
               throw new DOMException("Aborted", "AbortError");
             }
-            const resItem = await this.executeStage3OrWorkspaceCall({
+            const resItem = await executeRegisteredToolCall(this.toolHost, {
               sessionId,
               assistantMessage,
               workspaceRoot: agentCwd,
@@ -3718,7 +2335,7 @@ export class RunManager {
 
           const planTools: ToolSchemaDef[] = [
             ...READ_ONLY_WORKSPACE_TOOL_DEFS,
-            ...stage4ReadOnlyTools,
+            ...extraReadOnlyTools,
             MEMORY_MANAGE_TOOL_DEF,
             UPDATE_STEPS_TOOL_DEF,
             ASK_USER_QUESTION_TOOL_DEF,
@@ -3766,7 +2383,7 @@ export class RunManager {
               const stepToolResults: AgentStepRecord["toolCalls"] = [];
               for (const call of otherPlanCalls) {
                 stepToolResults.push(
-                  await this.executeStage3OrWorkspaceCall({
+                  await executeRegisteredToolCall(this.toolHost, {
                     sessionId,
                     assistantMessage,
                     workspaceRoot: agentCwd,
@@ -3843,7 +2460,7 @@ export class RunManager {
           // 进入阶段二：执行模型按方案落实执行
           const execBaseTools: ToolSchemaDef[] = [
             ...WORKSPACE_TOOL_DEFS,
-            ...stage4AllTools,
+            ...extraAllTools,
             MEMORY_MANAGE_TOOL_DEF,
             UPDATE_STEPS_TOOL_DEF,
             ASK_USER_QUESTION_TOOL_DEF,
@@ -3974,7 +2591,7 @@ export class RunManager {
               if (controller.signal.aborted) {
                 throw new DOMException("Aborted", "AbortError");
               }
-              const resItem = await this.executeStage3OrWorkspaceCall({
+              const resItem = await executeRegisteredToolCall(this.toolHost, {
                 sessionId,
                 assistantMessage,
                 workspaceRoot: agentCwd,
