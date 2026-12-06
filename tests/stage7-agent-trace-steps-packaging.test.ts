@@ -4,12 +4,18 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import http from "node:http";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
-import type { ChatStreamEvent } from "../src/shared/protocol";
+import type { ChatMessage, ChatStreamEvent, ConnectionConfig } from "../src/shared/protocol";
 import { VatreDatabase } from "../src/backend/db";
 import { createMemorySecretStore } from "../src/backend/keychain";
 import { hydrateMacGuiPath } from "../src/backend/macos-env";
+import { anthropicAdapter } from "../src/backend/providers/anthropic";
 import { dispatchRpc, type RpcContext } from "../src/backend/rpc-router";
-import { extractInitialStepsFromPlanText, RunManager } from "../src/backend/run-manager";
+import {
+  estimateMessageContextTokens,
+  extractInitialStepsFromPlanText,
+  microcompactStaleToolOutputs,
+  RunManager,
+} from "../src/backend/run-manager";
 import { describeToolCall, executeWorkspaceTool } from "../src/backend/workspace-tools";
 
 const tmpRoot = join(process.cwd(), "开发维护", "运行残留", `test-stage7-${Date.now()}`);
@@ -412,5 +418,158 @@ test("3. macOS GUI PATH 动态补全与 Stage 7 打包安装脚本语法契约",
     assert.ok(existsSync(abs), `缺少脚本 ${scriptRel}`);
     const res = spawnSync(process.execPath, ["--check", abs], { encoding: "utf8" });
     assert.equal(res.status, 0, `${scriptRel} 语法校验失败: ${res.stderr}`);
+  }
+});
+
+test("4. Claude Code 级工具输出微压缩与 Anthropic 原生 cache_control 断点缓存", async () => {
+  const longOldOut = `${"A".repeat(1200)}${"M".repeat(1200)}${"Z".repeat(600)}`;
+  const recentOut = `${"R".repeat(2400)}`;
+  const makeMsg = (id: string, role: "user" | "assistant", toolOutput?: string): ChatMessage => ({
+    id,
+    sessionId: "sess_micro",
+    parentId: null,
+    role,
+    content: role === "user" ? "继续排查" : "已查看完毕",
+    thinkingSegments: [],
+    toolCalls: [],
+    ...(toolOutput
+      ? {
+          agentSteps: [
+            {
+              stepIndex: 0,
+              content: "",
+              toolCalls: [
+                {
+                  id: `call_${id}`,
+                  name: "read_file",
+                  argsJson: JSON.stringify({ path: "notes.md" }),
+                  output: toolOutput,
+                },
+              ],
+            },
+          ],
+        }
+      : {}),
+    status: "completed",
+    createdAt: 1,
+    updatedAt: 1,
+  });
+
+  const mUser1 = makeMsg("u1", "user");
+  const mAssistOld = makeMsg("a1", "assistant", longOldOut);
+  const mUser2 = makeMsg("u2", "user");
+  const mAssistMid = makeMsg("a2", "assistant", recentOut);
+  const mUser3 = makeMsg("u3", "user");
+  const mAssistLatest = makeMsg("a3", "assistant", recentOut);
+
+  const rawTokens = estimateMessageContextTokens(mAssistOld);
+  assert.ok(rawTokens > 750, `应将 agentSteps 工具输出计入 token 估算，实际: ${rawTokens}`);
+
+  const micro = microcompactStaleToolOutputs([mUser1, mAssistOld, mUser2, mAssistMid, mUser3, mAssistLatest], 2);
+  assert.equal(micro.compactedTools, 1, "应只微压缩早于最近 2 轮助手回复的陈旧超长工具输出");
+  const compactedOldOut = micro.messages[1].agentSteps![0].toolCalls[0].output;
+  assert.ok(compactedOldOut.startsWith("A".repeat(900)));
+  assert.ok(compactedOldOut.includes("历史工具输出已微压缩"));
+  assert.ok(compactedOldOut.endsWith("Z".repeat(400)));
+  assert.ok(estimateMessageContextTokens(micro.messages[1]) < rawTokens);
+  assert.equal(mAssistOld.agentSteps![0].toolCalls[0].output, longOldOut, "不得原地修改原消息对象");
+  assert.equal(micro.messages[3].agentSteps![0].toolCalls[0].output, recentOut, "倒数第 2 轮助手回复应完整保留");
+  assert.equal(micro.messages[5].agentSteps![0].toolCalls[0].output, recentOut, "最后 1 轮助手回复应完整保留");
+
+  // 验证 Anthropic Messages 适配器三断点 cache_control 与 cache_creation_input_tokens 统计
+  interface CapturedAnthBody {
+    system?: Array<{ type: string; text: string; cache_control?: { type: string } }>;
+    tools?: Array<{ name: string; cache_control?: { type: string } }>;
+    messages?: Array<{ role: string; content: Array<{ type: string; cache_control?: { type: string } }> }>;
+  }
+  const captured: { body?: CapturedAnthBody } = {};
+
+  const anthServer = http.createServer(async (req, res) => {
+    const chunks: Buffer[] = [];
+    for await (const c of req) chunks.push(c as Buffer);
+    captured.body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as CapturedAnthBody;
+    res.writeHead(200, { "Content-Type": "text/event-stream" });
+    res.write(
+      `event: message_start\ndata: ${JSON.stringify({
+        type: "message_start",
+        message: {
+          usage: {
+            input_tokens: 120,
+            cache_read_input_tokens: 800,
+            cache_creation_input_tokens: 80,
+            output_tokens: 5,
+          },
+        },
+      })}\n\n`,
+    );
+    res.write(
+      `event: content_block_delta\ndata: ${JSON.stringify({
+        type: "content_block_delta",
+        delta: { type: "text_delta", text: "缓存断点验证完成" },
+      })}\n\n`,
+    );
+    res.write(
+      `event: message_delta\ndata: ${JSON.stringify({
+        type: "message_delta",
+        usage: { output_tokens: 15 },
+      })}\n\n`,
+    );
+    res.write(`event: message_stop\ndata: ${JSON.stringify({ type: "message_stop" })}\n\n`);
+    res.end();
+  });
+
+  await new Promise<void>((resolve) => anthServer.listen(0, "127.0.0.1", () => resolve()));
+  try {
+    const addr = anthServer.address();
+    assert.ok(addr && typeof addr === "object");
+    const conn: ConnectionConfig = {
+      id: "conn_anth_cache",
+      name: "Anthropic Cache Mock",
+      presetId: "claude",
+      protocol: "anthropic",
+      baseUrl: `http://127.0.0.1:${addr.port}/v1`,
+      models: [{ id: "claude-sonnet-4-6", label: "Claude", supportedEfforts: ["off", "low"] }],
+      defaultModelId: "claude-sonnet-4-6",
+      requiresApiKey: true,
+      hasApiKey: true,
+      isLocal: false,
+      enabled: true,
+      createdAt: 1,
+      updatedAt: 1,
+    };
+
+    const events = [];
+    for await (const ev of anthropicAdapter.stream({
+      connection: conn,
+      apiKey: "sk-ant-mock",
+      modelId: "claude-sonnet-4-6",
+      reasoningEffort: "off",
+      messages: [makeMsg("h1", "user"), makeMsg("h2", "assistant"), makeMsg("h3", "user")],
+      tools: [
+        { name: "read_file", description: "read", inputSchema: { type: "object", properties: {} } },
+        { name: "write_file", description: "write", inputSchema: { type: "object", properties: {} } },
+      ],
+      signal: new AbortController().signal,
+    })) {
+      events.push(ev);
+    }
+
+    const reqBody = captured.body;
+    assert.ok(reqBody, "应成功向本地 mock Anthropic 服务发出请求");
+    assert.equal(reqBody.system?.[0]?.cache_control?.type, "ephemeral");
+    assert.equal(reqBody.tools?.[0]?.cache_control, undefined);
+    assert.equal(reqBody.tools?.[1]?.cache_control?.type, "ephemeral");
+    assert.equal(reqBody.messages?.length, 3);
+    assert.equal(reqBody.messages?.[1]?.content?.at(-1)?.cache_control?.type, "ephemeral");
+    assert.equal(reqBody.messages?.[2]?.content?.at(-1)?.cache_control, undefined);
+
+    const usageEv = events.find((e) => e.type === "usage");
+    assert.ok(usageEv && usageEv.type === "usage");
+    assert.equal(usageEv.usage.inputTokens, 1000, "总输入 token 应累加 uncached + cache_read + cache_creation");
+    assert.equal(usageEv.usage.cacheReadTokens, 800);
+    assert.equal(usageEv.usage.cacheHitRate, 0.8);
+    assert.equal(usageEv.usage.outputTokens, 15);
+  } finally {
+    await new Promise<void>((resolve) => anthServer.close(() => resolve()));
   }
 });

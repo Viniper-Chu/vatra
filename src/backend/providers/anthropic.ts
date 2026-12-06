@@ -17,11 +17,13 @@ import {
   type ProviderStreamOptions,
 } from "./types";
 
+type CacheControlMarker = { type: "ephemeral" };
+
 type AnthropicContentBlock =
-  | { type: "text"; text: string }
-  | { type: "image"; source: { type: "base64"; media_type: string; data: string } }
-  | { type: "tool_use"; id: string; name: string; input: Record<string, unknown> }
-  | { type: "tool_result"; tool_use_id: string; content: string; is_error?: boolean };
+  | { type: "text"; text: string; cache_control?: CacheControlMarker }
+  | { type: "image"; source: { type: "base64"; media_type: string; data: string }; cache_control?: CacheControlMarker }
+  | { type: "tool_use"; id: string; name: string; input: Record<string, unknown>; cache_control?: CacheControlMarker }
+  | { type: "tool_result"; tool_use_id: string; content: string; is_error?: boolean; cache_control?: CacheControlMarker };
 
 interface AnthropicEvent {
   type?: string;
@@ -37,6 +39,7 @@ interface AnthropicEvent {
       input_tokens?: number;
       output_tokens?: number;
       cache_read_input_tokens?: number;
+      cache_creation_input_tokens?: number;
     };
   };
   delta?: {
@@ -49,6 +52,7 @@ interface AnthropicEvent {
     input_tokens?: number;
     output_tokens?: number;
     cache_read_input_tokens?: number;
+    cache_creation_input_tokens?: number;
   };
 }
 
@@ -159,18 +163,37 @@ export const anthropicAdapter: ProtocolAdapter = {
     const hasTools = Boolean(tools && tools.length > 0);
     const supportsVision = resolveModelSupportsVision(connection, modelId);
 
+    const anthMessages = toAnthropicMessages(messages, hasTools, supportsVision);
+    if (anthMessages.length >= 2) {
+      const prevIdx = anthMessages.length - 2;
+      const prevMsg = anthMessages[prevIdx];
+      if (prevMsg && Array.isArray(prevMsg.content) && prevMsg.content.length > 0) {
+        const nextBlocks = [...prevMsg.content];
+        const lastBlockIdx = nextBlocks.length - 1;
+        nextBlocks[lastBlockIdx] = {
+          ...nextBlocks[lastBlockIdx],
+          cache_control: { type: "ephemeral" },
+        };
+        anthMessages[prevIdx] = {
+          ...prevMsg,
+          content: nextBlocks,
+        };
+      }
+    }
+
     const body: Record<string, unknown> = {
       model: modelId,
       max_tokens: 8192,
       stream: true,
-      system: [{ type: "text", text: systemText }],
-      messages: toAnthropicMessages(messages, hasTools, supportsVision),
-      ...(hasTools
+      system: [{ type: "text", text: systemText, cache_control: { type: "ephemeral" } }],
+      messages: anthMessages,
+      ...(hasTools && tools!.length > 0
         ? {
-            tools: tools!.map((t) => ({
+            tools: tools!.map((t, idx) => ({
               name: t.name,
               description: t.description,
               input_schema: t.inputSchema,
+              ...(idx === tools!.length - 1 ? { cache_control: { type: "ephemeral" } } : {}),
             })),
           }
         : {}),
@@ -203,6 +226,7 @@ export const anthropicAdapter: ProtocolAdapter = {
     let inputTokens = 0;
     let outputTokens = 0;
     let cacheReadTokens = 0;
+    let cacheCreationTokens = 0;
     const toolAcc = new Map<number, { id: string; name: string; partialJson: string; initialInput?: Record<string, unknown> }>();
 
     for await (const frame of readSseFrames(res.body, signal)) {
@@ -218,10 +242,12 @@ export const anthropicAdapter: ProtocolAdapter = {
       if (evType === "message_start" && payload.message?.usage) {
         inputTokens = payload.message.usage.input_tokens ?? inputTokens;
         cacheReadTokens = payload.message.usage.cache_read_input_tokens ?? cacheReadTokens;
+        cacheCreationTokens = payload.message.usage.cache_creation_input_tokens ?? cacheCreationTokens;
         outputTokens = payload.message.usage.output_tokens ?? outputTokens;
       } else if (evType === "message_delta" && payload.usage) {
         inputTokens = payload.usage.input_tokens ?? inputTokens;
         cacheReadTokens = payload.usage.cache_read_input_tokens ?? cacheReadTokens;
+        cacheCreationTokens = payload.usage.cache_creation_input_tokens ?? cacheCreationTokens;
         outputTokens = payload.usage.output_tokens ?? outputTokens;
       } else if (evType === "content_block_start" && payload.content_block?.type === "tool_use") {
         const idx = payload.index ?? toolAcc.size;
@@ -259,7 +285,7 @@ export const anthropicAdapter: ProtocolAdapter = {
       };
     }
 
-    const totalInput = inputTokens + cacheReadTokens;
+    const totalInput = inputTokens + cacheReadTokens + cacheCreationTokens;
     if (totalInput > 0 || outputTokens > 0) {
       const turnUsage: TurnUsage = {
         inputTokens: totalInput,

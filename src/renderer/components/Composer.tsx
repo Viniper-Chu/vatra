@@ -100,7 +100,7 @@ const SLASH_COMMANDS: SlashCommandItem[] = [
     kind: "action",
     action: "memory",
     title: "分层记忆 (/memory)",
-    description: "查看与管理 Claude 式全局/项目长期记忆与规则",
+    description: "查看与管理全局/项目长期记忆与 AGENT.md 规则",
   },
 ];
 

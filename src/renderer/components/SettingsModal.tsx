@@ -744,9 +744,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <section style={{ display: "flex", flexDirection: "column", gap: 14 }}>
                 <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
                   <div>
-                    <div style={{ fontWeight: 500 }}>Claude 式分层记忆系统</div>
+                    <div style={{ fontWeight: 500 }}>分层记忆与规则系统</div>
                     <div style={{ fontSize: 12.5, color: "var(--text-muted)" }}>
-                      自动发现祖先/项目 CLAUDE.md 与 AGENTS.md，并维护全局/项目 MEMORY.md 长期主题档案
+                      自动发现祖先/项目 AGENT.md，并维护全局/项目 MEMORY.md 长期主题档案
                     </div>
                   </div>
                   <button
@@ -761,7 +761,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </button>
                 </div>
 
-                {/* 1. 已发现 CLAUDE.md / AGENTS.md 规则层次 */}
+                {/* 1. 已发现 AGENT.md 规则层次 */}
                 <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
                   <div style={{ fontSize: 12.5, fontWeight: 500 }}>已注入上下文规范文件（{ruleFiles.length}）</div>
                   {ruleFiles.length > 0 ? (
@@ -780,7 +780,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     </div>
                   ) : (
                     <div className="v-grouped-panel" style={{ padding: "12px 14px", fontSize: 12.5, color: "var(--text-muted)" }}>
-                      暂未检测到 ~/.vatre/CLAUDE.md 或工作区 CLAUDE.md / AGENTS.md 规范文件
+                      暂未检测到 ~/.vatre/AGENT.md 或工作区 AGENT.md 规范文件
                     </div>
                   )}
                 </div>

@@ -626,9 +626,9 @@ export const ExtensionsView: React.FC<ExtensionsViewProps> = ({
             <div className="v-grouped-panel" style={{ padding: 14, display: "flex", flexDirection: "column", gap: 10 }}>
               <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
                 <div style={{ flex: 1, minWidth: 0 }}>
-                  <div style={{ fontWeight: 600, fontSize: 14 }}>工作区项目规则 (AGENTS.md)</div>
+                  <div style={{ fontWeight: 600, fontSize: 14 }}>工作区项目规则 (AGENT.md)</div>
                   <div style={{ fontSize: 12, color: "var(--text-muted)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                    {workspaceDir ? `目标文件：${rulePath ?? `${workspaceDir}/AGENTS.md`}` : "当前未绑定本地目录，绑定后可查看与编辑项目规范"}
+                    {workspaceDir ? `目标文件：${rulePath ?? `${workspaceDir}/AGENT.md`}` : "当前未绑定本地目录，绑定后可查看与编辑项目规范"}
                   </div>
                 </div>
                 {workspaceDir ? (

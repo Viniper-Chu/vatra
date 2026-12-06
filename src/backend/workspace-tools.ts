@@ -1068,7 +1068,7 @@ export function loadWorkspaceInstructions(
     blocks.push(
       `[工作区环境]\n当前绑定的工作目录：${workspaceRoot}\n你可以使用 list_files / search_text / read_file / write_file / edit_file / run_command 在该工作区内按需查阅与编辑文件；禁止臆造未实际读取过的文件内容或未运行验证过的结果。`,
     );
-    for (const relName of ["AGENTS.md", join(".vatre", "rules.md")]) {
+    for (const relName of ["AGENT.md", "AGENTS.md", join(".vatre", "rules.md")]) {
       const candidate = join(workspaceRoot, relName);
       if (!existsSync(candidate)) continue;
       try {

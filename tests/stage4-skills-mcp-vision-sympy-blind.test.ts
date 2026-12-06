@@ -380,13 +380,13 @@ test("1. Skills 启停、工作区规则读写与内置/HTTP MCP 探测", async 
   assert.ok(extInit.mcpServers.some((m) => m.id === "builtin-math-solver" && m.enabled));
   assert.ok(extInit.mcpServers.some((m) => m.id === "builtin-question-bank" && m.enabled));
 
-  // 创建工作区自定义技能与项目 AGENTS.md
+  // 创建工作区自定义技能与项目 AGENT.md
   const savedRule = await dispatchRpc(ctx, "extensions.saveRuleOrSkill", {
     targetKind: "rule",
     workspaceDir: wsDir,
     content: "# 数学讲义工作区规范\n- 所有分数统一 \\dfrac",
   });
-  assert.ok(savedRule.filePath.endsWith("AGENTS.md"));
+  assert.ok(savedRule.filePath.endsWith("AGENT.md"));
 
   const readBack = await dispatchRpc(ctx, "extensions.readRule", { workspaceDir: wsDir });
   assert.equal(readBack.exists, true);
@@ -920,10 +920,11 @@ test("7. 通用无绑定工作区 Agent 工具闭环、Claude 式层级记忆与
   assert.equal(previewGeneral.ok, true);
   assert.ok(previewGeneral.textContent?.includes("Vatre general desktop agent ok"));
 
-  // 场景 B：Claude Code 式层级规则 (CLAUDE.md) + 全局/项目 MEMORY.md 与主题文件保存/注入/删除
+  // 场景 B：AGENT.md 层级规则 + 全局/项目 MEMORY.md 与主题文件保存/注入/删除（确认不加载 CLAUDE.md）
   const memWsDir = join(tmpRoot, "memory-workspace");
   mkdirSync(memWsDir, { recursive: true });
-  writeFileSync(join(memWsDir, "CLAUDE.md"), "# 团队规范\n项目专属准则：优先使用原生工具链。\n", "utf8");
+  writeFileSync(join(memWsDir, "AGENT.md"), "# 团队规范\n项目专属准则：优先使用原生工具链。\n", "utf8");
+  writeFileSync(join(memWsDir, "CLAUDE.md"), "LEGACY_CLAUDE_MD_MUST_NOT_LOAD\n", "utf8");
 
   await dispatchRpc(ctx, "sessions.updateAccess", {
     sessionId: unboundSid,
@@ -953,7 +954,8 @@ test("7. 通用无绑定工作区 Agent 工具闭环、Claude 式层级记忆与
   const listed = await dispatchRpc(ctx, "memory.list", { workspaceDir: memWsDir });
   assert.ok(listed.globalEntries.some((e) => e.slug === "feedback-concise"));
   assert.ok(listed.projectEntries.some((e) => e.slug === "proj-toolchain"));
-  assert.ok(listed.ruleFiles.some((r) => r.label.includes("CLAUDE.md")));
+  assert.ok(listed.ruleFiles.some((r) => r.label === "AGENT.md"));
+  assert.ok(!listed.ruleFiles.some((r) => r.label.includes("CLAUDE")), "不应扫描 CLAUDE.md");
 
   // 再发送 2 轮对话验证记忆注入与上下文压缩前置轮次
   const memReqIdx = recordedReqs.length;
@@ -967,7 +969,8 @@ test("7. 通用无绑定工作区 Agent 工具闭环、Claude 式层级记忆与
   const memReq = recordedReqs[memReqIdx];
   assert.ok(memReq?.system.includes("[全局长期记忆索引 (global)]"), "system prompt 应注入全局记忆索引");
   assert.ok(memReq?.system.includes("[当前项目记忆索引 (project)]"), "system prompt 应注入项目记忆索引");
-  assert.ok(memReq?.system.includes("项目专属准则：优先使用原生工具链"), "system prompt 应注入工作区 CLAUDE.md");
+  assert.ok(memReq?.system.includes("项目专属准则：优先使用原生工具链"), "system prompt 应注入工作区 AGENT.md");
+  assert.ok(!memReq?.system.includes("LEGACY_CLAUDE_MD_MUST_NOT_LOAD"), "system prompt 不应注入 CLAUDE.md");
 
   const done3 = waitDone(unboundSid);
   await dispatchRpc(ctx, "chat.send", {

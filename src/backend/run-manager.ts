@@ -121,6 +121,70 @@ export function estimateTokens(text: string): number {
   return Math.max(1, Math.round(ascii / 3.8 + nonAscii * 0.72));
 }
 
+export function estimateMessageContextTokens(msg: ChatMessage): number {
+  let total = estimateTokens(msg.content) + 16;
+  for (const step of msg.agentSteps ?? []) {
+    if (step.content) {
+      total += estimateTokens(step.content);
+    }
+    for (const tc of step.toolCalls ?? []) {
+      total += estimateTokens(tc.argsJson) + estimateTokens(tc.output) + 12;
+    }
+  }
+  return total;
+}
+
+export function microcompactStaleToolOutputs(
+  messages: ChatMessage[],
+  keepRecentAssistantTurns = 2,
+  maxToolOutputChars = 1800,
+): { messages: ChatMessage[]; compactedTools: number } {
+  const assistantIndices: number[] = [];
+  for (let i = 0; i < messages.length; i++) {
+    if (messages[i]?.role === "assistant") {
+      assistantIndices.push(i);
+    }
+  }
+  if (keepRecentAssistantTurns >= assistantIndices.length) {
+    return { messages, compactedTools: 0 };
+  }
+  const protectedSet = new Set(
+    keepRecentAssistantTurns > 0 ? assistantIndices.slice(-keepRecentAssistantTurns) : [],
+  );
+  let compactedTools = 0;
+  const nextMessages = messages.map((msg, idx) => {
+    if (msg.role !== "assistant" || protectedSet.has(idx) || !msg.agentSteps || msg.agentSteps.length === 0) {
+      return msg;
+    }
+    let msgChanged = false;
+    const nextSteps = msg.agentSteps.map((step) => {
+      if (!step.toolCalls || step.toolCalls.length === 0) return step;
+      let stepChanged = false;
+      const nextCalls = step.toolCalls.map((tc) => {
+        if (typeof tc.output !== "string" || tc.output.length <= maxToolOutputChars) {
+          return tc;
+        }
+        stepChanged = true;
+        compactedTools++;
+        const head = tc.output.slice(0, 900);
+        const tail = tc.output.slice(-400);
+        return {
+          ...tc,
+          output: `${head}\n...[历史工具输出已微压缩，原长 ${tc.output.length} 字符；如需最新全文可重新按行读取]...\n${tail}`,
+        };
+      });
+      if (!stepChanged) return step;
+      msgChanged = true;
+      return { ...step, toolCalls: nextCalls };
+    });
+    return msgChanged ? { ...msg, agentSteps: nextSteps } : msg;
+  });
+  return {
+    messages: compactedTools > 0 ? nextMessages : messages,
+    compactedTools,
+  };
+}
+
 export function deriveAutoTitle(text: string): string {
   const cleaned = text.replace(/^\/(plan|goal|grill-me|grill)\b\s*/iu, "").replace(/\s+/gu, " ").trim();
   const firstLine = cleaned || text.replace(/\s+/gu, " ").trim();
@@ -2729,7 +2793,7 @@ export class RunManager {
       ? new TurnCheckpointCollector(this.db, sessionId, assistantMessage.id, boundWorkspaceRoot)
       : undefined;
 
-    // 读取历史上下文压缩摘要，并在总估算超过上下文窗口 75% 时自动折叠较早轮次
+    // 读取历史上下文压缩摘要，并在 >55% 时先微压缩陈旧工具输出，仍 >75% 时自动折叠较早轮次
     const sessionSnap = this.db.getSessionDetail(sessionId, this.runningSessionIds());
     let compactedHistory = historyForProvider;
     if (sessionSnap?.contextSummary && sessionSnap.compactedUntilMessageId) {
@@ -2757,19 +2821,27 @@ export class RunManager {
       connection.models.find((m) => m.id === modelId)?.contextTokens ??
       localPolicy?.contextTokens ??
       65536;
-    const estHistoryTokens = compactedHistory.reduce(
-      (sum, m) => sum + estimateTokens(m.content) + 16,
-      0,
-    );
+    const sysOverheadTokens = estimateTokens(extraSystemPrompt ?? "") + 1200;
+    let estTotalTokens =
+      sysOverheadTokens + compactedHistory.reduce((sum, m) => sum + estimateMessageContextTokens(m), 0);
+    if (estTotalTokens > Math.floor(activeModelTokens * 0.55)) {
+      const micro = microcompactStaleToolOutputs(compactedHistory, 2);
+      if (micro.compactedTools > 0) {
+        compactedHistory = micro.messages;
+        estTotalTokens =
+          sysOverheadTokens + compactedHistory.reduce((sum, m) => sum + estimateMessageContextTokens(m), 0);
+      }
+    }
     if (
-      compactedHistory.length > 6 &&
-      estHistoryTokens > Math.floor(activeModelTokens * 0.75)
+      compactedHistory.length > 4 &&
+      estTotalTokens > Math.floor(activeModelTokens * 0.75)
     ) {
       try {
+        const keepTail = Math.min(4, Math.max(2, compactedHistory.length - 2));
         const autoRes = await this.compactMessagesInternal({
           sessionId,
           messages: compactedHistory,
-          keepTail: 4,
+          keepTail,
           connection,
           apiKey,
           modelId,

@@ -119,9 +119,10 @@ export function readWorkspaceRuleFile(workspaceDir: string | null): {
   if (!workspaceDir || !existsSync(workspaceDir)) {
     return { filePath: null, content: "", exists: false };
   }
-  const primary = join(workspaceDir, "AGENTS.md");
+  const primary = join(workspaceDir, "AGENT.md");
+  const legacy = join(workspaceDir, "AGENTS.md");
   const alt = join(workspaceDir, ".vatre", "rules.md");
-  for (const candidate of [primary, alt]) {
+  for (const candidate of [primary, legacy, alt]) {
     if (existsSync(candidate)) {
       try {
         return {
@@ -152,7 +153,9 @@ export function saveWorkspaceRuleOrSkill(params: {
 
   let filePath: string;
   if (params.targetKind === "rule") {
-    filePath = join(root, "AGENTS.md");
+    const primary = join(root, "AGENT.md");
+    const legacy = join(root, "AGENTS.md");
+    filePath = existsSync(primary) ? primary : existsSync(legacy) ? legacy : primary;
     writeFileSync(filePath, params.content, "utf8");
   } else {
     const rawName = (params.name ?? "custom-skill")

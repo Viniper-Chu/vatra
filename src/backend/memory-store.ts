@@ -14,7 +14,7 @@ const MEMORY_INDEX_MAX_LINES = 200;
 export const MEMORY_MANAGE_TOOL_DEF: ToolSchemaDef = {
   name: "memory_manage",
   description:
-    "读取、写入、更新或删除跨对话持久化的 Claude Code 式分层记忆（支持 global 全局与 project 当前工作区/项目两级，类别分为 user / feedback / project / reference）。仅记录经确认的长期偏好、纠正反馈、项目约束与外部参考，严禁保存密码或密钥。",
+    "读取、写入、更新或删除跨对话持久化的分层记忆（支持 global 全局与 project 当前工作区/项目两级，类别分为 user / feedback / project / reference）。仅记录经确认的长期偏好、纠正反馈、项目约束与外部参考，严禁保存密码或密钥。",
   inputSchema: {
     type: "object",
     properties: {
@@ -290,14 +290,14 @@ export function discoverContextRuleFiles(workspaceRoot?: string | null): Discove
     }
   };
 
-  // 1. 全局用户级 CLAUDE.md / AGENTS.md
+  // 1. 全局用户级 AGENT.md / AGENTS.md
   const home = homedir();
   if (home) {
-    tryAdd(join(home, ".vatre", "CLAUDE.md"), "global", "~/.vatre/CLAUDE.md");
+    tryAdd(join(home, ".vatre", "AGENT.md"), "global", "~/.vatre/AGENT.md");
     tryAdd(join(home, ".vatre", "AGENTS.md"), "global", "~/.vatre/AGENTS.md");
   }
 
-  // 2. 从工作区根目录沿祖先链自顶向下收集 CLAUDE.md / AGENTS.md / CLAUDE.local.md / .vatre/rules.md
+  // 2. 从工作区根目录沿祖先链自顶向下收集 AGENT.md / AGENTS.md / AGENT.local.md / .vatre/rules.md
   if (workspaceRoot && existsSync(workspaceRoot)) {
     let realWs = resolve(workspaceRoot);
     try {
@@ -320,11 +320,11 @@ export function discoverContextRuleFiles(workspaceRoot?: string | null): Discove
       const isWs = dir === realWs;
       const scope: DiscoveredContextRuleItem["scope"] = isWs ? "workspace" : "ancestor";
       const prefix = isWs ? "" : `${basename(dir) || "/"}/`;
+      tryAdd(join(dir, "AGENT.md"), scope, `${prefix}AGENT.md`);
       tryAdd(join(dir, "AGENTS.md"), scope, `${prefix}AGENTS.md`);
-      tryAdd(join(dir, "CLAUDE.md"), scope, `${prefix}CLAUDE.md`);
       if (isWs) {
+        tryAdd(join(dir, "AGENT.local.md"), "local", "AGENT.local.md");
         tryAdd(join(dir, ".vatre", "rules.md"), "workspace", ".vatre/rules.md");
-        tryAdd(join(dir, "CLAUDE.local.md"), "local", "CLAUDE.local.md");
       }
     }
   }
@@ -385,7 +385,7 @@ export function buildClaudeStyleMemoryPrompt(params: {
 
   sections.push(
     [
-      "[Claude 式持久记忆使用准则]",
+      "[持久记忆使用准则]",
       "- 如上方索引存在相关条目，可用 `memory_manage({ action: 'read', scope, slug })` 按需拉取全文；",
       "- 当用户明确纠正你的做法、告知长期协作偏好（feedback/user）或确认重要项目架构决策（project/reference）时，主动调用 `memory_manage({ action: 'save', ... })` 沉淀为跨会话记忆；",
       "- 切勿将一次性任务细节、完整代码正文、密码或 API 密钥写入长期记忆。",
