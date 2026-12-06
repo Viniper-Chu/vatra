@@ -1,6 +1,7 @@
 node_modules/
 dist/
 开发维护/运行残留/
+开发维护/工作输出/
 开发维护/测试数据/
 .DS_Store
 *.log

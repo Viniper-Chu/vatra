@@ -1,8 +1,9 @@
-import { app, BrowserWindow, dialog, ipcMain, nativeImage, nativeTheme, shell } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, nativeTheme, shell, type MenuItemConstructorOptions } from "electron";
 import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync } from "node:fs";
 import http from "node:http";
 import { join, resolve } from "node:path";
+import { hydrateMacGuiPath } from "../backend/macos-env";
 import type { ChatStreamEvent, RpcMethod, ThemeMode } from "../shared/protocol";
 
 interface BackendConnectionInfo {
@@ -33,11 +34,14 @@ async function startBackendProcess(): Promise<BackendConnectionInfo> {
   const root = appRootDir();
   const serverEntry = join(root, "dist", "backend", "server.js");
   const dataDir = process.env.VATRE_DATA_DIR || app.getPath("userData");
+  const hydratedPath = hydrateMacGuiPath(process.env);
+  process.env.PATH = hydratedPath;
 
   return new Promise((resolveReady, rejectReady) => {
     const child = spawn(process.execPath, [serverEntry], {
       env: {
         ...process.env,
+        PATH: hydratedPath,
         ELECTRON_RUN_AS_NODE: "1",
         VATRE_DATA_DIR: dataDir,
       },
@@ -259,6 +263,110 @@ async function createMainWindow(): Promise<void> {
   await mainWindow.loadFile(rendererHtml);
 }
 
+async function dispatchRendererShortcut(key: string, meta = true): Promise<void> {
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    await createMainWindow();
+  }
+  const win = mainWindow;
+  if (!win || win.isDestroyed()) return;
+  if (win.isMinimized()) win.restore();
+  win.focus();
+  await win.webContents
+    .executeJavaScript(
+      `window.dispatchEvent(new KeyboardEvent("keydown", { key: ${JSON.stringify(key)}, metaKey: ${Boolean(meta)}, bubbles: true }));`,
+    )
+    .catch(() => undefined);
+}
+
+function installApplicationMenu(): void {
+  const isMac = process.platform === "darwin";
+  const template: MenuItemConstructorOptions[] = [
+    ...(isMac
+      ? [
+          {
+            label: "Vatre",
+            submenu: [
+              { label: "关于 Vatre", role: "about" },
+              { type: "separator" },
+              {
+                label: "设置…",
+                accelerator: "CommandOrControl+,",
+                click: () => {
+                  void dispatchRendererShortcut(",");
+                },
+              },
+              { type: "separator" },
+              { label: "服务", role: "services" },
+              { type: "separator" },
+              { label: "隐藏 Vatre", role: "hide" },
+              { label: "隐藏其他应用", role: "hideOthers" },
+              { label: "显示全部", role: "unhide" },
+              { type: "separator" },
+              { label: "退出 Vatre", role: "quit" },
+            ],
+          } satisfies MenuItemConstructorOptions,
+        ]
+      : []),
+    {
+      label: "文件",
+      submenu: [
+        {
+          label: "新建对话",
+          accelerator: "CommandOrControl+N",
+          click: () => {
+            void dispatchRendererShortcut("n");
+          },
+        },
+        { type: "separator" },
+        isMac ? { label: "关闭窗口", role: "close" } : { label: "退出", role: "quit" },
+      ],
+    },
+    {
+      label: "编辑",
+      submenu: [
+        { label: "撤销", role: "undo" },
+        { label: "重做", role: "redo" },
+        { type: "separator" },
+        { label: "剪切", role: "cut" },
+        { label: "复制", role: "copy" },
+        { label: "粘贴", role: "paste" },
+        { label: "全选", role: "selectAll" },
+      ],
+    },
+    {
+      label: "视图",
+      submenu: [
+        {
+          label: "切换辅助工作台",
+          accelerator: "CommandOrControl+B",
+          click: () => {
+            void dispatchRendererShortcut("b");
+          },
+        },
+        { type: "separator" },
+        { label: "重新加载", role: "reload" },
+        { label: "强制重新加载", role: "forceReload" },
+        { label: "开发者工具", role: "toggleDevTools" },
+        { type: "separator" },
+        { label: "实际大小", role: "resetZoom" },
+        { label: "放大", role: "zoomIn" },
+        { label: "缩小", role: "zoomOut" },
+        { type: "separator" },
+        { label: "切换全屏", role: "togglefullscreen" },
+      ],
+    },
+    {
+      label: "窗口",
+      submenu: [
+        { label: "最小化", role: "minimize" },
+        { label: "缩放", role: "zoom" },
+        ...(isMac ? [{ type: "separator" as const }, { label: "前置全部窗口", role: "front" as const }] : []),
+      ],
+    },
+  ];
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+}
+
 const singleLock = app.requestSingleInstanceLock();
 if (!singleLock) {
   app.quit();
@@ -273,6 +381,13 @@ if (!singleLock) {
   });
 
   app.whenReady().then(async () => {
+    app.setAboutPanelOptions({
+      applicationName: "Vatre",
+      applicationVersion: "1.0.0",
+      version: "1.0.0",
+      copyright: "Vatre Desktop Workspace",
+    });
+    installApplicationMenu();
     backendInfo = await startBackendProcess();
     registerIpc();
     await createMainWindow();

@@ -1,6 +1,6 @@
 {
   "name": "vatre",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "private": true,
   "description": "Vatre — minimalist desktop math & agent workspace",
   "main": "dist/main/main.js",
@@ -8,7 +8,9 @@
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.tests.json",
     "build": "tsc -p tsconfig.node.json && vite build && node scripts/generate-icons.mjs",
     "test": "npm run build && tsc -p tsconfig.tests.json && node --test 开发维护/运行残留/test-build/tests/*.test.js",
-    "start": "npm run build && electron ."
+    "start": "npm run build && electron .",
+    "package:macos": "node scripts/package-macos.mjs --build",
+    "install:macos": "node scripts/install-macos.mjs"
   },
   "dependencies": {
     "highlight.js": "^11.11.1",

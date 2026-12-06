@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdirSync } from "node:fs";
+import { copyFileSync, mkdirSync, rmSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -8,6 +8,10 @@ const outDir = join(root, "dist", "icons");
 mkdirSync(outDir, { recursive: true });
 const out512 = join(outDir, "vatre-icon.png");
 const out256 = join(outDir, "vatre-icon-256.png");
+const iconsetDir = join(outDir, "Vatre.iconset");
+const outIcns = join(outDir, "Vatre.icns");
+rmSync(iconsetDir, { recursive: true, force: true });
+mkdirSync(iconsetDir, { recursive: true });
 
 const swiftCode = `
 import AppKit
@@ -186,9 +190,15 @@ func renderIcon(size: Int, outPath: String) throws {
 
 try renderIcon(size: 512, outPath: CommandLine.arguments[1])
 try renderIcon(size: 256, outPath: CommandLine.arguments[2])
+let iconsetDir = CommandLine.arguments[3]
+try renderIcon(size: 16, outPath: iconsetDir + "/icon_16x16.png")
+try renderIcon(size: 32, outPath: iconsetDir + "/icon_16x16@2x.png")
+try renderIcon(size: 64, outPath: iconsetDir + "/icon_32x32@2x.png")
+try renderIcon(size: 128, outPath: iconsetDir + "/icon_128x128.png")
+try renderIcon(size: 1024, outPath: iconsetDir + "/icon_512x512@2x.png")
 `;
 
-const result = spawnSync("/usr/bin/swift", ["-", out512, out256], {
+const result = spawnSync("/usr/bin/swift", ["-", out512, out256, iconsetDir], {
   input: swiftCode,
   encoding: "utf8",
   timeout: 30000,
@@ -196,3 +206,19 @@ const result = spawnSync("/usr/bin/swift", ["-", out512, out256], {
 if (result.status !== 0) {
   throw new Error(`Icon generation failed: ${result.stderr || result.stdout}`);
 }
+
+if (process.platform === "darwin") {
+  copyFileSync(join(iconsetDir, "icon_16x16@2x.png"), join(iconsetDir, "icon_32x32.png"));
+  copyFileSync(out256, join(iconsetDir, "icon_128x128@2x.png"));
+  copyFileSync(out256, join(iconsetDir, "icon_256x256.png"));
+  copyFileSync(out512, join(iconsetDir, "icon_256x256@2x.png"));
+  copyFileSync(out512, join(iconsetDir, "icon_512x512.png"));
+  const icnsRes = spawnSync("/usr/bin/iconutil", ["-c", "icns", iconsetDir, "-o", outIcns], {
+    encoding: "utf8",
+    timeout: 20000,
+  });
+  if (icnsRes.status !== 0) {
+    throw new Error(`iconutil failed: ${icnsRes.stderr || icnsRes.stdout}`);
+  }
+}
+rmSync(iconsetDir, { recursive: true, force: true });

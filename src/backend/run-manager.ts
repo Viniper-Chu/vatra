@@ -265,9 +265,119 @@ interface ActiveRun {
 const INTERRUPTED_CONTINUE_PROMPT =
   "上一条回答在生成中途中断，请紧接上文末尾直接续写剩余部分，不要重复已经输出的内容。";
 
-const MAX_AGENT_STEPS = 12;
+const MAX_AGENT_STEPS = 18;
 const MAX_PLAN_STEPS = 6;
 const MAX_GOAL_ITERATIONS = 3;
+
+export function extractInitialStepsFromPlanText(planText: string): TaskStepItem[] {
+  const lines = String(planText ?? "").split(/\r?\n/u);
+  const titles: string[] = [];
+  const seen = new Set<string>();
+  for (const line of lines) {
+    const indentMatch = /^\s*/u.exec(line);
+    const indentLen = indentMatch ? indentMatch[0].length : 0;
+    if (indentLen > 2) continue;
+    const itemMatch = /^\s*(?:\d{1,2}[.、)）]|[-*]\s*\[[ xX]\])\s+(.+)$/u.exec(line);
+    if (!itemMatch) continue;
+    let raw = itemMatch[1]
+      .replace(/\*\*([^*]+)\*\*/gu, "$1")
+      .replace(/__([^_]+)__/gu, "$1")
+      .replace(/`([^`]+)`/gu, "$1")
+      .replace(/\[([^\]]+)\]\([^)]+\)/gu, "$1")
+      .replace(/^[:：\-\s]+/u, "")
+      .trim();
+    if (!raw || raw.length < 2) continue;
+    if (raw.length > 60) raw = `${raw.slice(0, 58)}…`;
+    if (seen.has(raw)) continue;
+    seen.add(raw);
+    titles.push(raw);
+    if (titles.length >= 10) break;
+  }
+  if (titles.length < 2) return [];
+  return titles.map((title, idx) => ({
+    id: `step_${idx + 1}`,
+    title,
+    status: idx === 0 ? "in_progress" : "pending",
+  }));
+}
+
+function buildChecklistProgressNote(steps?: TaskStepItem[]): string {
+  if (!steps || steps.length === 0) return "";
+  const doneCount = steps.filter((s) => s.status === "done" || s.status === "skipped").length;
+  const current = steps.find((s) => s.status === "in_progress") ?? steps.find((s) => s.status === "pending");
+  const pendingList = steps.filter((s) => s.status === "pending");
+  if (!current && pendingList.length === 0) return "";
+  const parts = [`已完成 ${doneCount}/${steps.length} 步`];
+  if (current) parts.push(`当前执行：${current.title}`);
+  if (pendingList.length > 0) {
+    parts.push(`待执行：${pendingList.slice(0, 3).map((s) => s.title).join("、")}`);
+  }
+  return `\n\n[分步表单进度提醒：${parts.join(" | ")} — 完成本步或转入下一步时请调用 update_steps 更新表单状态]`;
+}
+
+function buildIncompleteStepsNudgePrompt(steps: TaskStepItem[]): string {
+  const pending = steps.filter((s) => s.status === "pending" || s.status === "in_progress");
+  const pendingNames = pending
+    .slice(0, 5)
+    .map((s) => `「${s.title}」(${s.status})`)
+    .join("、");
+  return `[系统分步执行校验] 当前分步表单中尚有未收口步骤：${pendingNames}。请不要提前结束回答，继续依次推进并执行剩余步骤；全部核验完成后请调用 update_steps 将步骤全部标为 done（或确不适用标为 skipped），然后再给出最终总结。`;
+}
+
+type LinearContinuationSegment =
+  | { kind: "agent_step"; step: AgentStepRecord }
+  | { kind: "nudge_exchange"; assistantText: string; userNudge: string };
+
+function buildLinearContinuationMessages(
+  frozenHistory: ChatMessage[],
+  assistantTemplate: ChatMessage,
+  segments: LinearContinuationSegment[],
+): ChatMessage[] {
+  if (segments.length === 0) return frozenHistory;
+  const out: ChatMessage[] = [...frozenHistory];
+  let agentBuf: AgentStepRecord[] = [];
+  const flushAgentBuf = (suffix: string) => {
+    if (agentBuf.length === 0) return;
+    out.push({
+      ...assistantTemplate,
+      id: `${assistantTemplate.id}_seg_${suffix}`,
+      content: "",
+      reasoningRaw: "",
+      agentSteps: agentBuf,
+    });
+    agentBuf = [];
+  };
+  for (let i = 0; i < segments.length; i++) {
+    const seg = segments[i];
+    if (seg.kind === "agent_step") {
+      agentBuf.push(seg.step);
+    } else {
+      flushAgentBuf(String(i));
+      out.push({
+        ...assistantTemplate,
+        id: `${assistantTemplate.id}_nudge_a_${i}`,
+        content: seg.assistantText.trim() || "已完成阶段性推进，准备继续下一步。",
+        reasoningRaw: "",
+        agentSteps: undefined,
+      });
+      out.push({
+        id: `${assistantTemplate.id}_nudge_u_${i}`,
+        sessionId: assistantTemplate.sessionId,
+        parentId: assistantTemplate.id,
+        role: "user",
+        content: seg.userNudge,
+        reasoningRaw: "",
+        thinkingSegments: [],
+        toolCalls: [],
+        status: "completed",
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+      });
+    }
+  }
+  flushAgentBuf("tail");
+  return out;
+}
 
 function extractLastBoxed(text: string): string | null {
   const idx = text.lastIndexOf("\\boxed{");
@@ -1696,9 +1806,9 @@ export class RunManager {
 
     promptBlocks.push(
       [
-        "[自适应分步规划与长输出落地准则]",
+        "[自适应分步表单与长输出落地准则]",
         "- 1～2 步即可直接解答的简单提问或寒暄，直接给出答案，不要调用 update_steps；",
-        "- 遇到需要 3 步及以上的复杂任务（如多步数学推导与 SymPy 验算、跨文件阅读编辑、图像/题库对照、系统脚本或联网调研协同），无需等待用户开启规划模式，请主动调用 update_steps 列出清晰简短的步骤并在推进时同步状态（in_progress -> done）；",
+        "- 遇到需要 3 步及以上的复杂任务（如多步数学推导与 SymPy 验算、跨文件阅读编辑、图像/题库对照、讲义排版配图或系统排查），请在第 1 步先调用 update_steps 建立 2 至 10 步进度表单（第 1 步设为 in_progress，其余 pending），即使当前模型每次仅允许单工具调用也先建表，随后按表单逐步调用工具并在推进每一步时更新 update_steps（in_progress -> done）；",
         "- 参考 DSH 分段落地实践：编写长文档、讲义或长脚本时优先分段写入并读回末尾核对，防止单步截断；",
         "- 若回答涉及工作区生成或保存的图片与文件，请在正文中给出合法 Markdown 链接或图片语法（如 `![图注](相对路径或绝对路径)`、`[文件名](相对路径或绝对路径)`），前端将自动提供内嵌浏览、点击放大、工作台预览与访达定位。",
       ].join("\n"),
@@ -1769,6 +1879,14 @@ export class RunManager {
                                 : `调用 MCP 工具 ${String(args.toolName ?? "")}`;
 
     const isJobMutating = call.name === "job_start" || call.name === "job_kill";
+    const stage4FilePath =
+      call.name === "math_doc_manage" ||
+      call.name === "office_document_tool" ||
+      call.name === "shuyanqiao_ocr_repair"
+        ? String(args.filePath ?? args.outputPath ?? "").trim()
+        : call.name === "math_generate_plot"
+          ? String(args.outputPath ?? args.slug ?? "").trim()
+          : "";
     const record: ToolCallRecord = {
       id: call.id,
       name: call.name,
@@ -1792,6 +1910,10 @@ export class RunManager {
                       : call.name === "web_fetch"
                         ? String(args.url ?? "").slice(0, 80)
                         : `${String(args.serverId ?? "")}:${String(args.toolName ?? "")}`,
+      ...(stage4FilePath ? { filePath: stage4FilePath } : {}),
+      ...(call.name === "search_question_bank" || call.name === "web_search"
+        ? { searchQuery: String(args.query ?? "").slice(0, 80) }
+        : {}),
       riskLevel:
         isExternalMcp || isJobMutating
           ? "command"
@@ -2400,6 +2522,9 @@ export class RunManager {
       argsJson: call.argsJson,
       title: meta.title,
       target: meta.target,
+      ...(meta.filePath ? { filePath: meta.filePath } : {}),
+      ...(meta.lineRange ? { lineRange: meta.lineRange } : {}),
+      ...(meta.searchQuery ? { searchQuery: meta.searchQuery } : {}),
       riskLevel: meta.riskLevel,
       status: "running",
       startedAt: Date.now(),
@@ -2509,6 +2634,9 @@ export class RunManager {
     record.status = execRes.isError ? "error" : "completed";
     record.isError = execRes.isError;
     record.output = execRes.output;
+    if (execRes.meta?.filePath) record.filePath = execRes.meta.filePath;
+    if (execRes.meta?.lineRange) record.lineRange = execRes.meta.lineRange;
+    if (execRes.meta?.diffStat) record.diffStat = execRes.meta.diffStat;
     record.endedAt = Date.now();
     if (execRes.checkpointUpdate) {
       record.checkpointId = execRes.checkpointUpdate.checkpoint.id;
@@ -3306,6 +3434,26 @@ export class RunManager {
           .filter(Boolean)
           .join("\n\n") || undefined;
 
+        if (
+          approvedPlanArtifact &&
+          (!assistantMessage.taskSteps || assistantMessage.taskSteps.length === 0)
+        ) {
+          const initialSteps = extractInitialStepsFromPlanText(approvedPlanArtifact.content);
+          if (initialSteps.length > 0) {
+            assistantMessage.taskSteps = initialSteps;
+            this.emit({
+              type: "steps.updated",
+              sessionId,
+              messageId: assistantMessage.id,
+              steps: initialSteps,
+            });
+            maybeFlush(true);
+          }
+        }
+
+        const continuationSegments: LinearContinuationSegment[] = [];
+        let incompleteStepNudges = 0;
+
         for (let stepIdx = 0; stepIdx <= MAX_AGENT_STEPS; stepIdx++) {
           if (controller.signal.aborted) {
             throw new DOMException("Aborted", "AbortError");
@@ -3315,20 +3463,13 @@ export class RunManager {
           const stepTools = isForcedSummary ? undefined : baseTools;
           const stepsSoFar = assistantMessage.agentSteps ?? [];
 
-          const stepMessages: ChatMessage[] =
-            stepsSoFar.length > 0
-              ? [
-                  ...frozenHistory,
-                  {
-                    ...assistantMessage,
-                    content: "",
-                    reasoningRaw: "",
-                    agentSteps: stepsSoFar,
-                  },
-                ]
-              : frozenHistory;
+          const stepMessages = buildLinearContinuationMessages(
+            frozenHistory,
+            assistantMessage,
+            continuationSegments,
+          );
 
-          if (stepsSoFar.length > 0 && assistantMessage.content.trim()) {
+          if (continuationSegments.length > 0 && assistantMessage.content.trim()) {
             assistantMessage.content += "\n\n";
             this.emit({
               type: "text.delta",
@@ -3351,6 +3492,27 @@ export class RunManager {
           });
 
           if (incomingToolCalls.length === 0) {
+            const explicitStepsUsed = stepsSoFar.some((st) =>
+              st.toolCalls.some((tc) => tc.name === "update_steps"),
+            );
+            const hasRemainingPending =
+              !isForcedSummary &&
+              explicitStepsUsed &&
+              incompleteStepNudges < 2 &&
+              Boolean(assistantMessage.taskSteps?.some((s) => s.status === "pending")) &&
+              !assistantMessage.taskSteps?.some((s) => s.status === "failed") &&
+              !this.pendingApprovals.has(sessionId) &&
+              !this.pendingQuestions.has(sessionId);
+            if (hasRemainingPending && assistantMessage.taskSteps) {
+              incompleteStepNudges += 1;
+              continuationSegments.push({
+                kind: "nudge_exchange",
+                assistantText: stepText,
+                userNudge: buildIncompleteStepsNudgePrompt(assistantMessage.taskSteps),
+              });
+              maybeFlush(true);
+              continue;
+            }
             if (stepsSoFar.length > 0) {
               stepsSoFar.push({
                 stepIndex: stepIdx,
@@ -3368,29 +3530,36 @@ export class RunManager {
             if (controller.signal.aborted) {
               throw new DOMException("Aborted", "AbortError");
             }
-            stepToolResults.push(
-              await this.executeStage3OrWorkspaceCall({
-                sessionId,
-                assistantMessage,
-                workspaceRoot: agentCwd,
-                hasBoundWorkspace,
-                boundWorkspaceRoot,
-                projectId: session.projectId,
-                workflowMode: "default",
-                collector,
-                call,
-                controller,
-                maybeFlush,
-              }),
-            );
+            const resItem = await this.executeStage3OrWorkspaceCall({
+              sessionId,
+              assistantMessage,
+              workspaceRoot: agentCwd,
+              hasBoundWorkspace,
+              boundWorkspaceRoot,
+              projectId: session.projectId,
+              workflowMode: "default",
+              collector,
+              call,
+              controller,
+              maybeFlush,
+            });
+            if (call.name !== "update_steps" && assistantMessage.taskSteps?.length) {
+              const progressNote = buildChecklistProgressNote(assistantMessage.taskSteps);
+              if (progressNote) {
+                resItem.output += progressNote;
+              }
+            }
+            stepToolResults.push(resItem);
           }
 
-          stepsSoFar.push({
+          const nextAgentStep: AgentStepRecord = {
             stepIndex: stepIdx,
             ...(stepReasoning ? { reasoning: stepReasoning } : {}),
             content: stepText,
             toolCalls: stepToolResults,
-          });
+          };
+          stepsSoFar.push(nextAgentStep);
+          continuationSegments.push({ kind: "agent_step", step: nextAgentStep });
           assistantMessage.agentSteps = stepsSoFar;
           maybeFlush(true);
         }
@@ -3583,7 +3752,23 @@ export class RunManager {
             .filter(Boolean)
             .join("\n\n");
 
+          if (!assistantMessage.taskSteps || assistantMessage.taskSteps.length === 0) {
+            const initialSteps = extractInitialStepsFromPlanText(handoff.plan);
+            if (initialSteps.length > 0) {
+              assistantMessage.taskSteps = initialSteps;
+              this.emit({
+                type: "steps.updated",
+                sessionId,
+                messageId: assistantMessage.id,
+                steps: initialSteps,
+              });
+              maybeFlush(true);
+            }
+          }
+
           const execStepsSoFar: AgentStepRecord[] = [];
+          const execContinuationSegments: LinearContinuationSegment[] = [];
+          let execIncompleteNudges = 0;
           let requestedReplan = false;
 
           for (let eStep = 0; eStep <= MAX_AGENT_STEPS; eStep++) {
@@ -3597,20 +3782,13 @@ export class RunManager {
                 ? execBaseTools
                 : undefined;
 
-            const stepMessages: ChatMessage[] =
-              execStepsSoFar.length > 0
-                ? [
-                    ...frozenHistory,
-                    {
-                      ...assistantMessage,
-                      content: "",
-                      reasoningRaw: "",
-                      agentSteps: execStepsSoFar,
-                    },
-                  ]
-                : frozenHistory;
+            const stepMessages = buildLinearContinuationMessages(
+              frozenHistory,
+              assistantMessage,
+              execContinuationSegments,
+            );
 
-            if (execStepsSoFar.length > 0 && assistantMessage.content.trim()) {
+            if (execContinuationSegments.length > 0 && assistantMessage.content.trim()) {
               assistantMessage.content += "\n\n";
               this.emit({
                 type: "text.delta",
@@ -3653,6 +3831,27 @@ export class RunManager {
             }
 
             if (incomingToolCalls.length === 0) {
+              const execExplicitStepsUsed = execStepsSoFar.some((st) =>
+                st.toolCalls.some((tc) => tc.name === "update_steps"),
+              );
+              const hasRemainingPending =
+                !isForcedSummary &&
+                execExplicitStepsUsed &&
+                execIncompleteNudges < 2 &&
+                Boolean(assistantMessage.taskSteps?.some((s) => s.status === "pending")) &&
+                !assistantMessage.taskSteps?.some((s) => s.status === "failed") &&
+                !this.pendingApprovals.has(sessionId) &&
+                !this.pendingQuestions.has(sessionId);
+              if (hasRemainingPending && assistantMessage.taskSteps) {
+                execIncompleteNudges += 1;
+                execContinuationSegments.push({
+                  kind: "nudge_exchange",
+                  assistantText: stepText,
+                  userNudge: buildIncompleteStepsNudgePrompt(assistantMessage.taskSteps),
+                });
+                maybeFlush(true);
+                continue;
+              }
               if (execStepsSoFar.length > 0) {
                 execStepsSoFar.push({
                   stepIndex: eStep,
@@ -3670,29 +3869,36 @@ export class RunManager {
               if (controller.signal.aborted) {
                 throw new DOMException("Aborted", "AbortError");
               }
-              stepToolResults.push(
-                await this.executeStage3OrWorkspaceCall({
-                  sessionId,
-                  assistantMessage,
-                  workspaceRoot: agentCwd,
-                  hasBoundWorkspace,
-                  boundWorkspaceRoot,
-                  projectId: session.projectId,
-                  workflowMode: "default",
-                  collector,
-                  call,
-                  controller,
-                  maybeFlush,
-                }),
-              );
+              const resItem = await this.executeStage3OrWorkspaceCall({
+                sessionId,
+                assistantMessage,
+                workspaceRoot: agentCwd,
+                hasBoundWorkspace,
+                boundWorkspaceRoot,
+                projectId: session.projectId,
+                workflowMode: "default",
+                collector,
+                call,
+                controller,
+                maybeFlush,
+              });
+              if (call.name !== "update_steps" && assistantMessage.taskSteps?.length) {
+                const progressNote = buildChecklistProgressNote(assistantMessage.taskSteps);
+                if (progressNote) {
+                  resItem.output += progressNote;
+                }
+              }
+              stepToolResults.push(resItem);
             }
 
-            execStepsSoFar.push({
+            const nextExecStep: AgentStepRecord = {
               stepIndex: eStep,
               ...(stepReasoning ? { reasoning: stepReasoning } : {}),
               content: stepText,
               toolCalls: stepToolResults,
-            });
+            };
+            execStepsSoFar.push(nextExecStep);
+            execContinuationSegments.push({ kind: "agent_step", step: nextExecStep });
             assistantMessage.agentSteps = execStepsSoFar;
             maybeFlush(true);
           }
@@ -3733,15 +3939,23 @@ export class RunManager {
         });
       }
 
-      // 正常结束时若无待开始或失败步骤、仅剩进行中步骤，自动收敛为完成状态避免界面持续旋转
+      // 正常结束时：若是方案自动预填清单或仅剩进行中步骤且无失败项，统一收敛为完成状态
+      const usedExplicitSteps = Boolean(
+        assistantMessage.agentSteps?.some((st) => st.toolCalls.some((tc) => tc.name === "update_steps")),
+      );
       if (
         assistantMessage.taskSteps &&
         assistantMessage.taskSteps.length > 0 &&
-        !assistantMessage.taskSteps.some((s) => s.status === "pending" || s.status === "failed") &&
-        assistantMessage.taskSteps.some((s) => s.status === "in_progress")
+        !assistantMessage.taskSteps.some((s) => s.status === "failed") &&
+        (!usedExplicitSteps
+          ? assistantMessage.taskSteps.some((s) => s.status === "in_progress" || s.status === "pending")
+          : !assistantMessage.taskSteps.some((s) => s.status === "pending") &&
+            assistantMessage.taskSteps.some((s) => s.status === "in_progress"))
       ) {
         assistantMessage.taskSteps = assistantMessage.taskSteps.map((s) =>
-          s.status === "in_progress" ? { ...s, status: "done" } : s,
+          s.status === "in_progress" || (!usedExplicitSteps && s.status === "pending")
+            ? { ...s, status: "done" }
+            : s,
         );
         this.emit({
           type: "steps.updated",

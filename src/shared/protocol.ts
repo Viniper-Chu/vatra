@@ -278,6 +278,10 @@ export interface ToolCallRecord {
   argsJson: string;
   title: string;
   target: string;
+  filePath?: string;
+  lineRange?: string;
+  searchQuery?: string;
+  diffStat?: { added: number; removed: number };
   riskLevel: "read" | "write" | "command" | "sensitive";
   status: "running" | "awaiting_approval" | "completed" | "denied" | "error";
   output?: string;

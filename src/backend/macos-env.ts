@@ -1,0 +1,65 @@
+import { existsSync, readdirSync } from "node:fs";
+import { homedir } from "node:os";
+import { delimiter, join } from "node:path";
+
+/**
+ * 在 macOS Finder / Dock GUI 拉起应用时，系统默认仅提供极简 PATH（缺少 Homebrew、TeXLive 与本地 Python）。
+ * 动态检测常用工具目录并将存在且尚未包含的目录前置到 PATH（零硬编码私人用户名目录）。
+ */
+export function hydrateMacGuiPath(baseEnv: NodeJS.ProcessEnv = process.env): string {
+  const currentRaw = String(baseEnv.PATH ?? "");
+  if (process.platform !== "darwin") {
+    return currentRaw;
+  }
+
+  const home = homedir();
+  const candidates: string[] = [];
+
+  if (home) {
+    candidates.push(join(home, ".local", "share", "python-default-3.14", "bin"));
+    candidates.push(join(home, ".local", "bin"));
+    const texliveRoot = join(home, ".local", "share", "texlive");
+    if (existsSync(texliveRoot)) {
+      try {
+        const years = readdirSync(texliveRoot)
+          .filter((d) => /^\d{4}$/u.test(d))
+          .sort()
+          .reverse();
+        for (const yr of years) {
+          candidates.push(join(texliveRoot, yr, "bin", "universal-darwin"));
+          candidates.push(join(texliveRoot, yr, "bin", "aarch64-darwin"));
+        }
+      } catch {
+        // 忽略不可读目录
+      }
+    }
+  }
+
+  candidates.push(
+    "/opt/homebrew/bin",
+    "/opt/homebrew/sbin",
+    "/usr/local/bin",
+    "/Library/TeX/texbin",
+    "/usr/bin",
+    "/bin",
+    "/usr/sbin",
+    "/sbin",
+  );
+
+  const existingParts = currentRaw
+    .split(delimiter)
+    .map((p) => p.trim())
+    .filter(Boolean);
+  const seen = new Set<string>(existingParts);
+  const prepended: string[] = [];
+
+  for (const dir of candidates) {
+    if (seen.has(dir)) continue;
+    if (existsSync(dir)) {
+      seen.add(dir);
+      prepended.push(dir);
+    }
+  }
+
+  return [...prepended, ...existingParts].join(delimiter);
+}

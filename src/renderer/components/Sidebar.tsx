@@ -3,17 +3,20 @@ import type { ProjectIconKind, ProjectSummary, SessionSummary, SidebarSortMode }
 import {
   AsymmetricInfinityMark,
   AutomationClockIcon,
+  BookClosedIcon,
   BookOpenIcon,
   CheckIcon,
   ChevronIcon,
-  CodeBracketsIcon,
+  CodeClosedIcon,
+  CodeOpenIcon,
   ComposeNewIcon,
   ExtensionsPuzzleIcon,
   FolderClosedIcon,
   FolderIcon,
   FolderOpenIcon,
   FolderPlusIcon,
-  MathSigmaIcon,
+  MathDifferentialIcon,
+  MathIntegralIcon,
   MoreDotsIcon,
   PinIcon,
   PlusIcon,
@@ -87,16 +90,22 @@ const SORT_LABELS: Array<{ id: SidebarSortMode; label: string }> = [
 ];
 
 const PROJECT_ICON_OPTIONS: Array<{ id: ProjectIconKind; label: string }> = [
-  { id: "folder", label: "文件夹" },
-  { id: "math", label: "数学" },
-  { id: "code", label: "代码" },
-  { id: "book", label: "讲义" },
+  { id: "folder", label: "文件夹（开合）" },
+  { id: "math", label: "数学（微分/积分）" },
+  { id: "code", label: "代码（折叠/展开）" },
+  { id: "book", label: "讲义（合书/开卷）" },
 ];
 
 function renderProjectGlyph(kind: ProjectIconKind, collapsed: boolean): React.ReactNode {
-  if (kind === "math") return <MathSigmaIcon size={13} />;
-  if (kind === "code") return <CodeBracketsIcon size={13} />;
-  if (kind === "book") return <BookOpenIcon size={13} />;
+  if (kind === "math") {
+    return collapsed ? <MathDifferentialIcon size={13} /> : <MathIntegralIcon size={13} />;
+  }
+  if (kind === "code") {
+    return collapsed ? <CodeClosedIcon size={13} /> : <CodeOpenIcon size={13} />;
+  }
+  if (kind === "book") {
+    return collapsed ? <BookClosedIcon size={13} /> : <BookOpenIcon size={13} />;
+  }
   return collapsed ? <FolderClosedIcon size={13} /> : <FolderOpenIcon size={13} />;
 }
 

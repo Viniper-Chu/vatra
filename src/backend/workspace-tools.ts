@@ -9,6 +9,7 @@ import type {
   WorkspaceToolName,
 } from "../shared/protocol";
 import type { TurnCheckpointCollector } from "./checkpoint-store";
+import { hydrateMacGuiPath } from "./macos-env";
 import type { ToolSchemaDef } from "./providers/types";
 
 const IGNORED_DIRS = new Set([".git", "node_modules", "dist", ".next", "__pycache__", ".venv"]);
@@ -261,7 +262,7 @@ export const UPDATE_GOAL_STATE_TOOL_DEF: ToolSchemaDef = {
 export const UPDATE_STEPS_TOOL_DEF: ToolSchemaDef = {
   name: "update_steps",
   description:
-    "向回答界面实时同步多步任务的执行步骤进度清单（不阻断执行）。仅当任务需要 3 步及以上（例如多步数学推导验算、跨文件编辑、工具联调或综合核查）时自主调用，1～2 步简单问题直接作答即可。每次传入完整有序清单，将正在执行的一步标为 in_progress、完成项标为 done。",
+    "向回答界面实时呈现并同步多步任务的执行步骤进度表单（不阻断执行）。仅当任务需要 3 步及以上（如多文件勘察修改、多问数学推导与 SymPy 验算、讲义排版与配图、系统命令排查）时主动调用：首步即先调用 update_steps 列出 2 至 10 步表单（第 1 步 in_progress，其余 pending），随后逐步推进并在每步完成后立即更新为 done 且将下一步设为 in_progress；1～2 步简单问答直接回复即可。",
   inputSchema: {
     type: "object",
     properties: {
@@ -421,6 +422,57 @@ export function isSafeAutoCommand(cmd: string): boolean {
   return allowedLeading.some((re) => re.test(trimmed));
 }
 
+function computeLineDiffStat(
+  beforeText: string,
+  afterText: string,
+): { added: number; removed: number } {
+  const beforeLines = beforeText === "" ? [] : beforeText.split(/\r?\n/u);
+  const afterLines = afterText === "" ? [] : afterText.split(/\r?\n/u);
+  let start = 0;
+  while (
+    start < beforeLines.length &&
+    start < afterLines.length &&
+    beforeLines[start] === afterLines[start]
+  ) {
+    start++;
+  }
+  let beforeEnd = beforeLines.length - 1;
+  let afterEnd = afterLines.length - 1;
+  while (
+    beforeEnd >= start &&
+    afterEnd >= start &&
+    beforeLines[beforeEnd] === afterLines[afterEnd]
+  ) {
+    beforeEnd--;
+    afterEnd--;
+  }
+  const remSlice = beforeLines.slice(start, beforeEnd + 1);
+  const addSlice = afterLines.slice(start, afterEnd + 1);
+  const m = remSlice.length;
+  const n = addSlice.length;
+  if (m === 0 || n === 0) {
+    return { added: n, removed: m };
+  }
+  if (m <= 300 && n <= 300) {
+    let prev = new Array<number>(n + 1).fill(0);
+    let curr = new Array<number>(n + 1).fill(0);
+    for (let i = 1; i <= m; i++) {
+      for (let j = 1; j <= n; j++) {
+        curr[j] =
+          remSlice[i - 1] === addSlice[j - 1]
+            ? prev[j - 1] + 1
+            : Math.max(prev[j], curr[j - 1]);
+      }
+      const tmp = prev;
+      prev = curr;
+      curr = tmp;
+    }
+    const common = prev[n];
+    return { added: n - common, removed: m - common };
+  }
+  return { added: n, removed: m };
+}
+
 export function describeToolCall(
   workspaceRoot: string,
   name: WorkspaceToolName,
@@ -429,6 +481,9 @@ export function describeToolCall(
 ): {
   title: string;
   target: string;
+  filePath?: string;
+  lineRange?: string;
+  searchQuery?: string;
   riskLevel: "read" | "write" | "command" | "sensitive";
   preview: string;
   args: Record<string, unknown>;
@@ -451,8 +506,9 @@ export function describeToolCall(
     const trusted = isTrustedSkillReadPath(res.absPath);
     const sensitive = isSecret || (!res.insideWorkspace && !trusted && hasBoundWorkspace);
     return {
-      title: `查看目录 ${display}`,
+      title: `列出目录 ${display}`,
       target: res.insideWorkspace ? res.relativePath : res.absPath,
+      filePath: display,
       riskLevel: sensitive ? "sensitive" : "read",
       preview: res.insideWorkspace ? res.relativePath : res.absPath,
       args,
@@ -466,10 +522,12 @@ export function describeToolCall(
     const isSecret = isCredentialSecretPath(res.relativePath) || isCredentialSecretPath(res.absPath);
     const trusted = isTrustedSkillReadPath(res.absPath);
     const sensitive = isSecret || (!res.insideWorkspace && !trusted && hasBoundWorkspace);
-    const display = res.insideWorkspace ? res.relativePath : res.absPath;
+    const display = res.insideWorkspace ? (res.relativePath === "." ? "工作区" : res.relativePath) : res.absPath;
     return {
-      title: `搜索文本「${pattern.slice(0, 28)}」`,
+      title: `已在 ${display} 中搜索「${pattern.slice(0, 28)}」`,
       target: display,
+      filePath: res.insideWorkspace ? res.relativePath : res.absPath,
+      searchQuery: pattern,
       riskLevel: sensitive ? "sensitive" : "read",
       preview: `搜索模式：${pattern}\n目录：${display}`,
       args,
@@ -483,9 +541,21 @@ export function describeToolCall(
     const trusted = isTrustedSkillReadPath(res.absPath);
     const sensitive = isSecret || (!res.insideWorkspace && !trusted && hasBoundWorkspace);
     const display = res.insideWorkspace ? res.relativePath : res.absPath;
+    const reqStart = Number(args.startLine);
+    const reqEnd = Number(args.endLine);
+    let initialRange: string | undefined;
+    if (Number.isFinite(reqStart) && reqStart > 0 && Number.isFinite(reqEnd) && reqEnd >= reqStart) {
+      initialRange = `L${Math.floor(reqStart)}-${Math.floor(reqEnd)}`;
+    } else if (Number.isFinite(reqStart) && reqStart > 0) {
+      initialRange = `L${Math.floor(reqStart)}+`;
+    } else if (Number.isFinite(reqEnd) && reqEnd > 0) {
+      initialRange = `L1-${Math.floor(reqEnd)}`;
+    }
     return {
-      title: `${sensitive ? "读取敏感或越界文件" : "读取文件"} ${display}`,
+      title: `${sensitive ? "读取敏感或越界文件" : "分析文件"} ${display}`,
       target: display,
+      filePath: display,
+      ...(initialRange ? { lineRange: initialRange } : {}),
       riskLevel: sensitive ? "sensitive" : "read",
       preview: display,
       args,
@@ -502,6 +572,7 @@ export function describeToolCall(
     return {
       title: `${!res.insideWorkspace ? "写入工作区外文件" : "写入文件"} ${display}`,
       target: display,
+      filePath: display,
       riskLevel: sensitive ? "sensitive" : "write",
       preview: `文件路径：${display}\n内容预览（${content.length} 字符）：\n${content.slice(0, 400)}`,
       args,
@@ -519,6 +590,7 @@ export function describeToolCall(
     return {
       title: `${!res.insideWorkspace ? "修改工作区外文件" : "修改文件"} ${display}`,
       target: display,
+      filePath: display,
       riskLevel: sensitive ? "sensitive" : "write",
       preview: `文件：${display}\n替换前：\n${target.slice(0, 220)}\n替换为：\n${replacement.slice(0, 220)}`,
       args,
@@ -573,6 +645,11 @@ export async function executeWorkspaceTool(args: {
   output: string;
   isError?: boolean;
   checkpointUpdate?: { checkpoint: WorkspaceCheckpoint; isNew: boolean };
+  meta?: {
+    filePath?: string;
+    lineRange?: string;
+    diffStat?: { added: number; removed: number };
+  };
 }> {
   const { workspaceRoot, name, parsedArgs, collector, signal } = args;
 
@@ -581,7 +658,7 @@ export async function executeWorkspaceTool(args: {
       const rawPath = String(parsedArgs.path ?? ".");
       const maxDepth = Math.min(6, Math.max(1, Number(parsedArgs.maxDepth ?? 3) || 3));
       const target = resolveWorkspaceTarget(workspaceRoot, rawPath);
-      const displayRoot = target.insideWorkspace ? target.relativePath : target.absPath;
+      const displayRoot = target.insideWorkspace ? (target.relativePath === "." ? "根目录" : target.relativePath) : target.absPath;
       if (!existsSync(target.absPath)) {
         return { output: `目录不存在：${displayRoot}`, isError: true };
       }
@@ -603,7 +680,10 @@ export async function executeWorkspaceTool(args: {
         }
       };
       walk(target.absPath, 1);
-      return { output: items.length ? items.join("\n") : "（空目录）" };
+      return {
+        output: items.length ? items.join("\n") : "（空目录）",
+        meta: { filePath: displayRoot },
+      };
     }
 
     if (name === "search_text") {
@@ -666,7 +746,10 @@ export async function executeWorkspaceTool(args: {
         }
       };
       walkSearch(target.absPath);
-      return { output: hits.length ? hits.join("\n") : "未找到匹配结果。" };
+      return {
+        output: hits.length ? hits.join("\n") : "未找到匹配结果。",
+        meta: { filePath: displayRoot },
+      };
     }
 
     if (name === "read_file") {
@@ -684,12 +767,20 @@ export async function executeWorkspaceTool(args: {
       const lines = readFileSync(target.absPath, "utf8").split(/\r?\n/u);
       const start = Math.max(1, Number(parsedArgs.startLine ?? 1) || 1);
       const end = Math.min(lines.length, Number(parsedArgs.endLine ?? start + 299) || start + 299);
+      const actualStart = Math.min(start, Math.max(1, lines.length));
+      const actualEnd = Math.max(actualStart, end);
       const body = lines
         .slice(start - 1, end)
         .map((line, i) => `${start + i}: ${line}`)
         .join("\n");
       const tailNote = end < lines.length ? `\n...(文件共 ${lines.length} 行，以上为 ${start}-${end} 行)` : "";
-      return { output: body + tailNote };
+      return {
+        output: body + tailNote,
+        meta: {
+          filePath: displayPath,
+          lineRange: `L${actualStart}-${actualEnd}`,
+        },
+      };
     }
 
     if (name === "write_file") {
@@ -698,6 +789,16 @@ export async function executeWorkspaceTool(args: {
       if (!rawPath) return { output: "缺少文件路径参数 path。", isError: true };
       const target = resolveWorkspaceTarget(workspaceRoot, rawPath);
       const displayPath = target.insideWorkspace ? target.relativePath : target.absPath;
+      let prevContent = "";
+      if (existsSync(target.absPath)) {
+        try {
+          if (statSync(target.absPath).isFile()) {
+            prevContent = readFileSync(target.absPath, "utf8");
+          }
+        } catch {
+          prevContent = "";
+        }
+      }
       if (target.insideWorkspace) {
         collector?.captureBefore(target.absPath, target.relativePath);
       }
@@ -709,6 +810,10 @@ export async function executeWorkspaceTool(args: {
       return {
         output: `已写入 ${displayPath}（${content.split(/\r?\n/u).length} 行）`,
         checkpointUpdate,
+        meta: {
+          filePath: displayPath,
+          diffStat: computeLineDiffStat(prevContent, content),
+        },
       };
     }
 
@@ -749,6 +854,10 @@ export async function executeWorkspaceTool(args: {
       return {
         output: `已修改 ${displayPath}（替换 ${replaceAll ? count : 1} 处）`,
         checkpointUpdate,
+        meta: {
+          filePath: displayPath,
+          diffStat: computeLineDiffStat(current, updated),
+        },
       };
     }
 
@@ -782,7 +891,7 @@ function runCommandInWorkspace(
     const child = spawn(shellBin, ["-lc", command], {
       cwd,
       stdio: ["ignore", "pipe", "pipe"],
-      env: process.env,
+      env: { ...process.env, PATH: hydrateMacGuiPath(process.env) },
     });
 
     const chunks: string[] = [];

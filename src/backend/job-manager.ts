@@ -2,6 +2,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import type { BackgroundJobItem } from "../shared/protocol";
+import { hydrateMacGuiPath } from "./macos-env";
 import type { ToolSchemaDef } from "./providers/types";
 import { isHardBlockedDestructiveCommand, resolveWorkspaceTarget } from "./workspace-tools";
 
@@ -128,7 +129,7 @@ export class BackgroundJobManager {
       cwd: target.absPath,
       detached: process.platform !== "win32",
       stdio: ["ignore", "pipe", "pipe"],
-      env: { ...process.env },
+      env: { ...process.env, PATH: hydrateMacGuiPath(process.env) },
     });
 
     const item: BackgroundJobItem = {
