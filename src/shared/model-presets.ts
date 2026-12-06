@@ -44,7 +44,7 @@ export function modelSupportsVision(modelId: string, modelMeta?: ModelDescriptor
     return modelMeta.supportsVision;
   }
   const lower = modelId.toLowerCase();
-  return /gpt-4o|gpt-4\.1|gpt-5|o4-mini|o3|claude-3|claude-sonnet-4|claude-opus-4|gemini-|grok-4|qwen.*vl/u.test(
+  return /gpt-4o|gpt-4\.1|gpt-5|o4-mini|o3|claude-3|claude-sonnet-4|claude-opus-4|gemini-|grok-4|qwen4|qwen.*vl/u.test(
     lower,
   );
 }
@@ -80,6 +80,7 @@ export const VENDOR_PRESETS: Record<VendorPresetId, VendorPreset> = {
         supportedEfforts: ["off", "low", "high", "xhigh"],
         contextTokens: 65536,
         maxOutputTokens: 16384,
+        supportsVision: true,
       },
     ],
   },

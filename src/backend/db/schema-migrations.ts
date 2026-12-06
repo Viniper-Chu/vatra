@@ -159,6 +159,7 @@ export function migrateSchema(db: DatabaseSync, interruptedOnBoot: Array<{ sessi
       content TEXT NOT NULL,
       quoted_text TEXT,
       referenced_files_json TEXT NOT NULL DEFAULT '[]',
+      referenced_context_block TEXT,
       attachments_json TEXT NOT NULL DEFAULT '[]',
       reasoning_raw TEXT,
       thinking_segments_json TEXT NOT NULL DEFAULT '[]',
@@ -293,6 +294,7 @@ export function migrateSchema(db: DatabaseSync, interruptedOnBoot: Array<{ sessi
   ensureColumn(db, "messages", "parent_id", "TEXT");
   ensureColumn(db, "messages", "quoted_text", "TEXT");
   ensureColumn(db, "messages", "referenced_files_json", "TEXT NOT NULL DEFAULT '[]'");
+  ensureColumn(db, "messages", "referenced_context_block", "TEXT");
   ensureColumn(db, "messages", "attachments_json", "TEXT NOT NULL DEFAULT '[]'");
   ensureColumn(db, "messages", "tool_calls_json", "TEXT NOT NULL DEFAULT '[]'");
   ensureColumn(db, "messages", "plan_handoffs_json", "TEXT");

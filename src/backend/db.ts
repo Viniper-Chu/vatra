@@ -973,13 +973,13 @@ export class VatraDatabase {
     this.db
       .prepare(`
         INSERT INTO messages (
-          id, session_id, parent_id, role, content, quoted_text, referenced_files_json, attachments_json,
+          id, session_id, parent_id, role, content, quoted_text, referenced_files_json, referenced_context_block, attachments_json,
           reasoning_raw, thinking_segments_json, tool_calls_json, plan_handoffs_json, agent_steps_json,
           workflow_mode, task_steps_json, question_records_json, artifact_ids_json, blind_verifications_json,
           subagent_runs_json, pattern_trace_json,
           usage_json, connection_id, model_id, reasoning_effort, status, steered, error_text,
           created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `)
       .run(
         msg.id,
@@ -989,6 +989,7 @@ export class VatraDatabase {
         msg.content,
         msg.quotedText ?? null,
         JSON.stringify(msg.referencedFiles ?? []),
+        msg.referencedContextBlock ?? null,
         JSON.stringify(msg.attachments ?? []),
         msg.reasoningRaw ?? null,
         JSON.stringify(msg.thinkingSegments),
@@ -1075,6 +1076,13 @@ export class VatraDatabase {
     this.db
       .prepare("UPDATE messages SET pattern_trace_json = ?, updated_at = ? WHERE id = ?")
       .run(JSON.stringify(patternTrace), now, messageId);
+  }
+
+  updateMessageReferencedContext(messageId: string, block: string | null): void {
+    const now = Date.now();
+    this.db
+      .prepare("UPDATE messages SET referenced_context_block = ?, updated_at = ? WHERE id = ?")
+      .run(block, now, messageId);
   }
 
   // ---- 模型用量账本（Codex 式多维聚合） ----

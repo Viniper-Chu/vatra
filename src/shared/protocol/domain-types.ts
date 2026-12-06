@@ -789,6 +789,7 @@ export interface ChatMessage {
   content: string;
   quotedText?: string;
   referencedFiles?: string[];
+  referencedContextBlock?: string;
   attachments?: ChatAttachment[];
   reasoningRaw?: string;
   thinkingSegments: ThinkingSegment[];

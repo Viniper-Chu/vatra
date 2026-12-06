@@ -267,11 +267,7 @@ export async function executeDualModelTurn(ctx: TurnModeRuntimeContext): Promise
         throw new DOMException("Aborted", "AbortError");
       }
       const isForcedSummary = eStep === MAX_AGENT_STEPS;
-      const stepTools = isForcedSummary
-        ? undefined
-        : execBaseTools.length > 0
-          ? execBaseTools
-          : undefined;
+      const stepTools = execBaseTools.length > 0 ? execBaseTools : undefined;
 
       const stepMessages = buildLinearContinuationMessages(
         frozenHistory,
@@ -298,6 +294,7 @@ export async function executeDualModelTurn(ctx: TurnModeRuntimeContext): Promise
         stepLocalPolicy: executorLocalPolicy,
         stepMessages,
         stepTools,
+        stepToolChoice: isForcedSummary && execBaseTools.length > 0 ? "none" : undefined,
         stepSystemPrompt: execPrompt,
       });
 

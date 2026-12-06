@@ -15,6 +15,7 @@ import type {
 import type { TurnCheckpointCollector } from "../checkpoint-store";
 import type { VatraDatabase } from "../db";
 import type { ResolvedLocalPolicy } from "../local-qwen-probe";
+import { isLoopbackUrl } from "../net-policy";
 import type { ToolSchemaDef } from "../providers/types";
 import type { ToolRuntimeHost } from "../tools/tool-registry";
 
@@ -68,11 +69,18 @@ export function formatConnectionError(
 ): string {
   const raw = error instanceof Error ? error.message : String(error);
   const causeCode = (error as { cause?: { code?: string } } | undefined)?.cause?.code;
+  const isLocal = connection.isLocal || (!connection.requiresApiKey && isLoopbackUrl(connection.baseUrl));
   if (
-    connection.isLocal &&
+    isLocal &&
     (causeCode === "ECONNREFUSED" || /ECONNREFUSED|fetch failed/iu.test(raw))
   ) {
-    return `无法连接到本地模型（${connection.baseUrl}），请确认已在外部手动启动服务。`;
+    let host = connection.baseUrl.replace(/\/+$/u, "");
+    try {
+      host = new URL(connection.baseUrl).host || host;
+    } catch {
+      // fallback
+    }
+    return `本地模型当前未启动（${host} 离线）。请在外部「本地模型」控制窗口手动启动模型后再发送，Vatra 不会自动拉起模型。`;
   }
   return raw;
 }
@@ -87,6 +95,7 @@ export interface StreamOneStepFn {
     stepLocalPolicy?: ResolvedLocalPolicy;
     stepMessages: ChatMessage[];
     stepTools?: ToolSchemaDef[];
+    stepToolChoice?: "auto" | "none";
     stepSystemPrompt?: string;
   }): Promise<{
     stepReasoning: string;

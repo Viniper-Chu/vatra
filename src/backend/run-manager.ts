@@ -552,7 +552,10 @@ export class RunManager {
       : null;
     const effectiveUserPrompt = expandedCustomPrompt ?? parsedSlash.cleanedContent;
 
-    const { referencedFiles } = extractReferencedFiles(session.effectiveWorkspaceDir, effectiveUserPrompt);
+    const { referencedFiles, contextBlock } = extractReferencedFiles(
+      session.effectiveWorkspaceDir,
+      effectiveUserPrompt,
+    );
 
     const now = Date.now();
     const userMessage: ChatMessage = {
@@ -563,6 +566,7 @@ export class RunManager {
       content: trimmed,
       ...(opts?.quotedText?.trim() ? { quotedText: opts.quotedText.trim() } : {}),
       referencedFiles,
+      ...(contextBlock ? { referencedContextBlock: contextBlock } : {}),
       ...(attachments.length > 0 ? { attachments } : {}),
       thinkingSegments: [],
       toolCalls: [],

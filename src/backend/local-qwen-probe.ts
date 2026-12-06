@@ -10,7 +10,9 @@ export interface ResolvedLocalPolicy {
   apiModel: string;
   modelDisplay: string;
   contextTokens: number;
+  compactionTriggerTokens: number;
   outputLimit: number;
+  visionEnabled: boolean;
   supportedEfforts: ReasoningEffort[];
   defaultEffort: ReasoningEffort;
   effortWireInTemplate: boolean;
@@ -20,6 +22,11 @@ export interface ResolvedLocalPolicy {
   authPlaceholder?: string;
   parallelToolCalls: boolean;
   thinkingSampling?: {
+    temperature?: number;
+    top_p?: number;
+    top_k?: number;
+  };
+  nonThinkingSampling?: {
     temperature?: number;
     top_p?: number;
     top_k?: number;
@@ -90,13 +97,16 @@ export function resolveLocalPolicy(connection: ConnectionConfig): ResolvedLocalP
     apiModel: primaryModel?.id ?? connection.defaultModelId,
     modelDisplay: primaryModel?.label ?? connection.name,
     contextTokens: primaryModel?.contextTokens ?? 65536,
+    compactionTriggerTokens: Math.floor((primaryModel?.contextTokens ?? 65536) * 0.75),
     outputLimit: primaryModel?.maxOutputTokens ?? 16384,
+    visionEnabled: true,
     supportedEfforts: primaryModel?.supportedEfforts ?? ["off", "low", "high", "xhigh"],
     defaultEffort: "low",
     effortWireInTemplate: true,
     preserveReasoningHistory: true,
     authPlaceholder: "local-qwen-only",
     parallelToolCalls: false,
+    nonThinkingSampling: { temperature: 0.6, top_p: 0.8, top_k: 20 },
   };
 
   const raw = readProfileFileIfPresent();
@@ -134,6 +144,16 @@ export function resolveLocalPolicy(connection: ConnectionConfig): ResolvedLocalP
         }
       : undefined;
 
+    const rawNonThinking = cfg.non_thinking_sampling;
+    const nonThinkingSampling =
+      rawNonThinking && typeof rawNonThinking === "object"
+        ? {
+            ...(typeof rawNonThinking.temperature === "number" ? { temperature: rawNonThinking.temperature } : {}),
+            ...(typeof rawNonThinking.top_p === "number" ? { top_p: rawNonThinking.top_p } : {}),
+            ...(typeof rawNonThinking.top_k === "number" ? { top_k: rawNonThinking.top_k } : {}),
+          }
+        : { temperature: 0.6, top_p: 0.8, top_k: 20 };
+
     const authPlaceholder =
       cfg.authentication?.kind === "local-placeholder" &&
       typeof cfg.authentication.value === "string" &&
@@ -141,12 +161,27 @@ export function resolveLocalPolicy(connection: ConnectionConfig): ResolvedLocalP
         ? cfg.authentication.value.trim()
         : "local-qwen-only";
 
+    const contextTokens =
+      Number.isInteger(cfg.context_tokens) && cfg.context_tokens > 0
+        ? cfg.context_tokens
+        : fallback.contextTokens;
+    const compactionTriggerTokens =
+      Number.isInteger(cfg.compaction_trigger_tokens) && cfg.compaction_trigger_tokens > 0
+        ? cfg.compaction_trigger_tokens
+        : Math.floor(contextTokens * 0.75);
+    const visionEnabled =
+      cfg.vision && typeof cfg.vision === "object"
+        ? cfg.vision.enabled !== false
+        : true;
+
     return {
       endpointOrigin: connOrigin,
       apiModel: typeof cfg.api_model === "string" && cfg.api_model.trim() ? cfg.api_model.trim() : fallback.apiModel,
       modelDisplay: typeof cfg.model_display === "string" && cfg.model_display.trim() ? cfg.model_display.trim() : fallback.modelDisplay,
-      contextTokens: Number.isInteger(cfg.context_tokens) && cfg.context_tokens > 0 ? cfg.context_tokens : fallback.contextTokens,
+      contextTokens,
+      compactionTriggerTokens,
       outputLimit: Number.isInteger(cfg.output_limit) && cfg.output_limit > 0 ? cfg.output_limit : fallback.outputLimit,
+      visionEnabled,
       supportedEfforts,
       defaultEffort: supportedEfforts.includes(resolvedDefault) ? resolvedDefault : supportedEfforts[0],
       effortWireInTemplate: control.wire_parameter === "chat_template_kwargs.reasoning_effort",
@@ -156,6 +191,7 @@ export function resolveLocalPolicy(connection: ConnectionConfig): ResolvedLocalP
       authPlaceholder,
       parallelToolCalls: cfg.parallel_tool_calls === true,
       thinkingSampling: sampling,
+      nonThinkingSampling,
     };
   } catch {
     return fallback;

@@ -13,6 +13,9 @@ export function estimateTokens(text: string): number {
 
 export function estimateMessageContextTokens(msg: ChatMessage): number {
   let total = estimateTokens(msg.content) + 16;
+  if (msg.referencedContextBlock) {
+    total += estimateTokens(msg.referencedContextBlock);
+  }
   for (const step of msg.agentSteps ?? []) {
     if (step.content) {
       total += estimateTokens(step.content);

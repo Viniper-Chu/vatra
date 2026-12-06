@@ -140,7 +140,7 @@ host: SessionBranchHost,
     ? collectAncestorChain(allMessages, originalUser.parentId)
     : [];
 
-  const { referencedFiles } = extractReferencedFiles(session.effectiveWorkspaceDir, content);
+  const { referencedFiles, contextBlock } = extractReferencedFiles(session.effectiveWorkspaceDir, content);
 
   const now = Date.now();
   const newUser: ChatMessage = {
@@ -151,6 +151,7 @@ host: SessionBranchHost,
     content,
     ...(originalUser.quotedText ? { quotedText: originalUser.quotedText } : {}),
     referencedFiles,
+    ...(contextBlock ? { referencedContextBlock: contextBlock } : {}),
     thinkingSegments: [],
     toolCalls: [],
     status: "completed",

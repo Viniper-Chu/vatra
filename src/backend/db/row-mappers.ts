@@ -440,6 +440,9 @@ export function rowToMessage(row: Record<string, unknown>): ChatMessage {
     content: String(row.content),
     quotedText: row.quoted_text == null ? undefined : String(row.quoted_text),
     referencedFiles: safeJsonParse<string[]>(row.referenced_files_json, []),
+    ...(row.referenced_context_block != null
+      ? { referencedContextBlock: String(row.referenced_context_block) }
+      : {}),
     ...(attachments.length > 0 ? { attachments } : {}),
     reasoningRaw: row.reasoning_raw == null ? undefined : String(row.reasoning_raw),
     thinkingSegments: safeJsonParse<ThinkingSegment[]>(row.thinking_segments_json, []),

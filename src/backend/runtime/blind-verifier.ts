@@ -128,10 +128,10 @@ host: {
         blindVerifications: undefined,
       };
     }
-    if (idx === rawAncestors.length - 1 && workspaceRoot) {
+    if (idx === rawAncestors.length - 1 && workspaceRoot && !m.referencedContextBlock) {
       const extracted = extractReferencedFiles(workspaceRoot, m.content);
       if (extracted.contextBlock) {
-        return { ...m, content: `${m.content}\n\n${extracted.contextBlock}` };
+        return { ...m, referencedContextBlock: extracted.contextBlock };
       }
     }
     return m;

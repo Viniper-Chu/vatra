@@ -86,7 +86,7 @@ async function runLinearReActLoop(
 
     const stepIdx = stepOffset + loopIdx;
     const isForcedSummary = loopIdx === opts.maxSteps;
-    const stepTools = isForcedSummary ? undefined : opts.tools;
+    const stepTools = opts.tools;
     const stepMessages = buildLinearContinuationMessages(
       frozenHistory,
       assistantMessage,
@@ -116,6 +116,7 @@ async function runLinearReActLoop(
       stepLocalPolicy: localPolicy,
       stepMessages,
       stepTools,
+      stepToolChoice: isForcedSummary ? "none" : undefined,
       stepSystemPrompt: opts.systemPrompt,
     });
 
@@ -302,7 +303,8 @@ export async function executeWorkflowOrSingleTurn(
         stepEffort: useEffort,
         stepLocalPolicy: useLocal,
         stepMessages,
-        stepTools: isForcedEnd ? undefined : planTools,
+        stepTools: planTools,
+        stepToolChoice: isForcedEnd ? "none" : undefined,
         stepSystemPrompt: planPrompt,
       });
       if (stepText.trim()) lastPlanText = stepText;
@@ -462,7 +464,8 @@ export async function executeWorkflowOrSingleTurn(
         stepEffort: useEffort,
         stepLocalPolicy: useLocal,
         stepMessages,
-        stepTools: isForcedEnd ? undefined : grillTools,
+        stepTools: grillTools,
+        stepToolChoice: isForcedEnd ? "none" : undefined,
         stepSystemPrompt: grillPrompt,
       });
 
@@ -589,7 +592,8 @@ export async function executeWorkflowOrSingleTurn(
           stepEffort: reasoningEffort,
           stepLocalPolicy: localPolicy,
           stepMessages,
-          stepTools: isForcedEnd ? undefined : goalTools,
+          stepTools: goalTools,
+          stepToolChoice: isForcedEnd ? "none" : undefined,
           stepSystemPrompt: goalPrompt,
         });
 

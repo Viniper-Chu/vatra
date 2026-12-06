@@ -192,12 +192,21 @@ args: {
     connection.models.find((m) => m.id === modelId)?.contextTokens ??
     localPolicy?.contextTokens ??
     65536;
+  const compactionTrigger =
+    localPolicy?.compactionTriggerTokens ?? Math.floor(activeModelTokens * 0.75);
+  const microTrigger = Math.min(compactionTrigger, Math.floor(activeModelTokens * 0.70));
   const sysOverheadTokens = estimateTokens(extraSystemPrompt ?? "") + 1200;
   let estTotalTokens =
     sysOverheadTokens + compactedHistory.reduce((sum, m) => sum + estimateMessageContextTokens(m), 0);
-  if (estTotalTokens > Math.floor(activeModelTokens * 0.55)) {
+  if (estTotalTokens > microTrigger) {
     const micro = microcompactStaleToolOutputs(compactedHistory, 2);
     if (micro.compactedTools > 0) {
+      for (let i = 0; i < compactedHistory.length; i++) {
+        const nextMsg = micro.messages[i];
+        if (nextMsg && nextMsg !== compactedHistory[i] && nextMsg.role === "assistant") {
+          host.db.updateMessage(nextMsg);
+        }
+      }
       compactedHistory = micro.messages;
       estTotalTokens =
         sysOverheadTokens + compactedHistory.reduce((sum, m) => sum + estimateMessageContextTokens(m), 0);
@@ -205,7 +214,7 @@ args: {
   }
   if (
     compactedHistory.length > 4 &&
-    estTotalTokens > Math.floor(activeModelTokens * 0.75)
+    estTotalTokens > compactionTrigger
   ) {
     try {
       const keepTail = Math.min(4, Math.max(2, compactedHistory.length - 2));
@@ -239,16 +248,23 @@ args: {
     }
   }
 
-  // 在多步循环开始前一次性解析尾条用户消息的 @文件 引用与精准记忆召回（不动系统提示词以守护跨轮 KV 缓存）
+  // @file 快照与当轮尾部上下文均写入 referencedContextBlock 并由适配器固定渲染；同一轮前缀保持不可变以守护 KV 缓存
   const frozenHistory = compactedHistory.map((msg, idx) => {
     if (idx === compactedHistory.length - 1 && msg.role === "user") {
-      const blocks: string[] = [];
-      if (boundWorkspaceRoot) {
+      const extraParts: string[] = [];
+      if (
+        boundWorkspaceRoot &&
+        !msg.referencedContextBlock &&
+        !msg.content.includes("[用户通过 @ 引用的工作区文件内容]")
+      ) {
         const extracted = extractReferencedFiles(boundWorkspaceRoot, msg.content);
-        if (extracted.contextBlock) blocks.push(extracted.contextBlock);
+        if (extracted.contextBlock) extraParts.push(extracted.contextBlock);
       }
-      if (relevantMems.length > 0) {
-        blocks.push(
+      if (
+        relevantMems.length > 0 &&
+        !msg.referencedContextBlock?.includes("[当前任务精准召回记忆]")
+      ) {
+        extraParts.push(
           `[当前任务精准召回记忆]\n${relevantMems
             .map(
               ({ entry, score }) =>
@@ -257,11 +273,19 @@ args: {
             .join("\n")}`,
         );
       }
-      blocks.push(routeResult.guidancePrompt);
-      if (blocks.length > 0) {
+      if (!msg.referencedContextBlock?.includes("[路由策略：")) {
+        extraParts.push(routeResult.guidancePrompt);
+      }
+      if (extraParts.length > 0) {
+        const nextRefBlock = [msg.referencedContextBlock?.trim(), ...extraParts]
+          .filter(Boolean)
+          .join("\n\n");
+        if (!msg.id.startsWith("ctx_sum_")) {
+          host.db.updateMessageReferencedContext(msg.id, nextRefBlock);
+        }
         return {
           ...msg,
-          content: `${msg.content}\n\n${blocks.join("\n\n")}`,
+          referencedContextBlock: nextRefBlock,
         };
       }
     }
@@ -309,6 +333,7 @@ args: {
     stepLocalPolicy?: ResolvedLocalPolicy;
     stepMessages: ChatMessage[];
     stepTools?: ToolSchemaDef[];
+    stepToolChoice?: "auto" | "none";
     stepSystemPrompt?: string;
   }) => {
     const {
@@ -320,6 +345,7 @@ args: {
       stepLocalPolicy,
       stepMessages,
       stepTools,
+      stepToolChoice,
       stepSystemPrompt,
     } = opts;
     activeModelErrorConn = stepConnection;
@@ -337,6 +363,7 @@ args: {
       reasoningEffort: stepEffort ?? "low",
       messages: stepMessages,
       tools: stepTools,
+      toolChoice: stepToolChoice,
       extraSystemPrompt: stepSystemPrompt,
       localPolicy: stepLocalPolicy,
       signal: controller.signal,
@@ -428,10 +455,12 @@ args: {
         tokensPerSecond: stepUsage?.tokensPerSecond ?? null,
       });
 
-      cumInputTokens = stepIn || cumInputTokens;
+      if (stepUsage) {
+        cumInputTokens = stepIn;
+        cumCacheRead = stepCache;
+      }
       cumOutputTokens += estOut;
       cumReasoningTokens += estReason;
-      cumCacheRead = stepCache || cumCacheRead;
       lastUsageSnapshot = {
         inputTokens: cumInputTokens,
         outputTokens: cumOutputTokens,
