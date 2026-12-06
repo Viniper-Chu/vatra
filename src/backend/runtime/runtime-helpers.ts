@@ -1,0 +1,130 @@
+import type {
+  AgentPhase,
+  AgentToolName,
+  ApprovalDecision,
+  ChatMessage,
+  ChatStreamEvent,
+  CompletedQuestionRecord,
+  ConnectionConfig,
+  PendingToolApproval,
+  PendingUserQuestion,
+  SessionSummary,
+  ToolCallRecord,
+  WorkbenchArtifact,
+  WorkflowMode,
+} from "../../shared/protocol";
+import type { TurnCheckpointCollector } from "../checkpoint-store";
+import type { VatreDatabase } from "../db";
+import type { ResolvedLocalPolicy } from "../local-qwen-probe";
+import type { ToolSchemaDef } from "../providers/types";
+import type { ToolRuntimeHost } from "../tools/tool-registry";
+
+export interface PendingApprovalEntry {
+  approval: PendingToolApproval;
+  resolve: (decision: ApprovalDecision) => void;
+}
+
+export interface PendingQuestionEntry {
+  question: PendingUserQuestion;
+  assistantMessage: ChatMessage;
+  resolve: (record: CompletedQuestionRecord) => void;
+  abortResolve: () => void;
+}
+
+export interface ActiveRun {
+  runId: string;
+  sessionId: string;
+  assistantMessageId: string;
+  controller: AbortController;
+  steerRequested: boolean;
+  donePromise: Promise<void>;
+}
+
+export const INTERRUPTED_CONTINUE_PROMPT =
+  "上一条回答在生成中途中断，请紧接上文末尾直接续写剩余部分，不要重复已经输出的内容。";
+
+export const MAX_AGENT_STEPS = 32;
+export const MAX_PLAN_STEPS = 10;
+export const MAX_GOAL_ITERATIONS = 3;
+
+export function resolveModelLabel(connection: ConnectionConfig, modelId: string): string {
+  return connection.models.find((m) => m.id === modelId)?.label ?? modelId;
+}
+
+export function deriveAutoTitle(text: string): string {
+  const cleaned = text.replace(/^\/(plan|goal|grill-me|grill)\b\s*/iu, "").replace(/\s+/gu, " ").trim();
+  const firstLine = cleaned || text.replace(/\s+/gu, " ").trim();
+  if (!firstLine) return "新对话";
+  return firstLine.length > 24 ? `${firstLine.slice(0, 24)}…` : firstLine;
+}
+
+export function formatConnectionError(
+  error: unknown,
+  connection: NonNullable<ReturnType<VatreDatabase["getConnection"]>>,
+): string {
+  const raw = error instanceof Error ? error.message : String(error);
+  const causeCode = (error as { cause?: { code?: string } } | undefined)?.cause?.code;
+  if (
+    connection.isLocal &&
+    (causeCode === "ECONNREFUSED" || /ECONNREFUSED|fetch failed/iu.test(raw))
+  ) {
+    return `无法连接到本地模型（${connection.baseUrl}），请确认已在外部手动启动服务。`;
+  }
+  return raw;
+}
+
+export interface StreamOneStepFn {
+  (opts: {
+    phase: AgentPhase;
+    stepConnection: ConnectionConfig;
+    stepApiKey?: string;
+    stepModelId: string;
+    stepEffort: ChatMessage["reasoningEffort"];
+    stepLocalPolicy?: ResolvedLocalPolicy;
+    stepMessages: ChatMessage[];
+    stepTools?: ToolSchemaDef[];
+    stepSystemPrompt?: string;
+  }): Promise<{
+    stepReasoning: string;
+    stepText: string;
+    incomingToolCalls: Array<{ id: string; name: AgentToolName; argsJson: string }>;
+  }>;
+}
+
+export interface TurnModeRuntimeContext {
+  db: VatreDatabase;
+  toolHost: ToolRuntimeHost;
+  runningSessionIds(): ReadonlySet<string>;
+  pendingApprovals: Map<string, PendingApprovalEntry>;
+  pendingQuestions: Map<string, PendingQuestionEntry>;
+  emit(event: ChatStreamEvent): void;
+  sessionId: string;
+  session: SessionSummary;
+  assistantMessage: ChatMessage;
+  agentCwd: string;
+  hasBoundWorkspace: boolean;
+  boundWorkspaceRoot: string | null;
+  workflowMode: WorkflowMode;
+  extraSystemPrompt?: string;
+  extraReadOnlyTools: ToolSchemaDef[];
+  extraAllTools: ToolSchemaDef[];
+  approvedPlanArtifact?: WorkbenchArtifact;
+  frozenHistory: ChatMessage[];
+  lastUserContent: string;
+  controller: AbortController;
+  collector?: TurnCheckpointCollector;
+  maybeFlush: (force?: boolean) => void;
+  resetSessionWorkflowToDefault: () => void;
+  streamOneStep: StreamOneStepFn;
+  connection: ConnectionConfig;
+  apiKey?: string;
+  modelId: string;
+  reasoningEffort: ChatMessage["reasoningEffort"];
+  localPolicy?: ResolvedLocalPolicy;
+  plannerConnection: ConnectionConfig;
+  plannerApiKey?: string;
+  plannerLocalPolicy?: ResolvedLocalPolicy;
+  executorConnection: ConnectionConfig;
+  executorApiKey?: string;
+  executorLocalPolicy?: ResolvedLocalPolicy;
+}

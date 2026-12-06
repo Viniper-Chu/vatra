@@ -1,0 +1,555 @@
+import { randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
+import type {
+  AgentPhase,
+  AgentToolName,
+  ChatMessage,
+  ChatStreamEvent,
+  ConnectionConfig,
+  SessionSummary,
+  ThinkingSegment,
+  TurnUsage,
+  WorkbenchArtifact,
+  WorkflowMode,
+} from "../../shared/protocol";
+import { TurnCheckpointCollector } from "../checkpoint-store";
+import type { VatreDatabase } from "../db";
+import type { ResolvedLocalPolicy } from "../local-qwen-probe";
+import { getProtocolAdapter } from "../providers";
+import type { ToolSchemaDef } from "../providers/types";
+import { buildAgentRuntimeContext, type ToolRuntimeHost } from "../tools/tool-registry";
+import { ensureDefaultAgentWorkspace, extractReferencedFiles } from "../workspace-tools";
+import {
+  compactMessagesInternal,
+  estimateMessageContextTokens,
+  estimateTokens,
+  microcompactStaleToolOutputs,
+} from "./context-compactor";
+import { executeDualModelTurn } from "./dual-model-turn";
+import {
+  formatConnectionError,
+  resolveModelLabel,
+  type ActiveRun,
+  type PendingApprovalEntry,
+  type PendingQuestionEntry,
+  type TurnModeRuntimeContext,
+} from "./runtime-helpers";
+import { executeWorkflowOrSingleTurn } from "./turn-modes";
+
+export interface TurnRunnerHost {
+db: VatreDatabase;
+toolHost: ToolRuntimeHost;
+activeRuns: Map<string, ActiveRun>;
+pendingApprovals: Map<string, PendingApprovalEntry>;
+pendingQuestions: Map<string, PendingQuestionEntry>;
+isDisposed(): boolean;
+runningSessionIds(): ReadonlySet<string>;
+emit(event: ChatStreamEvent): void;
+startRun(sessionId: string, rawContent: string): Promise<unknown>;
+}
+
+export async function executeSessionRun(
+host: TurnRunnerHost,
+args: {
+  activeRun: ActiveRun;
+  session: SessionSummary;
+  assistantMessage: ChatMessage;
+  historyForProvider: ChatMessage[];
+  connection: ConnectionConfig;
+  apiKey?: string;
+  modelId: string;
+  reasoningEffort: ChatMessage["reasoningEffort"];
+  localPolicy?: ResolvedLocalPolicy;
+  plannerConnection: ConnectionConfig;
+  plannerApiKey?: string;
+  plannerLocalPolicy?: ResolvedLocalPolicy;
+  executorConnection: ConnectionConfig;
+  executorApiKey?: string;
+  executorLocalPolicy?: ResolvedLocalPolicy;
+  workflowMode: WorkflowMode;
+  approvedPlanArtifact?: WorkbenchArtifact;
+  resolveDone: () => void;
+},
+): Promise<void> {
+  const {
+    activeRun,
+    session,
+    assistantMessage,
+    historyForProvider,
+    connection,
+    apiKey,
+    modelId,
+    reasoningEffort,
+    localPolicy,
+    plannerConnection,
+    plannerApiKey,
+    plannerLocalPolicy,
+    executorConnection,
+    executorApiKey,
+    executorLocalPolicy,
+    workflowMode,
+    approvedPlanArtifact,
+    resolveDone,
+  } = args;
+  const { sessionId, controller } = activeRun;
+
+  let activeModelErrorConn = connection;
+  let currentSegment: ThinkingSegment | null = null;
+  let lastFlushAt = Date.now();
+  let completedNormally = false;
+
+  const boundWorkspaceRoot =
+    session.effectiveWorkspaceDir && existsSync(session.effectiveWorkspaceDir)
+      ? session.effectiveWorkspaceDir
+      : null;
+  const agentCwd = boundWorkspaceRoot ?? ensureDefaultAgentWorkspace(host.db.dataDir);
+  const hasBoundWorkspace = Boolean(boundWorkspaceRoot);
+  const project = session.projectId ? host.db.getProject(session.projectId) : undefined;
+  const { extraSystemPrompt, extraReadOnlyTools, extraAllTools, mcpServers } =
+    buildAgentRuntimeContext({
+      db: host.db,
+      boundWorkspaceRoot,
+      agentCwd,
+      projectId: session.projectId,
+      projectCustomInstructions: project?.customInstructions,
+    });
+  const collector = boundWorkspaceRoot
+    ? new TurnCheckpointCollector(host.db, sessionId, assistantMessage.id, boundWorkspaceRoot)
+    : undefined;
+
+  // 读取历史上下文压缩摘要，并在 >55% 时先微压缩陈旧工具输出，仍 >75% 时自动折叠较早轮次
+  const sessionSnap = host.db.getSessionDetail(sessionId, host.runningSessionIds());
+  let compactedHistory = historyForProvider;
+  if (sessionSnap?.contextSummary && sessionSnap.compactedUntilMessageId) {
+    const cutIdx = compactedHistory.findIndex((m) => m.id === sessionSnap.compactedUntilMessageId);
+    const tail =
+      cutIdx >= 0 && cutIdx < compactedHistory.length - 1
+        ? compactedHistory.slice(cutIdx + 1)
+        : compactedHistory.slice(-2);
+    const summaryMsg: ChatMessage = {
+      id: `ctx_sum_${sessionId}`,
+      sessionId,
+      parentId: null,
+      role: "user",
+      content: `[已压缩的历史对话记忆摘要]\n${sessionSnap.contextSummary}`,
+      thinkingSegments: [],
+      toolCalls: [],
+      status: "completed",
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+    };
+    compactedHistory = [summaryMsg, ...tail];
+  }
+
+  const activeModelTokens =
+    connection.models.find((m) => m.id === modelId)?.contextTokens ??
+    localPolicy?.contextTokens ??
+    65536;
+  const sysOverheadTokens = estimateTokens(extraSystemPrompt ?? "") + 1200;
+  let estTotalTokens =
+    sysOverheadTokens + compactedHistory.reduce((sum, m) => sum + estimateMessageContextTokens(m), 0);
+  if (estTotalTokens > Math.floor(activeModelTokens * 0.55)) {
+    const micro = microcompactStaleToolOutputs(compactedHistory, 2);
+    if (micro.compactedTools > 0) {
+      compactedHistory = micro.messages;
+      estTotalTokens =
+        sysOverheadTokens + compactedHistory.reduce((sum, m) => sum + estimateMessageContextTokens(m), 0);
+    }
+  }
+  if (
+    compactedHistory.length > 4 &&
+    estTotalTokens > Math.floor(activeModelTokens * 0.75)
+  ) {
+    try {
+      const keepTail = Math.min(4, Math.max(2, compactedHistory.length - 2));
+      const autoRes = await compactMessagesInternal(host.db, {
+        sessionId,
+        messages: compactedHistory,
+        keepTail,
+        connection,
+        apiKey,
+        modelId,
+      });
+      if (autoRes.summaryText && autoRes.tailMessages.length > 0) {
+        compactedHistory = [
+          {
+            id: `ctx_sum_${sessionId}`,
+            sessionId,
+            parentId: null,
+            role: "user",
+            content: `[已自动压缩的历史对话记忆摘要]\n${autoRes.summaryText}`,
+            thinkingSegments: [],
+            toolCalls: [],
+            status: "completed",
+            createdAt: Date.now(),
+            updatedAt: Date.now(),
+          },
+          ...autoRes.tailMessages,
+        ];
+      }
+    } catch {
+      // 自动压缩失败不影响正常执行
+    }
+  }
+
+  // 在多步循环开始前一次性解析尾条用户消息的 @文件 引用，确保同轮多步前缀缓存稳定命中
+  const frozenHistory = compactedHistory.map((msg, idx) => {
+    if (idx === compactedHistory.length - 1 && msg.role === "user" && boundWorkspaceRoot) {
+      const extracted = extractReferencedFiles(boundWorkspaceRoot, msg.content);
+      if (extracted.contextBlock) {
+        return {
+          ...msg,
+          content: `${msg.content}\n\n${extracted.contextBlock}`,
+        };
+      }
+    }
+    return msg;
+  });
+
+  const closeThinkingSegment = () => {
+    if (!currentSegment) return;
+    const endedAt = Date.now();
+    currentSegment.endedAt = endedAt;
+    currentSegment.durationMs = Math.max(100, endedAt - currentSegment.startedAt);
+    currentSegment.tokens = estimateTokens(currentSegment.text);
+    const closed = { ...currentSegment };
+    currentSegment = null;
+    host.emit({
+      type: "thinking.segment.completed",
+      sessionId,
+      messageId: assistantMessage.id,
+      segmentIndex: closed.index,
+      durationMs: closed.durationMs,
+      tokens: closed.tokens,
+    });
+  };
+
+  const maybeFlush = (force = false) => {
+    const now = Date.now();
+    if (!force && now - lastFlushAt < 600) return;
+    lastFlushAt = now;
+    assistantMessage.updatedAt = now;
+    host.db.updateMessage(assistantMessage);
+  };
+
+  let cumInputTokens = 0;
+  let cumOutputTokens = 0;
+  let cumReasoningTokens = 0;
+  let cumCacheRead = 0;
+  let lastUsageSnapshot: TurnUsage | undefined;
+
+  const streamOneStep = async (opts: {
+    phase: AgentPhase;
+    stepConnection: ConnectionConfig;
+    stepApiKey?: string;
+    stepModelId: string;
+    stepEffort: ChatMessage["reasoningEffort"];
+    stepLocalPolicy?: ResolvedLocalPolicy;
+    stepMessages: ChatMessage[];
+    stepTools?: ToolSchemaDef[];
+    stepSystemPrompt?: string;
+  }) => {
+    const {
+      phase,
+      stepConnection,
+      stepApiKey,
+      stepModelId,
+      stepEffort,
+      stepLocalPolicy,
+      stepMessages,
+      stepTools,
+      stepSystemPrompt,
+    } = opts;
+    activeModelErrorConn = stepConnection;
+    const adapter = getProtocolAdapter(stepConnection.protocol);
+    const modelLabel = resolveModelLabel(stepConnection, stepModelId);
+    let stepReasoning = "";
+    let stepText = "";
+    let stepUsage: TurnUsage | undefined;
+    const incomingToolCalls: Array<{ id: string; name: AgentToolName; argsJson: string }> = [];
+
+    const stream = adapter.stream({
+      connection: stepConnection,
+      apiKey: stepApiKey,
+      modelId: stepModelId,
+      reasoningEffort: stepEffort ?? "low",
+      messages: stepMessages,
+      tools: stepTools,
+      extraSystemPrompt: stepSystemPrompt,
+      localPolicy: stepLocalPolicy,
+      signal: controller.signal,
+    });
+
+    for await (const ev of stream) {
+      if (controller.signal.aborted) {
+        throw new DOMException("Aborted", "AbortError");
+      }
+      if (ev.type === "reasoning-delta") {
+        if (!currentSegment) {
+          const startedAt = Date.now();
+          currentSegment = {
+            index: assistantMessage.thinkingSegments.length,
+            text: "",
+            phase,
+            modelLabel,
+            startedAt,
+            durationMs: 0,
+            tokens: 0,
+          };
+          assistantMessage.thinkingSegments.push(currentSegment);
+          host.emit({
+            type: "thinking.segment.started",
+            sessionId,
+            messageId: assistantMessage.id,
+            segmentIndex: currentSegment.index,
+            startedAt,
+            phase,
+            modelLabel,
+          });
+        }
+        stepReasoning += ev.text;
+        currentSegment.text += ev.text;
+        assistantMessage.reasoningRaw = (assistantMessage.reasoningRaw ?? "") + ev.text;
+        const elapsedMs = Date.now() - currentSegment.startedAt;
+        const estimated = estimateTokens(currentSegment.text);
+        currentSegment.durationMs = elapsedMs;
+        currentSegment.tokens = estimated;
+        host.emit({
+          type: "thinking.delta",
+          sessionId,
+          messageId: assistantMessage.id,
+          segmentIndex: currentSegment.index,
+          delta: ev.text,
+          elapsedMs,
+          estimatedTokens: estimated,
+        });
+        maybeFlush();
+      } else if (ev.type === "text-delta") {
+        closeThinkingSegment();
+        stepText += ev.text;
+        assistantMessage.content += ev.text;
+        host.emit({
+          type: "text.delta",
+          sessionId,
+          messageId: assistantMessage.id,
+          delta: ev.text,
+        });
+        maybeFlush();
+      } else if (ev.type === "tool-call") {
+        closeThinkingSegment();
+        incomingToolCalls.push({ id: ev.id, name: ev.name, argsJson: ev.argsJson });
+      } else if (ev.type === "usage") {
+        stepUsage = ev.usage;
+      }
+    }
+
+    closeThinkingSegment();
+
+    if (stepUsage || stepText || stepReasoning || incomingToolCalls.length > 0) {
+      const estOut = stepUsage?.outputTokens || estimateTokens(stepText);
+      const estReason = stepUsage?.reasoningTokens || estimateTokens(stepReasoning);
+      const stepIn = stepUsage?.inputTokens ?? 0;
+      const stepCache = stepUsage?.cacheReadTokens ?? 0;
+      host.db.recordUsageEvent({
+        id: `ue_${randomUUID()}`,
+        sessionId,
+        messageId: assistantMessage.id,
+        connectionId: stepConnection.id,
+        connectionName: stepConnection.name,
+        modelId: stepModelId,
+        phase,
+        inputTokens: stepIn,
+        outputTokens: estOut,
+        reasoningTokens: estReason,
+        cacheReadTokens: stepCache,
+        promptMs: stepUsage?.promptMs ?? null,
+        tokensPerSecond: stepUsage?.tokensPerSecond ?? null,
+      });
+
+      cumInputTokens = stepIn || cumInputTokens;
+      cumOutputTokens += estOut;
+      cumReasoningTokens += estReason;
+      cumCacheRead = stepCache || cumCacheRead;
+      lastUsageSnapshot = {
+        inputTokens: cumInputTokens,
+        outputTokens: cumOutputTokens,
+        reasoningTokens: cumReasoningTokens,
+        cacheReadTokens: cumCacheRead,
+        cacheHitRate: stepUsage?.cacheHitRate ?? (cumInputTokens > 0 ? Math.min(1, cumCacheRead / cumInputTokens) : null),
+        promptMs: stepUsage?.promptMs ?? null,
+        tokensPerSecond: stepUsage?.tokensPerSecond ?? null,
+      };
+    }
+
+    return { stepReasoning, stepText, incomingToolCalls };
+  };
+
+  try {
+    const lastUserContent = [...frozenHistory].reverse().find((m) => m.role === "user")?.content ?? "";
+    const resetSessionWorkflowToDefault = () => {
+      const updated = host.db.updateSessionWorkflow(
+        sessionId,
+        { workflowMode: "default" },
+        host.runningSessionIds(),
+      );
+      if (updated) {
+        host.emit({
+          type: "goal.updated",
+          sessionId,
+          goalState: updated.goalState,
+          workflowMode: "default",
+        });
+      }
+    };
+
+    const modeCtx: TurnModeRuntimeContext = {
+      db: host.db,
+      toolHost: host.toolHost,
+      runningSessionIds: () => host.runningSessionIds(),
+      pendingApprovals: host.pendingApprovals,
+      pendingQuestions: host.pendingQuestions,
+      emit: (ev) => host.emit(ev),
+      sessionId,
+      session,
+      assistantMessage,
+      agentCwd,
+      hasBoundWorkspace,
+      boundWorkspaceRoot,
+      workflowMode,
+      extraSystemPrompt,
+      extraReadOnlyTools,
+      extraAllTools,
+      approvedPlanArtifact,
+      frozenHistory,
+      lastUserContent,
+      controller,
+      collector,
+      maybeFlush,
+      resetSessionWorkflowToDefault,
+      streamOneStep,
+      connection,
+      apiKey,
+      modelId,
+      reasoningEffort,
+      localPolicy,
+      plannerConnection,
+      plannerApiKey,
+      plannerLocalPolicy,
+      executorConnection,
+      executorApiKey,
+      executorLocalPolicy,
+    };
+    if ((workflowMode === "plan" || workflowMode === "grill" || workflowMode === "goal" || !session.dualModelEnabled) || approvedPlanArtifact) {
+      await executeWorkflowOrSingleTurn(modeCtx);
+    } else {
+      await executeDualModelTurn(modeCtx);
+    }
+    if (lastUsageSnapshot) {
+      assistantMessage.usage = lastUsageSnapshot;
+      host.emit({
+        type: "turn.usage",
+        sessionId,
+        messageId: assistantMessage.id,
+        usage: lastUsageSnapshot,
+      });
+    }
+
+    // 正常结束时：若是方案自动预填清单或仅剩进行中步骤且无失败项，统一收敛为完成状态
+    const usedExplicitSteps = Boolean(
+      assistantMessage.agentSteps?.some((st) => st.toolCalls.some((tc) => tc.name === "update_steps")),
+    );
+    if (
+      assistantMessage.taskSteps &&
+      assistantMessage.taskSteps.length > 0 &&
+      !assistantMessage.taskSteps.some((s) => s.status === "failed") &&
+      (!usedExplicitSteps
+        ? assistantMessage.taskSteps.some((s) => s.status === "in_progress" || s.status === "pending")
+        : !assistantMessage.taskSteps.some((s) => s.status === "pending") &&
+          assistantMessage.taskSteps.some((s) => s.status === "in_progress"))
+    ) {
+      assistantMessage.taskSteps = assistantMessage.taskSteps.map((s) =>
+        s.status === "in_progress" || (!usedExplicitSteps && s.status === "pending")
+          ? { ...s, status: "done" }
+          : s,
+      );
+      host.emit({
+        type: "steps.updated",
+        sessionId,
+        messageId: assistantMessage.id,
+        steps: assistantMessage.taskSteps,
+      });
+    }
+
+    assistantMessage.status = "completed";
+    assistantMessage.updatedAt = Date.now();
+    host.db.updateMessage(assistantMessage);
+    completedNormally = true;
+    if (approvedPlanArtifact) {
+      const doneArtifact = host.db.upsertArtifact({
+        id: approvedPlanArtifact.id,
+        sessionId,
+        messageId: approvedPlanArtifact.messageId,
+        kind: approvedPlanArtifact.kind,
+        title: approvedPlanArtifact.title,
+        content: approvedPlanArtifact.content,
+        meta: {
+          ...approvedPlanArtifact.meta,
+          approvalStatus: "completed",
+        },
+      });
+      host.emit({
+        type: "artifact.upserted",
+        sessionId,
+        messageId: doneArtifact.messageId,
+        artifact: doneArtifact,
+      });
+    }
+    host.emit({
+      type: "run.completed",
+      sessionId,
+      messageId: assistantMessage.id,
+      message: assistantMessage,
+    });
+  } catch (error) {
+    closeThinkingSegment();
+    const aborted = controller.signal.aborted || (error instanceof Error && error.name === "AbortError");
+    if (aborted) {
+      assistantMessage.status = "stopped";
+      if (activeRun.steerRequested) {
+        assistantMessage.steered = true;
+      }
+      assistantMessage.updatedAt = Date.now();
+      host.db.updateMessage(assistantMessage);
+      host.emit({
+        type: "run.stopped",
+        sessionId,
+        messageId: assistantMessage.id,
+        message: assistantMessage,
+      });
+    } else {
+      const msg = formatConnectionError(error, activeModelErrorConn);
+      assistantMessage.status = "error";
+      assistantMessage.errorText = msg;
+      assistantMessage.updatedAt = Date.now();
+      host.db.updateMessage(assistantMessage);
+      host.emit({
+        type: "run.error",
+        sessionId,
+        messageId: assistantMessage.id,
+        errorText: msg,
+        message: assistantMessage,
+      });
+    }
+  } finally {
+    host.activeRuns.delete(sessionId);
+    resolveDone();
+  }
+
+  if (completedNormally && !activeRun.steerRequested && !host.isDisposed()) {
+    const { popped, remaining } = host.db.popNextQueuedMessage(sessionId);
+    if (popped) {
+      host.emit({ type: "queue.updated", sessionId, queuedMessages: remaining });
+      void host.startRun(sessionId, popped.content).catch(() => undefined);
+    }
+  }
+}
