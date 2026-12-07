@@ -6,6 +6,7 @@ import type {
   ConnectionTestResult,
   TurnUsage,
 } from "../../shared/protocol";
+import { fetchWithTransientRetry } from "./fetch-retry";
 import { readSseFrames } from "./sse-reader";
 import {
   extractMultimodalPayload,
@@ -129,6 +130,7 @@ export const geminiAdapter: ProtocolAdapter = {
       reasoningEffort,
       messages,
       tools,
+      toolChoice,
       extraSystemPrompt,
       signal,
     } = options;
@@ -156,6 +158,7 @@ export const geminiAdapter: ProtocolAdapter = {
                 })),
               },
             ],
+            ...(toolChoice === "none" ? { toolConfig: { functionCallingConfig: { mode: "NONE" } } } : {}),
           }
         : {}),
     };
@@ -178,15 +181,18 @@ export const geminiAdapter: ProtocolAdapter = {
     }
 
     const url = `${trimBaseUrl(connection.baseUrl)}/models/${encodeURIComponent(modelId)}:streamGenerateContent?alt=sse`;
-    const res = await fetch(url, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "x-goog-api-key": apiKey,
+    const res = await fetchWithTransientRetry(
+      url,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-goog-api-key": apiKey,
+        },
+        body: JSON.stringify(body),
       },
-      body: JSON.stringify(body),
-      signal,
-    });
+      { signal, isLocal: false },
+    );
 
     if (!res.ok) {
       throw new Error(await readHttpErrorText(res));

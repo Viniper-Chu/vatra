@@ -5,7 +5,7 @@ import type {
   VendorPresetId,
 } from "../model-presets";
 
-export const VATRA_APP_VERSION = "0.0.2";
+export const VATRA_APP_VERSION = "0.0.3";
 
 export type ThemeMode = "light" | "dark" | "system";
 export type ChatFontScale = "compact" | "default" | "comfortable";
@@ -51,6 +51,8 @@ export type MathAndMcpToolName =
   | "configure_session"
   | "create_session"
   | "send_session_message"
+  | "code_intelligence"
+  | "browser_automate"
   | "web_search"
   | "web_fetch"
   | "memory_manage"

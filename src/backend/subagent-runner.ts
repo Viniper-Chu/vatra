@@ -14,7 +14,13 @@ import type {
   WorkbenchArtifact,
   WorkspaceCheckpoint,
 } from "../shared/protocol";
+import { BROWSER_AUTOMATE_TOOL_DEF, executeBrowserAutomateTool } from "./browser-automation";
 import type { TurnCheckpointCollector } from "./checkpoint-store";
+import {
+  CODE_INTELLIGENCE_READONLY_DEF,
+  CODE_INTELLIGENCE_TOOL_DEF,
+  executeCodeIntelligenceTool,
+} from "./code-intelligence";
 import type { VatraDatabase } from "./db";
 import type { BackgroundJobManager } from "./job-manager";
 import { JOB_LIST_TOOL_DEF, JOB_OUTPUT_TOOL_DEF } from "./job-manager";
@@ -91,7 +97,7 @@ export const DELEGATE_SUBAGENTS_TOOL_DEF: ToolSchemaDef = {
   },
 };
 
-const MAX_SUBAGENT_STEPS = 6;
+const MAX_SUBAGENT_STEPS = 12;
 
 export interface DelegateSubagentsParams {
   sessionId: string;
@@ -255,6 +261,7 @@ export async function executeDelegateSubagents(
     const allowedTools: ToolSchemaDef[] = spec.forcedReadOnly
       ? [
           ...READ_ONLY_WORKSPACE_TOOL_DEFS,
+          CODE_INTELLIGENCE_READONLY_DEF,
           MATH_SYMPY_SOLVE_TOOL_DEF,
           SEARCH_QUESTION_BANK_TOOL_DEF,
           WEB_SEARCH_TOOL_DEF,
@@ -265,6 +272,8 @@ export async function executeDelegateSubagents(
         ]
       : [
           ...WORKSPACE_TOOL_DEFS,
+          CODE_INTELLIGENCE_TOOL_DEF,
+          BROWSER_AUTOMATE_TOOL_DEF,
           MATH_SYMPY_SOLVE_TOOL_DEF,
           MATH_GENERATE_PLOT_TOOL_DEF,
           MATH_DOC_MANAGE_TOOL_DEF,
@@ -282,7 +291,7 @@ export async function executeDelegateSubagents(
     const systemPrompt = [
       spec.meta.guidance,
       `当前工作区：${workspaceRoot}。${spec.forcedReadOnly ? "严格只读：不得写入/编辑文件或执行变更命令。" : "可在授权后读写工作区文件；如无必要勿执行无关破坏命令。"}`,
-      "禁止递归委派子智能体。请在不超过 6 轮工具调用内直接返回面向主协调者的清晰发现与核心结论。",
+      "禁止递归委派子智能体。请在不超过 12 轮工具调用内直接返回面向主协调者的清晰发现与核心结论。",
     ].join("\n");
 
     const baseUserMsg: ChatMessage = {
@@ -532,6 +541,80 @@ export async function executeDelegateSubagents(
             });
             outText = r.output;
             isError = !r.ok;
+          } else if (c.name === "code_intelligence") {
+            const action = String(parsed.action ?? "outline");
+            const isWrite = action === "multi_edit";
+            let allowed = true;
+            if (isWrite && needsUserApproval(permissionMode, "write", undefined, approvedCategories)) {
+              if (params.requestApproval) {
+                const resApproval = await params.requestApproval({
+                  toolName: c.name,
+                  toolCallId: c.id,
+                  title: `[子智能体 ${spec.meta.label}] 原子批量编辑`,
+                  target: `${Array.isArray(parsed.edits) ? parsed.edits.length : 0} 个文件`,
+                  preview: `原子批量编辑 ${Array.isArray(parsed.edits) ? parsed.edits.length : 0} 个文件`,
+                  riskLevel: "write",
+                });
+                if (resApproval.decision === "approve_session") {
+                  approvedCategories?.add("write");
+                } else if (resApproval.decision !== "approve_once") {
+                  allowed = false;
+                  outText = "人工拒绝或中止子智能体批量代码修改。";
+                  isError = true;
+                }
+              } else {
+                allowed = false;
+                outText = "当前上下文需要人工审批，已拦截子智能体批量修改。";
+                isError = true;
+              }
+            }
+            if (allowed) {
+              const r = await executeCodeIntelligenceTool({ workspaceRoot, args: parsed, collector, signal });
+              outText = r.output;
+              isError = Boolean(r.isError);
+              if (r.checkpointUpdate) params.onCheckpointCreated?.(r.checkpointUpdate);
+            }
+          } else if (c.name === "browser_automate") {
+            const action = String(parsed.action ?? "snapshot");
+            const isMut = action !== "snapshot" && action !== "close";
+            const risk = action === "evaluate" ? "command" : "write";
+            let allowed = true;
+            if (isMut && needsUserApproval(permissionMode, risk, undefined, approvedCategories)) {
+              if (params.requestApproval) {
+                const resApproval = await params.requestApproval({
+                  toolName: c.name,
+                  toolCallId: c.id,
+                  title: `[子智能体 ${spec.meta.label}] 浏览器操控 (${action})`,
+                  target: String(parsed.url ?? parsed.selector ?? action),
+                  preview: `浏览器自动化：${action}`,
+                  riskLevel: risk,
+                });
+                if (resApproval.decision === "approve_session") {
+                  approvedCategories?.add(risk);
+                } else if (resApproval.decision !== "approve_once") {
+                  allowed = false;
+                  outText = "人工拒绝或中止子智能体浏览器操控。";
+                  isError = true;
+                }
+              } else {
+                allowed = false;
+                outText = "当前上下文需要人工审批，已拦截子智能体浏览器操控。";
+                isError = true;
+              }
+            }
+            if (allowed) {
+              const r = await executeBrowserAutomateTool({ sessionId, workspaceRoot, args: parsed, signal });
+              outText = r.output;
+              isError = Boolean(r.isError);
+              if (!r.isError && r.screenshotPath && params.onArtifactPublished) {
+                params.onArtifactPublished({
+                  kind: "image",
+                  title: "子智能体浏览器截图",
+                  content: r.screenshotPath,
+                  meta: { filePath: r.screenshotPath },
+                });
+              }
+            }
           } else if (c.name === "job_list") {
             const jobs = jobManager.listJobs(parsed.allSessions ? undefined : sessionId);
             outText = JSON.stringify(jobs, null, 2);

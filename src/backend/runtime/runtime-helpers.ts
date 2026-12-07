@@ -18,7 +18,7 @@ import type { ResolvedLocalPolicy } from "../local-qwen-probe";
 import { isLoopbackUrl } from "../net-policy";
 import type { ToolSchemaDef } from "../providers/types";
 import type { SelfSessionOverride } from "../session-mcp";
-import type { ToolRuntimeHost } from "../tools/tool-registry";
+import type { ToolRuntimeHost } from "../tools/tool-runtime-host";
 
 export interface ApprovalDecisionPayload {
   decision: ApprovalDecision | "timeout";
@@ -51,9 +51,9 @@ export interface ActiveRun {
 export const INTERRUPTED_CONTINUE_PROMPT =
   "上一条回答在生成中途中断，请紧接上文末尾直接续写剩余部分，不要重复已经输出的内容。";
 
-export const MAX_AGENT_STEPS = 32;
-export const MAX_PLAN_STEPS = 10;
-export const MAX_GOAL_ITERATIONS = 3;
+export const MAX_AGENT_STEPS = 64;
+export const MAX_PLAN_STEPS = 16;
+export const MAX_GOAL_ITERATIONS = 5;
 
 export function resolveModelLabel(connection: ConnectionConfig, modelId: string): string {
   return connection.models.find((m) => m.id === modelId)?.label ?? modelId;

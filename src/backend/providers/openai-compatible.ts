@@ -8,6 +8,7 @@ import type {
 } from "../../shared/protocol";
 import { resolveLocalPolicy, type ResolvedLocalPolicy } from "../local-qwen-probe";
 import { isLoopbackUrl } from "../net-policy";
+import { fetchWithTransientRetry } from "./fetch-retry";
 import { readSseFrames } from "./sse-reader";
 import {
   extractMultimodalPayload,
@@ -309,12 +310,15 @@ export const openAICompatibleAdapter: ProtocolAdapter = {
     const url = `${trimBaseUrl(connection.baseUrl)}/chat/completions`;
     let res: Response;
     try {
-      res = await fetch(url, {
-        method: "POST",
-        headers,
-        body: JSON.stringify(body),
-        signal,
-      });
+      res = await fetchWithTransientRetry(
+        url,
+        {
+          method: "POST",
+          headers,
+          body: JSON.stringify(body),
+        },
+        { signal, isLocal: isLocal && !isDeepSeek },
+      );
     } catch (error) {
       if (isLocal && !connection.requiresApiKey) {
         const raw = error instanceof Error ? error.message : String(error);
@@ -350,12 +354,15 @@ export const openAICompatibleAdapter: ProtocolAdapter = {
           retryNeeded = true;
         }
         if (retryNeeded) {
-          res = await fetch(url, {
-            method: "POST",
-            headers,
-            body: JSON.stringify(fallbackBody),
-            signal,
-          });
+          res = await fetchWithTransientRetry(
+            url,
+            {
+              method: "POST",
+              headers,
+              body: JSON.stringify(fallbackBody),
+            },
+            { signal, isLocal: false },
+          );
         } else {
           throw new Error(errText);
         }

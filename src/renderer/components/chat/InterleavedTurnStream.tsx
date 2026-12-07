@@ -54,7 +54,7 @@ export interface StreamSplitResult {
 
 const EXPLORATION_TOOLS = new Set(["read_file", "search_text", "list_files", "search_question_bank"]);
 const FILE_MUTATE_TOOLS = new Set(["write_file", "edit_file"]);
-const SHELL_TOOLS = new Set(["run_command", "job_start", "job_status", "job_kill"]);
+const SHELL_TOOLS = new Set(["run_command", "job_start", "job_list", "job_output", "job_kill"]);
 const SESSION_MCP_TOOLS = new Set([
   "list_sessions",
   "read_session",
@@ -63,11 +63,21 @@ const SESSION_MCP_TOOLS = new Set([
   "send_session_message",
 ]);
 
+function isExploreTraceTool(tc: ToolCallRecord): boolean {
+  if (EXPLORATION_TOOLS.has(tc.name)) return true;
+  return tc.name === "code_intelligence" && tc.riskLevel === "read" && !tc.diffStat && !tc.diffPatch;
+}
+
+function isFileMutateTraceTool(tc: ToolCallRecord): boolean {
+  if (FILE_MUTATE_TOOLS.has(tc.name)) return true;
+  return tc.name === "code_intelligence" && Boolean(tc.diffStat || tc.diffPatch || tc.riskLevel === "write");
+}
+
 function normalizeSpacePrefixSearch(content: string, consumed: number, snippet: string): number | null {
   const needle = snippet.trim();
   if (!needle) return null;
   const idx = content.indexOf(needle, consumed);
-  if (idx !== -1 && idx - consumed <= 12) {
+  if (idx !== -1 && idx - consumed <= 600) {
     return idx + needle.length;
   }
   return null;
@@ -169,6 +179,9 @@ function renderToolIcon(tc: ToolCallRecord): React.ReactNode {
   if (tc.name === "edit_file") {
     return <ToolEditDiffIcon size={13} />;
   }
+  if (tc.name === "code_intelligence") {
+    return isFileMutateTraceTool(tc) ? <ToolEditDiffIcon size={13} /> : <ToolSearchRadarIcon size={13} />;
+  }
   if (SHELL_TOOLS.has(tc.name)) {
     return tc.status === "error" || tc.isError ? (
       <ToolShellFailIcon size={13} />
@@ -179,7 +192,7 @@ function renderToolIcon(tc: ToolCallRecord): React.ReactNode {
   if (tc.name === "read_file") return <ToolReadEyeIcon size={13} />;
   if (tc.name === "list_files") return <ToolDirTreeIcon size={13} />;
   if (tc.name === "search_text" || tc.name === "search_question_bank") return <ToolSearchRadarIcon size={13} />;
-  if (tc.name === "web_search" || tc.name === "web_fetch") return <ToolWebGlobeIcon size={13} />;
+  if (tc.name === "web_search" || tc.name === "web_fetch" || tc.name === "browser_automate") return <ToolWebGlobeIcon size={13} />;
   if (tc.name === "memory_manage") return <ToolMemoryPinIcon size={13} />;
   if (SESSION_MCP_TOOLS.has(tc.name)) return <SplitModelIcon size={13} />;
   return <ToolMcpCubeIcon size={13} />;
@@ -195,8 +208,10 @@ function summarizeExploreBatch(items: ToolCallRecord[]): string {
   const reads = items.filter((t) => t.name === "read_file").length;
   const searches = items.filter((t) => t.name === "search_text" || t.name === "search_question_bank").length;
   const lists = items.filter((t) => t.name === "list_files").length;
+  const codeOps = items.filter((t) => t.name === "code_intelligence").length;
   const parts: string[] = [];
   if (reads > 0) parts.push(`已读取 ${reads} 个文件`);
+  if (codeOps > 0) parts.push(`解析代码 ${codeOps} 次`);
   if (searches > 0) parts.push(`检索 ${searches} 次`);
   if (lists > 0) parts.push(`列出 ${lists} 个目录`);
   return parts.join(" ");
@@ -220,7 +235,7 @@ function segmentToolsChronologically(items: ToolCallRecord[]): ToolRenderSegment
   };
 
   for (const tc of items) {
-    if (EXPLORATION_TOOLS.has(tc.name)) {
+    if (isExploreTraceTool(tc)) {
       exploreBuf.push(tc);
     } else {
       flushExplore();
@@ -295,7 +310,7 @@ export const InterleavedTurnStream: React.FC<InterleavedTurnStreamProps> = ({
     const args = safeJsonParseObj(tc.argsJson);
     const fp = tc.filePath || (typeof args.path === "string" ? args.path : "");
     const items: ContextMenuItem[] = [];
-    if (fp && (tc.name === "read_file" || FILE_MUTATE_TOOLS.has(tc.name))) {
+    if (fp && (tc.name === "read_file" || isFileMutateTraceTool(tc) || tc.name === "browser_automate")) {
       items.push(
         {
           id: "it-preview",
@@ -347,7 +362,7 @@ export const InterleavedTurnStream: React.FC<InterleavedTurnStreamProps> = ({
     const args = safeJsonParseObj(tc.argsJson);
     const filePath = tc.filePath || (typeof args.path === "string" ? args.path : tc.target || "");
     const displayFile = filePath ? baseFileName(filePath) : tc.target;
-    const isFileEdit = FILE_MUTATE_TOOLS.has(tc.name);
+    const isFileEdit = isFileMutateTraceTool(tc);
     const isShell = SHELL_TOOLS.has(tc.name);
 
     if (isShell) {
@@ -569,7 +584,21 @@ export const InterleavedTurnStream: React.FC<InterleavedTurnStreamProps> = ({
       return (
         <>
           <span className="v-trace-verb">{tc.title}</span>
-          {tc.target ? <span className="v-trace-target-name">{tc.target.slice(0, 56)}</span> : null}
+          {tc.name === "browser_automate" && tc.filePath ? (
+            <button
+              type="button"
+              className="v-trace-file-btn"
+              title={`点击在工作台查看截图：${tc.filePath}`}
+              onClick={(e) => {
+                e.stopPropagation();
+                onFileAction(tc.filePath!, "preview", message.id);
+              }}
+            >
+              {baseFileName(tc.filePath)}
+            </button>
+          ) : tc.target ? (
+            <span className="v-trace-target-name">{tc.target.slice(0, 56)}</span>
+          ) : null}
         </>
       );
     })();

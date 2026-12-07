@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { collectAncestorChain, resolveBranchView } from "../shared/branch-tree";
+import { closeAllBrowserSessions } from "./browser-automation";
 import { normalizeIncomingQuestions, parseSlashPrefix } from "./runtime/step-checklist";
-import { type ToolRuntimeHost } from "./tools/tool-registry";
+import { type ToolRuntimeHost } from "./tools/tool-runtime-host";
 import { safeJsonParseObj } from "../shared/path-utils";
 import type {
   AgentStepRecord,
@@ -65,6 +66,7 @@ export class RunManager {
   private readonly activeBlindVerifications = new Set<string>();
   private automationTimer: ReturnType<typeof setInterval> | null = null;
   private disposed = false;
+  private excludedLocalPorts = new Set<number>();
   private readonly approvalTimeoutMs: number;
 
   constructor(
@@ -91,6 +93,12 @@ export class RunManager {
 
   runningSessionIds(): ReadonlySet<string> {
     return new Set(this.activeRuns.keys());
+  }
+
+  setExcludedLocalPorts(ports: Iterable<number>): void {
+    for (const p of ports) {
+      if (Number.isFinite(p) && p > 0) this.excludedLocalPorts.add(p);
+    }
   }
 
   isRunning(sessionId: string): boolean {
@@ -160,6 +168,7 @@ export class RunManager {
 
   dispose(): void {
     this.disposed = true;
+    closeAllBrowserSessions();
     closeStdioMcpSession();
     if (this.automationTimer) {
       clearInterval(this.automationTimer);
@@ -978,6 +987,7 @@ export class RunManager {
       jobs: this.jobs,
       runningSessionIds: () => this.runningSessionIds(),
       emit: (event) => this.emit(event),
+      getExcludedBrowserPorts: () => this.excludedLocalPorts,
       sessionApprovedCategories: this.sessionApprovedCategories,
       resolveSessionExecutionTarget: (sessionId) => this.resolveSessionExecutionTarget(sessionId),
       waitForUserApproval: (sessionId, messageId, toolCall, preview, signal) =>

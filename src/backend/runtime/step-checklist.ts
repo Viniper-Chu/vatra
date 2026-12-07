@@ -1,11 +1,13 @@
 import type {
   AgentStepRecord,
+  AgentToolName,
   ChatMessage,
   TaskStepItem,
   TaskStepStatus,
   UserQuestionItem,
   WorkflowMode,
 } from "../../shared/protocol";
+import type { ToolLoopGuard } from "./loop-guard";
 
 export function parseSlashPrefix(raw: string): { modeOverride?: WorkflowMode; cleanedContent: string } {
   const trimmed = raw.trim();
@@ -301,13 +303,35 @@ export async function runIncomingToolBatch<TCall extends { id: string; name: str
   signal: AbortSignal,
   getTaskSteps: () => TaskStepItem[] | undefined,
   executeCall: (call: TCall) => Promise<AgentStepRecord["toolCalls"][number]>,
+  opts?: {
+    isParallelSafe?: (call: TCall) => boolean;
+    loopGuard?: ToolLoopGuard;
+  },
 ): Promise<Array<AgentStepRecord["toolCalls"][number]>> {
   const results: Array<AgentStepRecord["toolCalls"][number]> = [];
-  for (const call of calls) {
+  const runOne = async (call: TCall): Promise<AgentStepRecord["toolCalls"][number]> => {
     if (signal.aborted) {
       throw new DOMException("Aborted", "AbortError");
     }
+    const check = opts?.loopGuard?.checkBeforeCall(call.name, call.argsJson);
+    if (check?.blocked) {
+      return {
+        id: call.id,
+        name: call.name as AgentToolName,
+        argsJson: call.argsJson,
+        output: check.reason ?? "连续重复或失败，已拦截相同参数调用。",
+        isError: true,
+      };
+    }
     const resItem = await executeCall(call);
+    if (opts?.loopGuard) {
+      resItem.output = opts.loopGuard.recordAfterCall(
+        call.name,
+        call.argsJson,
+        Boolean(resItem.isError),
+        resItem.output,
+      );
+    }
     const steps = getTaskSteps();
     if (call.name !== "update_steps" && steps?.length) {
       const progressNote = buildChecklistProgressNote(steps);
@@ -315,7 +339,33 @@ export async function runIncomingToolBatch<TCall extends { id: string; name: str
         resItem.output += progressNote;
       }
     }
-    results.push(resItem);
+    return resItem;
+  };
+
+  let idx = 0;
+  while (idx < calls.length) {
+    if (signal.aborted) {
+      throw new DOMException("Aborted", "AbortError");
+    }
+    const first = calls[idx]!;
+    if (opts?.isParallelSafe?.(first)) {
+      const group: TCall[] = [first];
+      while (idx + group.length < calls.length && group.length < 6) {
+        const nextCall = calls[idx + group.length]!;
+        if (!opts.isParallelSafe(nextCall)) break;
+        group.push(nextCall);
+      }
+      if (group.length > 1) {
+        const batchOut = await Promise.all(group.map((c) => runOne(c)));
+        results.push(...batchOut);
+      } else {
+        results.push(await runOne(first));
+      }
+      idx += group.length;
+      continue;
+    }
+    results.push(await runOne(first));
+    idx += 1;
   }
   return results;
 }

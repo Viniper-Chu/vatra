@@ -1,7 +1,7 @@
-import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { repairAndParseToolArgs } from "../shared/path-utils";
 import type {
   PermissionMode,
   WorkspaceCheckpoint,
@@ -10,8 +10,9 @@ import type {
 } from "../shared/protocol";
 import { computeLineDelta, type TurnCheckpointCollector } from "./checkpoint-store";
 import { buildUnifiedDiff } from "../shared/unified-diff";
-import { hydrateMacGuiPath } from "./macos-env";
 import type { ToolSchemaDef } from "./providers/types";
+import { applySmartTextEdit, executeShellCommandInWorkspace } from "./workspace-edit-exec";
+import { withWorkspaceWriteLock } from "./workspace-lock";
 
 const IGNORED_DIRS = new Set([".git", "node_modules", "dist", ".next", "__pycache__", ".venv"]);
 
@@ -87,6 +88,7 @@ export const WORKSPACE_TOOL_DEFS: ToolSchemaDef[] = [
       properties: {
         command: { type: "string", description: "要执行的 zsh 命令" },
         timeoutMs: { type: "integer", description: "超时毫秒数（默认 15000，上限 60000）" },
+        sandbox: { type: "boolean", description: "是否在 macOS 沙盒中限制写入仅限当前工作区及临时目录（默认 false）" },
       },
       required: ["command"],
     },
@@ -451,15 +453,7 @@ export function describeToolCall(
   preview: string;
   args: Record<string, unknown>;
 } {
-  let args: Record<string, unknown> = {};
-  try {
-    const parsed = JSON.parse(argsJson || "{}");
-    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-      args = parsed as Record<string, unknown>;
-    }
-  } catch {
-    args = {};
-  }
+  const args = repairAndParseToolArgs(argsJson).value;
 
   if (name === "list_files") {
     const rawPath = String(args.path ?? ".");
@@ -754,41 +748,43 @@ export async function executeWorkspaceTool(args: {
       if (!rawPath) return { output: "缺少文件路径参数 path。", isError: true };
       const target = resolveWorkspaceTarget(workspaceRoot, rawPath);
       const displayPath = target.insideWorkspace ? target.relativePath : target.absPath;
-      const existedBefore = existsSync(target.absPath);
-      let prevContent = "";
-      if (existedBefore) {
-        try {
-          if (statSync(target.absPath).isFile()) {
-            prevContent = readFileSync(target.absPath, "utf8");
+      return await withWorkspaceWriteLock(target.absPath, async () => {
+        const existedBefore = existsSync(target.absPath);
+        let prevContent = "";
+        if (existedBefore) {
+          try {
+            if (statSync(target.absPath).isFile()) {
+              prevContent = readFileSync(target.absPath, "utf8");
+            }
+          } catch {
+            prevContent = "";
           }
-        } catch {
-          prevContent = "";
         }
-      }
-      if (target.insideWorkspace) {
-        collector?.captureBefore(target.absPath, target.relativePath);
-      }
-      mkdirSync(dirname(target.absPath), { recursive: true });
-      writeFileSync(target.absPath, content, "utf8");
-      const checkpointUpdate = target.insideWorkspace
-        ? collector?.recordAfter(target.absPath, target.relativePath, false)
-        : undefined;
-      const diffDelta = computeLineDelta(prevContent, content);
-      const unified = buildUnifiedDiff(prevContent, content, 3);
-      const diffPatch =
-        unified.patchText.length > 12000
-          ? `${unified.patchText.slice(0, 12000)}\n...（Diff 已截断，完整内容请在右侧工作台查看）`
-          : unified.patchText;
-      return {
-        output: `已写入 ${displayPath}（${content.split(/\r?\n/u).length} 行）`,
-        checkpointUpdate,
-        meta: {
-          filePath: displayPath,
-          diffStat: { added: diffDelta.addedLines, removed: diffDelta.removedLines },
-          fileActionKind: existedBefore ? "modified" : "created",
-          ...(diffPatch ? { diffPatch } : {}),
-        },
-      };
+        if (target.insideWorkspace) {
+          collector?.captureBefore(target.absPath, target.relativePath);
+        }
+        mkdirSync(dirname(target.absPath), { recursive: true });
+        writeFileSync(target.absPath, content, "utf8");
+        const checkpointUpdate = target.insideWorkspace
+          ? collector?.recordAfter(target.absPath, target.relativePath, false)
+          : undefined;
+        const diffDelta = computeLineDelta(prevContent, content);
+        const unified = buildUnifiedDiff(prevContent, content, 3);
+        const diffPatch =
+          unified.patchText.length > 12000
+            ? `${unified.patchText.slice(0, 12000)}\n...（Diff 已截断，完整内容请在右侧工作台查看）`
+            : unified.patchText;
+        return {
+          output: `已写入 ${displayPath}（${content.split(/\r?\n/u).length} 行）`,
+          checkpointUpdate,
+          meta: {
+            filePath: displayPath,
+            diffStat: { added: diffDelta.addedLines, removed: diffDelta.removedLines },
+            fileActionKind: existedBefore ? ("modified" as const) : ("created" as const),
+            ...(diffPatch ? { diffPatch } : {}),
+          },
+        };
+      });
     }
 
     if (name === "edit_file") {
@@ -801,46 +797,45 @@ export async function executeWorkspaceTool(args: {
       }
       const target = resolveWorkspaceTarget(workspaceRoot, rawPath);
       const displayPath = target.insideWorkspace ? target.relativePath : target.absPath;
-      if (!existsSync(target.absPath)) {
-        return { output: `文件不存在：${displayPath}`, isError: true };
-      }
-      const current = readFileSync(target.absPath, "utf8");
-      const count = current.split(targetText).length - 1;
-      if (count === 0) {
-        return { output: `在 ${displayPath} 中未找到完全匹配的 target 片段。`, isError: true };
-      }
-      if (!replaceAll && count > 1) {
+      return await withWorkspaceWriteLock(target.absPath, async () => {
+        if (!existsSync(target.absPath)) {
+          return { output: `文件不存在：${displayPath}`, isError: true };
+        }
+        const current = readFileSync(target.absPath, "utf8");
+        const smart = applySmartTextEdit(current, targetText, replacement, replaceAll);
+        if (!smart.ok || smart.updatedText === undefined) {
+          const hintBlock = smart.closestHint ? `\n\n${smart.closestHint}` : "";
+          return {
+            output: `在 ${displayPath} 中编辑失败：${smart.error ?? "未找到匹配片段。"}${hintBlock}`,
+            isError: true,
+          };
+        }
+        if (target.insideWorkspace) {
+          collector?.captureBefore(target.absPath, target.relativePath);
+        }
+        const updated = smart.updatedText;
+        writeFileSync(target.absPath, updated, "utf8");
+        const checkpointUpdate = target.insideWorkspace
+          ? collector?.recordAfter(target.absPath, target.relativePath, false)
+          : undefined;
+        const diffDelta = computeLineDelta(current, updated);
+        const unified = buildUnifiedDiff(current, updated, 3);
+        const diffPatch =
+          unified.patchText.length > 12000
+            ? `${unified.patchText.slice(0, 12000)}\n...（Diff 已截断，完整内容请在右侧工作台查看）`
+            : unified.patchText;
+        const stratNote = smart.strategy && smart.strategy !== "exact" ? `，容错策略: ${smart.strategy}` : "";
         return {
-          output: `${displayPath} 中存在 ${count} 处匹配片段，请扩大 target 上下文或传入 replaceAll: true。`,
-          isError: true,
+          output: `已修改 ${displayPath}（替换 ${smart.replacements ?? 1} 处${stratNote}）`,
+          checkpointUpdate,
+          meta: {
+            filePath: displayPath,
+            diffStat: { added: diffDelta.addedLines, removed: diffDelta.removedLines },
+            fileActionKind: "modified" as const,
+            ...(diffPatch ? { diffPatch } : {}),
+          },
         };
-      }
-      if (target.insideWorkspace) {
-        collector?.captureBefore(target.absPath, target.relativePath);
-      }
-      const updated = replaceAll
-        ? current.split(targetText).join(replacement)
-        : current.replace(targetText, replacement);
-      writeFileSync(target.absPath, updated, "utf8");
-      const checkpointUpdate = target.insideWorkspace
-        ? collector?.recordAfter(target.absPath, target.relativePath, false)
-        : undefined;
-      const diffDelta = computeLineDelta(current, updated);
-      const unified = buildUnifiedDiff(current, updated, 3);
-      const diffPatch =
-        unified.patchText.length > 12000
-          ? `${unified.patchText.slice(0, 12000)}\n...（Diff 已截断，完整内容请在右侧工作台查看）`
-          : unified.patchText;
-      return {
-        output: `已修改 ${displayPath}（替换 ${replaceAll ? count : 1} 处）`,
-        checkpointUpdate,
-        meta: {
-          filePath: displayPath,
-          diffStat: { added: diffDelta.addedLines, removed: diffDelta.removedLines },
-          fileActionKind: "modified",
-          ...(diffPatch ? { diffPatch } : {}),
-        },
-      };
+      });
     }
 
     if (name === "run_command") {
@@ -850,7 +845,8 @@ export async function executeWorkspaceTool(args: {
         return { output: "系统安全策略拦截：禁止执行高危系统级破坏命令。", isError: true };
       }
       const timeoutMs = Math.min(60000, Math.max(1000, Number(parsedArgs.timeoutMs ?? 15000) || 15000));
-      return await runCommandInWorkspace(workspaceRoot, command, timeoutMs, signal);
+      const useSandbox = Boolean(parsedArgs.sandbox);
+      return await executeShellCommandInWorkspace(workspaceRoot, command, timeoutMs, signal, useSandbox);
     }
 
     return { output: `未知工具：${String(name)}`, isError: true };
@@ -860,77 +856,6 @@ export async function executeWorkspaceTool(args: {
       isError: true,
     };
   }
-}
-
-function runCommandInWorkspace(
-  cwd: string,
-  command: string,
-  timeoutMs: number,
-  signal: AbortSignal,
-): Promise<{ output: string; isError?: boolean }> {
-  return new Promise((resolveDone) => {
-    const shellBin = process.platform === "darwin" ? "/bin/zsh" : "/bin/sh";
-    const child = spawn(shellBin, ["-lc", command], {
-      cwd,
-      stdio: ["ignore", "pipe", "pipe"],
-      env: { ...process.env, PATH: hydrateMacGuiPath(process.env) },
-    });
-
-    const chunks: string[] = [];
-    let totalLen = 0;
-    let settled = false;
-
-    const appendChunk = (text: string) => {
-      if (totalLen >= 16384) return;
-      const slice = text.slice(0, 16384 - totalLen);
-      chunks.push(slice);
-      totalLen += slice.length;
-    };
-
-    child.stdout?.on("data", (buf: Buffer) => appendChunk(buf.toString("utf8")));
-    child.stderr?.on("data", (buf: Buffer) => appendChunk(buf.toString("utf8")));
-
-    const onAbort = () => {
-      if (!settled) {
-        settled = true;
-        child.kill("SIGTERM");
-        resolveDone({ output: "命令已被用户中断。", isError: true });
-      }
-    };
-    signal.addEventListener("abort", onAbort, { once: true });
-
-    const timer = setTimeout(() => {
-      if (!settled) {
-        settled = true;
-        child.kill("SIGTERM");
-        resolveDone({
-          output: `命令超时（>${timeoutMs}ms）：\n${chunks.join("")}`,
-          isError: true,
-        });
-      }
-    }, timeoutMs);
-
-    child.on("close", (code) => {
-      clearTimeout(timer);
-      signal.removeEventListener("abort", onAbort);
-      if (settled) return;
-      settled = true;
-      const body = chunks.join("").trim() || "（无标准输出）";
-      if (code === 0) {
-        resolveDone({ output: body });
-      } else {
-        resolveDone({ output: `退出码 ${code ?? "null"}：\n${body}`, isError: true });
-      }
-    });
-
-    child.on("error", (err) => {
-      clearTimeout(timer);
-      signal.removeEventListener("abort", onAbort);
-      if (settled) return;
-      settled = true;
-      resolveDone({ output: err.message, isError: true });
-    });
-  });
 }
 
 export function searchWorkspaceFiles(

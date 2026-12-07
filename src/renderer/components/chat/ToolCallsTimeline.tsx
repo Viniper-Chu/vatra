@@ -407,7 +407,16 @@ export const ToolCallsBlock: React.FC<{
       listCount++;
     } else if (tc.name === "write_file" || tc.name === "edit_file") {
       writeCount++;
-    } else if (tc.name === "run_command" || tc.name === "job_start") {
+    } else if (tc.name === "code_intelligence") {
+      if (tc.diffStat) writeCount++;
+      else searchCount++;
+    } else if (
+      tc.name === "run_command" ||
+      tc.name === "job_start" ||
+      tc.name === "job_output" ||
+      tc.name === "job_list" ||
+      tc.name === "job_kill"
+    ) {
       cmdCount++;
     } else {
       mathOrOtherCount++;
@@ -510,6 +519,10 @@ export const ToolCallsBlock: React.FC<{
                 leadingIcon = <BookOpenIcon size={12} />;
               } else if (tc.name === "delegate_subagents") {
                 leadingIcon = <SplitModelIcon size={12} />;
+              } else if (tc.name === "code_intelligence") {
+                leadingIcon = tc.diffStat ? <FileTextIcon size={12} /> : <SearchGlassIcon size={12} />;
+              } else if (tc.name === "browser_automate") {
+                leadingIcon = <ExternalOpenIcon size={12} />;
               } else if (tc.name === "mcp_call_tool") {
                 leadingIcon = <CodeOpenIcon size={12} />;
               } else if (tc.name === "office_document_tool" && filePath) {
@@ -670,6 +683,16 @@ export const ToolCallsBlock: React.FC<{
                       <>
                         <span className="v-trace-text">{tc.title}</span>
                         {canPreviewFile ? renderFileTrigger(fileDisplay) : null}
+                        {tc.diffStat && (tc.diffStat.added > 0 || tc.diffStat.removed > 0) ? (
+                          <span className="v-trace-diff v-tabular">
+                            {tc.diffStat.added > 0 ? (
+                              <span className="v-trace-diff-add">+{tc.diffStat.added}</span>
+                            ) : null}
+                            {tc.diffStat.removed > 0 ? (
+                              <span className="v-trace-diff-del">-{tc.diffStat.removed}</span>
+                            ) : null}
+                          </span>
+                        ) : null}
                       </>
                     )}
                   </span>

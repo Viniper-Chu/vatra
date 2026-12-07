@@ -6,6 +6,7 @@ import type {
   ConnectionTestResult,
   TurnUsage,
 } from "../../shared/protocol";
+import { fetchWithTransientRetry } from "./fetch-retry";
 import { readSseFrames } from "./sse-reader";
 import {
   extractMultimodalPayload,
@@ -141,6 +142,7 @@ export const anthropicAdapter: ProtocolAdapter = {
       reasoningEffort,
       messages,
       tools,
+      toolChoice,
       extraSystemPrompt,
       signal,
     } = options;
@@ -174,7 +176,7 @@ export const anthropicAdapter: ProtocolAdapter = {
 
     const body: Record<string, unknown> = {
       model: modelId,
-      max_tokens: 8192,
+      max_tokens: 16384,
       stream: true,
       system: [{ type: "text", text: systemText, cache_control: { type: "ephemeral" } }],
       messages: anthMessages,
@@ -186,6 +188,7 @@ export const anthropicAdapter: ProtocolAdapter = {
               input_schema: t.inputSchema,
               ...(idx === tools!.length - 1 ? { cache_control: { type: "ephemeral" } } : {}),
             })),
+            ...(toolChoice === "none" ? { tool_choice: { type: "none" } } : {}),
           }
         : {}),
     };
@@ -210,16 +213,19 @@ export const anthropicAdapter: ProtocolAdapter = {
       body.output_config = { effort: mapped };
     }
 
-    const res = await fetch(`${trimBaseUrl(connection.baseUrl)}/messages`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "x-api-key": apiKey,
-        "anthropic-version": "2023-06-01",
+    const res = await fetchWithTransientRetry(
+      `${trimBaseUrl(connection.baseUrl)}/messages`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-api-key": apiKey,
+          "anthropic-version": "2023-06-01",
+        },
+        body: JSON.stringify(body),
       },
-      body: JSON.stringify(body),
-      signal,
-    });
+      { signal, isLocal: false },
+    );
 
     if (!res.ok) {
       const dsDiag = formatDeepSeekAuthDiagnostic(res.status, apiKey, connection.baseUrl, connection.presetId);

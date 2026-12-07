@@ -1,8 +1,49 @@
-import type { ChatMessage, ConnectionConfig } from "../../shared/protocol";
+import type { AgentStepRecord, ChatMessage, ConnectionConfig } from "../../shared/protocol";
 import type { VatraDatabase } from "../db";
 import type { SecretStore } from "../keychain";
 import { getProtocolAdapter } from "../providers";
 import type { ActiveRun } from "./runtime-helpers";
+
+/**
+ * 单轮长链路执行期间的滚动微压缩：仅在步骤数与累计工具输出超过安全水位时，
+ * 折叠较早步骤超过 1400 字符的陈旧输出（始终完整保留最近 keepRecentSteps 步）。
+ */
+export function compactInFlightSteps(
+  steps: AgentStepRecord[],
+  keepRecentSteps = 4,
+  maxOutputChars = 1400,
+  totalTriggerChars = 32_000,
+): { compactedTools: number } {
+  if (steps.length <= keepRecentSteps + 2) {
+    return { compactedTools: 0 };
+  }
+  let totalOutputChars = 0;
+  for (const st of steps) {
+    for (const tc of st.toolCalls ?? []) {
+      if (typeof tc.output === "string") totalOutputChars += tc.output.length;
+    }
+  }
+  if (totalOutputChars <= totalTriggerChars) {
+    return { compactedTools: 0 };
+  }
+
+  const cutoff = steps.length - keepRecentSteps;
+  let compactedTools = 0;
+  for (let i = 0; i < cutoff; i++) {
+    const st = steps[i];
+    if (!st?.toolCalls?.length) continue;
+    for (let j = 0; j < st.toolCalls.length; j++) {
+      const tc = st.toolCalls[j]!;
+      if (typeof tc.output !== "string" || tc.output.length <= maxOutputChars) continue;
+      const omitted = tc.output.length - 1200;
+      const head = tc.output.slice(0, 700);
+      const tail = tc.output.slice(-500);
+      tc.output = `${head}\n...[本轮前序步骤输出已折叠 ${omitted} 字符以保护上下文窗口；如需重查可按行号 read_file]...\n${tail}`;
+      compactedTools += 1;
+    }
+  }
+  return { compactedTools };
+}
 
 export function microcompactStaleToolOutputs(
   messages: ChatMessage[],

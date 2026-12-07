@@ -62,7 +62,17 @@ export function buildExtendedToolMetadata(
                                 ? `联网搜索「${String(args.query ?? "").slice(0, 24)}」`
                                 : name === "web_fetch"
                                   ? `抓取网页 ${String(args.url ?? "").slice(0, 42)}`
-                                  : `调用 MCP 工具 ${String(args.toolName ?? "")}`;
+                                  : name === "code_intelligence"
+                                    ? actionTag === "multi_edit"
+                                      ? `批量原子编辑 ${Array.isArray(args.edits) ? args.edits.length : 0} 个文件`
+                                      : actionTag === "batch_read"
+                                        ? `批量读取 ${Array.isArray(args.slices) ? args.slices.length : 0} 段代码`
+                                        : actionTag === "batch_search"
+                                          ? `并发检索 ${Array.isArray(args.queries) ? args.queries.length : 0} 组关键词`
+                                          : `解析代码大纲（${Array.isArray(args.paths) ? args.paths.length : 0} 个文件）`
+                                    : name === "browser_automate"
+                                      ? `浏览器操控（${actionTag || "snapshot"}）`
+                                      : `调用 MCP 工具 ${String(args.toolName ?? "")}`;
 
   const deliverablePath =
     name === "math_doc_manage" ||
@@ -71,7 +81,9 @@ export function buildExtendedToolMetadata(
       ? String(args.filePath ?? args.outputPath ?? "").trim()
       : name === "math_generate_plot"
         ? String(args.outputPath ?? args.slug ?? "").trim()
-        : "";
+        : name === "browser_automate" && actionTag === "screenshot"
+          ? String(args.outputPath ?? "").trim()
+          : "";
 
   const target =
     name === "math_sympy_solve"
@@ -94,7 +106,18 @@ export function buildExtendedToolMetadata(
                       ? String(args.query ?? "").slice(0, 60)
                       : name === "web_fetch"
                         ? String(args.url ?? "").slice(0, 80)
-                        : `${String(args.serverId ?? "")}:${String(args.toolName ?? "")}`;
+                        : name === "code_intelligence"
+                          ? String(actionTag || "outline")
+                          : name === "browser_automate"
+                            ? String(args.url ?? args.selector ?? (args.ref !== undefined ? `#${args.ref}` : actionTag || "page")).slice(0, 80)
+                            : `${String(args.serverId ?? "")}:${String(args.toolName ?? "")}`;
+
+  const browserRisk: ToolCallRecord["riskLevel"] =
+    actionTag === "snapshot" || actionTag === "close"
+      ? "read"
+      : actionTag === "evaluate"
+        ? "command"
+        : "write";
 
   return {
     id: callId,
@@ -110,15 +133,21 @@ export function buildExtendedToolMetadata(
       ? "command"
       : isExternalMcp
         ? externalMcpRiskLevel
-        : name === "math_generate_plot" ||
-            (name === "math_doc_manage" && actionTag !== "lint_typography") ||
-            (name === "office_document_tool" &&
-              (actionTag === "create_pdf" ||
-                actionTag === "create_docx" ||
-                actionTag === "create_xlsx" ||
-                actionTag === "create_pptx"))
-          ? "write"
-          : "read",
+        : name === "browser_automate"
+          ? browserRisk
+          : name === "code_intelligence"
+            ? actionTag === "multi_edit"
+              ? "write"
+              : "read"
+            : name === "math_generate_plot" ||
+                (name === "math_doc_manage" && actionTag !== "lint_typography") ||
+                (name === "office_document_tool" &&
+                  (actionTag === "create_pdf" ||
+                    actionTag === "create_docx" ||
+                    actionTag === "create_xlsx" ||
+                    actionTag === "create_pptx"))
+              ? "write"
+              : "read",
     status: "running",
     startedAt: Date.now(),
   };

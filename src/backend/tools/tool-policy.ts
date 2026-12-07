@@ -1,3 +1,4 @@
+import { repairAndParseToolArgs } from "../../shared/path-utils";
 import { isReadOnlyExternalMcpTool } from "../mcp-client";
 
 export const WORKSPACE_TOOL_NAMES = new Set<string>([
@@ -24,6 +25,8 @@ export const EXTENDED_TOOL_NAMES = new Set<string>([
   "job_kill",
   "search_question_bank",
   "mcp_call_tool",
+  "code_intelligence",
+  "browser_automate",
   "web_search",
   "web_fetch",
   "list_sessions",
@@ -51,6 +54,8 @@ export function isMutatingToolCall(name: string, parsedArgs: Record<string, unkn
     );
   }
   if (name === "shuyanqiao_ocr_repair") return action === "ocr_and_normalize";
+  if (name === "code_intelligence") return action === "multi_edit";
+  if (name === "browser_automate") return action !== "snapshot" && action !== "close";
   if (name === "mcp_call_tool") {
     return !isReadOnlyExternalMcpTool(
       String(parsedArgs.toolName ?? ""),
@@ -64,4 +69,29 @@ export function isMutatingToolCall(name: string, parsedArgs: Record<string, unkn
     name === "create_session" ||
     name === "send_session_message"
   );
+}
+
+const PARALLEL_READ_ONLY_TOOLS = new Set<string>([
+  "list_files",
+  "search_text",
+  "read_file",
+  "web_search",
+  "web_fetch",
+  "search_question_bank",
+  "job_list",
+  "job_output",
+  "list_sessions",
+  "read_session",
+]);
+
+/**
+ * 判定单步中的连续工具调用是否可安全并发执行（仅限只读且无共享状态竞争的工具）。
+ */
+export function isReadOnlyToolCallSafe(name: string, argsJson: string): boolean {
+  if (PARALLEL_READ_ONLY_TOOLS.has(name)) return true;
+  if (name === "code_intelligence") {
+    const parsed = repairAndParseToolArgs(argsJson);
+    return parsed.ok && String(parsed.value.action ?? "outline") !== "multi_edit";
+  }
+  return false;
 }

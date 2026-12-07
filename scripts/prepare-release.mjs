@@ -46,7 +46,7 @@ const protocolSrc = existsSync(join(rootDir, "src", "shared", "protocol", "domai
   ? readFileSync(join(rootDir, "src", "shared", "protocol", "domain-types.ts"), "utf8")
   : readFileSync(join(rootDir, "src", "shared", "protocol.ts"), "utf8");
 const verMatch = /VATRA_APP_VERSION\s*=\s*"([^"]+)"/u.exec(protocolSrc);
-const expectedVersion = "0.0.2";
+const expectedVersion = "0.0.3";
 
 if (String(pkg.version) !== expectedVersion || !verMatch || verMatch[1] !== expectedVersion) {
   throw new Error(
@@ -111,10 +111,10 @@ runOrThrow("/usr/bin/ditto", ["-c", "-k", "--keepParent", manifest.appPath, zipP
 const releaseNotes = [
   `# Vatra v${expectedVersion}`,
   "",
-  "- **Codex 式跨会话消息协同与自调模型/思考程度（Self-MCP）**：内置并默认启用 `vatra-app-tools` MCP（同步开放 HTTP `/api/mcp` 与独立 stdio MCP 入口 `dist/backend/vatra-mcp-stdio.js`），支持 Agent 在多会话间检索（`list_sessions` / `read_session`）、新建并指派任务（`create_session`）、跨会话实时发消息协作（`send_session_message`），以及自主调整自身或目标会话的模型连接与思考深度（`configure_session`），侧栏与顶栏实时同步更新。",
-  "- **语音输入整合进主发送按钮**：参照 Codex / ChatGPT 极简交互，空闲空草稿时右下角主按钮直接为麦克风「语音输入」（录音态显示计时脉冲与一键取消 `Esc`），有文本或附件时自动切换为「发送」，非空草稿仍可通过 `+` 菜单追加离线语音转写。",
-  "- **全新 Vatra 建筑感双翼 `V` 徽标与缓存刷新**：重绘深邃曜石蓝基底搭配冰银结构翼与 Vatra 炽金火翼的双切面 `V` 标志，清理内嵌 `electron.icns` 并刷新 macOS LaunchServices / 图标缓存。",
-  "- **签名启动修复与多平台适配增强**：改用带 Electron 权限声明的苹果原生 ad-hoc 签名修复系统拦截报错，补充 DeepSeek 参数兼容降级重试与火山方舟预设支持。",
+  "- **模型适配自愈与防死循环守护（Model-Harness Self-Healing）**：新增工具参数 JSON 自动修复与截断拦截诊断、`</tool_call>` XML 兜底提取、云端瞬断重试（`408/429/5xx` 自动退避），以及 `ToolLoopGuard`（重复或连错自动注射自愈提示、拦截原样死循环，写入成功后自动解锁复读），并在 Anthropic/Gemini 补齐 `toolChoice: \"none\"` 硬收尾约束。",
+  "- **超长链路续航、三级容错编辑与 macOS 沙箱命令执行**：将单轮步数预算提升至 `64`（规划 `16`、`/goal` 核验 `5` 轮、子智能体 `12` 步），在 ReAct、`/goal` 与双模型执行链路统一启用滚动微压缩（保留最近 4 步全文）与并发防环路保护；新增行尾空格/CRLF 与块缩进重对齐三级 `edit_file` + 最接近行号提示，Shell 升级头尾截取（6KB+10KB）、进程组超时查杀与可选 `sandbox-exec` 工作区写隔离（`sandbox: true`）。",
+  "- **深层代码智能 `code_intelligence` 与内置无头 Chrome CDP 引擎 `browser_automate`**：支持并发只读工具安全批量执行（单轮上限 6 路）、文件路径字典序互斥锁；新增单次大纲定位（`outline`）、并发切片读取（`batch_read`）、并发多路检索（`batch_search`）与失败整批零落盘回滚的原子跨文件编辑（`multi_edit`）；内置无头 Chrome DevTools 协议控制（页面导航、带 `ref` 编号快照、点击、输入、按键、脚本求值、控制台报错捕获与全页截图预览）。",
+  "- **流式输出与时间线细节打磨**：统一 `/goal` 与双模型多步空文本换行防重复拼接；在 `InterleavedTurnStream` 与 `ToolCallsTimeline` 补全 `code_intelligence`（含行级 `+N -M` 变更展开）、`browser_automate`（截图直击预览）与 `job_list`/`job_output` 图标与归类渲染。",
   "",
   "### 安装说明（Apple Silicon macOS）",
   `下载 \`${zipName}\` 解压后将 \`Vatra.app\` 拖入 \`/Applications\` 即可使用；支持本机 \`Qwen4 35B A3B\`（\`127.0.0.1:18080\`）及 DeepSeek / OpenAI / Anthropic / Gemini / 火山方舟。`,

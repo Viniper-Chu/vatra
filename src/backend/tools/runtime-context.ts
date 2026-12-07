@@ -1,4 +1,6 @@
 import type { McpServerConfig } from "../../shared/protocol";
+import { BROWSER_AUTOMATE_TOOL_DEF } from "../browser-automation";
+import { CODE_INTELLIGENCE_READONLY_DEF, CODE_INTELLIGENCE_TOOL_DEF } from "../code-intelligence";
 import type { VatraDatabase } from "../db";
 import { scanDiscoveredSkills } from "../extensions-store";
 import {
@@ -79,6 +81,7 @@ export function buildAgentRuntimeContext(opts: {
   const settings = db.getSettings();
   const mcpServers = db.listMcpServers();
   const extraReadOnlyTools: ToolSchemaDef[] = [
+    CODE_INTELLIGENCE_READONLY_DEF,
     WEB_SEARCH_TOOL_DEF,
     WEB_FETCH_TOOL_DEF,
     DELEGATE_SUBAGENTS_TOOL_DEF,
@@ -91,6 +94,8 @@ export function buildAgentRuntimeContext(opts: {
       : []),
   ];
   const extraAllTools: ToolSchemaDef[] = [
+    CODE_INTELLIGENCE_TOOL_DEF,
+    BROWSER_AUTOMATE_TOOL_DEF,
     WEB_SEARCH_TOOL_DEF,
     WEB_FETCH_TOOL_DEF,
     DELEGATE_SUBAGENTS_TOOL_DEF,

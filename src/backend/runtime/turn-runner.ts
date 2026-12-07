@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
+import { repairAndParseToolArgs } from "../../shared/path-utils";
 import type {
   AgentPhase,
   AgentToolName,
@@ -18,7 +19,7 @@ import type { ResolvedLocalPolicy } from "../local-qwen-probe";
 import { getProtocolAdapter } from "../providers";
 import type { ToolSchemaDef } from "../providers/types";
 import { buildAgentRuntimeContext } from "../tools/runtime-context";
-import type { ToolRuntimeHost } from "../tools/tool-registry";
+import type { ToolRuntimeHost } from "../tools/tool-runtime-host";
 import { ensureDefaultAgentWorkspace, extractReferencedFiles } from "../workspace-tools";
 import { queryRelevantMemories } from "../memory-store";
 import {
@@ -443,6 +444,56 @@ args: {
     }
 
     closeThinkingSegment();
+
+    if (
+      incomingToolCalls.length === 0 &&
+      stepToolChoice !== "none" &&
+      stepTools &&
+      stepTools.length > 0 &&
+      stepText.includes("<tool_call>")
+    ) {
+      const allowedNames = new Set(stepTools.map((t) => t.name));
+      const matchedBlocks: string[] = [];
+      for (const m of stepText.matchAll(/<tool_call>\s*([\s\S]*?)\s*<\/tool_call>/giu)) {
+        const inner = m[1]?.trim() ?? "";
+        const parsedBlock = repairAndParseToolArgs(inner);
+        if (!parsedBlock.ok) continue;
+        const rawToolName = String(parsedBlock.value.name ?? parsedBlock.value.tool ?? "").trim();
+        if (!rawToolName || !allowedNames.has(rawToolName as AgentToolName)) continue;
+        const rawArgs =
+          parsedBlock.value.arguments ??
+          parsedBlock.value.args ??
+          parsedBlock.value.input ??
+          parsedBlock.value.params ??
+          {};
+        let argsJson = "{}";
+        if (typeof rawArgs === "string") {
+          const innerArgs = repairAndParseToolArgs(rawArgs);
+          argsJson = innerArgs.ok ? JSON.stringify(innerArgs.value) : rawArgs;
+        } else if (rawArgs && typeof rawArgs === "object" && !Array.isArray(rawArgs)) {
+          argsJson = JSON.stringify(rawArgs);
+        }
+        incomingToolCalls.push({
+          id: `xml_call_${incomingToolCalls.length + 1}_${randomUUID().slice(0, 6)}`,
+          name: rawToolName as AgentToolName,
+          argsJson,
+        });
+        matchedBlocks.push(m[0]);
+      }
+      if (matchedBlocks.length > 0) {
+        const prevStepText = stepText;
+        let cleanedStepText = stepText;
+        for (const blk of matchedBlocks) {
+          cleanedStepText = cleanedStepText.replace(blk, "");
+        }
+        cleanedStepText = cleanedStepText.replace(/\n{3,}/gu, "\n\n").trim();
+        if (assistantMessage.content.endsWith(prevStepText)) {
+          const prefix = assistantMessage.content.slice(0, assistantMessage.content.length - prevStepText.length);
+          assistantMessage.content = cleanedStepText ? `${prefix}${cleanedStepText}` : prefix.replace(/\s+$/u, "");
+        }
+        stepText = cleanedStepText;
+      }
+    }
 
     if (stepUsage || stepText || stepReasoning || incomingToolCalls.length > 0) {
       const estOut = stepUsage?.outputTokens || estimateTokens(stepText);

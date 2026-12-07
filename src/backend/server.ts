@@ -152,6 +152,7 @@ export async function startVatraBackend(options: BackendServerOptions = {}): Pro
   if (!addr || typeof addr === "string") {
     throw new Error("无法绑定本地后端端口。");
   }
+  runs.setExcludedLocalPorts([addr.port]);
 
   const endpointFile = join(dataDir, "runtime-endpoint.json");
   try {

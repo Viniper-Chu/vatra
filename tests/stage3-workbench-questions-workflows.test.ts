@@ -249,7 +249,7 @@ before(async () => {
 
       // 场景 4：/goal 多轮自动核验（第 1 轮标记未完成 -> RunManager 自动驱动第 2 轮达成 achieved）
       if (lastUser.includes("GOAL_FLOW")) {
-        const isSecondIter = system.includes("第 2/3 轮");
+        const isSecondIter = /第 2\/\d+ 轮/u.test(system);
         if (last.role !== "tool") {
           res.write(
             `data: ${JSON.stringify({

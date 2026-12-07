@@ -407,7 +407,7 @@ test("3. macOS GUI PATH 动态补全与 Stage 7 打包安装脚本语法契约",
     version: string;
     scripts: Record<string, string>;
   };
-  assert.equal(pkg.version, "0.0.2");
+  assert.equal(pkg.version, "0.0.3");
   assert.ok(pkg.scripts["package:macos"]);
   assert.ok(pkg.scripts["install:macos"]);
   assert.ok(pkg.scripts["release:prepare"]);

@@ -9,6 +9,7 @@ import type {
 import { MEMORY_MANAGE_TOOL_DEF } from "../memory-store";
 import type { ToolSchemaDef } from "../providers/types";
 import { executeRegisteredToolCall } from "../tools/tool-registry";
+import { isReadOnlyToolCallSafe } from "../tools/tool-policy";
 import {
   ASK_USER_QUESTION_TOOL_DEF,
   EXIT_PLAN_MODE_TOOL_DEF,
@@ -18,6 +19,8 @@ import {
   UPDATE_STEPS_TOOL_DEF,
   WORKSPACE_TOOL_DEFS,
 } from "../workspace-tools";
+import { compactInFlightSteps } from "./context-compactor";
+import { ToolLoopGuard } from "./loop-guard";
 import {
   deriveAutoTitle,
   MAX_AGENT_STEPS,
@@ -77,6 +80,7 @@ async function runLinearReActLoop(
   const stepsSoFar = assistantMessage.agentSteps ?? [];
   const stepOffset = stepsSoFar.length;
   const continuationSegments: LinearContinuationSegment[] = [...(opts.initialSegments ?? [])];
+  const loopGuard = new ToolLoopGuard();
   let incompleteStepNudges = 0;
 
   for (let loopIdx = 0; loopIdx <= opts.maxSteps; loopIdx++) {
@@ -172,6 +176,10 @@ async function runLinearReActLoop(
           controller,
           maybeFlush,
         }),
+      {
+        isParallelSafe: (c) => isReadOnlyToolCallSafe(c.name, c.argsJson),
+        loopGuard,
+      },
     );
 
     const nextAgentStep: AgentStepRecord = {
@@ -181,6 +189,7 @@ async function runLinearReActLoop(
       toolCalls: stepToolResults,
     };
     stepsSoFar.push(nextAgentStep);
+    compactInFlightSteps(stepsSoFar);
     continuationSegments.push({ kind: "agent_step", step: nextAgentStep });
     assistantMessage.agentSteps = stepsSoFar;
     ctx.emit({
@@ -556,6 +565,12 @@ export async function executeWorkflowOrSingleTurn(
       ASK_USER_QUESTION_TOOL_DEF,
       PUBLISH_ARTIFACT_TOOL_DEF,
     ];
+    const goalUseConn = session.dualModelEnabled ? ctx.executorConnection : connection;
+    const goalUseKey = session.dualModelEnabled ? ctx.executorApiKey : apiKey;
+    const goalUseModel = session.dualModelEnabled ? session.executorModelId : modelId;
+    const goalUseEffort = session.dualModelEnabled ? session.executorReasoningEffort : reasoningEffort;
+    const goalUseLocal = session.dualModelEnabled ? ctx.executorLocalPolicy : localPolicy;
+    const goalLoopGuard = new ToolLoopGuard();
     const stepsSoFar = assistantMessage.agentSteps ?? [];
 
     for (let iter = currentGoal.currentIteration; iter <= currentGoal.maxIterations; iter++) {
@@ -582,18 +597,22 @@ export async function executeWorkflowOrSingleTurn(
               ]
             : frozenHistory;
 
-        if (stepsSoFar.length > 0 && assistantMessage.content.trim()) {
+        if (
+          stepsSoFar.length > 0 &&
+          assistantMessage.content.trim() &&
+          !assistantMessage.content.endsWith("\n\n")
+        ) {
           assistantMessage.content += "\n\n";
           ctx.emit({ type: "text.delta", sessionId, messageId: assistantMessage.id, delta: "\n\n" });
         }
 
         const { stepReasoning, stepText, incomingToolCalls } = await streamOneStep({
-          phase: "single",
-          stepConnection: connection,
-          stepApiKey: apiKey,
-          stepModelId: modelId,
-          stepEffort: reasoningEffort,
-          stepLocalPolicy: localPolicy,
+          phase: session.dualModelEnabled ? "execute" : "single",
+          stepConnection: goalUseConn,
+          stepApiKey: goalUseKey,
+          stepModelId: goalUseModel,
+          stepEffort: goalUseEffort,
+          stepLocalPolicy: goalUseLocal,
           stepMessages,
           stepTools: goalTools,
           stepToolChoice: isForcedEnd ? "none" : undefined,
@@ -613,13 +632,12 @@ export async function executeWorkflowOrSingleTurn(
           break;
         }
 
-        const stepToolResults: AgentStepRecord["toolCalls"] = [];
-        for (const call of incomingToolCalls) {
-          if (controller.signal.aborted) {
-            throw new DOMException("Aborted", "AbortError");
-          }
-          stepToolResults.push(
-            await executeRegisteredToolCall(ctx.toolHost, {
+        const stepToolResults = await runIncomingToolBatch(
+          incomingToolCalls,
+          controller.signal,
+          () => assistantMessage.taskSteps,
+          (call) =>
+            executeRegisteredToolCall(ctx.toolHost, {
               sessionId,
               assistantMessage,
               workspaceRoot: agentCwd,
@@ -637,14 +655,18 @@ export async function executeWorkflowOrSingleTurn(
                 currentGoal = next;
               },
             }),
-          );
-        }
+          {
+            isParallelSafe: (c) => isReadOnlyToolCallSafe(c.name, c.argsJson),
+            loopGuard: goalLoopGuard,
+          },
+        );
         stepsSoFar.push({
           stepIndex: stepsSoFar.length,
           ...(stepReasoning ? { reasoning: stepReasoning } : {}),
           content: stepText,
           toolCalls: stepToolResults,
         });
+        compactInFlightSteps(stepsSoFar);
         assistantMessage.agentSteps = stepsSoFar;
         ctx.emit({
           type: "trace.updated",

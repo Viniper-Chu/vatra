@@ -7,6 +7,7 @@ import type {
 import { MEMORY_MANAGE_TOOL_DEF } from "../memory-store";
 import type { ToolSchemaDef } from "../providers/types";
 import { executeRegisteredToolCall } from "../tools/tool-registry";
+import { isReadOnlyToolCallSafe } from "../tools/tool-policy";
 import {
   ASK_USER_QUESTION_TOOL_DEF,
   ENTER_PLAN_MODE_TOOL_DEF,
@@ -16,6 +17,8 @@ import {
   UPDATE_STEPS_TOOL_DEF,
   WORKSPACE_TOOL_DEFS,
 } from "../workspace-tools";
+import { compactInFlightSteps } from "./context-compactor";
+import { ToolLoopGuard } from "./loop-guard";
 import {
   MAX_AGENT_STEPS,
   MAX_PLAN_STEPS,
@@ -260,6 +263,7 @@ export async function executeDualModelTurn(ctx: TurnModeRuntimeContext): Promise
 
     const execStepsSoFar: AgentStepRecord[] = [];
     const execContinuationSegments: LinearContinuationSegment[] = [];
+    const execLoopGuard = new ToolLoopGuard();
     let execIncompleteNudges = 0;
     let requestedReplan = false;
 
@@ -276,7 +280,11 @@ export async function executeDualModelTurn(ctx: TurnModeRuntimeContext): Promise
         execContinuationSegments,
       );
 
-      if (execContinuationSegments.length > 0 && assistantMessage.content.trim()) {
+      if (
+        execContinuationSegments.length > 0 &&
+        assistantMessage.content.trim() &&
+        !assistantMessage.content.endsWith("\n\n")
+      ) {
         assistantMessage.content += "\n\n";
         ctx.emit({
           type: "text.delta",
@@ -369,6 +377,10 @@ export async function executeDualModelTurn(ctx: TurnModeRuntimeContext): Promise
             controller,
             maybeFlush,
           }),
+        {
+          isParallelSafe: (c) => isReadOnlyToolCallSafe(c.name, c.argsJson),
+          loopGuard: execLoopGuard,
+        },
       );
 
       const nextExecStep: AgentStepRecord = {
@@ -378,6 +390,7 @@ export async function executeDualModelTurn(ctx: TurnModeRuntimeContext): Promise
         toolCalls: stepToolResults,
       };
       execStepsSoFar.push(nextExecStep);
+      compactInFlightSteps(execStepsSoFar);
       execContinuationSegments.push({ kind: "agent_step", step: nextExecStep });
       assistantMessage.agentSteps = execStepsSoFar;
       ctx.emit({
