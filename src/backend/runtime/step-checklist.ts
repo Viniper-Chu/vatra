@@ -281,6 +281,45 @@ export function buildLinearContinuationMessages(
   return out;
 }
 
+export const MID_ACTION_TRANSITION_NUDGE_PROMPT =
+  "[系统执行续推] 你刚说明了下一步操作但未发出工具调用，请直接调用相应工具继续执行；全部步骤与核验完成后再输出最终结果。";
+
+export const FORCED_STEP_LIMIT_NOTICE =
+  "[系统步数上限收口] 已达单轮最大工具步数上限，本步已关闭工具调用。请勿再宣布下一步工具操作，直接汇总当前已完成成果、生成文件路径与剩余待办事项。";
+
+export function looksLikeMidActionTransition(stepText: string): boolean {
+  const trimmed = (stepText ?? "").trim();
+  if (!trimmed || trimmed.length > 180 || trimmed.includes("\n")) return false;
+  if (
+    /(?:已完成分步|全部.*完成|均已.*达成|总结如下|答案如下|!\[[^\]]*\]\(|\[[^\]]+\]\([^)]+\))/u.test(
+      trimmed,
+    )
+  ) {
+    return false;
+  }
+  return /(?:^|[。！？；;]\s*)(?:现在|接下来|下一步|下面|先查|先读|先看|准备读取|准备检索|准备编译|马上|紧接着)(?:[^。！？\n]{2,75})[。：:…!！]?$/u.test(
+    trimmed,
+  );
+}
+
+export function shouldNudgeMidActionTransition(opts: {
+  isForcedSummary: boolean;
+  stepsSoFar: AgentStepRecord[];
+  nudgesUsed: number;
+  stepText: string;
+  hasPendingInteraction: boolean;
+}): boolean {
+  if (
+    opts.isForcedSummary ||
+    opts.nudgesUsed >= 4 ||
+    opts.hasPendingInteraction ||
+    opts.stepsSoFar.length === 0
+  ) {
+    return false;
+  }
+  return looksLikeMidActionTransition(opts.stepText);
+}
+
 export function shouldNudgeIncompleteSteps(opts: {
   isForcedSummary: boolean;
   stepsSoFar: AgentStepRecord[];
@@ -288,7 +327,7 @@ export function shouldNudgeIncompleteSteps(opts: {
   taskSteps?: TaskStepItem[];
   hasPendingInteraction: boolean;
 }): boolean {
-  if (opts.isForcedSummary || opts.nudgesUsed >= 2 || opts.hasPendingInteraction) return false;
+  if (opts.isForcedSummary || opts.nudgesUsed >= 5 || opts.hasPendingInteraction) return false;
   const explicitStepsUsed = opts.stepsSoFar.some((st) =>
     st.toolCalls.some((tc) => tc.name === "update_steps"),
   );

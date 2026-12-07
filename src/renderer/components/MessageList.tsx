@@ -5,17 +5,11 @@ import type { ApprovalDecision, ChatMessage, InteractionTelemetryInput, PendingT
 import { renderMarkdownHtml } from "../lib/markdown";
 import { AskUserQuestionCard, CompletedQuestionStrip } from "./AskUserQuestionCard";
 import { AssistantTurnFooter } from "./chat/AssistantTurnFooter";
-import { InterleavedTurnStream, splitMessageForInterleaving } from "./chat/InterleavedTurnStream";
+import { splitMessageForInterleaving } from "../../shared/turn-stream-split";
+import { InterleavedTurnStream } from "./chat/InterleavedTurnStream";
 import { TurnChangesReviewBar } from "./chat/TurnChangesReviewBar";
 import { BlindVerificationsBlock, UserMessageItem } from "./chat/UserAndBlindBlocks";
-import {
-  AgentTopologyBar,
-  MemoryTraceStrip,
-  PromptChainBlock,
-  QualityLoopBlock,
-  ReActTimelineView,
-} from "./chat/AgentPatternTrace";
-import { ApprovalCard, CheckpointBar, extractSelectionWithLatex, PlanHandoffsBlock, resolveDeliverableImageUrl, SubagentBoard, TaskStepsBlock } from "./chat/ToolCallsTimeline";
+import { ApprovalCard, CheckpointBar, extractSelectionWithLatex, resolveDeliverableImageUrl } from "./chat/ToolCallsTimeline";
 import { openContextMenu, type ContextMenuItem } from "./ContextMenu";
 import { DerivativeFieldCanvas, STARTER_DERIVATIVE_PROMPT } from "./DerivativeFieldCanvas";
 import { ArrowRightMiniIcon, AsymmetricInfinityMark, BlindVerifyIcon, ChevronIcon, CloseIcon, CompassPlanIcon, CopyIcon, ExternalOpenIcon, FilePdfIcon, FileTextIcon, FolderOpenIcon, ImageFileIcon, MathCurveIcon, OpenInPanelIcon, QuoteAskIcon, RefreshIcon, VatraMark, ZoomExpandIcon } from "./Icons";
@@ -128,10 +122,22 @@ const AssistantMessageItem: React.FC<{
 }) => {
   const [copiedReply, setCopiedReply] = useState(false);
   const [blindTriggering, setBlindTriggering] = useState(false);
-  const [reactExpanded, setReactExpanded] = useState(false);
+  const isMsgStreaming = message.status === "streaming";
+  const [processOpen, setProcessOpen] = useState<boolean>(() => isMsgStreaming);
+  const wasMsgStreamingRef = useRef<boolean>(isMsgStreaming);
   const [resolvedThumbMap, setResolvedThumbMap] = useState<Record<string, string>>({});
   const proseRef = useRef<HTMLDivElement>(null);
   const msgRootRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const was = wasMsgStreamingRef.current;
+    wasMsgStreamingRef.current = isMsgStreaming;
+    if (!was && isMsgStreaming) {
+      setProcessOpen(true);
+    } else if (was && !isMsgStreaming) {
+      setProcessOpen(false);
+    }
+  }, [isMsgStreaming]);
 
   const streamSplit = useMemo(() => splitMessageForInterleaving(message), [message]);
   const renderedHtml = useMemo(
@@ -218,7 +224,7 @@ const AssistantMessageItem: React.FC<{
   }, [deliverableImages, onResolveImagePreview, resolvedThumbMap]);
 
   const handleCopyReply = async () => {
-    await navigator.clipboard.writeText(message.content);
+    await navigator.clipboard.writeText(streamSplit.concludingMarkdown || message.content);
     setCopiedReply(true);
     window.setTimeout(() => setCopiedReply(false), 1500);
   };
@@ -453,49 +459,18 @@ const AssistantMessageItem: React.FC<{
 
   return (
     <div ref={msgRootRef} className="v-msg-assistant" onContextMenu={handleAssistantContextMenu}>
-      <AgentTopologyBar
-        trace={message.patternTrace}
-        agentSteps={message.agentSteps}
-        isStreaming={message.status === "streaming"}
-        reactExpanded={reactExpanded}
-        onToggleReact={() => setReactExpanded((v) => !v)}
-      />
-
-      <PlanHandoffsBlock
-        handoffs={message.planHandoffs ?? []}
-        isStreaming={message.status === "streaming"}
-      />
-
       <InterleavedTurnStream
         message={message}
         workspaceDir={workspaceDir}
         userImageCount={userImageCount}
+        split={streamSplit}
+        processOpen={processOpen}
+        onToggleProcess={() => setProcessOpen((v) => !v)}
         onFileAction={(filePath, action) => onFileAction(filePath, action, message.id)}
         onRecordTelemetry={(input) => {
           void onRecordTelemetry(input).catch(() => undefined);
         }}
         onSelectSession={onSelectSession}
-      />
-
-      <ReActTimelineView steps={message.agentSteps ?? []} expanded={reactExpanded} />
-
-      <TaskStepsBlock
-        steps={message.taskSteps ?? []}
-        planRevisions={message.patternTrace?.planRevisions}
-        isStreaming={message.status === "streaming"}
-        createdAt={message.createdAt}
-        updatedAt={message.updatedAt}
-      />
-
-      <PromptChainBlock
-        stages={message.patternTrace?.promptChain}
-        isStreaming={message.status === "streaming"}
-      />
-
-      <SubagentBoard
-        runs={message.subagentRuns ?? []}
-        multiAgent={message.patternTrace?.multiAgent}
-        isStreaming={message.status === "streaming"}
       />
 
       <CompletedQuestionStrip records={message.questionRecords ?? []} />
@@ -511,23 +486,31 @@ const AssistantMessageItem: React.FC<{
       {streamSplit.concludingMarkdown ? (
         <div
           ref={proseRef}
-          className={message.status === "streaming" ? "v-prose v-prose-streaming" : "v-prose"}
+          className={message.status === "streaming" ? "v-prose v-final-output v-prose-streaming" : "v-prose v-final-output"}
+          data-after-process={
+            processOpen && (userImageCount > 0 || streamSplit.hasProcessContent) ? "true" : "false"
+          }
           onClick={(e) => void handleProseClick(e)}
           onErrorCapture={handleProseImageError}
           dangerouslySetInnerHTML={{ __html: renderedHtml }}
         />
       ) : message.status === "streaming" &&
-        (message.planHandoffs?.length ?? 0) === 0 &&
-        message.thinkingSegments.length === 0 &&
-        (message.taskSteps?.length ?? 0) === 0 &&
-        (message.subagentRuns?.length ?? 0) === 0 &&
-        (message.toolCalls?.length ?? 0) === 0 &&
-        streamSplit.interleavedSteps.length === 0 &&
+        userImageCount === 0 &&
+        !streamSplit.hasProcessContent &&
         !showApprovalHere &&
         !showQuestionHere ? (
         <div className="v-waiting-inline">
           <AsymmetricInfinityMark size={16} active />
           <span className="v-shimmer-text">正在组织回答</span>
+        </div>
+      ) : !isMsgStreaming &&
+        streamSplit.hasProcessContent &&
+        message.status !== "error" &&
+        message.status !== "interrupted" ? (
+        <div className="v-final-empty-note">
+          {message.status === "stopped"
+            ? "生成已停止，展开上方过程栏可查看已执行步骤。"
+            : "已执行完成，展开上方「用时」可查看过程详情。"}
         </div>
       ) : null}
 
@@ -696,13 +679,6 @@ const AssistantMessageItem: React.FC<{
           void onRecordTelemetry(input).catch(() => undefined);
         }}
       />
-
-      <QualityLoopBlock
-        loop={message.patternTrace?.qualityLoop}
-        isStreaming={message.status === "streaming"}
-      />
-
-      <MemoryTraceStrip memory={message.patternTrace?.memory} />
 
       {(message.blindVerifications?.length ?? 0) > 0 ? (
         <BlindVerificationsBlock records={message.blindVerifications!} />

@@ -45,12 +45,16 @@ const MULTI_RESEARCH_RE =
   /(?:调研|对比|系统梳理|全面排查|架构分析|多角度|分别分析|并行检索|交叉验证|综合报告)/iu;
 const VAGUE_REQUEST_RE =
   /^(?:帮我(?:改|写|弄|做|看|处理)一下|处理一下|这个怎么弄|继续|怎么回事|弄好|优化一下)[。！!？?\s]*$/iu;
+const CONTINUATION_REPLY_RE =
+  /^(?:继续|接着(?:做|写|弄|跑|完成|生成)?|继续(?:完成|执行|生成)?|好(?:的)?|可以|行|按这个来|开始吧)[。！!？?\s]*$/iu;
 
 export function classifyTurnIntent(opts: {
   userText: string;
   attachments?: ChatAttachment[];
   hasBoundWorkspace: boolean;
   workflowMode: WorkflowMode;
+  hasPriorTurns?: boolean;
+  priorRouteKind?: TurnRouteKind;
 }): IntentRouteResult {
   const text = (opts.userText ?? "").trim();
   const hasAttachments = Boolean(opts.attachments && opts.attachments.length > 0);
@@ -60,7 +64,16 @@ export function classifyTurnIntent(opts: {
   let confidence = 0.86;
   let reason = "未检测到多步文档/工程/模糊风险信号，按常规直接问答与按需工具路径处理。";
 
-  if (opts.workflowMode === "grill" || (!hasAttachments && compactLen <= 16 && VAGUE_REQUEST_RE.test(text))) {
+  if (opts.workflowMode !== "grill" && opts.hasPriorTurns && CONTINUATION_REPLY_RE.test(text)) {
+    kind =
+      opts.priorRouteKind && opts.priorRouteKind !== "clarify_fallback"
+        ? opts.priorRouteKind
+        : opts.hasBoundWorkspace
+          ? "code_engineering"
+          : "direct_qa";
+    confidence = 0.88;
+    reason = "识别到多轮对话续跑指令，延续前序任务执行路径。";
+  } else if (opts.workflowMode === "grill" || (!hasAttachments && compactLen <= 16 && VAGUE_REQUEST_RE.test(text))) {
     kind = "clarify_fallback";
     confidence = opts.workflowMode === "grill" ? 0.94 : 0.42;
     reason =

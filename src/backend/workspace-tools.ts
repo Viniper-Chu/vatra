@@ -87,7 +87,7 @@ export const WORKSPACE_TOOL_DEFS: ToolSchemaDef[] = [
       type: "object",
       properties: {
         command: { type: "string", description: "要执行的 zsh 命令" },
-        timeoutMs: { type: "integer", description: "超时毫秒数（默认 15000，上限 60000）" },
+        timeoutMs: { type: "integer", description: "超时毫秒数（默认 60000，上限 180000）" },
         sandbox: { type: "boolean", description: "是否在 macOS 沙盒中限制写入仅限当前工作区及临时目录（默认 false）" },
       },
       required: ["command"],
@@ -844,7 +844,7 @@ export async function executeWorkspaceTool(args: {
       if (isHardBlockedDestructiveCommand(command)) {
         return { output: "系统安全策略拦截：禁止执行高危系统级破坏命令。", isError: true };
       }
-      const timeoutMs = Math.min(60000, Math.max(1000, Number(parsedArgs.timeoutMs ?? 15000) || 15000));
+      const timeoutMs = Math.min(180000, Math.max(1000, Number(parsedArgs.timeoutMs ?? 60000) || 60000));
       const useSandbox = Boolean(parsedArgs.sandbox);
       return await executeShellCommandInWorkspace(workspaceRoot, command, timeoutMs, signal, useSandbox);
     }

@@ -52,9 +52,10 @@ export interface ActiveRun {
 export const INTERRUPTED_CONTINUE_PROMPT =
   "上一条回答在生成中途中断，请紧接上文末尾直接续写剩余部分，不要重复已经输出的内容。";
 
-export const MAX_AGENT_STEPS = 64;
-export const MAX_PLAN_STEPS = 16;
-export const MAX_GOAL_ITERATIONS = 5;
+export const MAX_AGENT_STEPS = 256;
+export const MAX_PLAN_STEPS = 32;
+export const MAX_GOAL_ITERATIONS = 8;
+export const MAX_MID_TURN_COMPACTIONS = 12;
 
 export function resolveModelLabel(connection: ConnectionConfig, modelId: string): string {
   return connection.models.find((m) => m.id === modelId)?.label ?? modelId;

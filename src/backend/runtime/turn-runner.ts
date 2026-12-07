@@ -33,6 +33,7 @@ import { buildLinearContinuationMessages } from "./step-checklist";
 import { estimateMessageContextTokens, estimateTokens, measureMessageEffectiveTokens } from "./token-estimator";
 import {
   formatConnectionError,
+  MAX_MID_TURN_COMPACTIONS,
   resolveModelLabel,
   type ActiveRun,
   type PendingApprovalEntry,
@@ -110,11 +111,19 @@ args: {
   const agentCwd = boundWorkspaceRoot ?? ensureDefaultAgentWorkspace(host.db.dataDir);
   const hasBoundWorkspace = Boolean(boundWorkspaceRoot);
   const lastRawUserMsg = [...historyForProvider].reverse().find((m) => m.role === "user");
+  const priorAssistants = historyForProvider.filter((m) => m.role === "assistant");
+  const lastPriorAssistant = priorAssistants[priorAssistants.length - 1];
+  const priorRouteKind = [...priorAssistants]
+    .reverse()
+    .find((m) => m.patternTrace?.route?.kind && m.patternTrace.route.kind !== "clarify_fallback")
+    ?.patternTrace?.route?.kind;
   const routeResult = classifyTurnIntent({
     userText: lastRawUserMsg?.content ?? "",
     attachments: lastRawUserMsg?.attachments,
     hasBoundWorkspace,
     workflowMode,
+    hasPriorTurns: priorAssistants.length > 0,
+    priorRouteKind,
   });
 
   const project = session.projectId ? host.db.getProject(session.projectId) : undefined;
@@ -172,10 +181,13 @@ args: {
   let compactedHistory = historyForProvider;
   if (sessionSnap?.contextSummary && sessionSnap.compactedUntilMessageId) {
     const cutIdx = compactedHistory.findIndex((m) => m.id === sessionSnap.compactedUntilMessageId);
+    const slicedTail = cutIdx >= 0 ? compactedHistory.slice(cutIdx + 1) : [];
     const tail =
-      cutIdx >= 0 && cutIdx < compactedHistory.length - 1
-        ? compactedHistory.slice(cutIdx + 1)
-        : compactedHistory.slice(-2);
+      slicedTail.length > 0
+        ? slicedTail
+        : cutIdx >= 0
+          ? compactedHistory.slice(-1)
+          : compactedHistory.slice(-2);
     const summaryMsg: ChatMessage = {
       id: `ctx_sum_${sessionId}`,
       sessionId,
@@ -300,6 +312,24 @@ args: {
       }
       if (!msg.referencedContextBlock?.includes("[路由策略：")) {
         extraParts.push(routeResult.guidancePrompt);
+      }
+      if (
+        lastPriorAssistant?.taskSteps &&
+        lastPriorAssistant.taskSteps.some((s) => s.status === "pending" || s.status === "in_progress") &&
+        /^(?:继续|接着|continue)/iu.test(msg.content.trim()) &&
+        !msg.referencedContextBlock?.includes("[待续分步进度]")
+      ) {
+        const doneTitles = lastPriorAssistant.taskSteps
+          .filter((s) => s.status === "done")
+          .map((s) => s.title)
+          .join("；");
+        const pendingTitles = lastPriorAssistant.taskSteps
+          .filter((s) => s.status === "pending" || s.status === "in_progress")
+          .map((s) => s.title)
+          .join("；");
+        extraParts.push(
+          `[待续分步进度]${doneTitles ? ` 已完成：${doneTitles}。` : ""} 待继续推进：${pendingTitles}。请直接接着剩余未完成步骤继续使用工具推进直至交付完成，并用 update_steps 同步最新状态。`,
+        );
       }
       if (extraParts.length > 0) {
         const nextRefBlock = [msg.referencedContextBlock?.trim(), ...extraParts]
@@ -617,7 +647,7 @@ args: {
       resetSessionWorkflowToDefault,
       streamOneStep,
       compactInFlightIfNeeded: async (compactOpts) => {
-        if (compactOpts.compactionsUsed >= 3) {
+        if (compactOpts.compactionsUsed >= MAX_MID_TURN_COMPACTIONS) {
           return {
             compacted: false,
             nextHistory: compactOpts.workingHistory,

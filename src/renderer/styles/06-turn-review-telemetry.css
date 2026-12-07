@@ -1,5 +1,99 @@
 /* Step 3: 交错过程流、Shell 卡片、行内 +/- Diff、底部审查汇总卡与体验诊断 */
 
+/* Codex 式顶部统一折叠过程抽屉：用时汇总、思考过程、次级文字与独立代码执行容器分离 */
+.v-turn-process {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.v-process-toggle {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 3px 9px;
+  margin-left: -9px;
+  border-radius: 7px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--text-muted);
+  transition: color 140ms ease, background-color 140ms ease;
+}
+
+.v-process-toggle:hover {
+  color: var(--text-primary);
+  background: var(--bg-hover);
+}
+
+.v-process-live-hint {
+  max-width: 340px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--text-muted);
+}
+
+.v-turn-process-body {
+  margin-left: 5px;
+  padding: 2px 0 4px 14px;
+  border-left: 1.5px solid var(--border-hairline);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.v-process-thought-card {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.v-process-thought-body {
+  font-size: calc(var(--chat-prose-size) * 0.92);
+  line-height: 1.58;
+  color: var(--text-muted);
+  word-break: break-word;
+}
+
+.v-process-thought-body > *:first-child { margin-top: 0; }
+.v-process-thought-body > *:last-child { margin-bottom: 0; }
+
+.v-process-narration {
+  font-size: calc(var(--chat-prose-size) * 0.93);
+  line-height: 1.58;
+  color: var(--text-secondary);
+}
+
+.v-process-exec-box {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 6px 8px;
+  border-radius: 10px;
+  background: rgba(15, 23, 42, 0.028);
+  border: 1px solid var(--border-hairline);
+}
+
+html[data-resolved-theme="dark"] .v-process-exec-box {
+  background: rgba(255, 255, 255, 0.032);
+  border-color: var(--border-tool-card);
+}
+
+.v-final-output[data-after-process="true"] {
+  margin-top: 4px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-hairline);
+}
+
+.v-final-empty-note {
+  font-size: 12.5px;
+  color: var(--text-muted);
+  font-style: italic;
+}
+
 .v-interleaved-stream {
   display: flex;
   flex-direction: column;
@@ -20,7 +114,7 @@
 .v-interleaved-tools {
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 3px;
 }
 
 .v-trace-tool-badge {

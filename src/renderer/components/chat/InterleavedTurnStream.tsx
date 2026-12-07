@@ -8,12 +8,8 @@ import {
   safeJsonParseObj,
   shortenDisplayPath,
 } from "../../../shared/path-utils";
-import type {
-  AgentStepRecord,
-  ChatMessage,
-  InteractionTelemetryInput,
-  ToolCallRecord,
-} from "../../../shared/protocol";
+import type { ChatMessage, InteractionTelemetryInput, ToolCallRecord } from "../../../shared/protocol";
+import type { StreamSplitResult } from "../../../shared/turn-stream-split";
 import { renderMarkdownHtml } from "../../lib/markdown";
 import { openContextMenu, type ContextMenuItem } from "../ContextMenu";
 import {
@@ -37,26 +33,44 @@ import {
   ToolShellFailIcon,
   ToolWebGlobeIcon,
 } from "../Icons";
-import { formatDuration, formatStepElapsed, useLiveElapsedMs } from "./ToolCallsTimeline";
+import {
+  formatDuration,
+  PlanHandoffsBlock,
+  SubagentBoard,
+  TaskStepsBlock,
+  useLiveElapsedMs,
+} from "./ToolCallsTimeline";
 import { UnifiedDiffView } from "./UnifiedDiffView";
 
 export interface InterleavedTurnStreamProps {
   message: ChatMessage;
   workspaceDir?: string | null;
   userImageCount?: number;
+  split: StreamSplitResult;
+  processOpen: boolean;
+  onToggleProcess: () => void;
   onFileAction: (filePath: string, action: "preview" | "open" | "reveal", messageId?: string) => void;
   onRecordTelemetry?: (input: InteractionTelemetryInput) => void;
   onSelectSession?: (sessionId: string) => void;
 }
 
-export interface StreamSplitResult {
-  interleavedSteps: Array<{
-    stepIndex: number;
-    narration?: string;
-    toolCalls: ToolCallRecord[];
-  }>;
-  trailingToolCalls: ToolCallRecord[];
-  concludingMarkdown: string;
+function formatTurnWallDuration(ms: number): string {
+  const safeMs = Math.max(0, ms);
+  if (safeMs < 60_000) {
+    return formatDuration(safeMs);
+  }
+  const totalSec = Math.round(safeMs / 1000);
+  const mins = Math.floor(totalSec / 60);
+  const secs = totalSec % 60;
+  return secs > 0 ? `${mins}分${secs}秒` : `${mins}分`;
+}
+
+function formatClockLive(ms: number): string {
+  const totalSec = Math.max(1, Math.round(ms / 1000));
+  if (totalSec < 60) return `${totalSec}s`;
+  const mins = Math.floor(totalSec / 60);
+  const secs = totalSec % 60;
+  return secs > 0 ? `${mins}分${secs}秒` : `${mins}分`;
 }
 
 const EXPLORATION_TOOLS = new Set(["read_file", "search_text", "list_files", "search_question_bank"]);
@@ -78,109 +92,6 @@ function isExploreTraceTool(tc: ToolCallRecord): boolean {
 function isFileMutateTraceTool(tc: ToolCallRecord): boolean {
   if (FILE_MUTATE_TOOLS.has(tc.name)) return true;
   return tc.name === "code_intelligence" && Boolean(tc.diffStat || tc.diffPatch || tc.riskLevel === "write");
-}
-
-function normalizeSpacePrefixSearch(content: string, consumed: number, snippet: string): number | null {
-  const needle = snippet.trim();
-  if (!needle) return null;
-  const idx = content.indexOf(needle, consumed);
-  if (idx !== -1 && idx - consumed <= 600) {
-    return idx + needle.length;
-  }
-  return null;
-}
-
-export function splitMessageForInterleaving(message: ChatMessage): StreamSplitResult {
-  const toolCalls = message.toolCalls ?? [];
-  const toolById = new Map(toolCalls.map((t) => [t.id, t]));
-  const rawSteps: AgentStepRecord[] = message.agentSteps ?? [];
-
-  if (rawSteps.length === 0) {
-    return {
-      interleavedSteps: [],
-      trailingToolCalls: toolCalls,
-      concludingMarkdown: message.content,
-    };
-  }
-
-  let lastToolStepIdx = -1;
-  for (let i = 0; i < rawSteps.length; i++) {
-    if (rawSteps[i]!.toolCalls.length > 0) {
-      lastToolStepIdx = i;
-    }
-  }
-
-  if (lastToolStepIdx < 0) {
-    return {
-      interleavedSteps: [],
-      trailingToolCalls: toolCalls,
-      concludingMarkdown: message.content,
-    };
-  }
-
-  const intermediateSteps = rawSteps.slice(0, lastToolStepIdx + 1);
-  let consumed = 0;
-  const resolvedNarrations: Array<string | undefined> = [];
-  for (const st of intermediateSteps) {
-    const rawNar = st.content?.trim() ?? "";
-    if (!rawNar) {
-      resolvedNarrations.push(undefined);
-      continue;
-    }
-    const nextPos = normalizeSpacePrefixSearch(message.content, consumed, rawNar);
-    if (nextPos !== null) {
-      consumed = nextPos;
-      resolvedNarrations.push(rawNar);
-    } else {
-      resolvedNarrations.push(undefined);
-    }
-  }
-
-  const coveredToolIds = new Set<string>();
-  const interleavedSteps = intermediateSteps.map((st, idx) => {
-  const mappedTools: ToolCallRecord[] = st.toolCalls
-    .filter((stc) => !HIDDEN_ORCHESTRATION_TOOLS.has(stc.name))
-    .map((stc) => {
-      const full = toolById.get(stc.id);
-      if (full) {
-        coveredToolIds.add(full.id);
-        return full;
-      }
-      coveredToolIds.add(stc.id);
-      const parsedArgs = safeJsonParseObj(stc.argsJson);
-      const target = String(parsedArgs.path ?? parsedArgs.command ?? parsedArgs.query ?? "");
-      return {
-        id: stc.id,
-        name: stc.name as ToolCallRecord["name"],
-        argsJson: stc.argsJson,
-        title: stc.name,
-        target,
-        ...(typeof parsedArgs.path === "string" ? { filePath: parsedArgs.path } : {}),
-        riskLevel: stc.name === "run_command" ? "command" : FILE_MUTATE_TOOLS.has(stc.name) ? "write" : "read",
-        status: stc.isError ? "error" : "completed",
-        output: stc.output,
-        isError: stc.isError,
-        startedAt: message.createdAt,
-        endedAt: message.updatedAt,
-      };
-    });
-    return {
-      stepIndex: st.stepIndex,
-      ...(resolvedNarrations[idx] ? { narration: resolvedNarrations[idx] } : {}),
-      toolCalls: mappedTools,
-    };
-  });
-
-  const trailingToolCalls = toolCalls.filter(
-    (tc) => !coveredToolIds.has(tc.id) && !HIDDEN_ORCHESTRATION_TOOLS.has(tc.name),
-  );
-  const concludingMarkdown = consumed > 0 ? message.content.slice(consumed).replace(/^\s+/u, "") : message.content;
-
-  return {
-    interleavedSteps,
-    trailingToolCalls,
-    concludingMarkdown,
-  };
 }
 
 function renderToolIcon(tc: ToolCallRecord): React.ReactNode {
@@ -270,38 +181,58 @@ export const InterleavedTurnStream: React.FC<InterleavedTurnStreamProps> = ({
   message,
   workspaceDir,
   userImageCount = 0,
+  split,
+  processOpen,
+  onToggleProcess,
   onFileAction,
   onRecordTelemetry,
   onSelectSession,
 }) => {
-  const [thinkingOpen, setThinkingOpen] = useState(false);
+  const [thoughtOpen, setThoughtOpen] = useState(false);
   const [expandedToolIds, setExpandedToolIds] = useState<Record<string, boolean>>({});
   const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({});
 
+  const isStreaming = message.status === "streaming";
   const thinkingSegments = message.thinkingSegments;
-  const activeSeg = thinkingSegments.find((s) => !s.endedAt);
-  const activeElapsedMs = useLiveElapsedMs(activeSeg ? activeSeg.startedAt : null);
+  const activeSeg = isStreaming ? thinkingSegments.find((s) => !s.endedAt) : undefined;
+  const liveWallMs = useLiveElapsedMs(isStreaming ? message.createdAt : null);
 
-  const thinkingTitle = useMemo(() => {
-    if (thinkingSegments.length === 0) return "";
-    const finishedMs = thinkingSegments.reduce(
-      (sum, seg) => (seg.endedAt ? sum + Math.max(0, seg.endedAt - seg.startedAt) : sum),
+  const thinkingText = useMemo(() => {
+    const segText = thinkingSegments.map((s) => s.text).filter(Boolean).join("\n\n").trim();
+    if (segText) return segText;
+    return (message.reasoningRaw ?? "").trim();
+  }, [thinkingSegments, message.reasoningRaw]);
+
+  const headerLabel = useMemo(() => {
+    if (isStreaming) {
+      const elapsedStr = formatClockLive(liveWallMs ?? 1000);
+      return activeSeg ? `正在思考 ${elapsedStr}` : `正在执行 ${elapsedStr}`;
+    }
+    const wallMs = Math.max(0, message.updatedAt - message.createdAt);
+    const thoughtMs = thinkingSegments.reduce(
+      (sum, seg) =>
+        sum + (seg.endedAt ? Math.max(0, seg.endedAt - seg.startedAt) : Math.max(0, seg.durationMs)),
       0,
     );
-    const totalMs = finishedMs + (activeElapsedMs ?? 0);
-    if (activeSeg) {
-      return `正在思考 ${formatStepElapsed(totalMs || 1000)}`;
-    }
-    return `用时 ${formatDuration(totalMs)}`;
-  }, [thinkingSegments, activeSeg, activeElapsedMs]);
+    const displayMs = wallMs >= 100 ? wallMs : thoughtMs > 0 ? thoughtMs : wallMs;
+    const durText = formatTurnWallDuration(displayMs);
+    return message.status === "stopped" ? `用时 ${durText}（已停止）` : `用时 ${durText}`;
+  }, [isStreaming, liveWallMs, activeSeg, message.updatedAt, message.createdAt, message.status, thinkingSegments]);
 
-  const split = useMemo(() => splitMessageForInterleaving(message), [message]);
-  const isStreaming = message.status === "streaming";
-  const allThinkingText = thinkingSegments.map((s) => s.text).filter(Boolean).join("\n\n");
+  const liveActivityHint = useMemo(() => {
+    if (!isStreaming) return "";
+    const runningTool = [...(message.toolCalls ?? [])]
+      .reverse()
+      .find((tc) => tc.status === "running" && !HIDDEN_ORCHESTRATION_TOOLS.has(tc.name));
+    if (runningTool) return runningTool.title;
+    const activeStep = message.taskSteps?.find((s) => s.status === "in_progress");
+    if (activeStep) return activeStep.title;
+    return "";
+  }, [isStreaming, message.toolCalls, message.taskSteps]);
 
-  const toggleThinking = () => {
-    const next = !thinkingOpen;
-    setThinkingOpen(next);
+  const toggleThought = () => {
+    const next = !thoughtOpen;
+    setThoughtOpen(next);
     onRecordTelemetry?.({
       eventType: "thinking_toggle",
       sessionId: message.sessionId,
@@ -737,70 +668,158 @@ export const InterleavedTurnStream: React.FC<InterleavedTurnStreamProps> = ({
     );
   };
 
-  const hasContent =
-    thinkingSegments.length > 0 ||
-    userImageCount > 0 ||
-    split.interleavedSteps.length > 0 ||
-    split.trailingToolCalls.length > 0;
+  const processBlocks = useMemo(() => {
+    const out: Array<
+      | { kind: "narration"; key: string; text: string }
+      | { kind: "tools"; key: string; items: ToolCallRecord[] }
+    > = [];
+    let toolBuf: ToolCallRecord[] = [];
+    let bufKey = "";
+    const flushToolBuf = () => {
+      if (toolBuf.length === 0) return;
+      out.push({ kind: "tools", key: bufKey || `t-${out.length}`, items: toolBuf });
+      toolBuf = [];
+      bufKey = "";
+    };
 
+    for (const st of split.interleavedSteps) {
+      if (st.narration) {
+        flushToolBuf();
+        out.push({ kind: "narration", key: `nar-${st.stepIndex}`, text: st.narration });
+      }
+      const vis = st.toolCalls.filter((tc) => !HIDDEN_ORCHESTRATION_TOOLS.has(tc.name));
+      if (vis.length > 0) {
+        if (!bufKey) bufKey = `s-${st.stepIndex}`;
+        toolBuf.push(...vis);
+      }
+    }
+    const trailingVis = split.trailingToolCalls.filter(
+      (tc) => !HIDDEN_ORCHESTRATION_TOOLS.has(tc.name),
+    );
+    if (trailingVis.length > 0) {
+      if (!bufKey) bufKey = isStreaming ? "tail-live" : "tail";
+      toolBuf.push(...trailingVis);
+    }
+    flushToolBuf();
+    return out;
+  }, [split.interleavedSteps, split.trailingToolCalls, isStreaming]);
+
+  const hasContent = userImageCount > 0 || split.hasProcessContent;
   if (!hasContent) return null;
 
+  const hasStepOrTaskBlocks =
+    split.interleavedSteps.length > 0 ||
+    split.trailingToolCalls.length > 0 ||
+    (message.taskSteps?.length ?? 0) > 0 ||
+    (message.planHandoffs?.length ?? 0) > 0 ||
+    (message.subagentRuns?.length ?? 0) > 0;
+  const thoughtExpandedInDrawer = !hasStepOrTaskBlocks || Boolean(activeSeg) || thoughtOpen;
+
   return (
-    <div className="v-interleaved-stream">
-      {userImageCount > 0 ? (
-        <div className="v-trace-row">
-          <div className="v-trace-row-head">
-            <span className="v-trace-tool-badge" data-kind="info">
-              <ToolReadEyeIcon size={12} />
-            </span>
-            <span className="v-trace-content">
-              <span className="v-trace-verb">已读取 {userImageCount} 张图像</span>
-            </span>
-          </div>
-        </div>
-      ) : null}
+    <div className="v-turn-process" data-open={processOpen ? "true" : "false"}>
+      <button
+        type="button"
+        className="v-ghost-btn v-process-toggle v-tabular"
+        aria-expanded={processOpen}
+        title={processOpen ? "收起思考与执行过程" : "展开查看思考与执行过程"}
+        onClick={onToggleProcess}
+      >
+        {isStreaming ? (
+          <AsymmetricInfinityMark size={13} active />
+        ) : (
+          <ChevronIcon size={12} rotated={processOpen} />
+        )}
+        <span className={isStreaming ? "v-shimmer-text" : undefined}>{headerLabel}</span>
+        {liveActivityHint ? <span className="v-process-live-hint">{liveActivityHint}</span> : null}
+        {isStreaming ? <ChevronIcon size={11} rotated={processOpen} /> : null}
+      </button>
 
-      {thinkingSegments.length > 0 ? (
-        <div className="v-thinking">
-          <button
-            type="button"
-            className="v-ghost-btn v-thinking-toggle"
-            aria-expanded={thinkingOpen}
-            onClick={toggleThinking}
-          >
-            {activeSeg ? (
-              <AsymmetricInfinityMark size={13} active />
+      {processOpen ? (
+        <div className="v-turn-process-body">
+          {userImageCount > 0 ? (
+            <div className="v-process-exec-box">
+              <div className="v-trace-row">
+                <div className="v-trace-row-head">
+                  <span className="v-trace-tool-badge" data-kind="info">
+                    <ToolReadEyeIcon size={12} />
+                  </span>
+                  <span className="v-trace-content">
+                    <span className="v-trace-verb">已读取 {userImageCount} 张图像</span>
+                  </span>
+                </div>
+              </div>
+            </div>
+          ) : null}
+
+          <PlanHandoffsBlock handoffs={message.planHandoffs ?? []} isStreaming={isStreaming} />
+
+          {thinkingText ? (
+            hasStepOrTaskBlocks ? (
+              <div className="v-process-thought-card">
+                <button
+                  type="button"
+                  className="v-ghost-btn v-thinking-toggle"
+                  aria-expanded={thoughtExpandedInDrawer}
+                  onClick={toggleThought}
+                >
+                  {activeSeg ? (
+                    <AsymmetricInfinityMark size={12} active />
+                  ) : (
+                    <ChevronIcon size={11} rotated={thoughtExpandedInDrawer} />
+                  )}
+                  <span>{activeSeg ? "正在思考过程" : "思考过程"}</span>
+                </button>
+                {thoughtExpandedInDrawer ? (
+                  <div
+                    className="v-process-thought-body"
+                    dangerouslySetInnerHTML={{
+                      __html: renderMarkdownHtml(thinkingText, { workspaceDir }),
+                    }}
+                  />
+                ) : null}
+              </div>
             ) : (
-              <ChevronIcon size={12} rotated={thinkingOpen} />
-            )}
-            <span>{thinkingTitle}</span>
-          </button>
-          {thinkingOpen && allThinkingText ? (
-            <div
-              className="v-thinking-body"
-              dangerouslySetInnerHTML={{
-                __html: renderMarkdownHtml(allThinkingText, { workspaceDir }),
-              }}
-            />
+              <div
+                className="v-process-thought-body"
+                dangerouslySetInnerHTML={{
+                  __html: renderMarkdownHtml(thinkingText, { workspaceDir }),
+                }}
+              />
+            )
           ) : null}
+
+          {processBlocks.map((blk) =>
+            blk.kind === "narration" ? (
+              <div
+                key={blk.key}
+                className="v-prose v-process-narration"
+                dangerouslySetInnerHTML={{
+                  __html: renderMarkdownHtml(blk.text, { workspaceDir }),
+                }}
+              />
+            ) : (
+              <div key={blk.key} className="v-process-exec-box">
+                {renderToolList(blk.items, blk.key)}
+              </div>
+            ),
+          )}
+
+          <SubagentBoard
+            runs={message.subagentRuns ?? []}
+            multiAgent={message.patternTrace?.multiAgent}
+            isStreaming={isStreaming}
+          />
+
+          <TaskStepsBlock
+            steps={message.taskSteps ?? []}
+            planRevisions={message.patternTrace?.planRevisions}
+            isStreaming={isStreaming}
+            createdAt={message.createdAt}
+            updatedAt={message.updatedAt}
+            hideElapsed
+          />
         </div>
       ) : null}
-
-      {split.interleavedSteps.map((st) => (
-        <div key={st.stepIndex} className="v-interleaved-step">
-          {st.narration ? (
-            <div
-              className="v-prose v-interleaved-prose"
-              dangerouslySetInnerHTML={{
-                __html: renderMarkdownHtml(st.narration, { workspaceDir }),
-              }}
-            />
-          ) : null}
-          {renderToolList(st.toolCalls, `s-${st.stepIndex}`)}
-        </div>
-      ))}
-
-      {renderToolList(split.trailingToolCalls, isStreaming ? "tail-live" : "tail")}
     </div>
   );
 };

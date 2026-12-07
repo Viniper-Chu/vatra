@@ -21,6 +21,7 @@ import { compactInFlightSteps } from "./context-compactor";
 import { ToolLoopGuard } from "./loop-guard";
 import {
   MAX_AGENT_STEPS,
+  MAX_MID_TURN_COMPACTIONS,
   MAX_PLAN_STEPS,
   resolveModelLabel,
   type TurnModeRuntimeContext,
@@ -29,8 +30,11 @@ import {
   buildIncompleteStepsNudgePrompt,
   buildLinearContinuationMessages,
   extractInitialStepsFromPlanText,
+  FORCED_STEP_LIMIT_NOTICE,
+  MID_ACTION_TRANSITION_NUDGE_PROMPT,
   runIncomingToolBatch,
   shouldNudgeIncompleteSteps,
+  shouldNudgeMidActionTransition,
   type LinearContinuationSegment,
 } from "./step-checklist";
 
@@ -266,6 +270,7 @@ export async function executeDualModelTurn(ctx: TurnModeRuntimeContext): Promise
     const execContinuationSegments: LinearContinuationSegment[] = [];
     const execLoopGuard = new ToolLoopGuard();
     let execIncompleteNudges = 0;
+    let execTransitionNudges = 0;
     let execCompactions = 0;
     let requestedReplan = false;
 
@@ -275,11 +280,21 @@ export async function executeDualModelTurn(ctx: TurnModeRuntimeContext): Promise
       }
       const isForcedSummary = eStep === MAX_AGENT_STEPS;
       const stepTools = execBaseTools.length > 0 ? execBaseTools : undefined;
+      const execSegsForStep: LinearContinuationSegment[] = isForcedSummary
+        ? [
+            ...execContinuationSegments,
+            {
+              kind: "nudge_exchange",
+              assistantText: "已完成前序多步工具执行。",
+              userNudge: FORCED_STEP_LIMIT_NOTICE,
+            },
+          ]
+        : execContinuationSegments;
 
       const stepMessages = buildLinearContinuationMessages(
         execHistory,
         assistantMessage,
-        execContinuationSegments,
+        execSegsForStep,
       );
 
       if (
@@ -330,7 +345,12 @@ export async function executeDualModelTurn(ctx: TurnModeRuntimeContext): Promise
       }
 
       if (incomingToolCalls.length === 0) {
-        if (finishReason === "length" && !isForcedSummary && execCompactions < 3 && ctx.compactInFlightIfNeeded) {
+        if (
+          finishReason === "length" &&
+          !isForcedSummary &&
+          execCompactions < MAX_MID_TURN_COMPACTIONS &&
+          ctx.compactInFlightIfNeeded
+        ) {
           const cRes = await ctx.compactInFlightIfNeeded({
             workingHistory: execHistory,
             continuationSegments: execContinuationSegments,
@@ -367,6 +387,25 @@ export async function executeDualModelTurn(ctx: TurnModeRuntimeContext): Promise
             kind: "nudge_exchange",
             assistantText: stepText,
             userNudge: buildIncompleteStepsNudgePrompt(assistantMessage.taskSteps),
+          });
+          maybeFlush(true);
+          continue;
+        }
+        if (
+          shouldNudgeMidActionTransition({
+            isForcedSummary,
+            stepsSoFar: execStepsSoFar,
+            nudgesUsed: execTransitionNudges,
+            stepText,
+            hasPendingInteraction:
+              ctx.pendingApprovals.has(sessionId) || ctx.pendingQuestions.has(sessionId),
+          })
+        ) {
+          execTransitionNudges += 1;
+          execContinuationSegments.push({
+            kind: "nudge_exchange",
+            assistantText: stepText,
+            userNudge: MID_ACTION_TRANSITION_NUDGE_PROMPT,
           });
           maybeFlush(true);
           continue;

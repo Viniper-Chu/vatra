@@ -737,12 +737,13 @@ export const TaskStepsBlock: React.FC<{
   isStreaming: boolean;
   createdAt: number;
   updatedAt: number;
-}> = ({ steps, planRevisions, isStreaming, createdAt, updatedAt }) => {
+  hideElapsed?: boolean;
+}> = ({ steps, planRevisions, isStreaming, createdAt, updatedAt, hideElapsed = false }) => {
   const hasActive = steps.some((s) => s.status === "in_progress" || s.status === "pending");
   const [expanded, setExpanded] = useState<boolean>(() => isStreaming || hasActive);
   const [userToggled, setUserToggled] = useState(false);
 
-  const liveMs = useLiveElapsedMs(isStreaming ? createdAt : null);
+  const liveMs = useLiveElapsedMs(isStreaming && !hideElapsed ? createdAt : null);
 
   useEffect(() => {
     if (!userToggled && (isStreaming || hasActive)) {
@@ -771,7 +772,7 @@ export const TaskStepsBlock: React.FC<{
         }}
         title={expanded ? "收起分步执行表单" : "展开查看分步执行表单"}
       >
-        <span className="v-steps-time">用时 {formatStepElapsed(totalMs)}</span>
+        {!hideElapsed ? <span className="v-steps-time">用时 {formatStepElapsed(totalMs)}</span> : null}
         <ChevronRightIcon size={11} className={expanded ? "v-steps-chev is-open" : "v-steps-chev"} />
         <span className="v-steps-head-progress" data-running={isRunningStep ? "true" : "false"}>
           {isRunningStep ? (
@@ -782,7 +783,7 @@ export const TaskStepsBlock: React.FC<{
             <StepPendingCircleIcon size={14} />
           )}
           <span>
-            {doneCount}/{total} 步
+            {hideElapsed ? `步骤进度 ${doneCount}/${total}` : `${doneCount}/${total} 步`}
           </span>
         </span>
         {isStreaming && activeStep ? (

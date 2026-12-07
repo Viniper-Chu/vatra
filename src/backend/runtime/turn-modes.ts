@@ -25,14 +25,18 @@ import {
   deriveAutoTitle,
   MAX_AGENT_STEPS,
   MAX_GOAL_ITERATIONS,
+  MAX_MID_TURN_COMPACTIONS,
   type TurnModeRuntimeContext,
 } from "./runtime-helpers";
 import {
   buildIncompleteStepsNudgePrompt,
   buildLinearContinuationMessages,
   extractInitialStepsFromPlanText,
+  FORCED_STEP_LIMIT_NOTICE,
+  MID_ACTION_TRANSITION_NUDGE_PROMPT,
   runIncomingToolBatch,
   shouldNudgeIncompleteSteps,
+  shouldNudgeMidActionTransition,
   type LinearContinuationSegment,
 } from "./step-checklist";
 
@@ -83,6 +87,7 @@ async function runLinearReActLoop(
   const continuationSegments: LinearContinuationSegment[] = [...(opts.initialSegments ?? [])];
   const loopGuard = new ToolLoopGuard();
   let incompleteStepNudges = 0;
+  let transitionNudges = 0;
   let midTurnCompactions = 0;
 
   for (let loopIdx = 0; loopIdx <= opts.maxSteps; loopIdx++) {
@@ -93,10 +98,20 @@ async function runLinearReActLoop(
     const stepIdx = stepOffset + loopIdx;
     const isForcedSummary = loopIdx === opts.maxSteps;
     const stepTools = opts.tools;
+    const segmentsForStep: LinearContinuationSegment[] = isForcedSummary
+      ? [
+          ...continuationSegments,
+          {
+            kind: "nudge_exchange",
+            assistantText: "已完成前序多步工具执行。",
+            userNudge: FORCED_STEP_LIMIT_NOTICE,
+          },
+        ]
+      : continuationSegments;
     const stepMessages = buildLinearContinuationMessages(
       workingHistory,
       assistantMessage,
-      continuationSegments,
+      segmentsForStep,
     );
 
     if (
@@ -127,7 +142,12 @@ async function runLinearReActLoop(
     });
 
     if (incomingToolCalls.length === 0) {
-      if (finishReason === "length" && !isForcedSummary && midTurnCompactions < 3 && ctx.compactInFlightIfNeeded) {
+      if (
+        finishReason === "length" &&
+        !isForcedSummary &&
+        midTurnCompactions < MAX_MID_TURN_COMPACTIONS &&
+        ctx.compactInFlightIfNeeded
+      ) {
         const cRes = await ctx.compactInFlightIfNeeded({
           workingHistory,
           continuationSegments,
@@ -166,6 +186,26 @@ async function runLinearReActLoop(
           kind: "nudge_exchange",
           assistantText: stepText,
           userNudge: buildIncompleteStepsNudgePrompt(assistantMessage.taskSteps),
+        });
+        maybeFlush(true);
+        continue;
+      }
+      if (
+        opts.enableStepNudge &&
+        shouldNudgeMidActionTransition({
+          isForcedSummary,
+          stepsSoFar,
+          nudgesUsed: transitionNudges,
+          stepText,
+          hasPendingInteraction:
+            ctx.pendingApprovals.has(sessionId) || ctx.pendingQuestions.has(sessionId),
+        })
+      ) {
+        transitionNudges += 1;
+        continuationSegments.push({
+          kind: "nudge_exchange",
+          assistantText: stepText,
+          userNudge: MID_ACTION_TRANSITION_NUDGE_PROMPT,
         });
         maybeFlush(true);
         continue;
@@ -659,7 +699,12 @@ export async function executeWorkflowOrSingleTurn(
         });
 
         if (incomingToolCalls.length === 0) {
-          if (finishReason === "length" && !isForcedEnd && goalCompactions < 3 && ctx.compactInFlightIfNeeded) {
+          if (
+            finishReason === "length" &&
+            !isForcedEnd &&
+            goalCompactions < MAX_MID_TURN_COMPACTIONS &&
+            ctx.compactInFlightIfNeeded
+          ) {
             const cRes = await ctx.compactInFlightIfNeeded({
               workingHistory: goalHistory,
               continuationSegments: goalSegments,
