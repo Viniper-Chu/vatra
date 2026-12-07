@@ -262,9 +262,11 @@ export async function executeDualModelTurn(ctx: TurnModeRuntimeContext): Promise
     }
 
     const execStepsSoFar: AgentStepRecord[] = [];
+    let execHistory = [...frozenHistory];
     const execContinuationSegments: LinearContinuationSegment[] = [];
     const execLoopGuard = new ToolLoopGuard();
     let execIncompleteNudges = 0;
+    let execCompactions = 0;
     let requestedReplan = false;
 
     for (let eStep = 0; eStep <= MAX_AGENT_STEPS; eStep++) {
@@ -275,7 +277,7 @@ export async function executeDualModelTurn(ctx: TurnModeRuntimeContext): Promise
       const stepTools = execBaseTools.length > 0 ? execBaseTools : undefined;
 
       const stepMessages = buildLinearContinuationMessages(
-        frozenHistory,
+        execHistory,
         assistantMessage,
         execContinuationSegments,
       );
@@ -294,7 +296,7 @@ export async function executeDualModelTurn(ctx: TurnModeRuntimeContext): Promise
         });
       }
 
-      const { stepReasoning, stepText, incomingToolCalls } = await streamOneStep({
+      const { stepReasoning, stepText, incomingToolCalls, stepUsage, finishReason } = await streamOneStep({
         phase: "execute",
         stepConnection: executorConnection,
         stepApiKey: executorApiKey,
@@ -328,6 +330,29 @@ export async function executeDualModelTurn(ctx: TurnModeRuntimeContext): Promise
       }
 
       if (incomingToolCalls.length === 0) {
+        if (finishReason === "length" && !isForcedSummary && execCompactions < 3 && ctx.compactInFlightIfNeeded) {
+          const cRes = await ctx.compactInFlightIfNeeded({
+            workingHistory: execHistory,
+            continuationSegments: execContinuationSegments,
+            stepUsage,
+            finishReason,
+            compactionsUsed: execCompactions,
+            stepConnection: executorConnection,
+            stepApiKey: executorApiKey,
+            stepModelId: executorModelId,
+          });
+          if (cRes.compacted) {
+            execHistory = cRes.nextHistory;
+            execContinuationSegments.splice(0, execContinuationSegments.length, ...cRes.nextSegments, {
+              kind: "nudge_exchange",
+              assistantText: stepText,
+              userNudge: "上下文已自动压缩释放空间，请紧接上一步继续完成执行与最终答复。",
+            });
+            execCompactions += 1;
+            maybeFlush(true);
+            continue;
+          }
+        }
         const hasRemainingPending = shouldNudgeIncompleteSteps({
           isForcedSummary,
           stepsSoFar: execStepsSoFar,
@@ -392,6 +417,23 @@ export async function executeDualModelTurn(ctx: TurnModeRuntimeContext): Promise
       execStepsSoFar.push(nextExecStep);
       compactInFlightSteps(execStepsSoFar);
       execContinuationSegments.push({ kind: "agent_step", step: nextExecStep });
+      if (ctx.compactInFlightIfNeeded) {
+        const cRes = await ctx.compactInFlightIfNeeded({
+          workingHistory: execHistory,
+          continuationSegments: execContinuationSegments,
+          stepUsage,
+          finishReason,
+          compactionsUsed: execCompactions,
+          stepConnection: executorConnection,
+          stepApiKey: executorApiKey,
+          stepModelId: executorModelId,
+        });
+        if (cRes.compacted) {
+          execHistory = cRes.nextHistory;
+          execContinuationSegments.splice(0, execContinuationSegments.length, ...cRes.nextSegments);
+          execCompactions += 1;
+        }
+      }
       assistantMessage.agentSteps = execStepsSoFar;
       ctx.emit({
         type: "trace.updated",

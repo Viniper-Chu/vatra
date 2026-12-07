@@ -116,6 +116,7 @@ const releaseNotes = [
   "- **深层代码智能 `code_intelligence` 与内置无头 Chrome CDP 引擎 `browser_automate`**：支持并发只读工具安全批量执行（单轮上限 6 路）、文件路径字典序互斥锁；新增单次大纲定位（`outline`）、并发切片读取（`batch_read`）、并发多路检索（`batch_search`）与失败整批零落盘回滚的原子跨文件编辑（`multi_edit`）；内置无头 Chrome DevTools 协议控制（页面导航、带 `ref` 编号快照、点击、输入、按键、脚本求值、控制台报错捕获与全页截图预览）。",
   "- **流式输出与时间线细节打磨**：统一 `/goal` 与双模型多步空文本换行防重复拼接；在 `InterleavedTurnStream` 与 `ToolCallsTimeline` 补全 `code_intelligence`（含行级 `+N -M` 变更展开）、`browser_automate`（截图直击预览）与 `job_list`/`job_output` 图标与归类渲染。",
   "- **暖棉白底干蜡笔 V 品牌图标热修**：桌面超椭圆图标（Vatra.icns）与界面徽标同步升级为暖棉白底、深靛松青至陶橙奶油黄渐变带单缕余韵飞白的干油画棒手绘风格。",
+  "- **Ghost 工具流界面、单轮中途自动压缩与防卡死看门狗热修**：工具轨迹流隐藏内部编排工具与原始枚举名，`read_file` 点击直跳右侧预览不再把带行号全文或绝对路径错误倾倒进对话画布，`list_files` 折叠展示相对路径摘要；终端命令与探索组改为悬浮/展开时才显框并移除已完成命令逐条耗时胶囊；支持长任务单轮中途（>=75% 窗口或 `finish_reason=length`）及双消息重度会话自动上下文压缩并实时同步右下角上下文环；新增 SSE 流空闲超时、HTTP 响应头超时、子进程后台句柄排空及非流式残留 `in_progress` 状态自愈。",
   "",
   "### 安装说明（Apple Silicon macOS）",
   `下载 \`${zipName}\` 解压后将 \`Vatra.app\` 拖入 \`/Applications\` 即可使用；支持本机 \`Qwen4 35B A3B\`（\`127.0.0.1:18080\`）及 DeepSeek / OpenAI / Anthropic / Gemini / 火山方舟。`,

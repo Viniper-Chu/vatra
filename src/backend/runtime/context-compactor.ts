@@ -1,30 +1,50 @@
-import type { AgentStepRecord, ChatMessage, ConnectionConfig } from "../../shared/protocol";
+import type {
+  AgentStepRecord,
+  ChatMessage,
+  ChatStreamEvent,
+  ConnectionConfig,
+  TaskStepItem,
+} from "../../shared/protocol";
 import type { VatraDatabase } from "../db";
 import type { SecretStore } from "../keychain";
 import { getProtocolAdapter } from "../providers";
 import type { ActiveRun } from "./runtime-helpers";
+import type { LinearContinuationSegment } from "./step-checklist";
+import { measureMessageEffectiveTokens } from "./token-estimator";
 
 /**
- * 单轮长链路执行期间的滚动微压缩：仅在步骤数与累计工具输出超过安全水位时，
- * 折叠较早步骤超过 1400 字符的陈旧输出（始终完整保留最近 keepRecentSteps 步）。
+ * 单轮长链路执行期间的滚动微压缩：在步骤数与累计工具输出/思考超过安全水位时，
+ * 清理较早步骤的思考过程（仅保留最近 2 步思考）并折叠较早步骤超过阈值的工具输出（保留最近 keepRecentSteps 步完整输出）。
  */
 export function compactInFlightSteps(
   steps: AgentStepRecord[],
   keepRecentSteps = 4,
   maxOutputChars = 1400,
   totalTriggerChars = 32_000,
-): { compactedTools: number } {
-  if (steps.length <= keepRecentSteps + 2) {
-    return { compactedTools: 0 };
-  }
+): { compactedTools: number; compactedReasoning: number } {
   let totalOutputChars = 0;
+  let totalReasoningChars = 0;
   for (const st of steps) {
+    if (typeof st.reasoning === "string") totalReasoningChars += st.reasoning.length;
     for (const tc of st.toolCalls ?? []) {
       if (typeof tc.output === "string") totalOutputChars += tc.output.length;
     }
   }
-  if (totalOutputChars <= totalTriggerChars) {
-    return { compactedTools: 0 };
+
+  let compactedReasoning = 0;
+  if (steps.length > 3 && totalOutputChars + totalReasoningChars > totalTriggerChars) {
+    const reasonCutoff = steps.length - 2;
+    for (let i = 0; i < reasonCutoff; i++) {
+      const st = steps[i];
+      if (st?.reasoning) {
+        st.reasoning = "";
+        compactedReasoning += 1;
+      }
+    }
+  }
+
+  if (steps.length <= keepRecentSteps + 2 || totalOutputChars <= totalTriggerChars) {
+    return { compactedTools: 0, compactedReasoning };
   }
 
   const cutoff = steps.length - keepRecentSteps;
@@ -42,7 +62,7 @@ export function compactInFlightSteps(
       compactedTools += 1;
     }
   }
-  return { compactedTools };
+  return { compactedTools, compactedReasoning };
 }
 
 export function microcompactStaleToolOutputs(
@@ -69,9 +89,8 @@ export function microcompactStaleToolOutputs(
     }
     let msgChanged = false;
     const nextSteps = msg.agentSteps.map((step) => {
-      if (!step.toolCalls || step.toolCalls.length === 0) return step;
       let stepChanged = false;
-      const nextCalls = step.toolCalls.map((tc) => {
+      const nextCalls = (step.toolCalls ?? []).map((tc) => {
         if (typeof tc.output !== "string" || tc.output.length <= maxToolOutputChars) {
           return tc;
         }
@@ -84,11 +103,23 @@ export function microcompactStaleToolOutputs(
           output: `${head}\n...[历史工具输出已微压缩，原长 ${tc.output.length} 字符；如需最新全文可重新按行读取]...\n${tail}`,
         };
       });
-      if (!stepChanged) return step;
+      if (!stepChanged && !step.reasoning) return step;
       msgChanged = true;
-      return { ...step, toolCalls: nextCalls };
+      return {
+        ...step,
+        ...(step.reasoning ? { reasoning: undefined } : {}),
+        toolCalls: nextCalls,
+      };
     });
-    return msgChanged ? { ...msg, agentSteps: nextSteps } : msg;
+    const clearedRawReasoning = Boolean(msg.reasoningRaw);
+    if (clearedRawReasoning) msgChanged = true;
+    return msgChanged
+      ? {
+          ...msg,
+          ...(clearedRawReasoning ? { reasoningRaw: undefined } : {}),
+          agentSteps: nextSteps,
+        }
+      : msg;
   });
   return {
     messages: compactedTools > 0 ? nextMessages : messages,
@@ -96,6 +127,44 @@ export function microcompactStaleToolOutputs(
   };
 }
 
+
+function buildCompactTranscript(messages: ChatMessage[], extraSteps?: AgentStepRecord[], taskSteps?: TaskStepItem[]): string {
+  const parts: string[] = [];
+  for (const m of messages) {
+    const who = m.role === "user" ? "用户" : "助手";
+    const directTools = (m.toolCalls ?? []).map((t) => `${t.title}(${t.status})`).join("、");
+    const stepTools = (m.agentSteps ?? [])
+      .flatMap((s) => s.toolCalls ?? [])
+      .map((tc) => {
+        const snippet = tc.output ? tc.output.replace(/\s+/gu, " ").slice(0, 240) : "";
+        return `  - [${tc.name}] ${snippet}`;
+      })
+      .slice(-24);
+    const stepText = [
+      `[${who}] ${m.content.slice(0, 1200)}`,
+      directTools ? `  工具列表：${directTools.slice(0, 400)}` : "",
+      stepTools.length > 0 ? `  关键步骤输出：\n${stepTools.join("\n")}` : "",
+    ]
+      .filter(Boolean)
+      .join("\n");
+    parts.push(stepText);
+  }
+  if (extraSteps && extraSteps.length > 0) {
+    const stepLines = extraSteps.map((st) => {
+      const tcLines = st.toolCalls
+        .map((tc) => `  - [${tc.name}] ${String(tc.output ?? "").replace(/\s+/gu, " ").slice(0, 260)}`)
+        .join("\n");
+      return `[执行步骤 ${st.stepIndex + 1}] ${(st.content ?? "").slice(0, 400)}\n${tcLines}`.trim();
+    });
+    parts.push(stepLines.join("\n"));
+  }
+  if (taskSteps && taskSteps.length > 0) {
+    parts.push(
+      `[任务清单状态]\n${taskSteps.map((s) => `- (${s.status}) ${s.title}`).join("\n")}`,
+    );
+  }
+  return parts.join("\n\n").slice(0, 22000);
+}
 
 export async function compactMessagesInternal(db: VatraDatabase, params: {
   sessionId: string;
@@ -105,26 +174,38 @@ export async function compactMessagesInternal(db: VatraDatabase, params: {
   connection?: ConnectionConfig;
   apiKey?: string;
   modelId?: string;
-}): Promise<{ summaryText: string; compactedCount: number; tailMessages: ChatMessage[] }> {
-  const { sessionId, messages, keepTail, focusHint, connection, apiKey, modelId } = params;
+  persist?: boolean;
+  extraSteps?: AgentStepRecord[];
+  taskSteps?: TaskStepItem[];
+  signal?: AbortSignal;
+}): Promise<{ summaryText: string; compactedCount: number; tailMessages: ChatMessage[]; lastCompactedId: string | null }> {
+  const {
+    sessionId,
+    messages,
+    keepTail,
+    focusHint,
+    connection,
+    apiKey,
+    modelId,
+    persist = true,
+    extraSteps,
+    taskSteps,
+    signal,
+  } = params;
   const cutCount = Math.max(0, messages.length - keepTail);
   const toCompact = cutCount > 0 ? messages.slice(0, cutCount) : messages;
   const tailMessages = cutCount > 0 ? messages.slice(cutCount) : [];
 
-  const transcript = toCompact
-    .map((m) => {
-      const who = m.role === "user" ? "用户" : "助手";
-      const tools = (m.toolCalls ?? []).map((t) => `${t.title}(${t.status})`).join("、");
-      return `[${who}] ${m.content.slice(0, 1200)}${tools ? `\n  工具记录：${tools}` : ""}`;
-    })
-    .join("\n\n")
-    .slice(0, 18000);
+  const transcript = buildCompactTranscript(toCompact, extraSteps, taskSteps);
 
   let summaryText = "";
   if (connection && modelId) {
     try {
       const ctrl = new AbortController();
+      const onOuterAbort = () => ctrl.abort();
+      signal?.addEventListener("abort", onOuterAbort, { once: true });
       const timer = setTimeout(() => ctrl.abort(), 16000);
+      timer.unref?.();
       try {
         const adapter = getProtocolAdapter(connection.protocol);
         const syntheticUser: ChatMessage = {
@@ -133,7 +214,7 @@ export async function compactMessagesInternal(db: VatraDatabase, params: {
           parentId: null,
           role: "user",
           content:
-            `请将以下历史对话浓缩成结构化上下文记忆摘要（保留核心目标、确认决策、关键公式与结论、文件/工具路径、报错与待办${focusHint ? `；重点关注：${focusHint}` : ""}，1200 字以内）：\n\n` +
+            `请将以下历史对话与已执行工具进展浓缩成结构化上下文记忆摘要（保留核心目标、确认决策、关键公式/题号/ID/结论、真实文件路径、当前卡点与下一步待办${focusHint ? `；重点关注：${focusHint}` : ""}，1200 字以内）：\n\n` +
             transcript,
           thinkingSegments: [],
           toolCalls: [],
@@ -154,6 +235,7 @@ export async function compactMessagesInternal(db: VatraDatabase, params: {
         }
       } finally {
         clearTimeout(timer);
+        signal?.removeEventListener("abort", onOuterAbort);
       }
     } catch {
       summaryText = "";
@@ -168,28 +250,155 @@ export async function compactMessagesInternal(db: VatraDatabase, params: {
     const assistantConclusions = toCompact
       .filter((m) => m.role === "assistant" && m.content.trim())
       .map((m) => `- ${m.content.replace(/\s+/gu, " ").slice(0, 180)}`);
-    const touchedTools = toCompact
-      .flatMap((m) => m.toolCalls ?? [])
-      .map((t) => `${t.title}${t.target ? ` [${t.target}]` : ""}`);
-    summaryText = [
-      focusHint ? `重点聚焦：${focusHint}` : "",
-      userGoals.length ? `核心诉求（${userGoals.length} 条）：\n${userGoals.slice(-5).join("\n")}` : "",
-      assistantConclusions.length
-        ? `阶段结论（${assistantConclusions.length} 条）：\n${assistantConclusions.slice(-5).join("\n")}`
-        : "",
-      touchedTools.length ? `已调用工具与文件：${[...new Set(touchedTools)].slice(-8).join("；")}` : "",
-    ]
+    const stepConclusions = (extraSteps ?? [])
+      .map((st) => (st.content ?? "").trim())
       .filter(Boolean)
-      .join("\n\n") || "已完成前期多轮上下文归纳。";
+      .slice(-5)
+      .map((s) => `- ${s.replace(/\s+/gu, " ").slice(0, 160)}`);
+    const stepToolTargets = [
+      ...toCompact.flatMap((m) => [
+        ...(m.toolCalls ?? []),
+        ...(m.agentSteps ?? []).flatMap((st) => st.toolCalls ?? []),
+      ]),
+      ...(extraSteps ?? []).flatMap((st) => st.toolCalls ?? []),
+    ].map((t) => `${t.name}${t.output ? `: ${t.output.replace(/\s+/gu, " ").slice(0, 80)}` : ""}`);
+    const taskBlock =
+      taskSteps && taskSteps.length > 0
+        ? `任务清单进度：\n${taskSteps.map((s) => `- (${s.status}) ${s.title}`).join("\n")}`
+        : "";
+    summaryText =
+      [
+        focusHint ? `重点聚焦：${focusHint}` : "",
+        userGoals.length ? `核心诉求（${userGoals.length} 条）：\n${userGoals.slice(-5).join("\n")}` : "",
+        assistantConclusions.length || stepConclusions.length
+          ? `阶段结论：\n${[...assistantConclusions, ...stepConclusions].slice(-6).join("\n")}`
+          : "",
+        taskBlock,
+        stepToolTargets.length
+          ? `已调用工具与关键收获：\n${[...new Set(stepToolTargets)].slice(-10).join("\n")}`
+          : "",
+      ]
+        .filter(Boolean)
+        .join("\n\n") || "已完成前期多轮上下文归纳。";
   }
 
-  const lastCompacted = toCompact.at(-1);
-  db.saveSessionCompaction(sessionId, summaryText, lastCompacted?.id ?? null);
-  return { summaryText, compactedCount: toCompact.length, tailMessages };
+  const lastCompacted = [...toCompact].reverse().find((m) => !m.id.startsWith("ctx_sum_")) ?? toCompact.at(-1);
+  const lastCompactedId = lastCompacted?.id ?? null;
+  if (persist) {
+    db.saveSessionCompaction(sessionId, summaryText, lastCompactedId);
+  }
+  return { summaryText, compactedCount: toCompact.length, tailMessages, lastCompactedId };
+}
+
+export async function autoCompactInFlightTurn(params: {
+  db: VatraDatabase;
+  sessionId: string;
+  workingHistory: ChatMessage[];
+  continuationSegments: LinearContinuationSegment[];
+  connection: ConnectionConfig;
+  apiKey?: string;
+  modelId: string;
+  taskSteps?: TaskStepItem[];
+  keepTailSteps?: number;
+  signal?: AbortSignal;
+  emit: (event: ChatStreamEvent) => void;
+}): Promise<{
+  compacted: boolean;
+  nextHistory: ChatMessage[];
+  nextSegments: LinearContinuationSegment[];
+  summaryText: string;
+}> {
+  const {
+    db,
+    sessionId,
+    workingHistory,
+    continuationSegments,
+    connection,
+    apiKey,
+    modelId,
+    taskSteps,
+    keepTailSteps = 2,
+    signal,
+    emit,
+  } = params;
+
+  const totalStepsCount = continuationSegments.length;
+  let keepCount = Math.min(keepTailSteps, totalStepsCount);
+  let cutoff = totalStepsCount - keepCount;
+  while (cutoff < totalStepsCount && continuationSegments[cutoff]?.kind === "nudge_exchange") {
+    cutoff += 1;
+  }
+
+  const olderSteps: AgentStepRecord[] = [];
+  for (let i = 0; i < cutoff; i++) {
+    const seg = continuationSegments[i]!;
+    if (seg.kind === "agent_step") {
+      olderSteps.push(seg.step);
+    } else if (seg.assistantText.trim()) {
+      olderSteps.push({ stepIndex: i, content: seg.assistantText, toolCalls: [] });
+    }
+  }
+  const keptSegments = continuationSegments.slice(cutoff);
+
+  const rawNonSummaryUsers = workingHistory.filter((m) => m.role === "user" && !m.id.startsWith("ctx_sum_"));
+  const currentUserMsg = rawNonSummaryUsers.at(-1);
+  const priorMessages = workingHistory.filter((m) => m.id !== currentUserMsg?.id);
+  const res = await compactMessagesInternal(db, {
+    sessionId,
+    messages: priorMessages.length > 0 ? priorMessages : workingHistory,
+    keepTail: 0,
+    connection,
+    apiKey,
+    modelId,
+    persist: false,
+    extraSteps: olderSteps,
+    taskSteps,
+    signal,
+  });
+
+  const anchorBeforeLive =
+    [...workingHistory]
+      .reverse()
+      .find((m) => !m.id.startsWith("ctx_sum_") && m.id !== currentUserMsg?.id)?.id ??
+    db.getSessionDetail(sessionId, new Set())?.compactedUntilMessageId ??
+    null;
+
+  db.saveSessionCompaction(sessionId, res.summaryText, anchorBeforeLive);
+  emit({
+    type: "session.compacted",
+    sessionId,
+    contextSummary: res.summaryText,
+    compactedUntilMessageId: anchorBeforeLive,
+  });
+
+  const mergedUserContent = currentUserMsg
+    ? `[已自动压缩的早先工作上下文与阶段进展]\n${res.summaryText}\n\n[当前任务指令]\n${currentUserMsg.content}`
+    : `[已自动压缩的早先工作上下文与阶段进展]\n${res.summaryText}`;
+  const summaryUserMsg: ChatMessage = {
+    id: `ctx_sum_${sessionId}`,
+    sessionId,
+    parentId: currentUserMsg?.parentId ?? null,
+    role: "user",
+    content: mergedUserContent,
+    ...(currentUserMsg?.attachments?.length ? { attachments: currentUserMsg.attachments } : {}),
+    ...(currentUserMsg?.referencedFiles?.length ? { referencedFiles: currentUserMsg.referencedFiles } : {}),
+    thinkingSegments: [],
+    toolCalls: [],
+    status: "completed",
+    createdAt: Date.now(),
+    updatedAt: Date.now(),
+  };
+
+  return {
+    compacted: true,
+    nextHistory: [summaryUserMsg],
+    nextSegments: keptSegments,
+    summaryText: res.summaryText,
+  };
 }
 
 export async function runCompactSession(
-deps: { db: VatraDatabase; secrets: SecretStore; activeRuns: Map<string, ActiveRun>; runningSessionIds: () => ReadonlySet<string> },
+deps: { db: VatraDatabase; secrets: SecretStore; activeRuns: Map<string, ActiveRun>; runningSessionIds: () => ReadonlySet<string>; emit?: (ev: ChatStreamEvent) => void },
 
   sessionId: string,
   focusHint?: string,
@@ -210,7 +419,16 @@ deps: { db: VatraDatabase; secrets: SecretStore; activeRuns: Map<string, ActiveR
   }
   const conn = deps.db.getConnection(detail.summary.connectionId);
   const apiKey = conn ? (await deps.secrets.get(conn.id)) ?? undefined : undefined;
-  const keepTail = visible.length > 4 ? 4 : Math.max(1, visible.length - 1);
+  const modelLimit = conn?.models.find((m) => m.id === detail.summary.modelId)?.contextTokens ?? 65536;
+  const tailCapTokens = Math.floor(modelLimit * 0.45);
+  let keepTail = visible.length > 4 ? 4 : Math.max(0, visible.length - 1);
+  while (keepTail > 0) {
+    const tailSlice = visible.slice(-keepTail);
+    const tailTokens = tailSlice.reduce((sum, m) => sum + measureMessageEffectiveTokens(m), 0);
+    if (tailTokens <= tailCapTokens) break;
+    keepTail -= 1;
+  }
+
   const res = await compactMessagesInternal(deps.db, {
     sessionId,
     messages: visible,
@@ -219,6 +437,12 @@ deps: { db: VatraDatabase; secrets: SecretStore; activeRuns: Map<string, ActiveR
     connection: conn ?? undefined,
     apiKey,
     modelId: detail.summary.modelId,
+  });
+  deps.emit?.({
+    type: "session.compacted",
+    sessionId,
+    contextSummary: res.summaryText,
+    compactedUntilMessageId: res.lastCompactedId,
   });
   const updated = deps.db.getSessionDetail(sessionId, deps.runningSessionIds())!;
   return {

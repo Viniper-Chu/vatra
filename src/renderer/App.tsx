@@ -406,6 +406,25 @@ export const App: React.FC = () => {
         return;
       }
 
+      if (event.type === "session.compacted") {
+        setSessions((prev) =>
+          prev.map((s) =>
+            s.id === event.sessionId ? { ...s, hasContextSummary: true } : s,
+          ),
+        );
+        setActiveSession((prev) =>
+          prev && prev.summary.id === event.sessionId
+            ? {
+                ...prev,
+                summary: { ...prev.summary, hasContextSummary: true },
+                contextSummary: event.contextSummary,
+                compactedUntilMessageId: event.compactedUntilMessageId,
+              }
+            : prev,
+        );
+        return;
+      }
+
       if (event.type === "goal.updated") {
         setSessions((prev) =>
           prev.map((s) =>
@@ -1070,6 +1089,8 @@ export const App: React.FC = () => {
               attachmentBusy={attachmentBusy}
               queuedMessages={activeSession?.queuedMessages ?? []}
               branchMessages={branchView.visibleMessages}
+              contextSummary={activeSession?.contextSummary}
+              compactedUntilMessageId={activeSession?.compactedUntilMessageId}
               currentModelMeta={currentModel}
               isRunning={Boolean(activeSession?.summary.isRunning)}
               focusRequestKey={composerFocusKey}

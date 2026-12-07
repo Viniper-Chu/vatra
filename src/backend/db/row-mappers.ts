@@ -415,16 +415,48 @@ export function rowToArtifact(row: Record<string, unknown>): WorkbenchArtifact {
 }
 
 export function rowToMessage(row: Record<string, unknown>): ChatMessage {
-  const stepsParsed = row.agent_steps_json
+  const status = String(row.status) as ChatMessage["status"];
+  const isFinished = status !== "streaming";
+  const rawStepsParsed = row.agent_steps_json
     ? safeJsonParse<AgentStepRecord[] | undefined>(row.agent_steps_json, undefined)
     : undefined;
+  const stepsParsed =
+    isFinished && rawStepsParsed
+      ? rawStepsParsed.map((st) => ({
+          ...st,
+          toolCalls: st.toolCalls.map((tc) =>
+            tc.isError === undefined && (tc as { status?: string }).status === "running"
+              ? { ...tc, isError: true }
+              : tc,
+          ),
+        }))
+      : rawStepsParsed;
   const handoffsParsed = row.plan_handoffs_json
     ? safeJsonParse<PlanHandoffRecord[] | undefined>(row.plan_handoffs_json, undefined)
     : undefined;
   const questionRecords = safeJsonParse<CompletedQuestionRecord[]>(row.question_records_json, []);
-  const taskSteps = row.task_steps_json
+  const rawTaskSteps = row.task_steps_json
     ? safeJsonParse<TaskStepItem[] | undefined>(row.task_steps_json, undefined)
     : undefined;
+  const taskSteps =
+    isFinished && rawTaskSteps
+      ? rawTaskSteps.map((st) =>
+          st.status === "in_progress" ? { ...st, status: "pending" as const } : st,
+        )
+      : rawTaskSteps;
+  const rawToolCalls = safeJsonParse<ToolCallRecord[]>(row.tool_calls_json, []);
+  const toolCalls = isFinished
+    ? rawToolCalls.map((tc) =>
+        tc.status === "running" || tc.status === "awaiting_approval"
+          ? {
+              ...tc,
+              status: status === "stopped" ? ("denied" as const) : ("error" as const),
+              isError: true,
+              endedAt: tc.endedAt ?? Number(row.updated_at),
+            }
+          : tc,
+      )
+    : rawToolCalls;
   const artifactIds = safeJsonParse<string[]>(row.artifact_ids_json, []);
   const attachments = safeJsonParse<ChatAttachment[]>(row.attachments_json, []);
   const blindVerifications = safeJsonParse<BlindVerificationRecord[]>(row.blind_verifications_json, []);
@@ -446,7 +478,7 @@ export function rowToMessage(row: Record<string, unknown>): ChatMessage {
     ...(attachments.length > 0 ? { attachments } : {}),
     reasoningRaw: row.reasoning_raw == null ? undefined : String(row.reasoning_raw),
     thinkingSegments: safeJsonParse<ThinkingSegment[]>(row.thinking_segments_json, []),
-    toolCalls: safeJsonParse<ToolCallRecord[]>(row.tool_calls_json, []),
+    toolCalls,
     planHandoffs: handoffsParsed,
     agentSteps: stepsParsed,
     ...(row.workflow_mode ? { workflowMode: normalizeWorkflowMode(row.workflow_mode) } : {}),
@@ -460,7 +492,7 @@ export function rowToMessage(row: Record<string, unknown>): ChatMessage {
     connectionId: row.connection_id == null ? undefined : String(row.connection_id),
     modelId: row.model_id == null ? undefined : String(row.model_id),
     reasoningEffort: row.reasoning_effort == null ? undefined : (String(row.reasoning_effort) as ReasoningEffort),
-    status: String(row.status) as ChatMessage["status"],
+    status,
     steered: Boolean(row.steered),
     feedback: row.feedback === "up" || row.feedback === "down" ? row.feedback : null,
     errorText: row.error_text == null ? undefined : String(row.error_text),

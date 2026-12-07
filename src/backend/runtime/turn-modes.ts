@@ -79,9 +79,11 @@ async function runLinearReActLoop(
 
   const stepsSoFar = assistantMessage.agentSteps ?? [];
   const stepOffset = stepsSoFar.length;
+  let workingHistory = [...frozenHistory];
   const continuationSegments: LinearContinuationSegment[] = [...(opts.initialSegments ?? [])];
   const loopGuard = new ToolLoopGuard();
   let incompleteStepNudges = 0;
+  let midTurnCompactions = 0;
 
   for (let loopIdx = 0; loopIdx <= opts.maxSteps; loopIdx++) {
     if (controller.signal.aborted) {
@@ -92,7 +94,7 @@ async function runLinearReActLoop(
     const isForcedSummary = loopIdx === opts.maxSteps;
     const stepTools = opts.tools;
     const stepMessages = buildLinearContinuationMessages(
-      frozenHistory,
+      workingHistory,
       assistantMessage,
       continuationSegments,
     );
@@ -111,7 +113,7 @@ async function runLinearReActLoop(
       });
     }
 
-    const { stepReasoning, stepText, incomingToolCalls } = await streamOneStep({
+    const { stepReasoning, stepText, incomingToolCalls, stepUsage, finishReason } = await streamOneStep({
       phase: opts.phase,
       stepConnection: connection,
       stepApiKey: apiKey,
@@ -125,6 +127,29 @@ async function runLinearReActLoop(
     });
 
     if (incomingToolCalls.length === 0) {
+      if (finishReason === "length" && !isForcedSummary && midTurnCompactions < 3 && ctx.compactInFlightIfNeeded) {
+        const cRes = await ctx.compactInFlightIfNeeded({
+          workingHistory,
+          continuationSegments,
+          stepUsage,
+          finishReason,
+          compactionsUsed: midTurnCompactions,
+          stepConnection: connection,
+          stepApiKey: apiKey,
+          stepModelId: modelId,
+        });
+        if (cRes.compacted) {
+          workingHistory = cRes.nextHistory;
+          continuationSegments.splice(0, continuationSegments.length, ...cRes.nextSegments, {
+            kind: "nudge_exchange",
+            assistantText: stepText,
+            userNudge: "上下文已自动压缩释放空间，请紧接上一步已核对结果继续完成任务与最终答复。",
+          });
+          midTurnCompactions += 1;
+          maybeFlush(true);
+          continue;
+        }
+      }
       const hasRemainingPending =
         opts.enableStepNudge &&
         shouldNudgeIncompleteSteps({
@@ -191,6 +216,23 @@ async function runLinearReActLoop(
     stepsSoFar.push(nextAgentStep);
     compactInFlightSteps(stepsSoFar);
     continuationSegments.push({ kind: "agent_step", step: nextAgentStep });
+    if (ctx.compactInFlightIfNeeded) {
+      const cRes = await ctx.compactInFlightIfNeeded({
+        workingHistory,
+        continuationSegments,
+        stepUsage,
+        finishReason,
+        compactionsUsed: midTurnCompactions,
+        stepConnection: connection,
+        stepApiKey: apiKey,
+        stepModelId: modelId,
+      });
+      if (cRes.compacted) {
+        workingHistory = cRes.nextHistory;
+        continuationSegments.splice(0, continuationSegments.length, ...cRes.nextSegments);
+        midTurnCompactions += 1;
+      }
+    }
     assistantMessage.agentSteps = stepsSoFar;
     ctx.emit({
       type: "trace.updated",
@@ -572,6 +614,9 @@ export async function executeWorkflowOrSingleTurn(
     const goalUseLocal = session.dualModelEnabled ? ctx.executorLocalPolicy : localPolicy;
     const goalLoopGuard = new ToolLoopGuard();
     const stepsSoFar = assistantMessage.agentSteps ?? [];
+    let goalHistory = [...frozenHistory];
+    const goalSegments: LinearContinuationSegment[] = stepsSoFar.map((s) => ({ kind: "agent_step", step: s }));
+    let goalCompactions = 0;
 
     for (let iter = currentGoal.currentIteration; iter <= currentGoal.maxIterations; iter++) {
       if (controller.signal.aborted) {
@@ -589,13 +634,7 @@ export async function executeWorkflowOrSingleTurn(
           throw new DOMException("Aborted", "AbortError");
         }
         const isForcedEnd = stepIdx === MAX_AGENT_STEPS;
-        const stepMessages: ChatMessage[] =
-          stepsSoFar.length > 0
-            ? [
-                ...frozenHistory,
-                { ...assistantMessage, content: "", reasoningRaw: "", agentSteps: stepsSoFar },
-              ]
-            : frozenHistory;
+        const stepMessages = buildLinearContinuationMessages(goalHistory, assistantMessage, goalSegments);
 
         if (
           stepsSoFar.length > 0 &&
@@ -606,7 +645,7 @@ export async function executeWorkflowOrSingleTurn(
           ctx.emit({ type: "text.delta", sessionId, messageId: assistantMessage.id, delta: "\n\n" });
         }
 
-        const { stepReasoning, stepText, incomingToolCalls } = await streamOneStep({
+        const { stepReasoning, stepText, incomingToolCalls, stepUsage, finishReason } = await streamOneStep({
           phase: session.dualModelEnabled ? "execute" : "single",
           stepConnection: goalUseConn,
           stepApiKey: goalUseKey,
@@ -620,13 +659,38 @@ export async function executeWorkflowOrSingleTurn(
         });
 
         if (incomingToolCalls.length === 0) {
+          if (finishReason === "length" && !isForcedEnd && goalCompactions < 3 && ctx.compactInFlightIfNeeded) {
+            const cRes = await ctx.compactInFlightIfNeeded({
+              workingHistory: goalHistory,
+              continuationSegments: goalSegments,
+              stepUsage,
+              finishReason,
+              compactionsUsed: goalCompactions,
+              stepConnection: goalUseConn,
+              stepApiKey: goalUseKey,
+              stepModelId: goalUseModel,
+            });
+            if (cRes.compacted) {
+              goalHistory = cRes.nextHistory;
+              goalSegments.splice(0, goalSegments.length, ...cRes.nextSegments, {
+                kind: "nudge_exchange",
+                assistantText: stepText,
+                userNudge: "上下文已自动压缩释放空间，请紧接上一步继续完成目标核验与最终答复。",
+              });
+              goalCompactions += 1;
+              maybeFlush(true);
+              continue;
+            }
+          }
           if (stepsSoFar.length > 0 || iter < currentGoal.maxIterations) {
-            stepsSoFar.push({
+            const closingGoalStep: AgentStepRecord = {
               stepIndex: stepsSoFar.length,
               ...(stepReasoning ? { reasoning: stepReasoning } : {}),
               content: stepText,
               toolCalls: [],
-            });
+            };
+            stepsSoFar.push(closingGoalStep);
+            goalSegments.push({ kind: "agent_step", step: closingGoalStep });
             assistantMessage.agentSteps = stepsSoFar;
           }
           break;
@@ -660,13 +724,32 @@ export async function executeWorkflowOrSingleTurn(
             loopGuard: goalLoopGuard,
           },
         );
-        stepsSoFar.push({
+        const nextGoalStep: AgentStepRecord = {
           stepIndex: stepsSoFar.length,
           ...(stepReasoning ? { reasoning: stepReasoning } : {}),
           content: stepText,
           toolCalls: stepToolResults,
-        });
+        };
+        stepsSoFar.push(nextGoalStep);
         compactInFlightSteps(stepsSoFar);
+        goalSegments.push({ kind: "agent_step", step: nextGoalStep });
+        if (ctx.compactInFlightIfNeeded) {
+          const cRes = await ctx.compactInFlightIfNeeded({
+            workingHistory: goalHistory,
+            continuationSegments: goalSegments,
+            stepUsage,
+            finishReason,
+            compactionsUsed: goalCompactions,
+            stepConnection: goalUseConn,
+            stepApiKey: goalUseKey,
+            stepModelId: goalUseModel,
+          });
+          if (cRes.compacted) {
+            goalHistory = cRes.nextHistory;
+            goalSegments.splice(0, goalSegments.length, ...cRes.nextSegments);
+            goalCompactions += 1;
+          }
+        }
         assistantMessage.agentSteps = stepsSoFar;
         ctx.emit({
           type: "trace.updated",
@@ -698,11 +781,13 @@ export async function executeWorkflowOrSingleTurn(
           goalState: currentGoal,
           workflowMode: "goal",
         });
-        stepsSoFar.push({
+        const verifyNoteStep: AgentStepRecord = {
           stepIndex: stepsSoFar.length,
           content: `自动续核验：当前目标尚未标记 achieved，进入第 ${iter + 1} 轮复核与推进。`,
           toolCalls: [],
-        });
+        };
+        stepsSoFar.push(verifyNoteStep);
+        goalSegments.push({ kind: "agent_step", step: verifyNoteStep });
         assistantMessage.agentSteps = stepsSoFar;
       }
     }

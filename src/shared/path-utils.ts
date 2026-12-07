@@ -125,3 +125,73 @@ export function repairAndParseToolArgs(raw: unknown): {
 export function safeJsonParseObj(raw: unknown): Record<string, unknown> {
   return repairAndParseToolArgs(raw).value;
 }
+
+export const HIDDEN_ORCHESTRATION_TOOLS: ReadonlySet<string> = new Set([
+  "update_steps",
+  "update_goal_state",
+  "exit_plan_mode",
+  "enter_plan_mode",
+  "ask_user_question",
+]);
+
+export const RAW_ACTION_TARGETS: ReadonlySet<string> = new Set([
+  "batch_search",
+  "batch_read",
+  "outline",
+  "multi_edit",
+  "parallel",
+  "sequential",
+  "all",
+]);
+
+const HOME_PATH_SEG_RE = new RegExp("(^|[\\s'\"`:=(])/(?:Users|home)/[^/\\s'\"`:)]+", "gu");
+
+export function shortenDisplayPath(raw: string, workspaceDir?: string | null): string {
+  let text = String(raw ?? "");
+  if (!text) return "";
+  const ws = workspaceDir?.replace(/[/\\]+$/u, "").trim();
+  if (ws && text.includes(ws)) {
+    text = text.split(`${ws}/`).join("").split(ws).join(".");
+  }
+  return text.replace(HOME_PATH_SEG_RE, "$1~");
+}
+
+export function extractListFilesEntries(output: string, baseDir?: string | null): string[] {
+  const rawLines = String(output ?? "")
+    .split(/\r?\n/u)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  if (rawLines.length === 0) return [];
+  const prefix = baseDir ? `${baseDir.replace(/[/\\]+$/u, "")}/` : "";
+  return rawLines.map((line) => {
+    if (prefix && line.startsWith(prefix)) {
+      return line.slice(prefix.length) || ".";
+    }
+    return shortenDisplayPath(line);
+  });
+}
+
+export function formatCleanToolPreview(opts: {
+  name: string;
+  output?: string;
+  target?: string;
+  filePath?: string;
+  workspaceDir?: string | null;
+}): string {
+  const { name, output = "", target, filePath, workspaceDir } = opts;
+  const trimmed = output.trim();
+  if (!trimmed) return "";
+
+  if (name === "list_files") {
+    const entries = extractListFilesEntries(trimmed, filePath || target);
+    const maxShow = 35;
+    if (entries.length <= maxShow) return entries.join("\n");
+    return `${entries.slice(0, maxShow).join("\n")}\n... 另有 ${entries.length - maxShow} 项未展开`;
+  }
+
+  let cleaned = shortenDisplayPath(trimmed, workspaceDir);
+  if (cleaned.length > 2400) {
+    cleaned = `${cleaned.slice(0, 1800)}\n...\n${cleaned.slice(-450)}`;
+  }
+  return cleaned;
+}

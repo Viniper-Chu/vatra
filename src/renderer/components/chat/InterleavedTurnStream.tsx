@@ -1,5 +1,13 @@
 import React, { useMemo, useState } from "react";
-import { baseFileName, safeJsonParseObj } from "../../../shared/path-utils";
+import {
+  baseFileName,
+  extractListFilesEntries,
+  formatCleanToolPreview,
+  HIDDEN_ORCHESTRATION_TOOLS,
+  RAW_ACTION_TARGETS,
+  safeJsonParseObj,
+  shortenDisplayPath,
+} from "../../../shared/path-utils";
 import type {
   AgentStepRecord,
   ChatMessage,
@@ -10,7 +18,6 @@ import { renderMarkdownHtml } from "../../lib/markdown";
 import { openContextMenu, type ContextMenuItem } from "../ContextMenu";
 import {
   AsymmetricInfinityMark,
-  CheckIcon,
   ChevronIcon,
   CloseIcon,
   CopyIcon,
@@ -131,7 +138,9 @@ export function splitMessageForInterleaving(message: ChatMessage): StreamSplitRe
 
   const coveredToolIds = new Set<string>();
   const interleavedSteps = intermediateSteps.map((st, idx) => {
-    const mappedTools: ToolCallRecord[] = st.toolCalls.map((stc) => {
+  const mappedTools: ToolCallRecord[] = st.toolCalls
+    .filter((stc) => !HIDDEN_ORCHESTRATION_TOOLS.has(stc.name))
+    .map((stc) => {
       const full = toolById.get(stc.id);
       if (full) {
         coveredToolIds.add(full.id);
@@ -162,7 +171,9 @@ export function splitMessageForInterleaving(message: ChatMessage): StreamSplitRe
     };
   });
 
-  const trailingToolCalls = toolCalls.filter((tc) => !coveredToolIds.has(tc.id));
+  const trailingToolCalls = toolCalls.filter(
+    (tc) => !coveredToolIds.has(tc.id) && !HIDDEN_ORCHESTRATION_TOOLS.has(tc.name),
+  );
   const concludingMarkdown = consumed > 0 ? message.content.slice(consumed).replace(/^\s+/u, "") : message.content;
 
   return {
@@ -202,6 +213,15 @@ function extractShellCommand(tc: ToolCallRecord): string {
   const args = safeJsonParseObj(tc.argsJson);
   const cmd = String(args.command ?? tc.target ?? tc.title ?? "").trim();
   return cmd || tc.name;
+}
+
+function summarizeConciseError(output?: string, workspaceDir?: string | null): string {
+  const firstLine = (output ?? "").split(/\r?\n/u)[0]?.trim() ?? "";
+  if (!firstLine) return "未完成";
+  if (/文件不存在/u.test(firstLine)) return "文件不存在";
+  if (/目录不存在/u.test(firstLine)) return "目录不存在";
+  if (/超出.*工作区|拦截/u.test(firstLine)) return "超出范围已拦截";
+  return shortenDisplayPath(firstLine, workspaceDir).slice(0, 48);
 }
 
 function summarizeExploreBatch(items: ToolCallRecord[]): string {
@@ -366,44 +386,54 @@ export const InterleavedTurnStream: React.FC<InterleavedTurnStreamProps> = ({
     const isShell = SHELL_TOOLS.has(tc.name);
 
     if (isShell) {
-      const cmd = extractShellCommand(tc);
+      const rawCmd = extractShellCommand(tc);
+      const displayCmd = shortenDisplayPath(rawCmd, workspaceDir);
       const failed = tc.status === "error" || Boolean(tc.isError);
       const running = tc.status === "running";
-      const expanded = expandedToolIds[tc.id] ?? failed;
-      const elapsedStr =
-        tc.endedAt && tc.startedAt ? formatDuration(Math.max(100, tc.endedAt - tc.startedAt)) : "";
+      const expanded = expandedToolIds[tc.id] ?? false;
+      const cleanOut = formatCleanToolPreview({
+        name: tc.name,
+        output: tc.output,
+        target: tc.target,
+        workspaceDir,
+      });
 
       return (
-        <div key={tc.id} className="v-shell-card" data-status={failed ? "error" : running ? "running" : "ok"} onContextMenu={(e) => openRowMenu(e, tc)}>
+        <div
+          key={tc.id}
+          className="v-shell-card"
+          data-status={failed ? "error" : running ? "running" : "ok"}
+          data-expanded={expanded ? "true" : "false"}
+          onContextMenu={(e) => openRowMenu(e, tc)}
+        >
           <button
             type="button"
             className="v-shell-head"
-            onClick={() => toggleDiffOrOutput(tc, false)}
+            onClick={() => cleanOut && toggleDiffOrOutput(tc, false)}
             aria-expanded={expanded}
           >
             <span className="v-trace-tool-badge" data-kind={failed ? "error" : "shell"}>
               {renderToolIcon(tc)}
             </span>
-            <code className="v-shell-cmd">$ {cmd}</code>
+            <code className="v-shell-cmd" title={rawCmd}>$ {displayCmd}</code>
             <span className="v-shell-meta v-tabular">
               {running ? (
                 <span className="v-shell-pill" data-tone="running">运行中…</span>
               ) : failed ? (
                 <span className="v-shell-pill" data-tone="error">
                   <CloseIcon size={10} />
-                  <span>执行失败</span>
+                  <span>失败</span>
                 </span>
-              ) : (
-                <span className="v-shell-pill" data-tone="ok">
-                  <CheckIcon size={10} />
-                  <span>{elapsedStr || "成功"}</span>
+              ) : null}
+              {cleanOut ? (
+                <span className="v-shell-chevron">
+                  <ChevronIcon size={12} rotated={expanded} />
                 </span>
-              )}
-              {tc.output?.trim() ? <ChevronIcon size={12} rotated={expanded} /> : null}
+              ) : null}
             </span>
           </button>
-          {expanded && tc.output?.trim() ? (
-            <pre className="v-shell-out v-scroll">{tc.output}</pre>
+          {expanded && cleanOut ? (
+            <pre className="v-shell-out v-scroll">{cleanOut}</pre>
           ) : null}
         </div>
       );
@@ -476,20 +506,36 @@ export const InterleavedTurnStream: React.FC<InterleavedTurnStreamProps> = ({
       );
     }
 
-    const canJumpFile = Boolean(filePath) && (tc.name === "read_file" || tc.name === "search_text");
+    const isReadFile = tc.name === "read_file";
+    const isRowError = tc.status === "error" || Boolean(tc.isError);
+    const canJumpFile = Boolean(filePath) && (isReadFile || tc.name === "search_text");
+    const listEntries =
+      tc.name === "list_files" && tc.output ? extractListFilesEntries(tc.output, filePath || tc.target) : [];
+    const cleanOut =
+      isReadFile || !tc.output?.trim()
+        ? ""
+        : formatCleanToolPreview({
+            name: tc.name,
+            output: tc.output,
+            target: tc.target,
+            filePath,
+            workspaceDir,
+          });
     const expanded = Boolean(expandedToolIds[tc.id]);
-    const hasOut = Boolean(tc.output?.trim());
+    const hasOut = Boolean(cleanOut);
 
     const labelNode = (() => {
-      if (tc.name === "read_file") {
+      if (isReadFile) {
         return (
           <>
-            <span className="v-trace-verb">{tc.status === "running" ? "正在分析" : "已分析"}</span>
-            {canJumpFile ? (
+            <span className="v-trace-verb">
+              {tc.status === "running" ? "正在读取" : isRowError ? "未读取" : "已读取"}
+            </span>
+            {canJumpFile && !isRowError ? (
               <button
                 type="button"
                 className="v-trace-file-btn"
-                title={filePath}
+                title={`点击在工作台预览：${filePath}`}
                 onClick={(e) => {
                   e.stopPropagation();
                   onFileAction(filePath, "preview", message.id);
@@ -498,9 +544,16 @@ export const InterleavedTurnStream: React.FC<InterleavedTurnStreamProps> = ({
                 {displayFile}
               </button>
             ) : (
-              <span>{displayFile}</span>
+              <span className="v-trace-target-name" title={shortenDisplayPath(filePath, workspaceDir)}>
+                {displayFile}
+              </span>
             )}
-            {tc.lineRange ? <span className="v-trace-range v-tabular">#{tc.lineRange}</span> : null}
+            {tc.lineRange && !isRowError ? <span className="v-trace-range v-tabular">#{tc.lineRange}</span> : null}
+            {isRowError ? (
+              <span className="v-trace-err-note" title={shortenDisplayPath(tc.output ?? "", workspaceDir)}>
+                {summarizeConciseError(tc.output, workspaceDir)}
+              </span>
+            ) : null}
           </>
         );
       }
@@ -513,7 +566,7 @@ export const InterleavedTurnStream: React.FC<InterleavedTurnStreamProps> = ({
               <button
                 type="button"
                 className="v-trace-file-btn"
-                title={filePath}
+                title={shortenDisplayPath(filePath, workspaceDir)}
                 onClick={(e) => {
                   e.stopPropagation();
                   onFileAction(filePath, "preview", message.id);
@@ -533,8 +586,12 @@ export const InterleavedTurnStream: React.FC<InterleavedTurnStreamProps> = ({
         return (
           <>
             <span className="v-trace-verb">已列出</span>
-            <span className="v-trace-target-name">{displayFile || "根目录"}</span>
-            <span className="v-trace-verb">中的文件</span>
+            <span className="v-trace-target-name" title={shortenDisplayPath(filePath || tc.target || "", workspaceDir)}>
+              {displayFile || "根目录"}
+            </span>
+            {listEntries.length > 0 ? (
+              <span className="v-trace-count-note v-tabular">（{listEntries.length} 项）</span>
+            ) : null}
           </>
         );
       }
@@ -581,6 +638,10 @@ export const InterleavedTurnStream: React.FC<InterleavedTurnStreamProps> = ({
           </>
         );
       }
+      const cleanTarget =
+        tc.target && !RAW_ACTION_TARGETS.has(tc.target.trim())
+          ? shortenDisplayPath(tc.target, workspaceDir).slice(0, 56)
+          : "";
       return (
         <>
           <span className="v-trace-verb">{tc.title}</span>
@@ -596,24 +657,35 @@ export const InterleavedTurnStream: React.FC<InterleavedTurnStreamProps> = ({
             >
               {baseFileName(tc.filePath)}
             </button>
-          ) : tc.target ? (
-            <span className="v-trace-target-name">{tc.target.slice(0, 56)}</span>
+          ) : cleanTarget ? (
+            <span className="v-trace-target-name">{cleanTarget}</span>
           ) : null}
         </>
       );
     })();
 
+    const canClickRow = (isReadFile && !isRowError && Boolean(filePath)) || hasOut;
     return (
-      <div key={tc.id} className="v-trace-row" data-status={tc.status} onContextMenu={(e) => openRowMenu(e, tc)}>
+      <div
+        key={tc.id}
+        className="v-trace-row"
+        data-status={tc.status}
+        data-expanded={expanded ? "true" : "false"}
+        onContextMenu={(e) => openRowMenu(e, tc)}
+      >
         <div
           className="v-trace-row-head"
-          role={hasOut ? "button" : undefined}
-          tabIndex={hasOut ? 0 : undefined}
+          role={canClickRow ? "button" : undefined}
+          tabIndex={canClickRow ? 0 : undefined}
           onClick={() => {
+            if (isReadFile && !isRowError && filePath) {
+              onFileAction(filePath, "preview", message.id);
+              return;
+            }
             if (hasOut) toggleDiffOrOutput(tc, false);
           }}
         >
-          <span className="v-trace-tool-badge" data-kind={tc.isError ? "error" : "info"}>
+          <span className="v-trace-tool-badge" data-kind={isRowError ? "error" : "info"}>
             {renderToolIcon(tc)}
           </span>
           <span className="v-trace-content">{labelNode}</span>
@@ -624,14 +696,15 @@ export const InterleavedTurnStream: React.FC<InterleavedTurnStreamProps> = ({
             </span>
           ) : null}
         </div>
-        {expanded && hasOut ? <pre className="v-trace-output v-scroll">{tc.output}</pre> : null}
+        {expanded && hasOut ? <pre className="v-trace-output v-scroll">{cleanOut}</pre> : null}
       </div>
     );
   };
 
   const renderToolList = (items: ToolCallRecord[], keyPrefix: string) => {
-    if (items.length === 0) return null;
-    const segs = segmentToolsChronologically(items);
+    const visibleItems = items.filter((tc) => !HIDDEN_ORCHESTRATION_TOOLS.has(tc.name));
+    if (visibleItems.length === 0) return null;
+    const segs = segmentToolsChronologically(visibleItems);
     return (
       <div className="v-interleaved-tools">
         {segs.map((seg, idx) => {
@@ -639,9 +712,9 @@ export const InterleavedTurnStream: React.FC<InterleavedTurnStreamProps> = ({
             return renderSingleTool(seg.item);
           }
           const gk = `${keyPrefix}-${idx}`;
-          const open = Boolean(expandedGroups[gk]) || seg.items.some((i) => i.status === "running" || i.isError);
+          const open = expandedGroups[gk] ?? seg.items.some((i) => i.status === "running");
           return (
-            <div key={gk} className="v-explore-group">
+            <div key={gk} className="v-explore-group" data-expanded={open ? "true" : "false"}>
               <button
                 type="button"
                 className="v-explore-group-head"

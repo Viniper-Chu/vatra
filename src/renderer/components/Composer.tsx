@@ -70,6 +70,8 @@ interface ComposerProps {
   attachmentBusy: boolean;
   queuedMessages: QueuedMessage[];
   branchMessages: ChatMessage[];
+  contextSummary?: string | null;
+  compactedUntilMessageId?: string | null;
   currentModelMeta?: ModelDescriptor;
   isRunning: boolean;
   focusRequestKey?: number;
@@ -110,6 +112,8 @@ export const Composer: React.FC<ComposerProps> = ({
   attachmentBusy,
   queuedMessages,
   branchMessages,
+  contextSummary,
+  compactedUntilMessageId,
   currentModelMeta,
   isRunning,
   focusRequestKey,
@@ -1127,6 +1131,8 @@ export const Composer: React.FC<ComposerProps> = ({
 
             <ContextTelemetry
               messages={branchMessages}
+              contextSummary={contextSummary}
+              compactedUntilMessageId={compactedUntilMessageId}
               model={currentModel}
               isRunning={isRunning}
               onOpenUsageAnalytics={() => onOpenSettings("usage")}

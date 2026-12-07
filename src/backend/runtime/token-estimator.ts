@@ -16,13 +16,26 @@ export function estimateMessageContextTokens(msg: ChatMessage): number {
   if (msg.referencedContextBlock) {
     total += estimateTokens(msg.referencedContextBlock);
   }
-  for (const step of msg.agentSteps ?? []) {
-    if (step.content) {
-      total += estimateTokens(step.content);
+  if (msg.agentSteps && msg.agentSteps.length > 0) {
+    for (const step of msg.agentSteps) {
+      if (step.reasoning) {
+        total += estimateTokens(step.reasoning);
+      }
+      if (step.content) {
+        total += estimateTokens(step.content);
+      }
+      for (const tc of step.toolCalls ?? []) {
+        total += estimateTokens(tc.argsJson) + estimateTokens(tc.output) + 12;
+      }
     }
-    for (const tc of step.toolCalls ?? []) {
-      total += estimateTokens(tc.argsJson) + estimateTokens(tc.output) + 12;
-    }
+  } else if (msg.reasoningRaw) {
+    total += estimateTokens(msg.reasoningRaw);
   }
   return total;
+}
+
+export function measureMessageEffectiveTokens(msg: ChatMessage): number {
+  const est = estimateMessageContextTokens(msg);
+  const realIn = msg.role === "assistant" && msg.usage?.inputTokens ? msg.usage.inputTokens : 0;
+  return Math.max(est, realIn);
 }

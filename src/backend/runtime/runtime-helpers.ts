@@ -9,6 +9,7 @@ import type {
   PendingToolApproval,
   PendingUserQuestion,
   SessionSummary,
+  TurnUsage,
   WorkbenchArtifact,
   WorkflowMode,
 } from "../../shared/protocol";
@@ -104,6 +105,8 @@ export interface StreamOneStepFn {
     stepReasoning: string;
     stepText: string;
     incomingToolCalls: Array<{ id: string; name: AgentToolName; argsJson: string }>;
+    stepUsage?: TurnUsage;
+    finishReason?: string | null;
   }>;
 }
 
@@ -133,6 +136,21 @@ export interface TurnModeRuntimeContext {
   maybeFlush: (force?: boolean) => void;
   resetSessionWorkflowToDefault: () => void;
   streamOneStep: StreamOneStepFn;
+  compactInFlightIfNeeded?: (opts: {
+    workingHistory: ChatMessage[];
+    continuationSegments: Array<{ kind: "agent_step"; step: import("../../shared/protocol").AgentStepRecord } | { kind: "nudge_exchange"; assistantText: string; userNudge: string }>;
+    stepUsage?: TurnUsage;
+    finishReason?: string | null;
+    compactionsUsed: number;
+    stepConnection: ConnectionConfig;
+    stepApiKey?: string;
+    stepModelId: string;
+    contextLimit?: number;
+  }) => Promise<{
+    compacted: boolean;
+    nextHistory: ChatMessage[];
+    nextSegments: Array<{ kind: "agent_step"; step: import("../../shared/protocol").AgentStepRecord } | { kind: "nudge_exchange"; assistantText: string; userNudge: string }>;
+  }>;
   connection: ConnectionConfig;
   apiKey?: string;
   modelId: string;

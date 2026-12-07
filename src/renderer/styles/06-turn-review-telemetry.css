@@ -58,10 +58,17 @@
 .v-explore-group {
   display: flex;
   flex-direction: column;
-  border: 1px solid var(--border-tool-card);
+  border: 1px solid transparent;
   border-radius: 9px;
-  background: var(--bg-tool-card);
+  background: transparent;
   overflow: hidden;
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+
+.v-explore-group:hover,
+.v-explore-group[data-expanded="true"] {
+  border-color: var(--border-tool-card);
+  background: var(--bg-tool-card);
 }
 
 .v-explore-group-head {
@@ -73,7 +80,7 @@
   align-items: center;
   gap: 8px;
   width: 100%;
-  padding: 6px 10px;
+  padding: 5px 8px;
   font-size: 12.5px;
   font-weight: 500;
   cursor: pointer;
@@ -81,7 +88,6 @@
 }
 
 .v-explore-group-head:hover {
-  background: var(--bg-hover);
   color: var(--text-primary);
 }
 
@@ -89,20 +95,99 @@
   display: flex;
   flex-direction: column;
   gap: 3px;
-  padding: 3px 10px 8px 18px;
+  padding: 4px 10px 8px 16px;
   border-top: 1px solid var(--border-hairline);
 }
 
-/* DSH / Codex 式 Shell 命令卡片 */
-.v-shell-card {
-  border: 1px solid var(--border-tool-card);
-  border-radius: 9px;
-  background: var(--bg-tool-card);
-  overflow: hidden;
+/* 探索与通用工具过程行：Ghost 悬浮显框，输出折叠于限高卡片，不裸露于画布 */
+.v-interleaved-tools .v-trace-row-head {
+  border: 1px solid transparent;
+  padding: 4px 8px;
+  border-radius: 8px;
+  transition: background-color 140ms ease, border-color 140ms ease;
 }
 
-.v-shell-card[data-status="error"] {
-  border-color: rgba(220, 38, 38, 0.34);
+.v-interleaved-tools .v-trace-row-head:hover,
+.v-interleaved-tools .v-trace-row[data-expanded="true"] > .v-trace-row-head {
+  background: var(--bg-elevated);
+  border-color: var(--border-hairline);
+}
+
+html[data-resolved-theme="dark"] .v-interleaved-tools .v-trace-row-head:hover,
+html[data-resolved-theme="dark"] .v-interleaved-tools .v-trace-row[data-expanded="true"] > .v-trace-row-head {
+  background: var(--bg-tool-card);
+  border-color: var(--border-tool-card);
+}
+
+.v-trace-row-chevron {
+  color: var(--text-muted);
+  opacity: 0.36;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  transition: opacity 140ms ease;
+}
+
+.v-trace-row-head:hover .v-trace-row-chevron,
+.v-trace-row[data-expanded="true"] .v-trace-row-chevron {
+  opacity: 0.85;
+}
+
+.v-trace-output {
+  margin: 4px 0 6px 26px;
+  padding: 8px 11px;
+  max-height: 185px;
+  overflow: auto;
+  border-radius: 9px;
+  background: var(--bg-code);
+  border: 1px solid var(--border-tool-card);
+  font-family: ui-monospace, "SF Mono", Menlo, Monaco, monospace;
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: var(--text-secondary);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.v-trace-count-note {
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.v-trace-err-note {
+  font-size: 11.5px;
+  padding: 0 6px;
+  border-radius: 5px;
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+/* DSH / Codex 式 Shell 命令卡片：默认无边框融入画布，仅鼠标悬浮或展开时显框 */
+.v-shell-card {
+  border: 1px solid transparent;
+  border-radius: 9px;
+  background: transparent;
+  overflow: hidden;
+  transition: background-color 140ms ease, border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.v-shell-card:hover,
+.v-shell-card[data-expanded="true"] {
+  border-color: var(--border-composer);
+  background: var(--bg-elevated);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
+}
+
+html[data-resolved-theme="dark"] .v-shell-card:hover,
+html[data-resolved-theme="dark"] .v-shell-card[data-expanded="true"] {
+  border-color: var(--border-tool-card);
+  background: var(--bg-tool-card);
+  box-shadow: none;
+}
+
+.v-shell-card[data-status="error"]:hover,
+.v-shell-card[data-status="error"][data-expanded="true"] {
+  border-color: rgba(220, 38, 38, 0.3);
 }
 
 .v-shell-head {
@@ -113,14 +198,27 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 6.5px 10px;
+  padding: 5px 8px;
   cursor: pointer;
   color: var(--text-primary);
   text-align: left;
 }
 
 .v-shell-head:hover {
-  background: var(--bg-hover);
+  background: transparent;
+}
+
+.v-shell-chevron {
+  display: inline-flex;
+  align-items: center;
+  color: var(--text-muted);
+  opacity: 0.3;
+  transition: opacity 140ms ease;
+}
+
+.v-shell-card:hover .v-shell-chevron,
+.v-shell-card[data-expanded="true"] .v-shell-chevron {
+  opacity: 0.85;
 }
 
 .v-shell-cmd {

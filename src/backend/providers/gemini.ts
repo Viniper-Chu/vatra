@@ -27,6 +27,7 @@ type GeminiPart =
 
 interface GeminiChunk {
   candidates?: Array<{
+    finishReason?: string | null;
     content?: {
       parts?: Array<{
         text?: string;
@@ -202,6 +203,7 @@ export const geminiAdapter: ProtocolAdapter = {
     }
 
     let lastMeta: GeminiChunk["usageMetadata"];
+    let lastFinishReason: string | null = null;
     const emittedCalls: Array<{ id: string; name: AgentToolName; argsJson: string }> = [];
 
     for await (const frame of readSseFrames(res.body, signal)) {
@@ -215,6 +217,10 @@ export const geminiAdapter: ProtocolAdapter = {
       }
       if (payload.usageMetadata) lastMeta = payload.usageMetadata;
       for (const candidate of payload.candidates ?? []) {
+        if (candidate.finishReason) {
+          lastFinishReason =
+            candidate.finishReason === "MAX_TOKENS" ? "length" : candidate.finishReason;
+        }
         for (const part of candidate.content?.parts ?? []) {
           if (part.functionCall?.name) {
             emittedCalls.push({
@@ -255,7 +261,21 @@ export const geminiAdapter: ProtocolAdapter = {
         promptMs: null,
         tokensPerSecond: null,
       };
-      yield { type: "usage", usage: turnUsage };
+      yield { type: "usage", usage: turnUsage, finishReason: lastFinishReason };
+    } else if (lastFinishReason) {
+      yield {
+        type: "usage",
+        usage: {
+          inputTokens: 0,
+          outputTokens: 0,
+          reasoningTokens: 0,
+          cacheReadTokens: 0,
+          cacheHitRate: null,
+          promptMs: null,
+          tokensPerSecond: null,
+        },
+        finishReason: lastFinishReason,
+      };
     }
   },
 

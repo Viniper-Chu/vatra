@@ -2,8 +2,21 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import type { ModelDescriptor } from "../../shared/model-presets";
 import type { ChatMessage, TurnUsage } from "../../shared/protocol";
 
+function estimateUiTokens(text: string): number {
+  if (!text) return 0;
+  let ascii = 0;
+  let nonAscii = 0;
+  for (let i = 0; i < text.length; i++) {
+    if (text.charCodeAt(i) < 128) ascii++;
+    else nonAscii++;
+  }
+  return Math.max(1, Math.round(ascii / 3.8 + nonAscii * 0.72));
+}
+
 interface ContextTelemetryProps {
   messages: ChatMessage[];
+  contextSummary?: string | null;
+  compactedUntilMessageId?: string | null;
   model?: ModelDescriptor;
   isRunning: boolean;
   onOpenUsageAnalytics?: () => void;
@@ -12,6 +25,8 @@ interface ContextTelemetryProps {
 
 export const ContextTelemetry: React.FC<ContextTelemetryProps> = ({
   messages,
+  contextSummary,
+  compactedUntilMessageId,
   model,
   isRunning,
   onOpenUsageAnalytics,
@@ -63,7 +78,18 @@ export const ContextTelemetry: React.FC<ContextTelemetryProps> = ({
         usages.push(m.usage);
       }
     }
-    const last = usages.at(-1) ?? null;
+    const compactedIdx = compactedUntilMessageId
+      ? messages.findIndex((m) => m.id === compactedUntilMessageId)
+      : -1;
+    const activeMsgs = compactedIdx >= 0 ? messages.slice(compactedIdx + 1) : messages;
+    const activeUsages: TurnUsage[] = [];
+    for (const m of activeMsgs) {
+      if (m.role === "assistant" && m.usage) {
+        activeUsages.push(m.usage);
+      }
+    }
+
+    const last = activeUsages.at(-1) ?? (compactedIdx < 0 ? usages.at(-1) ?? null : null);
     const totalInput = usages.reduce((sum, u) => sum + u.inputTokens, 0);
     const totalOutput = usages.reduce((sum, u) => sum + u.outputTokens, 0);
     const speedSeries = usages
@@ -71,7 +97,13 @@ export const ContextTelemetry: React.FC<ContextTelemetryProps> = ({
       .filter((v): v is number => typeof v === "number" && v > 0);
 
     const contextLimit = model?.contextTokens ?? null;
-    const latestContext = last?.inputTokens ?? 0;
+    const estimatedCompactedTokens =
+      compactedIdx >= 0
+        ? 1200 +
+          estimateUiTokens(contextSummary ?? "") +
+          activeMsgs.reduce((sum, m) => sum + estimateUiTokens(m.content) + 16, 0)
+        : 0;
+    const latestContext = last ? last.inputTokens : estimatedCompactedTokens;
     const ratio =
       contextLimit && contextLimit > 0 ? Math.min(1, Math.max(0, latestContext / contextLimit)) : null;
 
@@ -84,8 +116,9 @@ export const ContextTelemetry: React.FC<ContextTelemetryProps> = ({
       contextLimit,
       latestContext,
       ratio,
+      isCompactedBaseline: compactedIdx >= 0 && activeUsages.length === 0,
     };
-  }, [messages, model]);
+  }, [messages, model, compactedUntilMessageId, contextSummary]);
 
   const radius = 6.5;
   const circumference = 2 * Math.PI * radius;
@@ -166,7 +199,7 @@ export const ContextTelemetry: React.FC<ContextTelemetryProps> = ({
             <span className="v-tabular v-telemetry-cap">
               {stats.contextLimit
                 ? `${stats.latestContext.toLocaleString()} / ${stats.contextLimit.toLocaleString()}`
-                : stats.last
+                : stats.last || stats.isCompactedBaseline
                   ? `${stats.latestContext.toLocaleString()} tokens`
                   : "尚无本轮数据"}
             </span>

@@ -1076,6 +1076,7 @@ export class RunManager {
         secrets: this.secrets,
         activeRuns: this.activeRuns,
         runningSessionIds: () => this.runningSessionIds(),
+        emit: (ev) => this.emit(ev),
       },
       sessionId,
       focusHint,

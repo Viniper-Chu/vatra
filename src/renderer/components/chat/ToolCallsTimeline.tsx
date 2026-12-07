@@ -785,7 +785,7 @@ export const TaskStepsBlock: React.FC<{
             {doneCount}/{total} 步
           </span>
         </span>
-        {activeStep ? (
+        {isStreaming && activeStep ? (
           <span className="v-steps-current">正在执行：{activeStep.title}</span>
         ) : null}
       </button>
@@ -808,7 +808,11 @@ export const TaskStepsBlock: React.FC<{
                 {step.status === "done" ? (
                   <StepDoneCircleIcon size={16} />
                 ) : step.status === "in_progress" ? (
-                  <AsymmetricInfinityMark size={15} active />
+                  isStreaming ? (
+                    <AsymmetricInfinityMark size={15} active />
+                  ) : (
+                    <StepPendingCircleIcon size={16} />
+                  )
                 ) : step.status === "failed" ? (
                   <StepFailedCircleIcon size={16} />
                 ) : step.status === "skipped" ? (

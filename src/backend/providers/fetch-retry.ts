@@ -36,15 +36,33 @@ export async function fetchWithTransientRetry(
     signal: AbortSignal;
     isLocal?: boolean;
     maxRetries?: number;
+    headerTimeoutMs?: number;
   },
 ): Promise<Response> {
   const { signal, isLocal = false } = opts;
   const maxRetries = isLocal ? 0 : Math.max(0, opts.maxRetries ?? 2);
+  const headerTimeoutMs = opts.headerTimeoutMs ?? 120_000;
 
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
     const backoff = attempt === 0 ? 700 : 1800;
+    const attemptController = new AbortController();
+    let timedOut = false;
+    const onOuterAbort = () => attemptController.abort();
+    if (signal.aborted) {
+      throw new DOMException("Aborted", "AbortError");
+    }
+    signal.addEventListener("abort", onOuterAbort, { once: true });
+    const headerTimer =
+      headerTimeoutMs > 0 && Number.isFinite(headerTimeoutMs)
+        ? setTimeout(() => {
+            timedOut = true;
+            attemptController.abort();
+          }, headerTimeoutMs)
+        : null;
+    headerTimer?.unref?.();
+
     try {
-      const res = await fetch(url, { ...init, signal });
+      const res = await fetch(url, { ...init, signal: attemptController.signal });
       if (RETRYABLE_HTTP_STATUS.has(res.status) && attempt < maxRetries) {
         const waitMs = parseRetryAfterMs(res, backoff);
         await res.body?.cancel().catch(() => undefined);
@@ -53,7 +71,19 @@ export async function fetchWithTransientRetry(
       }
       return res;
     } catch (error) {
-      if (signal.aborted || (error instanceof Error && error.name === "AbortError")) {
+      if (signal.aborted) {
+        throw error;
+      }
+      if (timedOut) {
+        if (attempt < maxRetries) {
+          await waitAbortable(backoff, signal);
+          continue;
+        }
+        throw new Error(
+          `模型连接响应超时（>${Math.max(1, Math.round(headerTimeoutMs / 1000))}s 未收到响应头），请检查模型服务或网络状态。`,
+        );
+      }
+      if (error instanceof Error && error.name === "AbortError") {
         throw error;
       }
       const msg = error instanceof Error ? error.message : String(error);
@@ -64,6 +94,9 @@ export async function fetchWithTransientRetry(
         continue;
       }
       throw error;
+    } finally {
+      if (headerTimer) clearTimeout(headerTimer);
+      signal.removeEventListener("abort", onOuterAbort);
     }
   }
 

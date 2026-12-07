@@ -19,7 +19,7 @@ export type ProviderDeltaEvent =
   | { type: "reasoning-delta"; text: string }
   | { type: "text-delta"; text: string }
   | { type: "tool-call"; id: string; name: AgentToolName; argsJson: string }
-  | { type: "usage"; usage: TurnUsage };
+  | { type: "usage"; usage: TurnUsage; finishReason?: string | null };
 
 export interface ProviderStreamOptions {
   connection: ConnectionConfig;

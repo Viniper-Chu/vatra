@@ -382,6 +382,7 @@ export const openAICompatibleAdapter: ProtocolAdapter = {
 
     let lastUsage: OpenAIChunk["usage"];
     let lastTimings: OpenAIChunk["timings"];
+    let lastFinishReason: string | null = null;
     const toolAcc = new Map<number, { id: string; name: string; argsJson: string }>();
 
     for await (const frame of readSseFrames(res.body, signal)) {
@@ -397,6 +398,7 @@ export const openAICompatibleAdapter: ProtocolAdapter = {
       if (chunk.timings) lastTimings = chunk.timings;
 
       for (const choice of chunk.choices ?? []) {
+        if (choice.finish_reason) lastFinishReason = choice.finish_reason;
         const delta = choice.delta;
         if (!delta) continue;
         const reasoning = delta.reasoning_content ?? delta.reasoning ?? "";
@@ -433,7 +435,21 @@ export const openAICompatibleAdapter: ProtocolAdapter = {
 
     const finalUsage = toTurnUsage(lastUsage, lastTimings);
     if (finalUsage) {
-      yield { type: "usage", usage: finalUsage };
+      yield { type: "usage", usage: finalUsage, finishReason: lastFinishReason };
+    } else if (lastFinishReason) {
+      yield {
+        type: "usage",
+        usage: {
+          inputTokens: 0,
+          outputTokens: 0,
+          reasoningTokens: 0,
+          cacheReadTokens: 0,
+          cacheHitRate: null,
+          promptMs: null,
+          tokensPerSecond: null,
+        },
+        finishReason: lastFinishReason,
+      };
     }
   },
 

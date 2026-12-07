@@ -85,32 +85,59 @@ export function buildExtendedToolMetadata(
           ? String(args.outputPath ?? "").trim()
           : "";
 
+  const codeTargetSummary = (() => {
+    if (name !== "code_intelligence") return "";
+    if (actionTag === "batch_search" && Array.isArray(args.queries)) {
+      return args.queries
+        .slice(0, 3)
+        .map((q) => (q && typeof q === "object" ? String((q as Record<string, unknown>).pattern ?? "").trim() : ""))
+        .filter(Boolean)
+        .join("、");
+    }
+    if (actionTag === "outline" && Array.isArray(args.paths)) {
+      return args.paths.slice(0, 2).map((p) => String(p).split(/[/\\]/u).pop() || String(p)).filter(Boolean).join("、");
+    }
+    if (actionTag === "batch_read" && Array.isArray(args.slices)) {
+      return args.slices
+        .slice(0, 2)
+        .map((s) => (s && typeof s === "object" ? String((s as Record<string, unknown>).path ?? "").split(/[/\\]/u).pop() || "" : ""))
+        .filter(Boolean)
+        .join("、");
+    }
+    if (actionTag === "multi_edit" && Array.isArray(args.edits)) {
+      return args.edits
+        .slice(0, 2)
+        .map((e) => (e && typeof e === "object" ? String((e as Record<string, unknown>).path ?? "").split(/[/\\]/u).pop() || "" : ""))
+        .filter(Boolean)
+        .join("、");
+    }
+    return "";
+  })();
+
   const target =
     name === "math_sympy_solve"
       ? String(args.expression ?? "").slice(0, 60)
       : name === "math_generate_plot" || name === "math_doc_manage"
         ? String(args.title ?? args.slug ?? args.filePath ?? "").slice(0, 60)
         : name === "office_document_tool" || name === "shuyanqiao_ocr_repair"
-          ? String(args.filePath ?? args.outputPath ?? actionTag).slice(0, 60)
-          : name === "delegate_subagents"
-            ? String(args.mode ?? "parallel")
+          ? String(args.filePath ?? args.outputPath ?? "").slice(0, 60)
+          : name === "delegate_subagents" || name === "evaluate_and_optimize"
+            ? ""
             : name === "run_prompt_chain"
-              ? String(args.goal ?? "prompt_chain").slice(0, 60)
-              : name === "evaluate_and_optimize"
-                ? String(args.mode ?? "evaluator_optimizer")
-                : name === "job_start"
-                  ? String(args.command ?? "").slice(0, 80)
-                  : name === "job_list" || name === "job_output" || name === "job_kill"
-                    ? String(args.jobId ?? "all").slice(0, 60)
-                    : name === "search_question_bank" || name === "web_search"
-                      ? String(args.query ?? "").slice(0, 60)
-                      : name === "web_fetch"
-                        ? String(args.url ?? "").slice(0, 80)
-                        : name === "code_intelligence"
-                          ? String(actionTag || "outline")
-                          : name === "browser_automate"
-                            ? String(args.url ?? args.selector ?? (args.ref !== undefined ? `#${args.ref}` : actionTag || "page")).slice(0, 80)
-                            : `${String(args.serverId ?? "")}:${String(args.toolName ?? "")}`;
+              ? String(args.goal ?? "").slice(0, 60)
+              : name === "job_start"
+                ? String(args.command ?? "").slice(0, 80)
+                : name === "job_list" || name === "job_output" || name === "job_kill"
+                  ? String(args.jobId ?? "").slice(0, 60)
+                  : name === "search_question_bank" || name === "web_search"
+                    ? String(args.query ?? "").slice(0, 60)
+                    : name === "web_fetch"
+                      ? String(args.url ?? "").slice(0, 80)
+                      : name === "code_intelligence"
+                        ? codeTargetSummary.slice(0, 60)
+                        : name === "browser_automate"
+                          ? String(args.url ?? args.selector ?? (args.ref !== undefined ? `#${args.ref}` : "")).slice(0, 80)
+                          : `${String(args.serverId ?? "")}:${String(args.toolName ?? "")}`;
 
   const browserRisk: ToolCallRecord["riskLevel"] =
     actionTag === "snapshot" || actionTag === "close"

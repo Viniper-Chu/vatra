@@ -293,6 +293,7 @@ export function executeShellCommandInWorkspace(
     let tailBuf = "";
     let totalBytes = 0;
     let settled = false;
+    let exitDrainTimer: ReturnType<typeof setTimeout> | null = null;
 
     const appendChunk = (text: string) => {
       if (!text) return;
@@ -318,6 +319,20 @@ export function executeShellCommandInWorkspace(
       return `${headBuf}\n...[中间省略 ${dropped} 字符输出，以下保留末尾关键日志]...\n${tailBuf}`.trim();
     };
 
+    const settleResult = (code: number | null) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (exitDrainTimer) clearTimeout(exitDrainTimer);
+      signal.removeEventListener("abort", onAbort);
+      const body = formatCapturedOutput() || "（无标准输出）";
+      if (code === 0) {
+        resolveDone({ output: body });
+      } else {
+        resolveDone({ output: `退出码 ${code ?? "null"}：\n${body}`, isError: true });
+      }
+    };
+
     child.stdout?.on("data", (buf: Buffer) => appendChunk(buf.toString("utf8")));
     child.stderr?.on("data", (buf: Buffer) => appendChunk(buf.toString("utf8")));
 
@@ -325,6 +340,9 @@ export function executeShellCommandInWorkspace(
       if (!settled) {
         settled = true;
         clearTimeout(timer);
+        if (exitDrainTimer) clearTimeout(exitDrainTimer);
+        child.stdout?.destroy();
+        child.stderr?.destroy();
         killChildProcessGroup(child.pid);
         resolveDone({ output: "命令已被用户中断。", isError: true });
       }
@@ -334,7 +352,10 @@ export function executeShellCommandInWorkspace(
     const timer = setTimeout(() => {
       if (!settled) {
         settled = true;
+        if (exitDrainTimer) clearTimeout(exitDrainTimer);
         signal.removeEventListener("abort", onAbort);
+        child.stdout?.destroy();
+        child.stderr?.destroy();
         killChildProcessGroup(child.pid);
         const body = formatCapturedOutput();
         resolveDone({
@@ -344,21 +365,22 @@ export function executeShellCommandInWorkspace(
       }
     }, timeoutMs);
 
-    child.on("close", (code) => {
-      clearTimeout(timer);
-      signal.removeEventListener("abort", onAbort);
-      if (settled) return;
-      settled = true;
-      const body = formatCapturedOutput() || "（无标准输出）";
-      if (code === 0) {
-        resolveDone({ output: body });
-      } else {
-        resolveDone({ output: `退出码 ${code ?? "null"}：\n${body}`, isError: true });
-      }
+    child.on("exit", (code) => {
+      if (settled || exitDrainTimer) return;
+      exitDrainTimer = setTimeout(() => {
+        if (settled) return;
+        child.stdout?.destroy();
+        child.stderr?.destroy();
+        settleResult(code);
+      }, 300);
+      exitDrainTimer.unref?.();
     });
+
+    child.on("close", (code) => settleResult(code));
 
     child.on("error", (err) => {
       clearTimeout(timer);
+      if (exitDrainTimer) clearTimeout(exitDrainTimer);
       signal.removeEventListener("abort", onAbort);
       if (settled) return;
       settled = true;

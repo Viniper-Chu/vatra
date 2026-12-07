@@ -50,6 +50,7 @@ interface AnthropicEvent {
     text?: string;
     thinking?: string;
     partial_json?: string;
+    stop_reason?: string | null;
   };
   usage?: {
     input_tokens?: number;
@@ -239,6 +240,7 @@ export const anthropicAdapter: ProtocolAdapter = {
     let outputTokens = 0;
     let cacheReadTokens = 0;
     let cacheCreationTokens = 0;
+    let lastFinishReason: string | null = null;
     const toolAcc = new Map<number, { id: string; name: string; partialJson: string; initialInput?: Record<string, unknown> }>();
 
     for await (const frame of readSseFrames(res.body, signal)) {
@@ -256,11 +258,17 @@ export const anthropicAdapter: ProtocolAdapter = {
         cacheReadTokens = payload.message.usage.cache_read_input_tokens ?? cacheReadTokens;
         cacheCreationTokens = payload.message.usage.cache_creation_input_tokens ?? cacheCreationTokens;
         outputTokens = payload.message.usage.output_tokens ?? outputTokens;
-      } else if (evType === "message_delta" && payload.usage) {
-        inputTokens = payload.usage.input_tokens ?? inputTokens;
-        cacheReadTokens = payload.usage.cache_read_input_tokens ?? cacheReadTokens;
-        cacheCreationTokens = payload.usage.cache_creation_input_tokens ?? cacheCreationTokens;
-        outputTokens = payload.usage.output_tokens ?? outputTokens;
+      } else if (evType === "message_delta") {
+        if (payload.delta?.stop_reason) {
+          lastFinishReason =
+            payload.delta.stop_reason === "max_tokens" ? "length" : payload.delta.stop_reason;
+        }
+        if (payload.usage) {
+          inputTokens = payload.usage.input_tokens ?? inputTokens;
+          cacheReadTokens = payload.usage.cache_read_input_tokens ?? cacheReadTokens;
+          cacheCreationTokens = payload.usage.cache_creation_input_tokens ?? cacheCreationTokens;
+          outputTokens = payload.usage.output_tokens ?? outputTokens;
+        }
       } else if (evType === "content_block_start" && payload.content_block?.type === "tool_use") {
         const idx = payload.index ?? toolAcc.size;
         toolAcc.set(idx, {
@@ -308,7 +316,21 @@ export const anthropicAdapter: ProtocolAdapter = {
         promptMs: null,
         tokensPerSecond: null,
       };
-      yield { type: "usage", usage: turnUsage };
+      yield { type: "usage", usage: turnUsage, finishReason: lastFinishReason };
+    } else if (lastFinishReason) {
+      yield {
+        type: "usage",
+        usage: {
+          inputTokens: 0,
+          outputTokens: 0,
+          reasoningTokens: 0,
+          cacheReadTokens: 0,
+          cacheHitRate: null,
+          promptMs: null,
+          tokensPerSecond: null,
+        },
+        finishReason: lastFinishReason,
+      };
     }
   },
 

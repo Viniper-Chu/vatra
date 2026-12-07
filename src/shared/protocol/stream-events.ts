@@ -207,6 +207,12 @@ export type ChatStreamEvent =
       usage: TurnUsage;
     }
   | {
+      type: "session.compacted";
+      sessionId: string;
+      contextSummary: string;
+      compactedUntilMessageId: string | null;
+    }
+  | {
       type: "run.completed";
       sessionId: string;
       messageId: string;

@@ -6,6 +6,7 @@ export interface SseFrame {
 export async function* readSseFrames(
   body: ReadableStream<Uint8Array>,
   signal: AbortSignal,
+  idleTimeoutMs = 150_000,
 ): AsyncIterable<SseFrame> {
   const reader = body.getReader();
   const decoder = new TextDecoder("utf-8");
@@ -17,6 +18,40 @@ export async function* readSseFrames(
     void reader.cancel().catch(() => {});
   };
   signal.addEventListener("abort", abortListener, { once: true });
+
+  const readNextChunk = (): Promise<ReadableStreamReadResult<Uint8Array>> => {
+    if (!(idleTimeoutMs > 0 && Number.isFinite(idleTimeoutMs))) {
+      return reader.read();
+    }
+    return new Promise<ReadableStreamReadResult<Uint8Array>>((resolve, reject) => {
+      let settled = false;
+      const timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        void reader.cancel().catch(() => {});
+        reject(
+          new Error(
+            `模型流式生成无响应超时（超过 ${Math.max(1, Math.round(idleTimeoutMs / 1000))}s 未收到新数据），已自动解除卡死状态。`,
+          ),
+        );
+      }, idleTimeoutMs);
+      timer.unref?.();
+      reader.read().then(
+        (res) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          resolve(res);
+        },
+        (err) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          reject(err);
+        },
+      );
+    });
+  };
 
   const flush = (): SseFrame | undefined => {
     if (dataLines.length === 0 && !currentEvent) return undefined;
@@ -34,7 +69,10 @@ export async function* readSseFrames(
       if (signal.aborted) {
         throw new DOMException("Aborted", "AbortError");
       }
-      const { value, done } = await reader.read();
+      const { value, done } = await readNextChunk();
+      if (signal.aborted) {
+        throw new DOMException("Aborted", "AbortError");
+      }
       if (done) break;
       buffer += decoder.decode(value, { stream: true });
 
@@ -61,6 +99,9 @@ export async function* readSseFrames(
     }
 
     buffer += decoder.decode();
+    if (signal.aborted) {
+      throw new DOMException("Aborted", "AbortError");
+    }
     if (buffer.trim()) {
       for (const rawLine of buffer.split(/\r?\n/u)) {
         if (!rawLine || rawLine.startsWith(":")) continue;

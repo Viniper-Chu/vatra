@@ -23,12 +23,14 @@ import type { ToolRuntimeHost } from "../tools/tool-runtime-host";
 import { ensureDefaultAgentWorkspace, extractReferencedFiles } from "../workspace-tools";
 import { queryRelevantMemories } from "../memory-store";
 import {
+  autoCompactInFlightTurn,
   compactMessagesInternal,
   microcompactStaleToolOutputs,
 } from "./context-compactor";
 import { executeDualModelTurn } from "./dual-model-turn";
 import { classifyTurnIntent, validateRoutedOutput } from "./intent-router";
-import { estimateMessageContextTokens, estimateTokens } from "./token-estimator";
+import { buildLinearContinuationMessages } from "./step-checklist";
+import { estimateMessageContextTokens, estimateTokens, measureMessageEffectiveTokens } from "./token-estimator";
 import {
   formatConnectionError,
   resolveModelLabel,
@@ -197,10 +199,18 @@ args: {
     localPolicy?.compactionTriggerTokens ?? Math.floor(activeModelTokens * 0.75);
   const microTrigger = Math.min(compactionTrigger, Math.floor(activeModelTokens * 0.70));
   const sysOverheadTokens = estimateTokens(extraSystemPrompt ?? "") + 1200;
-  let estTotalTokens =
-    sysOverheadTokens + compactedHistory.reduce((sum, m) => sum + estimateMessageContextTokens(m), 0);
+  const lastRealUncompactedIn =
+    [...compactedHistory]
+      .reverse()
+      .find((m) => m.role === "assistant" && !m.id.startsWith("ctx_sum_") && (m.usage?.inputTokens ?? 0) > 0)
+      ?.usage?.inputTokens ?? 0;
+  let estTotalTokens = Math.max(
+    sysOverheadTokens + compactedHistory.reduce((sum, m) => sum + estimateMessageContextTokens(m), 0),
+    lastRealUncompactedIn,
+  );
   if (estTotalTokens > microTrigger) {
-    const micro = microcompactStaleToolOutputs(compactedHistory, 2);
+    const assistantTurnCount = compactedHistory.filter((m) => m.role === "assistant").length;
+    const micro = microcompactStaleToolOutputs(compactedHistory, assistantTurnCount <= 1 ? 0 : 1);
     if (micro.compactedTools > 0) {
       for (let i = 0; i < compactedHistory.length; i++) {
         const nextMsg = micro.messages[i];
@@ -209,16 +219,23 @@ args: {
         }
       }
       compactedHistory = micro.messages;
-      estTotalTokens =
-        sysOverheadTokens + compactedHistory.reduce((sum, m) => sum + estimateMessageContextTokens(m), 0);
+      estTotalTokens = Math.max(
+        sysOverheadTokens + compactedHistory.reduce((sum, m) => sum + estimateMessageContextTokens(m), 0),
+        lastRealUncompactedIn,
+      );
     }
   }
-  if (
-    compactedHistory.length > 4 &&
-    estTotalTokens > compactionTrigger
-  ) {
+  if (compactedHistory.length >= 2 && estTotalTokens > compactionTrigger) {
     try {
-      const keepTail = Math.min(4, Math.max(2, compactedHistory.length - 2));
+      const tailCap = Math.floor(activeModelTokens * 0.50);
+      let keepTail = Math.min(3, Math.max(1, compactedHistory.length - 1));
+      while (keepTail > 1) {
+        const tailToks =
+          sysOverheadTokens +
+          compactedHistory.slice(-keepTail).reduce((sum, m) => sum + measureMessageEffectiveTokens(m), 0);
+        if (tailToks <= tailCap) break;
+        keepTail -= 1;
+      }
       const autoRes = await compactMessagesInternal(host.db, {
         sessionId,
         messages: compactedHistory,
@@ -226,8 +243,15 @@ args: {
         connection,
         apiKey,
         modelId,
+        signal: controller.signal,
       });
       if (autoRes.summaryText && autoRes.tailMessages.length > 0) {
+        host.emit({
+          type: "session.compacted",
+          sessionId,
+          contextSummary: autoRes.summaryText,
+          compactedUntilMessageId: autoRes.lastCompactedId,
+        });
         compactedHistory = [
           {
             id: `ctx_sum_${sessionId}`,
@@ -365,6 +389,7 @@ args: {
     let stepReasoning = "";
     let stepText = "";
     let stepUsage: TurnUsage | undefined;
+    let stepFinishReason: string | null = null;
     const incomingToolCalls: Array<{ id: string; name: AgentToolName; argsJson: string }> = [];
 
     const stream = adapter.stream({
@@ -440,10 +465,14 @@ args: {
         incomingToolCalls.push({ id: ev.id, name: ev.name, argsJson: ev.argsJson });
       } else if (ev.type === "usage") {
         stepUsage = ev.usage;
+        if (ev.finishReason) stepFinishReason = ev.finishReason;
       }
     }
 
     closeThinkingSegment();
+    if (controller.signal.aborted) {
+      throw new DOMException("Aborted", "AbortError");
+    }
 
     if (
       incomingToolCalls.length === 0 &&
@@ -531,9 +560,16 @@ args: {
         promptMs: stepUsage?.promptMs ?? null,
         tokensPerSecond: stepUsage?.tokensPerSecond ?? null,
       };
+      assistantMessage.usage = lastUsageSnapshot;
+      host.emit({
+        type: "turn.usage",
+        sessionId,
+        messageId: assistantMessage.id,
+        usage: lastUsageSnapshot,
+      });
     }
 
-    return { stepReasoning, stepText, incomingToolCalls };
+    return { stepReasoning, stepText, incomingToolCalls, stepUsage, finishReason: stepFinishReason };
   };
 
   try {
@@ -580,6 +616,60 @@ args: {
       maybeFlush,
       resetSessionWorkflowToDefault,
       streamOneStep,
+      compactInFlightIfNeeded: async (compactOpts) => {
+        if (compactOpts.compactionsUsed >= 3) {
+          return {
+            compacted: false,
+            nextHistory: compactOpts.workingHistory,
+            nextSegments: compactOpts.continuationSegments,
+          };
+        }
+        const limit =
+          compactOpts.contextLimit ??
+          compactOpts.stepConnection.models.find((m) => m.id === compactOpts.stepModelId)?.contextTokens ??
+          localPolicy?.contextTokens ??
+          65536;
+        const trigger = Math.floor(limit * 0.75);
+        const realIn = compactOpts.stepUsage?.inputTokens ?? 0;
+        const promptPreview = buildLinearContinuationMessages(
+          compactOpts.workingHistory,
+          assistantMessage,
+          compactOpts.continuationSegments,
+        );
+        const promptEst =
+          sysOverheadTokens + promptPreview.reduce((sum, m) => sum + estimateMessageContextTokens(m), 0);
+        const hitLength = compactOpts.finishReason === "length";
+        const nearCap =
+          hitLength ||
+          (realIn > 0 && (realIn >= trigger || limit - realIn < 6000)) ||
+          promptEst >= trigger;
+        if (!nearCap) {
+          return {
+            compacted: false,
+            nextHistory: compactOpts.workingHistory,
+            nextSegments: compactOpts.continuationSegments,
+          };
+        }
+        const keepTailSteps = hitLength && compactOpts.continuationSegments.length <= 2 ? 0 : 2;
+        const res = await autoCompactInFlightTurn({
+          db: host.db,
+          sessionId,
+          workingHistory: compactOpts.workingHistory,
+          continuationSegments: compactOpts.continuationSegments,
+          connection: compactOpts.stepConnection,
+          apiKey: compactOpts.stepApiKey,
+          modelId: compactOpts.stepModelId,
+          taskSteps: assistantMessage.taskSteps,
+          keepTailSteps,
+          signal: controller.signal,
+          emit: (ev) => host.emit(ev),
+        });
+        return {
+          compacted: res.compacted,
+          nextHistory: res.nextHistory,
+          nextSegments: res.nextSegments,
+        };
+      },
       connection,
       apiKey,
       modelId,
@@ -634,31 +724,61 @@ args: {
       });
     }
 
-    // 正常结束时：若是方案自动预填清单或仅剩进行中步骤且无失败项，统一收敛为完成状态
-    const usedExplicitSteps = Boolean(
-      assistantMessage.agentSteps?.some((st) => st.toolCalls.some((tc) => tc.name === "update_steps")),
-    );
-    if (
-      assistantMessage.taskSteps &&
-      assistantMessage.taskSteps.length > 0 &&
-      !assistantMessage.taskSteps.some((s) => s.status === "failed") &&
-      (!usedExplicitSteps
-        ? assistantMessage.taskSteps.some((s) => s.status === "in_progress" || s.status === "pending")
-        : !assistantMessage.taskSteps.some((s) => s.status === "pending") &&
-          assistantMessage.taskSteps.some((s) => s.status === "in_progress"))
-    ) {
-      assistantMessage.taskSteps = assistantMessage.taskSteps.map((s) =>
-        s.status === "in_progress" || (!usedExplicitSteps && s.status === "pending")
-          ? { ...s, status: "done" }
-          : s,
-      );
-      host.emit({
-        type: "steps.updated",
-        sessionId,
-        messageId: assistantMessage.id,
-        steps: assistantMessage.taskSteps,
-      });
-    }
+    const sanitizeFinalMessageStates = (abortedRun: boolean) => {
+      const now = Date.now();
+      let toolsDirty = false;
+      for (const tc of assistantMessage.toolCalls ?? []) {
+        if (tc.status === "running" || tc.status === "awaiting_approval") {
+          tc.status = abortedRun ? "denied" : "error";
+          tc.isError = true;
+          tc.endedAt = tc.endedAt ?? now;
+          toolsDirty = true;
+        }
+      }
+      if (toolsDirty && assistantMessage.agentSteps) {
+        for (const st of assistantMessage.agentSteps) {
+          for (const tc of st.toolCalls) {
+            if (tc.isError === undefined && (tc as { status?: string }).status === "running") {
+              tc.isError = true;
+            }
+          }
+        }
+      }
+      if (assistantMessage.taskSteps && assistantMessage.taskSteps.length > 0) {
+        const usedExplicitSteps = Boolean(
+          assistantMessage.agentSteps?.some((st) => st.toolCalls.some((tc) => tc.name === "update_steps")),
+        );
+        const canPromoteDone =
+          !abortedRun &&
+          !assistantMessage.taskSteps.some((s) => s.status === "failed") &&
+          (!usedExplicitSteps
+            ? assistantMessage.taskSteps.some((s) => s.status === "in_progress" || s.status === "pending")
+            : !assistantMessage.taskSteps.some((s) => s.status === "pending") &&
+              assistantMessage.taskSteps.some((s) => s.status === "in_progress"));
+        let stepsChanged = false;
+        assistantMessage.taskSteps = assistantMessage.taskSteps.map((s) => {
+          if (canPromoteDone && (s.status === "in_progress" || (!usedExplicitSteps && s.status === "pending"))) {
+            stepsChanged = true;
+            return { ...s, status: "done" };
+          }
+          if (!canPromoteDone && s.status === "in_progress") {
+            stepsChanged = true;
+            return { ...s, status: "pending" };
+          }
+          return s;
+        });
+        if (stepsChanged) {
+          host.emit({
+            type: "steps.updated",
+            sessionId,
+            messageId: assistantMessage.id,
+            steps: assistantMessage.taskSteps,
+          });
+        }
+      }
+    };
+
+    sanitizeFinalMessageStates(false);
 
     assistantMessage.status = "completed";
     assistantMessage.updatedAt = Date.now();
@@ -713,6 +833,25 @@ args: {
   } catch (error) {
     closeThinkingSegment();
     const aborted = controller.signal.aborted || (error instanceof Error && error.name === "AbortError");
+    const now = Date.now();
+    for (const tc of assistantMessage.toolCalls ?? []) {
+      if (tc.status === "running" || tc.status === "awaiting_approval") {
+        tc.status = aborted ? "denied" : "error";
+        tc.isError = true;
+        tc.endedAt = tc.endedAt ?? now;
+      }
+    }
+    if (assistantMessage.taskSteps && assistantMessage.taskSteps.some((s) => s.status === "in_progress")) {
+      assistantMessage.taskSteps = assistantMessage.taskSteps.map((s) =>
+        s.status === "in_progress" ? { ...s, status: "pending" } : s,
+      );
+      host.emit({
+        type: "steps.updated",
+        sessionId,
+        messageId: assistantMessage.id,
+        steps: assistantMessage.taskSteps,
+      });
+    }
     if (aborted) {
       assistantMessage.status = "stopped";
       if (activeRun.steerRequested) {
