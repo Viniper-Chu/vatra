@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   baseFileName,
   extractListFilesEntries,
@@ -8,7 +8,7 @@ import {
   safeJsonParseObj,
   shortenDisplayPath,
 } from "../../../shared/path-utils";
-import type { ChatMessage, InteractionTelemetryInput, ToolCallRecord } from "../../../shared/protocol";
+import type { ChatMessage, InteractionTelemetryInput, ThinkingSegment, ToolCallRecord } from "../../../shared/protocol";
 import {
   aggregateDiffStats,
   deriveLiveStreamingVerb,
@@ -19,7 +19,6 @@ import {
 import { renderMarkdownHtml } from "../../lib/markdown";
 import { openContextMenu, type ContextMenuItem } from "../ContextMenu";
 import {
-  AsymmetricInfinityMark,
   ChevronIcon,
   CloseIcon,
   CopyIcon,
@@ -44,7 +43,6 @@ import {
   PlanHandoffsBlock,
   SubagentBoard,
   TaskStepsBlock,
-  useLiveElapsedMs,
 } from "./ToolCallsTimeline";
 import { UnifiedDiffView } from "./UnifiedDiffView";
 
@@ -172,6 +170,165 @@ function segmentToolsChronologically(items: ToolCallRecord[]): ToolRenderSegment
   return out;
 }
 
+const MAX_VISIBLE_THOUGHT_SEGS = 36;
+
+const LiveClockTicker: React.FC<{ startedAt: number }> = React.memo(({ startedAt }) => {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const id = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, [startedAt]);
+  return (
+    <span className="v-live-run-clock v-tabular">
+      {formatClaudeDuration(Math.max(0, now - startedAt))}
+    </span>
+  );
+});
+
+const CompletedThoughtSeg: React.FC<{ segment: ThinkingSegment; showTag: boolean }> = React.memo(
+  ({ segment, showTag }) => {
+    const phaseLabel =
+      segment.phase === "plan" ? "规划思考" : segment.phase === "execute" ? "执行思考" : null;
+    if (!segment.text.trim()) return null;
+    return (
+      <div className="v-dsh-thought-seg">
+        {showTag || phaseLabel || segment.modelLabel ? (
+          <div className="v-dsh-thought-seg-tag v-tabular">
+            {phaseLabel ? <span style={{ color: "var(--accent)", fontWeight: 500 }}>{phaseLabel}</span> : null}
+            {segment.modelLabel ? <span>{segment.modelLabel}</span> : null}
+            {showTag ? <span>第 {segment.index + 1} 段</span> : null}
+          </div>
+        ) : null}
+        <pre className="v-dsh-thought-pre">{segment.text}</pre>
+      </div>
+    );
+  },
+);
+
+const DeepSeekThoughtBox: React.FC<{
+  thinkingSegments: ThinkingSegment[];
+  rawReasoning: string;
+  activeSeg?: ThinkingSegment;
+  isStreaming: boolean;
+  onToggle: (expanded: boolean) => void;
+}> = React.memo(({ thinkingSegments, rawReasoning, activeSeg, isStreaming, onToggle }) => {
+  const [collapsed, setCollapsed] = useState(false);
+  const [showAllSegs, setShowAllSegs] = useState(false);
+  const viewportRef = useRef<HTMLDivElement>(null);
+  const pinnedBottomRef = useRef(true);
+
+  const nonEmptySegs = useMemo(
+    () => thinkingSegments.filter((s) => s.text.trim().length > 0),
+    [thinkingSegments],
+  );
+  const hiddenSegCount =
+    !showAllSegs && nonEmptySegs.length > MAX_VISIBLE_THOUGHT_SEGS
+      ? nonEmptySegs.length - MAX_VISIBLE_THOUGHT_SEGS
+      : 0;
+  const visibleSegs =
+    hiddenSegCount > 0 ? nonEmptySegs.slice(-MAX_VISIBLE_THOUGHT_SEGS) : nonEmptySegs;
+  const totalTokens = useMemo(
+    () => nonEmptySegs.reduce((sum, s) => sum + (s.tokens || 0), 0),
+    [nonEmptySegs],
+  );
+  const activeTextLen = activeSeg?.text.length ?? 0;
+
+  useEffect(() => {
+    if (collapsed || !isStreaming || !activeSeg || !pinnedBottomRef.current) return;
+    const el = viewportRef.current;
+    if (!el) return;
+    el.scrollTop = el.scrollHeight;
+  }, [collapsed, isStreaming, activeSeg, nonEmptySegs.length, activeTextLen]);
+
+  if (nonEmptySegs.length === 0 && !rawReasoning) return null;
+
+  return (
+    <div className="v-dsh-thought-card">
+      <button
+        type="button"
+        className="v-dsh-thought-head"
+        aria-expanded={!collapsed}
+        onClick={() => {
+          const nextCollapsed = !collapsed;
+          setCollapsed(nextCollapsed);
+          onToggle(!nextCollapsed);
+        }}
+      >
+        <span
+          className="v-stream-lead-dot"
+          data-tone={activeSeg ? "live" : "thought"}
+          aria-hidden="true"
+        />
+        <span>{activeSeg ? "正在深度思考" : "深度思考"}</span>
+        {nonEmptySegs.length > 1 ? (
+          <span className="v-dsh-thought-meta v-tabular">共 {nonEmptySegs.length} 段</span>
+        ) : null}
+        {totalTokens > 0 ? (
+          <span className="v-dsh-thought-meta v-tabular">{totalTokens} tokens</span>
+        ) : null}
+        <span className="v-link-affordance">
+          <ChevronIcon size={11} rotated={!collapsed} />
+        </span>
+      </button>
+
+      {!collapsed ? (
+        <div
+          ref={viewportRef}
+          className="v-dsh-thought-viewport v-scroll"
+          onScroll={() => {
+            const el = viewportRef.current;
+            if (!el) return;
+            pinnedBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 32;
+          }}
+        >
+          {hiddenSegCount > 0 ? (
+            <button
+              type="button"
+              className="v-dsh-earlier-btn v-tabular"
+              onClick={() => setShowAllSegs(true)}
+            >
+              展开更早 {hiddenSegCount} 段思考
+            </button>
+          ) : null}
+
+          {visibleSegs.length > 0 ? (
+            visibleSegs.map((seg) =>
+              seg.endedAt == null && isStreaming ? (
+                <div key={seg.index} className="v-dsh-thought-seg">
+                  <pre className="v-dsh-thought-pre">
+                    {seg.text}
+                    <span className="v-stream-cursor" aria-hidden="true" />
+                  </pre>
+                </div>
+              ) : (
+                <CompletedThoughtSeg
+                  key={seg.index}
+                  segment={seg}
+                  showTag={nonEmptySegs.length > 1}
+                />
+              ),
+            )
+          ) : (
+            <pre className="v-dsh-thought-pre">{rawReasoning}</pre>
+          )}
+        </div>
+      ) : null}
+    </div>
+  );
+});
+
+const ProcessNarrationItem: React.FC<{ text: string; workspaceDir?: string | null }> = React.memo(
+  ({ text, workspaceDir }) => {
+    const html = useMemo(() => renderMarkdownHtml(text, { workspaceDir }), [text, workspaceDir]);
+    return (
+      <div className="v-process-narration-row">
+        <span className="v-stream-lead-dot" data-tone="narration" aria-hidden="true" />
+        <div className="v-prose v-process-narration" dangerouslySetInnerHTML={{ __html: html }} />
+      </div>
+    );
+  },
+);
+
 export const InterleavedTurnStream: React.FC<InterleavedTurnStreamProps> = ({
   message,
   workspaceDir,
@@ -183,7 +340,6 @@ export const InterleavedTurnStream: React.FC<InterleavedTurnStreamProps> = ({
   onRecordTelemetry,
   onSelectSession,
 }) => {
-  const [thoughtOpen, setThoughtOpen] = useState(false);
   const [expandedToolIds, setExpandedToolIds] = useState<Record<string, boolean>>({});
   const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({});
   const [expandedRollups, setExpandedRollups] = useState<Record<string, boolean>>({});
@@ -191,25 +347,16 @@ export const InterleavedTurnStream: React.FC<InterleavedTurnStreamProps> = ({
   const isStreaming = message.status === "streaming";
   const thinkingSegments = message.thinkingSegments;
   const activeSeg = isStreaming ? thinkingSegments.find((s) => !s.endedAt) : undefined;
-  const liveWallMs = useLiveElapsedMs(isStreaming ? message.createdAt : null);
-
-  const thinkingText = useMemo(() => {
-    const segText = thinkingSegments.map((s) => s.text).filter(Boolean).join("\n\n").trim();
-    if (segText) return segText;
-    return (message.reasoningRaw ?? "").trim();
-  }, [thinkingSegments, message.reasoningRaw]);
+  const rawReasoning = (message.reasoningRaw ?? "").trim();
 
   const diffTotals = useMemo(
     () => aggregateDiffStats(message.toolCalls ?? []),
     [message.toolCalls],
   );
   const liveVerb = useMemo(() => deriveLiveStreamingVerb(message), [message]);
-  const liveClock = formatClaudeDuration(liveWallMs ?? 1000);
 
   const headerLabel = useMemo(() => {
-    if (isStreaming) {
-      return `${liveVerb} ${liveClock}`;
-    }
+    if (isStreaming) return liveVerb;
     const wallMs = Math.max(0, message.updatedAt - message.createdAt);
     const thoughtMs = thinkingSegments.reduce(
       (sum, seg) =>
@@ -222,21 +369,18 @@ export const InterleavedTurnStream: React.FC<InterleavedTurnStreamProps> = ({
   }, [
     isStreaming,
     liveVerb,
-    liveClock,
     message.updatedAt,
     message.createdAt,
     message.status,
     thinkingSegments,
   ]);
 
-  const toggleThought = () => {
-    const next = !thoughtOpen;
-    setThoughtOpen(next);
+  const handleToggleThoughtTelemetry = (expanded: boolean) => {
     onRecordTelemetry?.({
       eventType: "thinking_toggle",
       sessionId: message.sessionId,
       messageId: message.id,
-      detail: { expanded: next },
+      detail: { expanded },
     });
   };
 
@@ -720,6 +864,11 @@ export const InterleavedTurnStream: React.FC<InterleavedTurnStreamProps> = ({
           aria-expanded={open}
           onClick={() => setExpandedRollups((prev) => ({ ...prev, [blkKey]: !open }))}
         >
+          <span
+            className="v-stream-lead-dot"
+            data-tone={summary.running ? "live" : summary.failedCount > 0 ? "error" : "action"}
+            aria-hidden="true"
+          />
           <span className={summary.running ? "v-shimmer-text" : undefined}>{summary.text}</span>
           {summary.added > 0 || summary.removed > 0 ? (
             <span className="v-rollup-diff v-tabular">
@@ -739,63 +888,44 @@ export const InterleavedTurnStream: React.FC<InterleavedTurnStreamProps> = ({
   const hasContent = userImageCount > 0 || split.hasProcessContent;
   if (!hasContent) return null;
 
-  const hasStepOrTaskBlocks =
-    split.interleavedSteps.length > 0 ||
-    split.trailingToolCalls.length > 0 ||
-    (message.taskSteps?.length ?? 0) > 0 ||
-    (message.planHandoffs?.length ?? 0) > 0 ||
-    (message.subagentRuns?.length ?? 0) > 0;
-  const thoughtExpandedInDrawer = !hasStepOrTaskBlocks || Boolean(activeSeg) || thoughtOpen;
+  const taskSteps = message.taskSteps ?? [];
+  const doneStepsCount = taskSteps.filter((s) => s.status === "done" || s.status === "skipped").length;
+  const activeTaskStep = taskSteps.find((s) => s.status === "in_progress");
+  const runningHeaderTitle = activeTaskStep
+    ? `${liveVerb} — ${activeTaskStep.title} (${doneStepsCount}/${taskSteps.length})`
+    : liveVerb;
 
   const processBodyNode = (
     <div className="v-turn-process-body" data-live={isStreaming ? "true" : "false"}>
       {userImageCount > 0 ? (
-        <div className="v-claude-static-line">已读取 {userImageCount} 张图像</div>
+        <div className="v-claude-static-line" style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+          <span className="v-stream-lead-dot" data-tone="thought" aria-hidden="true" />
+          <span>已读取 {userImageCount} 张图像</span>
+        </div>
       ) : null}
 
       <PlanHandoffsBlock handoffs={message.planHandoffs ?? []} isStreaming={isStreaming} />
 
-      {thinkingText ? (
-        hasStepOrTaskBlocks ? (
-          <div className="v-process-thought-card">
-            <button
-              type="button"
-              className="v-ghost-btn v-thinking-toggle"
-              aria-expanded={thoughtExpandedInDrawer}
-              onClick={toggleThought}
-            >
-              {activeSeg ? <AsymmetricInfinityMark size={12} active /> : null}
-              <span>{activeSeg ? "正在思考过程" : "思考过程"}</span>
-              <ChevronIcon size={11} rotated={thoughtExpandedInDrawer} />
-            </button>
-            {thoughtExpandedInDrawer ? (
-              <div
-                className="v-process-thought-body"
-                dangerouslySetInnerHTML={{
-                  __html: renderMarkdownHtml(thinkingText, { workspaceDir }),
-                }}
-              />
-            ) : null}
-          </div>
-        ) : (
-          <div
-            className="v-process-thought-body"
-            dangerouslySetInnerHTML={{
-              __html: renderMarkdownHtml(thinkingText, { workspaceDir }),
-            }}
-          />
-        )
-      ) : null}
+      <DeepSeekThoughtBox
+        thinkingSegments={thinkingSegments}
+        rawReasoning={rawReasoning}
+        activeSeg={activeSeg}
+        isStreaming={isStreaming}
+        onToggle={handleToggleThoughtTelemetry}
+      />
+
+      <TaskStepsBlock
+        steps={taskSteps}
+        planRevisions={message.patternTrace?.planRevisions}
+        isStreaming={isStreaming}
+        createdAt={message.createdAt}
+        updatedAt={message.updatedAt}
+        hideElapsed
+      />
 
       {processBlocks.map((blk) =>
         blk.kind === "narration" ? (
-          <div
-            key={blk.key}
-            className="v-prose v-process-narration"
-            dangerouslySetInnerHTML={{
-              __html: renderMarkdownHtml(blk.text, { workspaceDir }),
-            }}
-          />
+          <ProcessNarrationItem key={blk.key} text={blk.text} workspaceDir={workspaceDir} />
         ) : (
           renderClaudeToolRollup(blk.items, blk.key)
         ),
@@ -806,17 +936,13 @@ export const InterleavedTurnStream: React.FC<InterleavedTurnStreamProps> = ({
         multiAgent={message.patternTrace?.multiAgent}
         isStreaming={isStreaming}
       />
-
-      <TaskStepsBlock
-        steps={message.taskSteps ?? []}
-        planRevisions={message.patternTrace?.planRevisions}
-        isStreaming={isStreaming}
-        createdAt={message.createdAt}
-        updatedAt={message.updatedAt}
-        hideElapsed
-      />
     </div>
   );
+
+  const completedDotTone =
+    message.status === "stopped" || message.status === "error" || message.status === "interrupted"
+      ? "muted"
+      : "done";
 
   return (
     <div
@@ -824,43 +950,52 @@ export const InterleavedTurnStream: React.FC<InterleavedTurnStreamProps> = ({
       data-open={processOpen ? "true" : "false"}
       data-streaming={isStreaming ? "true" : "false"}
     >
-      {!isStreaming ? (
-        <>
-          <button
-            type="button"
-            className="v-ghost-btn v-process-toggle v-claude-collapse-toggle v-tabular"
-            aria-expanded={processOpen}
-            title={processOpen ? "收起思考与执行过程" : "展开查看思考与执行过程"}
-            onClick={onToggleProcess}
-          >
-            <span>{headerLabel}</span>
-            {diffTotals.added > 0 || diffTotals.removed > 0 ? (
-              <span className="v-rollup-diff">
-                {diffTotals.added > 0 ? <span className="v-diff-add">+{diffTotals.added}</span> : null}
-                {diffTotals.removed > 0 ? <span className="v-diff-del">-{diffTotals.removed}</span> : null}
-              </span>
-            ) : null}
-            <ChevronIcon size={11} rotated={processOpen} />
-          </button>
-          {processOpen ? processBodyNode : null}
-        </>
+      {isStreaming ? (
+        <button
+          type="button"
+          className="v-live-run-header v-tabular"
+          aria-expanded={processOpen}
+          title={processOpen ? "收起实时过程" : "展开查看实时过程"}
+          onClick={onToggleProcess}
+        >
+          <span className="v-live-red-dot" aria-hidden="true" />
+          <span className="v-live-run-title">{runningHeaderTitle}</span>
+          <LiveClockTicker startedAt={message.createdAt} />
+          {diffTotals.added > 0 || diffTotals.removed > 0 ? (
+            <span className="v-rollup-diff">
+              {diffTotals.added > 0 ? <span className="v-diff-add">+{diffTotals.added}</span> : null}
+              {diffTotals.removed > 0 ? <span className="v-diff-del">-{diffTotals.removed}</span> : null}
+            </span>
+          ) : null}
+          <ChevronIcon size={11} rotated={processOpen} />
+        </button>
       ) : (
-        <>
-          {processOpen ? processBodyNode : null}
-          <button
-            type="button"
-            className="v-ghost-btn v-claude-live-ticker v-tabular"
-            aria-expanded={processOpen}
-            title={processOpen ? "收起实时过程" : "展开查看实时过程"}
-            onClick={onToggleProcess}
-          >
-            <AsymmetricInfinityMark size={13} active />
-            <span className="v-shimmer-text">{liveVerb}</span>
-            <span>{liveClock}</span>
+        <button
+          type="button"
+          className="v-ghost-btn v-process-toggle v-claude-collapse-toggle v-tabular"
+          aria-expanded={processOpen}
+          title={processOpen ? "收起思考与执行过程" : "展开查看思考与执行过程"}
+          onClick={onToggleProcess}
+        >
+          <span className="v-stream-lead-dot" data-tone={completedDotTone} aria-hidden="true" />
+          <span>{headerLabel}</span>
+          {taskSteps.length > 0 ? (
+            <span className="v-process-step-count v-tabular">
+              {doneStepsCount}/{taskSteps.length} 步
+            </span>
+          ) : null}
+          {diffTotals.added > 0 || diffTotals.removed > 0 ? (
+            <span className="v-rollup-diff">
+              {diffTotals.added > 0 ? <span className="v-diff-add">+{diffTotals.added}</span> : null}
+              {diffTotals.removed > 0 ? <span className="v-diff-del">-{diffTotals.removed}</span> : null}
+            </span>
+          ) : null}
+          <span className="v-link-affordance">
             <ChevronIcon size={11} rotated={processOpen} />
-          </button>
-        </>
+          </span>
+        </button>
       )}
+      {processOpen ? processBodyNode : null}
     </div>
   );
 };

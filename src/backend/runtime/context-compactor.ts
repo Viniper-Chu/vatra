@@ -75,6 +75,87 @@ export function compactInFlightSteps(
   return { compactedTools, compactedReasoning };
 }
 
+/**
+ * 面向 continuationSegments 的前缀稳态水位批压缩：
+ * 当累计负载未跨越 watermarkChars 时完全保持历史步骤不可变，守护 KV 缓存前缀命中；
+ * 一旦越线，仅对较早的非活跃克隆步骤执行一次性截断降载，绝不篡改 stepsSoFar 原始轨迹。
+ */
+export function compactContinuationSegmentsBatch(
+  segments: LinearContinuationSegment[],
+  opts?: {
+    keepRecentSteps?: number;
+    watermarkChars?: number;
+    maxOutputChars?: number;
+  },
+): { compacted: boolean; compactedTools: number; compactedReasoning: number } {
+  const keepRecentSteps = opts?.keepRecentSteps ?? 6;
+  const watermarkChars = opts?.watermarkChars ?? 48_000;
+  const maxOutputChars = opts?.maxOutputChars ?? 1400;
+
+  const agentStepIndices: number[] = [];
+  let totalChars = 0;
+  for (let i = 0; i < segments.length; i++) {
+    const seg = segments[i]!;
+    if (seg.kind !== "agent_step") continue;
+    agentStepIndices.push(i);
+    if (seg.step.reasoning) totalChars += seg.step.reasoning.length;
+    if (seg.step.content) totalChars += seg.step.content.length;
+    for (const tc of seg.step.toolCalls ?? []) {
+      if (typeof tc.output === "string") totalChars += tc.output.length;
+    }
+  }
+
+  if (agentStepIndices.length <= keepRecentSteps + 2 || totalChars <= watermarkChars) {
+    return { compacted: false, compactedTools: 0, compactedReasoning: 0 };
+  }
+
+  const cutoffPos = agentStepIndices.length - keepRecentSteps;
+  const deepPos = agentStepIndices.length > 24 ? agentStepIndices.length - 24 : -1;
+  let compactedTools = 0;
+  let compactedReasoning = 0;
+
+  for (let pos = 0; pos < cutoffPos; pos++) {
+    const segIdx = agentStepIndices[pos]!;
+    const seg = segments[segIdx]!;
+    if (seg.kind !== "agent_step") continue;
+    const orig = seg.step;
+    const isDeepOld = pos < deepPos;
+    const limit = isDeepOld ? 560 : maxOutputChars;
+
+    const stripReasoning = Boolean(orig.reasoning);
+    let toolsChanged = false;
+    const nextCalls = orig.toolCalls.map((tc) => {
+      if (typeof tc.output !== "string" || tc.output.length <= limit) {
+        return tc;
+      }
+      toolsChanged = true;
+      compactedTools += 1;
+      const nextOut = isDeepOld
+        ? `${tc.output.slice(0, 320)}\n...[极早步骤输出已二次摘要，省去 ${tc.output.length - 480} 字符]...\n${tc.output.slice(-160)}`
+        : `${tc.output.slice(0, 700)}\n...[早先步骤输出已批压缩，省去 ${tc.output.length - 1150} 字符；如需重查可按行号 read_file]...\n${tc.output.slice(-450)}`;
+      return { ...tc, output: nextOut };
+    });
+
+    if (stripReasoning) compactedReasoning += 1;
+    if (stripReasoning || toolsChanged) {
+      segments[segIdx] = {
+        kind: "agent_step",
+        step: {
+          ...orig,
+          ...(stripReasoning ? { reasoning: "" } : {}),
+          toolCalls: nextCalls,
+        },
+      };
+    }
+  }
+
+  return {
+    compacted: compactedTools > 0 || compactedReasoning > 0,
+    compactedTools,
+    compactedReasoning,
+  };
+}
+
 export function microcompactStaleToolOutputs(
   messages: ChatMessage[],
   keepRecentAssistantTurns = 2,

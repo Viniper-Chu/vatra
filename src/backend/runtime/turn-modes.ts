@@ -18,7 +18,7 @@ import {
   UPDATE_STEPS_TOOL_DEF,
   WORKSPACE_TOOL_DEFS,
 } from "../workspace-tools";
-import { compactInFlightSteps } from "./context-compactor";
+import { compactContinuationSegmentsBatch } from "./context-compactor";
 import { ToolLoopGuard } from "./loop-guard";
 import {
   deriveAutoTitle,
@@ -27,12 +27,15 @@ import {
 import {
   buildIncompleteStepsNudgePrompt,
   buildLinearContinuationMessages,
+  EMPTY_AFTER_REASONING_NUDGE_PROMPT,
   extractInitialStepsFromPlanText,
   FORCED_STEP_LIMIT_NOTICE,
   MID_ACTION_TRANSITION_NUDGE_PROMPT,
   runIncomingToolBatch,
+  shouldNudgeEmptyAfterReasoning,
   shouldNudgeIncompleteSteps,
   shouldNudgeMidActionTransition,
+  TRUNCATED_TOOL_CALL_NUDGE_PROMPT,
   type LinearContinuationSegment,
 } from "./step-checklist";
 
@@ -166,6 +169,16 @@ async function runLinearReActLoop(
           continue;
         }
       }
+      if (finishReason === "truncated_tool_call" && !isForcedSummary && transitionNudges < 3) {
+        transitionNudges += 1;
+        continuationSegments.push({
+          kind: "nudge_exchange",
+          assistantText: stepText,
+          userNudge: TRUNCATED_TOOL_CALL_NUDGE_PROMPT,
+        });
+        maybeFlush(true);
+        continue;
+      }
       const hasRemainingPending =
         opts.enableStepNudge &&
         shouldNudgeIncompleteSteps({
@@ -176,6 +189,7 @@ async function runLinearReActLoop(
           hasPendingInteraction:
             ctx.pendingApprovals.has(sessionId) || ctx.pendingQuestions.has(sessionId),
           forceCheckSteps: Boolean(ctx.inheritedPendingSteps),
+          stepText,
         });
       if (hasRemainingPending && assistantMessage.taskSteps) {
         incompleteStepNudges += 1;
@@ -203,6 +217,26 @@ async function runLinearReActLoop(
           kind: "nudge_exchange",
           assistantText: stepText,
           userNudge: MID_ACTION_TRANSITION_NUDGE_PROMPT,
+        });
+        maybeFlush(true);
+        continue;
+      }
+      if (
+        opts.enableStepNudge &&
+        shouldNudgeEmptyAfterReasoning({
+          isForcedSummary,
+          nudgesUsed: transitionNudges,
+          stepText,
+          stepReasoning,
+          hasPendingInteraction:
+            ctx.pendingApprovals.has(sessionId) || ctx.pendingQuestions.has(sessionId),
+        })
+      ) {
+        transitionNudges += 1;
+        continuationSegments.push({
+          kind: "nudge_exchange",
+          assistantText: stepText,
+          userNudge: EMPTY_AFTER_REASONING_NUDGE_PROMPT,
         });
         maybeFlush(true);
         continue;
@@ -253,8 +287,8 @@ async function runLinearReActLoop(
     stepsSoFar.push(nextAgentStep);
     incompleteStepNudges = 0;
     transitionNudges = 0;
-    compactInFlightSteps(stepsSoFar);
     continuationSegments.push({ kind: "agent_step", step: nextAgentStep });
+    compactContinuationSegmentsBatch(continuationSegments);
     if (ctx.compactInFlightIfNeeded) {
       const cRes = await ctx.compactInFlightIfNeeded({
         workingHistory,
@@ -480,8 +514,8 @@ export async function executeWorkflowOrSingleTurn(
         toolCalls: stepToolResults,
       };
       stepsSoFar.push(nextPlanStep);
-      compactInFlightSteps(stepsSoFar);
       planSegments.push({ kind: "agent_step", step: nextPlanStep });
+      compactContinuationSegmentsBatch(planSegments);
       if (ctx.compactInFlightIfNeeded && !exitCall && !publishedPlan) {
         const cRes = await ctx.compactInFlightIfNeeded({
           workingHistory: planHistory,
@@ -661,8 +695,8 @@ export async function executeWorkflowOrSingleTurn(
         toolCalls: stepToolResults,
       };
       stepsSoFar.push(nextGrillStep);
-      compactInFlightSteps(stepsSoFar);
       grillSegments.push({ kind: "agent_step", step: nextGrillStep });
+      compactContinuationSegmentsBatch(grillSegments);
       if (ctx.compactInFlightIfNeeded) {
         const cRes = await ctx.compactInFlightIfNeeded({
           workingHistory: grillHistory,
@@ -854,8 +888,8 @@ export async function executeWorkflowOrSingleTurn(
           toolCalls: stepToolResults,
         };
         stepsSoFar.push(nextGoalStep);
-        compactInFlightSteps(stepsSoFar);
         goalSegments.push({ kind: "agent_step", step: nextGoalStep });
+        compactContinuationSegmentsBatch(goalSegments);
         if (ctx.compactInFlightIfNeeded) {
           const cRes = await ctx.compactInFlightIfNeeded({
             workingHistory: goalHistory,

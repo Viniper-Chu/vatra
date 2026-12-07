@@ -1,39 +1,143 @@
-/* Step 3: 交错过程流、Shell 卡片、行内 +/- Diff、底部审查汇总卡与体验诊断 */
+/* Step 3: 交错过程流、DSH 限高滚动思考窗、运行态红抬头、语义色彩与底部审查卡 */
 
-/* Claude 式无框过程流 + Codex 式完成后顶部一键折叠 */
+/* Claude 式无框过程流 + 运行态暖红抬头 + Codex 式完成后顶部一键折叠 */
 .v-turn-process {
   display: flex;
   flex-direction: column;
   gap: 6px;
 }
 
+.v-stream-lead-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  flex-shrink: 0;
+  background: var(--text-muted);
+  opacity: 0.65;
+}
+.v-stream-lead-dot[data-tone="live"] {
+  background: var(--live-red);
+  opacity: 1;
+  box-shadow: 0 0 0 2.5px var(--live-red-soft);
+}
+.v-stream-lead-dot[data-tone="action"] {
+  background: var(--link-blue);
+  opacity: 0.9;
+}
+.v-stream-lead-dot[data-tone="thought"] {
+  background: var(--accent);
+  opacity: 0.72;
+}
+.v-stream-lead-dot[data-tone="narration"] {
+  background: var(--text-muted);
+  opacity: 0.5;
+}
+.v-stream-lead-dot[data-tone="done"] {
+  background: var(--success);
+  opacity: 0.92;
+}
+.v-stream-lead-dot[data-tone="error"] {
+  background: var(--danger);
+  opacity: 0.96;
+}
+.v-stream-lead-dot[data-tone="muted"] {
+  background: var(--text-muted);
+  opacity: 0.55;
+}
+
+.v-link-affordance {
+  display: inline-flex;
+  align-items: center;
+  color: var(--link-blue);
+  flex-shrink: 0;
+}
+
+.v-live-run-header {
+  appearance: none;
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  max-width: 100%;
+  padding: 4px 10px;
+  margin-left: -4px;
+  border-radius: 9px;
+  background: var(--live-red-soft);
+  border: 1px solid var(--live-red-border);
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--live-red);
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+.v-live-run-header:hover {
+  background: rgba(217, 63, 52, 0.14);
+}
+html[data-resolved-theme="dark"] .v-live-run-header:hover {
+  background: rgba(255, 107, 96, 0.20);
+}
+.v-live-red-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--live-red);
+  box-shadow: 0 0 0 3px var(--live-red-soft);
+  flex-shrink: 0;
+  animation: v-live-red-pulse 1.8s ease-in-out infinite;
+}
+@keyframes v-live-red-pulse {
+  0%, 100% {
+    box-shadow: 0 0 0 2px var(--live-red-soft);
+    opacity: 0.92;
+  }
+  50% {
+    box-shadow: 0 0 0 4.5px var(--live-red-soft);
+    opacity: 1;
+  }
+}
+.v-live-run-title {
+  font-weight: 600;
+  color: var(--live-red);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.v-live-run-clock {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--live-red);
+  opacity: 0.88;
+  flex-shrink: 0;
+}
+
 .v-process-toggle {
   align-self: flex-start;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 7px;
+  max-width: 100%;
   padding: 3px 9px;
   margin-left: -9px;
-  border-radius: 7px;
+  border-radius: 8px;
   font-size: 13px;
   font-weight: 450;
-  color: var(--text-muted);
+  color: var(--text-secondary);
   transition: color 140ms ease, background-color 140ms ease;
 }
 
 .v-process-toggle:hover {
-  color: var(--text-primary);
-  background: var(--bg-hover);
+  color: var(--link-blue);
+  background: var(--link-blue-soft);
 }
 
-.v-process-live-hint {
-  max-width: 340px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 12px;
-  font-weight: 400;
+.v-process-step-count {
+  font-size: 11.5px;
+  font-weight: 500;
   color: var(--text-muted);
+  padding: 0 5px;
+  border-radius: 5px;
+  background: var(--bg-segment);
 }
 
 .v-turn-process-body {
@@ -42,32 +146,117 @@
   border-left: none;
   display: flex;
   flex-direction: column;
-  gap: 9px;
+  gap: 8px;
 }
 
-.v-process-thought-card {
+/* DSH (DeepSeek) 风格默认展开 + 限高可滚轮思考窗口 */
+.v-dsh-thought-card {
   display: flex;
   flex-direction: column;
   gap: 5px;
 }
 
-.v-process-thought-body {
-  font-size: calc(var(--chat-prose-size) * 0.92);
-  line-height: 1.58;
+.v-dsh-thought-head {
+  appearance: none;
+  border: none;
+  background: transparent;
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 2px 8px 2px 5px;
+  margin-left: -5px;
+  border-radius: 7px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: background-color 130ms ease, color 130ms ease;
+}
+.v-dsh-thought-head:hover {
+  background: var(--link-blue-soft);
+  color: var(--link-blue);
+}
+.v-dsh-thought-meta {
+  font-size: 11.5px;
+  font-weight: 400;
   color: var(--text-muted);
+}
+
+.v-dsh-thought-viewport {
+  max-height: 156px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 8px 12px;
+  border-radius: 9px;
+  border: 1px solid var(--border-hairline);
+  border-left: 2px solid var(--border-stream-glass);
+  background: var(--bg-tool-card);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.v-dsh-thought-seg {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.v-dsh-thought-seg-tag {
+  font-size: 11px;
+  color: var(--text-muted);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.v-dsh-thought-pre {
+  margin: 0;
+  font-family: inherit;
+  font-size: calc(var(--chat-prose-size) * 0.89);
+  line-height: 1.56;
+  color: var(--text-secondary);
+  white-space: pre-wrap;
   word-break: break-word;
 }
 
-.v-process-thought-body > *:first-child { margin-top: 0; }
-.v-process-thought-body > *:last-child { margin-bottom: 0; }
+.v-dsh-earlier-btn {
+  appearance: none;
+  border: none;
+  background: transparent;
+  align-self: flex-start;
+  padding: 1px 6px;
+  margin-left: -6px;
+  border-radius: 5px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--link-blue);
+  cursor: pointer;
+}
+.v-dsh-earlier-btn:hover {
+  background: var(--link-blue-soft);
+  color: var(--link-blue-hover);
+}
+
+.v-process-narration-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+.v-process-narration-row > .v-stream-lead-dot {
+  margin-top: 8px;
+}
 
 .v-process-narration {
+  flex: 1 1 auto;
+  min-width: 0;
   font-size: calc(var(--chat-prose-size) * 0.94);
   line-height: 1.62;
   color: var(--text-secondary);
 }
 
-/* Claude Code 式无框无图标单行动作聚合（默认紧凑一行，点击沿细线展开明细） */
+/* Claude Code 式无框单行可点击动作聚合（前置语义圆点 + 交互亮蓝 + 行内红绿 Diff 胶囊） */
 .v-claude-rollup {
   display: flex;
   flex-direction: column;
@@ -81,15 +270,15 @@
   align-self: flex-start;
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 7px;
   max-width: 100%;
-  padding: 2px 7px;
-  margin-left: -7px;
-  border-radius: 6px;
+  padding: 2.5px 8px 2.5px 5px;
+  margin-left: -5px;
+  border-radius: 7px;
   font-size: 13px;
   line-height: 1.48;
-  font-weight: 400;
-  color: var(--text-muted);
+  font-weight: 450;
+  color: var(--link-blue);
   cursor: pointer;
   text-align: left;
   transition: color 140ms ease, background-color 140ms ease;
@@ -97,32 +286,57 @@
 
 .v-claude-rollup-head:hover,
 .v-claude-rollup[data-expanded="true"] > .v-claude-rollup-head {
-  color: var(--text-primary);
-  background: var(--bg-hover);
+  color: var(--link-blue-hover);
+  background: var(--link-blue-soft);
 }
 
 .v-claude-rollup[data-failed="true"] > .v-claude-rollup-head {
-  color: var(--text-secondary);
+  color: var(--danger);
 }
 
 .v-claude-rollup-head svg {
-  opacity: 0.6;
+  opacity: 0.78;
+  color: var(--link-blue);
   flex-shrink: 0;
   transition: transform 130ms ease, opacity 130ms ease;
 }
 
 .v-claude-rollup-head:hover svg,
 .v-claude-rollup[data-expanded="true"] > .v-claude-rollup-head svg {
-  opacity: 0.95;
+  opacity: 1;
 }
 
 .v-rollup-diff {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  font-size: 12.5px;
-  font-weight: 500;
+  gap: 4px;
+  font-size: 11.5px;
+  font-weight: 600;
   margin-left: 2px;
+  flex-shrink: 0;
+}
+
+.v-diff-add,
+.v-diff-del {
+  display: inline-flex;
+  align-items: center;
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  font-variant-numeric: tabular-nums;
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 0.5px 5.5px;
+  border-radius: 5px;
+  line-height: 1.4;
+}
+
+.v-diff-add {
+  background: var(--diff-add-bg);
+  color: var(--diff-add-fg);
+}
+
+.v-diff-del {
+  background: var(--diff-del-bg);
+  color: var(--diff-del-fg);
 }
 
 .v-claude-rollup-detail {
@@ -135,24 +349,6 @@
   font-size: 13px;
   color: var(--text-muted);
   padding: 2px 0;
-}
-
-.v-claude-live-ticker {
-  align-self: flex-start;
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  padding: 3px 8px;
-  margin: 2px 0 0 -8px;
-  border-radius: 7px;
-  font-size: 13px;
-  font-weight: 450;
-  color: var(--text-muted);
-}
-
-.v-claude-live-ticker:hover {
-  color: var(--text-primary);
-  background: var(--bg-hover);
 }
 
 .v-process-exec-box {
@@ -476,19 +672,19 @@ html[data-resolved-theme="dark"] .v-shell-card[data-expanded="true"] {
   background: transparent;
   padding: 1px 4px;
   border-radius: 5px;
-  color: var(--text-primary);
-  font-weight: 500;
+  color: var(--link-blue);
+  font-weight: 520;
   font-size: 12.5px;
   cursor: pointer;
   text-decoration: underline;
-  text-decoration-color: rgba(128, 128, 128, 0.35);
+  text-decoration-color: rgba(27, 100, 218, 0.35);
   text-underline-offset: 2px;
 }
 
 .v-trace-file-btn:hover {
-  background: var(--bg-hover);
-  color: var(--accent);
-  text-decoration-color: var(--accent);
+  background: var(--link-blue-soft);
+  color: var(--link-blue-hover);
+  text-decoration-color: var(--link-blue-hover);
 }
 
 .v-trace-jump-btn {

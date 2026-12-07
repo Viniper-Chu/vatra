@@ -121,7 +121,7 @@ export const TopbarWorkspaceControl: React.FC<TopbarWorkspaceControlProps> = ({
       onClick={() => void onOpenWorkspaceMenu()}
     >
       {inSandbox ? <GitBranchSandboxIcon size={13} /> : <FolderIcon size={13} />}
-      <span>
+      <span className="v-workspace-pill-label">
         {inSandbox
           ? "安全副本沙盒中"
           : effectiveWorkspaceDir

@@ -16,7 +16,7 @@ import {
   UPDATE_STEPS_TOOL_DEF,
   WORKSPACE_TOOL_DEFS,
 } from "../workspace-tools";
-import { compactInFlightSteps } from "./context-compactor";
+import { compactContinuationSegmentsBatch } from "./context-compactor";
 import { ToolLoopGuard } from "./loop-guard";
 import {
   resolveModelLabel,
@@ -25,11 +25,14 @@ import {
 import {
   buildIncompleteStepsNudgePrompt,
   buildLinearContinuationMessages,
+  EMPTY_AFTER_REASONING_NUDGE_PROMPT,
   extractInitialStepsFromPlanText,
   MID_ACTION_TRANSITION_NUDGE_PROMPT,
   runIncomingToolBatch,
+  shouldNudgeEmptyAfterReasoning,
   shouldNudgeIncompleteSteps,
   shouldNudgeMidActionTransition,
+  TRUNCATED_TOOL_CALL_NUDGE_PROMPT,
   type LinearContinuationSegment,
 } from "./step-checklist";
 
@@ -205,8 +208,8 @@ export async function executeDualModelTurn(ctx: TurnModeRuntimeContext): Promise
           toolCalls: stepToolResults,
         };
         planStepsSoFar.push(nextPlanStep);
-        compactInFlightSteps(planStepsSoFar);
         planSegments.push({ kind: "agent_step", step: nextPlanStep });
+        compactContinuationSegmentsBatch(planSegments);
         if (ctx.compactInFlightIfNeeded && !exitCall) {
           const cRes = await ctx.compactInFlightIfNeeded({
             workingHistory: planHistory,
@@ -392,6 +395,16 @@ export async function executeDualModelTurn(ctx: TurnModeRuntimeContext): Promise
             continue;
           }
         }
+        if (finishReason === "truncated_tool_call" && execTransitionNudges < 3) {
+          execTransitionNudges += 1;
+          execContinuationSegments.push({
+            kind: "nudge_exchange",
+            assistantText: stepText,
+            userNudge: TRUNCATED_TOOL_CALL_NUDGE_PROMPT,
+          });
+          maybeFlush(true);
+          continue;
+        }
         const hasRemainingPending = shouldNudgeIncompleteSteps({
           isForcedSummary: false,
           stepsSoFar: execStepsSoFar,
@@ -400,6 +413,7 @@ export async function executeDualModelTurn(ctx: TurnModeRuntimeContext): Promise
           hasPendingInteraction:
             ctx.pendingApprovals.has(sessionId) || ctx.pendingQuestions.has(sessionId),
           forceCheckSteps: Boolean(ctx.inheritedPendingSteps),
+          stepText,
         });
         if (hasRemainingPending && assistantMessage.taskSteps) {
           execIncompleteNudges += 1;
@@ -426,6 +440,25 @@ export async function executeDualModelTurn(ctx: TurnModeRuntimeContext): Promise
             kind: "nudge_exchange",
             assistantText: stepText,
             userNudge: MID_ACTION_TRANSITION_NUDGE_PROMPT,
+          });
+          maybeFlush(true);
+          continue;
+        }
+        if (
+          shouldNudgeEmptyAfterReasoning({
+            isForcedSummary: false,
+            nudgesUsed: execTransitionNudges,
+            stepText,
+            stepReasoning,
+            hasPendingInteraction:
+              ctx.pendingApprovals.has(sessionId) || ctx.pendingQuestions.has(sessionId),
+          })
+        ) {
+          execTransitionNudges += 1;
+          execContinuationSegments.push({
+            kind: "nudge_exchange",
+            assistantText: stepText,
+            userNudge: EMPTY_AFTER_REASONING_NUDGE_PROMPT,
           });
           maybeFlush(true);
           continue;
@@ -476,8 +509,8 @@ export async function executeDualModelTurn(ctx: TurnModeRuntimeContext): Promise
       execStepsSoFar.push(nextExecStep);
       execIncompleteNudges = 0;
       execTransitionNudges = 0;
-      compactInFlightSteps(execStepsSoFar);
       execContinuationSegments.push({ kind: "agent_step", step: nextExecStep });
+      compactContinuationSegmentsBatch(execContinuationSegments);
       if (ctx.compactInFlightIfNeeded) {
         const cRes = await ctx.compactInFlightIfNeeded({
           workingHistory: execHistory,

@@ -1,6 +1,6 @@
 {
   "name": "vatra",
-  "version": "0.0.3",
+  "version": "0.0.4",
   "private": true,
   "description": "Vatra — minimalist desktop math & agent workspace",
   "main": "dist/main/main.js",

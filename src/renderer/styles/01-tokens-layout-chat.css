@@ -35,6 +35,16 @@ html[data-resolved-theme="light"] {
   --danger-soft: rgba(220, 38, 38, 0.09);
   --success: #15803D;
   --success-soft: rgba(21, 128, 61, 0.09);
+  --live-red: #D93F34;
+  --live-red-soft: rgba(217, 63, 52, 0.085);
+  --live-red-border: rgba(217, 63, 52, 0.24);
+  --link-blue: #1B64DA;
+  --link-blue-hover: #134BA8;
+  --link-blue-soft: rgba(27, 100, 218, 0.085);
+  --diff-add-fg: #15803D;
+  --diff-add-bg: rgba(21, 128, 61, 0.10);
+  --diff-del-fg: #DC2626;
+  --diff-del-bg: rgba(220, 38, 38, 0.10);
   --shadow-composer: 0 1px 3px rgba(15, 23, 42, 0.04), 0 10px 28px -6px rgba(15, 23, 42, 0.07);
   --shadow-popover: 0 2px 8px rgba(15, 23, 42, 0.08), 0 22px 54px -8px rgba(15, 23, 42, 0.18);
   --shadow-segment: 0 1px 2px rgba(15, 23, 42, 0.07), 0 1px 4px rgba(15, 23, 42, 0.04);
@@ -90,6 +100,16 @@ html[data-resolved-theme="dark"] {
   --danger-soft: rgba(248, 113, 113, 0.13);
   --success: #4ADE80;
   --success-soft: rgba(74, 222, 128, 0.12);
+  --live-red: #FF6B60;
+  --live-red-soft: rgba(255, 107, 96, 0.13);
+  --live-red-border: rgba(255, 107, 96, 0.28);
+  --link-blue: #6EA6FF;
+  --link-blue-hover: #96BFFF;
+  --link-blue-soft: rgba(110, 166, 255, 0.13);
+  --diff-add-fg: #4ADE80;
+  --diff-add-bg: rgba(74, 222, 128, 0.13);
+  --diff-del-fg: #F87171;
+  --diff-del-bg: rgba(248, 113, 113, 0.14);
   --shadow-composer: 0 2px 6px rgba(0, 0, 0, 0.28), 0 12px 32px -6px rgba(0, 0, 0, 0.44);
   --shadow-popover: 0 4px 12px rgba(0, 0, 0, 0.36), 0 24px 60px -8px rgba(0, 0, 0, 0.62);
   --shadow-segment: 0 1px 3px rgba(0, 0, 0, 0.32), 0 1px 1px rgba(255, 255, 255, 0.04) inset;
@@ -447,7 +467,8 @@ body[data-col-resizing="true"] * {
   display: flex;
   align-items: center;
   gap: 6px;
-  flex-shrink: 0;
+  min-width: 0;
+  flex-shrink: 1;
 }
 .v-topbar[data-sidebar-collapsed="true"] {
   padding-left: 82px;
@@ -798,6 +819,14 @@ body[data-col-resizing="true"] * {
   font-size: 12.5px;
   font-weight: 500;
   color: var(--text-secondary);
+  max-width: 210px;
+  min-width: 0;
+}
+.v-model-trigger-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .v-model-effort-tag {
   padding: 1px 6px;
@@ -1237,6 +1266,7 @@ body[data-col-resizing="true"] * {
     transform: none !important;
   }
   .v-dot-pulse,
+  .v-live-red-dot,
   .v-step-dash-active,
   .v-voice-rec-dot,
   .v-voice-spinner {

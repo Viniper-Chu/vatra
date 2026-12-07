@@ -809,7 +809,7 @@ export const Composer: React.FC<ComposerProps> = ({
                     title={currentStatus?.message}
                   />
                 ) : null}
-                <span>
+                <span className="v-model-trigger-name">
                   {activeCombo
                     ? activeCombo.name
                     : currentModel?.label ?? currentModel?.id ?? "未选择模型"}

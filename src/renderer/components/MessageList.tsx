@@ -728,6 +728,8 @@ const AssistantMessageItem: React.FC<{
   );
 };
 
+const MemoAssistantMessageItem = React.memo(AssistantMessageItem);
+
 export const MessageList: React.FC<MessageListProps> = ({
   messages,
   branchByMessageId,
@@ -992,7 +994,7 @@ export const MessageList: React.FC<MessageListProps> = ({
                 onQuoteSelection={onQuoteSelection}
               />
             ) : (
-                <AssistantMessageItem
+                <MemoAssistantMessageItem
                 key={msg.id}
                 message={msg}
                 userImageCount={

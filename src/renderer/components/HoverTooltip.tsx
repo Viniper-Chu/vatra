@@ -40,13 +40,15 @@ export const GlobalTooltipLayer: React.FC = () => {
     };
 
     const extractPayload = (target: HTMLElement): TooltipPayload | null => {
+      const hadExplicitTip = target.hasAttribute("data-tip");
       // 将原生 title 统一升级接管为 data-tip，避免原生慢速黄框叠加
-      if (target.hasAttribute("title") && !target.hasAttribute("data-tip")) {
+      if (target.hasAttribute("title") && !hadExplicitTip) {
         const rawTitle = target.getAttribute("title")?.trim() ?? "";
         target.removeAttribute("title");
         if (rawTitle) {
           const lines = rawTitle.split(/\r?\n/u).map((l) => l.trim()).filter(Boolean);
           target.setAttribute("data-tip", lines[0] ?? rawTitle);
+          target.setAttribute("data-tip-auto", "1");
           if (lines.length > 1 && !target.hasAttribute("data-tip-sub")) {
             target.setAttribute("data-tip-sub", lines.slice(1).join("\n"));
           }
@@ -63,6 +65,15 @@ export const GlobalTooltipLayer: React.FC = () => {
       if (!text) return null;
       const kbd = target.getAttribute("data-kbd")?.trim() || undefined;
       const sub = target.getAttribute("data-tip-sub")?.trim() || undefined;
+      if (
+        (!hadExplicitTip || target.getAttribute("data-tip-auto") === "1") &&
+        target.offsetWidth > 260 &&
+        target.scrollWidth <= target.clientWidth + 1 &&
+        !kbd &&
+        !sub
+      ) {
+        return null;
+      }
       const explicitPos = target.getAttribute("data-tip-pos")?.trim();
       const preferredPlace =
         explicitPos === "right" ||
@@ -132,6 +143,8 @@ export const GlobalTooltipLayer: React.FC = () => {
     document.addEventListener("mouseout", onMouseOut, true);
     window.addEventListener("mousedown", hide, true);
     window.addEventListener("scroll", hide, true);
+    window.addEventListener("wheel", hide, { passive: true, capture: true });
+    window.addEventListener("resize", hide);
     window.addEventListener("blur", hide);
     window.addEventListener("keydown", onKeyDown);
 
@@ -141,6 +154,8 @@ export const GlobalTooltipLayer: React.FC = () => {
       document.removeEventListener("mouseout", onMouseOut, true);
       window.removeEventListener("mousedown", hide, true);
       window.removeEventListener("scroll", hide, true);
+      window.removeEventListener("wheel", hide, true);
+      window.removeEventListener("resize", hide);
       window.removeEventListener("blur", hide);
       window.removeEventListener("keydown", onKeyDown);
     };
@@ -203,6 +218,7 @@ export const GlobalTooltipLayer: React.FC = () => {
         left: coords ? coords.left : Math.max(8, Math.round(anchorRect.right + 8)),
         top: coords ? coords.top : Math.max(8, Math.round(anchorRect.top)),
         visibility: coords ? "visible" : "hidden",
+        pointerEvents: "none",
       }}
     >
       <div className="v-hover-tooltip-row">

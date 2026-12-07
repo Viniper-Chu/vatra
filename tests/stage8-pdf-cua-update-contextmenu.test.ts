@@ -255,14 +255,14 @@ test("4. GitHub Release 更新检测、干跑安装演练与会话 Markdown 导�
     res.writeHead(200, { "Content-Type": "application/json" });
     res.end(
       JSON.stringify({
-        tag_name: "v0.0.4",
-        name: "Vatra v0.0.4",
+        tag_name: "v0.0.5",
+        name: "Vatra v0.0.5",
         body: "测试更新说明：优化右键菜单与更新动画。",
-        html_url: "https://github.com/Viniper-Chu/vatra/releases/tag/v0.0.4",
+        html_url: "https://github.com/Viniper-Chu/vatra/releases/tag/v0.0.5",
         assets: [
           {
-            name: "Vatra-0.0.4-mac-arm64.zip",
-            browser_download_url: "https://example.com/Vatra-0.0.4-mac-arm64.zip",
+            name: "Vatra-0.0.5-mac-arm64.zip",
+            browser_download_url: "https://example.com/Vatra-0.0.5-mac-arm64.zip",
           },
         ],
       }),
@@ -277,8 +277,8 @@ test("4. GitHub Release 更新检测、干跑安装演练与会话 Markdown 导�
     const upAvailable = await dispatchRpc(ctx, "app.checkUpdate", { apiBaseUrl });
     assert.equal(upAvailable.hasUpdate, true);
     assert.equal(upAvailable.currentVersion, VATRA_APP_VERSION);
-    assert.equal(upAvailable.latestVersion, "0.0.4");
-    assert.equal(upAvailable.downloadUrl, "https://example.com/Vatra-0.0.4-mac-arm64.zip");
+    assert.equal(upAvailable.latestVersion, "0.0.5");
+    assert.equal(upAvailable.downloadUrl, "https://example.com/Vatra-0.0.5-mac-arm64.zip");
 
     returnNotFound = true;
     const noRel = await dispatchRpc(ctx, "app.checkUpdate", { apiBaseUrl });

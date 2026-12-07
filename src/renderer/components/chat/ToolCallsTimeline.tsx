@@ -731,6 +731,25 @@ export const ToolCallsBlock: React.FC<{
   );
 };
 
+function formatCrossStepDependencies(
+  dependsOn: string[] | undefined,
+  stepIdx: number,
+  allSteps: TaskStepItem[],
+): string | null {
+  if (!dependsOn || dependsOn.length === 0) return null;
+  const resolved = dependsOn.map((depId) => {
+    const idx = allSteps.findIndex((s) => s.id === depId);
+    if (idx >= 0) return { label: `#${idx + 1}`, targetNum: idx + 1 };
+    const m = /(?:step_|s)(\d+)$/iu.exec(depId.trim());
+    if (m) return { label: `#${m[1]}`, targetNum: Number(m[1]) };
+    return { label: depId, targetNum: -1 };
+  });
+  if (resolved.length === 1 && resolved[0]!.targetNum === stepIdx) {
+    return null;
+  }
+  return `前置 ${resolved.map((r) => r.label).join(", ")}`;
+}
+
 export const TaskStepsBlock: React.FC<{
   steps: TaskStepItem[];
   planRevisions?: Array<{ revision: number; reason: string; updatedAt: number }>;
@@ -739,42 +758,93 @@ export const TaskStepsBlock: React.FC<{
   updatedAt: number;
   hideElapsed?: boolean;
 }> = ({ steps, isStreaming }) => {
+  const [collapsed, setCollapsed] = useState(false);
   if (!steps || steps.length === 0) return null;
+
+  const doneCount = steps.filter((s) => s.status === "done" || s.status === "skipped").length;
+  const failedCount = steps.filter((s) => s.status === "failed").length;
+  const allDone = doneCount === steps.length && failedCount === 0;
+  const activeStep = steps.find((s) => s.status === "in_progress") ?? steps.find((s) => s.status === "pending");
+  const pct = Math.max(0, Math.min(100, Math.round((doneCount / steps.length) * 100)));
 
   return (
     <div className="v-steps-block v-steps-claude-list">
-      {steps.map((step) => (
-        <div
-          key={step.id}
-          className="v-steps-claude-row"
-          data-status={step.status}
-          data-tip={step.note ? `${step.title} (${step.note})` : step.title}
-        >
-          <span className="v-steps-icon" aria-hidden="true">
-            {step.status === "done" ? (
-              <StepCheckIcon size={13} />
-            ) : step.status === "in_progress" ? (
-              <StepDashedCircleIcon
-                size={13}
-                className={isStreaming ? "v-step-dash-active" : undefined}
-              />
-            ) : step.status === "failed" ? (
-              <StepFailedCircleIcon size={13} />
-            ) : step.status === "skipped" ? (
-              <span className="v-step-skip-dot" />
-            ) : (
-              <StepDashedCircleIcon size={13} />
-            )}
+      <button
+        type="button"
+        className="v-steps-collapse-head"
+        aria-expanded={!collapsed}
+        data-running={isStreaming && !allDone ? "true" : "false"}
+        data-done={allDone ? "true" : "false"}
+        data-failed={failedCount > 0 ? "true" : "false"}
+        onClick={() => setCollapsed((v) => !v)}
+      >
+        <span className="v-steps-icon" aria-hidden="true">
+          {failedCount > 0 ? (
+            <StepFailedCircleIcon size={13} />
+          ) : allDone ? (
+            <StepCheckIcon size={13} />
+          ) : (
+            <StepDashedCircleIcon
+              size={13}
+              className={isStreaming ? "v-step-dash-active" : undefined}
+            />
+          )}
+        </span>
+        <span className="v-steps-collapse-title">执行规划</span>
+        <span className="v-steps-progress-pill v-tabular">
+          {doneCount}/{steps.length}
+        </span>
+        <span className="v-steps-mini-bar" aria-hidden="true">
+          <span className="v-steps-mini-fill" style={{ width: `${pct}%` }} />
+        </span>
+        {collapsed ? (
+          <span className="v-steps-collapsed-current">
+            {failedCount > 0
+              ? "存在未通过步骤"
+              : allDone
+                ? "全部步骤已完成"
+                : activeStep
+                  ? `正在进行：${activeStep.title}`
+                  : "待继续推进"}
           </span>
-          <span className="v-steps-title-wrap">
-            <span className="v-steps-title">{step.title}</span>
-            {step.dependsOn?.length ? (
-              <span className="v-steps-deps v-tabular">依赖 {step.dependsOn.join(", ")}</span>
-            ) : null}
-            {step.note ? <span className="v-steps-note">{step.note}</span> : null}
-          </span>
+        ) : null}
+        <span className="v-link-affordance">
+          <ChevronIcon size={11} rotated={!collapsed} />
+        </span>
+      </button>
+
+      {!collapsed ? (
+        <div className="v-steps-panel">
+          {steps.map((step, idx) => {
+            const depsText = formatCrossStepDependencies(step.dependsOn, idx, steps);
+            return (
+              <div key={step.id} className="v-steps-claude-row" data-status={step.status}>
+                <span className="v-steps-icon" aria-hidden="true">
+                  {step.status === "done" ? (
+                    <StepCheckIcon size={13} />
+                  ) : step.status === "in_progress" ? (
+                    <StepDashedCircleIcon
+                      size={13}
+                      className={isStreaming ? "v-step-dash-active" : undefined}
+                    />
+                  ) : step.status === "failed" ? (
+                    <StepFailedCircleIcon size={13} />
+                  ) : step.status === "skipped" ? (
+                    <span className="v-step-skip-dot" />
+                  ) : (
+                    <StepDashedCircleIcon size={13} />
+                  )}
+                </span>
+                <span className="v-steps-title-wrap">
+                  <span className="v-steps-title">{step.title}</span>
+                  {depsText ? <span className="v-steps-deps v-tabular">{depsText}</span> : null}
+                  {step.note ? <span className="v-steps-note">{step.note}</span> : null}
+                </span>
+              </div>
+            );
+          })}
         </div>
-      ))}
+      ) : null}
     </div>
   );
 };

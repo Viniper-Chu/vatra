@@ -46,7 +46,7 @@ const protocolSrc = existsSync(join(rootDir, "src", "shared", "protocol", "domai
   ? readFileSync(join(rootDir, "src", "shared", "protocol", "domain-types.ts"), "utf8")
   : readFileSync(join(rootDir, "src", "shared", "protocol.ts"), "utf8");
 const verMatch = /VATRA_APP_VERSION\s*=\s*"([^"]+)"/u.exec(protocolSrc);
-const expectedVersion = "0.0.3";
+const expectedVersion = "0.0.4";
 
 if (String(pkg.version) !== expectedVersion || !verMatch || verMatch[1] !== expectedVersion) {
   throw new Error(
@@ -111,12 +111,10 @@ runOrThrow("/usr/bin/ditto", ["-c", "-k", "--keepParent", manifest.appPath, zipP
 const releaseNotes = [
   `# Vatra v${expectedVersion}`,
   "",
-  "- **模型适配自愈与防死循环守护（Model-Harness Self-Healing）**：新增工具参数 JSON 自动修复与截断拦截诊断、`</tool_call>` XML 兜底提取、云端瞬断重试（`408/429/5xx` 自动退避），以及 `ToolLoopGuard`（重复或连错自动注射自愈提示、拦截原样死循环，写入成功后自动解锁复读），并在 Anthropic/Gemini 补齐 `toolChoice: \"none\"` 硬收尾约束。",
-  "- **超长链路续航、三级容错编辑与 macOS 沙箱命令执行**：将单轮步数预算提升至 `64`（规划 `16`、`/goal` 核验 `5` 轮、子智能体 `12` 步），在 ReAct、`/goal` 与双模型执行链路统一启用滚动微压缩（保留最近 4 步全文）与并发防环路保护；新增行尾空格/CRLF 与块缩进重对齐三级 `edit_file` + 最接近行号提示，Shell 升级头尾截取（6KB+10KB）、进程组超时查杀与可选 `sandbox-exec` 工作区写隔离（`sandbox: true`）。",
-  "- **深层代码智能 `code_intelligence` 与内置无头 Chrome CDP 引擎 `browser_automate`**：支持并发只读工具安全批量执行（单轮上限 6 路）、文件路径字典序互斥锁；新增单次大纲定位（`outline`）、并发切片读取（`batch_read`）、并发多路检索（`batch_search`）与失败整批零落盘回滚的原子跨文件编辑（`multi_edit`）；内置无头 Chrome DevTools 协议控制（页面导航、带 `ref` 编号快照、点击、输入、按键、脚本求值、控制台报错捕获与全页截图预览）。",
-  "- **流式输出与时间线细节打磨**：统一 `/goal` 与双模型多步空文本换行防重复拼接；在 `InterleavedTurnStream` 与 `ToolCallsTimeline` 补全 `code_intelligence`（含行级 `+N -M` 变更展开）、`browser_automate`（截图直击预览）与 `job_list`/`job_output` 图标与归类渲染。",
-  "- **暖棉白底干蜡笔 V 品牌图标热修**：桌面超椭圆图标（Vatra.icns）与界面徽标同步升级为暖棉白底、深靛松青至陶橙奶油黄渐变带单缕余韵飞白的干油画棒手绘风格。",
-  "- **Ghost 工具流界面、单轮中途自动压缩与防卡死看门狗热修**：工具轨迹流隐藏内部编排工具与原始枚举名，`read_file` 点击直跳右侧预览不再把带行号全文或绝对路径错误倾倒进对话画布，`list_files` 折叠展示相对路径摘要；终端命令与探索组改为悬浮/展开时才显框并移除已完成命令逐条耗时胶囊；支持长任务单轮中途（>=75% 窗口或 `finish_reason=length`）及双消息重度会话自动上下文压缩并实时同步右下角上下文环；新增 SSE 流空闲超时、HTTP 响应头超时、子进程后台句柄排空及非流式残留 `in_progress` 状态自愈。",
+  "- **DSH（DeepSeek）式公开限高滚动思考窗与性能修复**：思考过程默认不隐藏，直接展示在 `max-height: 156px` 的滚轮自滚动面板内（超长历史分段 Memo 缓存、智能跟滚不抢滚动条）；并将流式计时器下沉至 `LiveClockTicker` 独立 `1000ms` 叶子组件，消除主流程每 120ms 全树重渲染导致的高 CPU 卡顿。",
+  "- **Antigravity + Claude Code 可收缩前置规划卡与过程结构**：将分步规划卡上移至思考框与执行动作流之间、支持一键折叠为单行进度胶囊（含进度条与当前活动步骤），自动换行显示完整标题并过滤冗余相邻步骤 `前置` 依赖标签。",
+  "- **直观语义色彩与响应式防重叠布局**：新增运行态暖红呼吸抬头（`.v-live-run-header`）、纵向语义圆点（`.v-stream-lead-dot`）、可点击亮蓝指示（`--link-blue`）与绿红代码变更 `+/-` 胶囊（`.v-diff-add` / `.v-diff-del`）；对话区域引入 CSS `@container chat-stage` 容器查询，将轮次导航圆点移至右侧留白并在窄窗口/分栏下自动隐藏，修复悬浮气泡遮挡及顶栏/输入栏按钮挤压问题。",
+  "- **长程执行前缀稳态批压缩与 Qwen4 工具自愈**：新增 `compactContinuationSegmentsBatch` 迟滞水位批压缩，守护 KV 缓存前缀命中并保护原始轨迹零篡改；扩展含列表项长过渡文本、单思考空输出、`in_progress` 未收口续推与 Qwen4 `<function=><parameter=>` 原生 XML 工具兜底及半截 `<tool_call>` 截断自愈。",
   "",
   "### 安装说明（Apple Silicon macOS）",
   `下载 \`${zipName}\` 解压后将 \`Vatra.app\` 拖入 \`/Applications\` 即可使用；支持本机 \`Qwen4 35B A3B\`（\`127.0.0.1:18080\`）及 DeepSeek / OpenAI / Anthropic / Gemini / 火山方舟。`,

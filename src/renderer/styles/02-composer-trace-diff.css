@@ -297,15 +297,19 @@ html[data-resolved-theme="dark"] .v-level-slider::-webkit-slider-runnable-track 
   position: relative;
   display: flex;
   flex-direction: column;
+  container-type: inline-size;
+  container-name: chat-stage;
 }
 .v-turn-rail {
   position: absolute;
-  left: 10px;
+  right: 12px;
+  left: auto;
   top: 50%;
   transform: translateY(-50%);
   z-index: 15;
   display: flex;
   flex-direction: column;
+  align-items: flex-end;
   gap: 6px;
   padding: 6px 2px;
 }
@@ -318,6 +322,7 @@ html[data-resolved-theme="dark"] .v-level-slider::-webkit-slider-runnable-track 
   background: transparent;
   display: flex;
   align-items: center;
+  justify-content: flex-end;
   cursor: pointer;
 }
 .v-turn-dot {
@@ -331,21 +336,22 @@ html[data-resolved-theme="dark"] .v-level-slider::-webkit-slider-runnable-track 
 }
 .v-turn-tick:hover .v-turn-dot {
   transform: scale(1.38);
-  opacity: 0.9;
-  background: var(--text-secondary);
+  opacity: 0.92;
+  background: var(--link-blue);
 }
 .v-turn-tick[data-active="true"] .v-turn-dot {
   width: 7px;
   height: 7px;
   opacity: 1;
-  background: var(--accent);
-  box-shadow: 0 0 0 3px var(--accent-soft);
+  background: var(--link-blue);
+  box-shadow: 0 0 0 3px var(--link-blue-soft);
 }
 .v-turn-tooltip {
   position: absolute;
-  left: 26px;
+  right: 26px;
+  left: auto;
   top: 50%;
-  transform: translateY(-50%) translateX(-4px);
+  transform: translateY(-50%) translateX(4px);
   opacity: 0;
   pointer-events: none;
   padding: 4px 9px;
@@ -364,7 +370,12 @@ html[data-resolved-theme="dark"] .v-level-slider::-webkit-slider-runnable-track 
   opacity: 1;
   transform: translateY(-50%) translateX(0);
 }
-@media (max-width: 820px) {
+@container chat-stage (max-width: 860px) {
+  .v-turn-rail {
+    display: none;
+  }
+}
+@media (max-width: 920px) {
   .v-turn-rail {
     display: none;
   }
@@ -626,6 +637,15 @@ html[data-resolved-theme="dark"] .v-level-slider::-webkit-slider-runnable-track 
   border-radius: 9px;
   font-size: 12px;
   color: var(--text-secondary);
+  max-width: 196px;
+  min-width: 0;
+}
+.v-workspace-pill-label {
+  min-width: 0;
+  max-width: 146px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .v-workspace-pill[data-sandbox="true"] {
   background: var(--accent-soft);

@@ -545,8 +545,57 @@ args: {
     ) {
       const allowedNames = new Set(stepTools.map((t) => t.name));
       const matchedBlocks: string[] = [];
+      const parseQwenXmlToolCall = (inner: string): { name: string; argsJson: string } | null => {
+        const fnMatch = /<function=([A-Za-z0-9_.-]+)>([\s\S]*?)<\/function>/iu.exec(inner);
+        if (!fnMatch) return null;
+        const fnName = fnMatch[1]?.trim() ?? "";
+        if (!fnName || !allowedNames.has(fnName as AgentToolName)) return null;
+        const fnBody = fnMatch[2] ?? "";
+        const toolSchemaProps = (stepTools.find((t) => t.name === fnName)?.inputSchema?.properties ??
+          {}) as Record<string, { type?: string }>;
+        const argsObj: Record<string, unknown> = {};
+        for (const pMatch of fnBody.matchAll(/<parameter=([A-Za-z0-9_.-]+)>([\s\S]*?)<\/parameter>/giu)) {
+          const pName = pMatch[1]?.trim() ?? "";
+          if (!pName) continue;
+          let pValRaw = pMatch[2] ?? "";
+          if (pValRaw.startsWith("\r\n")) pValRaw = pValRaw.slice(2);
+          else if (pValRaw.startsWith("\n")) pValRaw = pValRaw.slice(1);
+          if (pValRaw.endsWith("\r\n")) pValRaw = pValRaw.slice(0, -2);
+          else if (pValRaw.endsWith("\n")) pValRaw = pValRaw.slice(0, -1);
+          const expectedType = toolSchemaProps[pName]?.type;
+          const trimmedVal = pValRaw.trim();
+          if (expectedType === "number" || expectedType === "integer") {
+            const num = Number(trimmedVal);
+            argsObj[pName] = trimmedVal && Number.isFinite(num) ? num : pValRaw;
+          } else if (expectedType === "boolean") {
+            if (trimmedVal === "true") argsObj[pName] = true;
+            else if (trimmedVal === "false") argsObj[pName] = false;
+            else argsObj[pName] = pValRaw;
+          } else if (expectedType === "array" || expectedType === "object") {
+            try {
+              argsObj[pName] = JSON.parse(trimmedVal);
+            } catch {
+              argsObj[pName] = pValRaw;
+            }
+          } else {
+            argsObj[pName] = pValRaw;
+          }
+        }
+        return { name: fnName, argsJson: JSON.stringify(argsObj) };
+      };
+
       for (const m of stepText.matchAll(/<tool_call>\s*([\s\S]*?)\s*<\/tool_call>/giu)) {
         const inner = m[1]?.trim() ?? "";
+        const qwenParsed = parseQwenXmlToolCall(inner);
+        if (qwenParsed) {
+          incomingToolCalls.push({
+            id: `xml_call_${incomingToolCalls.length + 1}_${randomUUID().slice(0, 6)}`,
+            name: qwenParsed.name as AgentToolName,
+            argsJson: qwenParsed.argsJson,
+          });
+          matchedBlocks.push(m[0]);
+          continue;
+        }
         const parsedBlock = repairAndParseToolArgs(inner);
         if (!parsedBlock.ok) continue;
         const rawToolName = String(parsedBlock.value.name ?? parsedBlock.value.tool ?? "").trim();
@@ -571,18 +620,29 @@ args: {
         });
         matchedBlocks.push(m[0]);
       }
+
+      const prevStepText = stepText;
+      let cleanedStepText = stepText;
       if (matchedBlocks.length > 0) {
-        const prevStepText = stepText;
-        let cleanedStepText = stepText;
         for (const blk of matchedBlocks) {
           cleanedStepText = cleanedStepText.replace(blk, "");
         }
+      }
+      const unclosedMatch = /<tool_call>[\s\S]*$/iu.exec(cleanedStepText);
+      const hadUnclosedXmlToolCall = Boolean(unclosedMatch && incomingToolCalls.length === 0);
+      if (unclosedMatch) {
+        cleanedStepText = cleanedStepText.slice(0, unclosedMatch.index);
+      }
+      if (matchedBlocks.length > 0 || unclosedMatch) {
         cleanedStepText = cleanedStepText.replace(/\n{3,}/gu, "\n\n").trim();
         if (assistantMessage.content.endsWith(prevStepText)) {
           const prefix = assistantMessage.content.slice(0, assistantMessage.content.length - prevStepText.length);
           assistantMessage.content = cleanedStepText ? `${prefix}${cleanedStepText}` : prefix.replace(/\s+$/u, "");
         }
         stepText = cleanedStepText;
+      }
+      if (hadUnclosedXmlToolCall && stepFinishReason !== "length") {
+        stepFinishReason = "truncated_tool_call";
       }
     }
 

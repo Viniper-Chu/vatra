@@ -284,16 +284,20 @@ export function buildLinearContinuationMessages(
 export const MID_ACTION_TRANSITION_NUDGE_PROMPT =
   "[系统执行续推] 你刚说明了下一步操作但未发出工具调用，请直接调用相应工具继续执行；全部步骤与核验完成后再输出最终结果。";
 
+export const EMPTY_AFTER_REASONING_NUDGE_PROMPT =
+  "[系统执行续推] 上一步仅输出了思考过程而未发出工具调用或正式正文。请收敛单步思考篇幅，直接调用所需工具推进当前步骤，或输出最终完整结果。";
+
+export const TRUNCATED_TOOL_CALL_NUDGE_PROMPT =
+  "[系统工具调用截断续推] 上一步发出的工具调用因单步输出过长被截断，未能执行。请精简或分步写入内容后重新发出该工具调用。";
+
 export const FORCED_STEP_LIMIT_NOTICE =
   "[系统步数上限收口] 已达单轮最大工具步数上限，本步已关闭工具调用。请勿再宣布下一步工具操作，直接汇总当前已完成成果、生成文件路径与剩余待办事项。";
 
 export function looksLikeMidActionTransition(stepText: string): boolean {
   const trimmed = (stepText ?? "").trim();
-  if (!trimmed || trimmed.length > 480) return false;
-  if (/[?？]$/u.test(trimmed)) return false;
+  if (!trimmed || trimmed.length > 2600) return false;
   if (
-    /^(?:#{1,6}\s|[-*]\s|\d+[.、]\s)/mu.test(trimmed) ||
-    /(?:!\[[^\]]*\]\(|\[[^\]]+\]\([^)]+\)|已完成分步|全部.*已完成|均已.*达成|总结如下|答案如下|最终报告|最终输出)/u.test(
+    /(?:!\[[^\]]*\]\(|\[[^\]]+\]\([^)]+\)|已完成全部|全部步骤已完成|均已达成|最终总结如下|最终答案如下|最终报告|最终输出)/u.test(
       trimmed,
     )
   ) {
@@ -304,18 +308,22 @@ export function looksLikeMidActionTransition(stepText: string): boolean {
     .map((line) => line.trim())
     .filter(Boolean);
   const tail = paragraphs.at(-1) ?? "";
-  if (!tail) return false;
+  if (!tail || /[?？]$/u.test(tail) || /^#{1,6}\s/u.test(tail)) return false;
+
+  if (tail.length <= 220 && /[:：]$/u.test(tail)) {
+    return true;
+  }
 
   if (
-    /(?:^|[。！？；;，,]\s*)(?:(?:现在|接下来|下一步|下面|马上|紧接着)(?:[^。！？\n]{2,95})|(?:首先|随后|顺便)?\s*(?:我将|我先|我来|我会|我们先|将要|准备|开始|先去|先查|先读|先看|先核对|先检索|先导出|先编译|先生成|先补充|先调整|先验证|先测试|先排查|先修复|继续(?:排查|读取|检索|查看|检查|核对|核验|运行|执行|编译|生成|导出|修改|完善|推进|完成))(?:[^。！？\n]{2,95}))[。：:…!！]?$/u.test(
+    /(?:^|[。！？；;，,]\s*)(?:(?:现在|接下来|下一步|下面|马上|紧接着|现需|需把|需先|先确认|先核查|先核验|重写|改用|再补)(?:[^。！？\n]{1,120})|(?:首先|随后|顺便)?\s*(?:我将|我先|我来|我会|我们先|将要|准备|开始|先去|先查|先读|先看|先核对|先检索|先导出|先编译|先生成|先补充|先调整|先验证|先测试|先排查|先修复|继续(?:排查|读取|检索|查看|检查|核对|核验|运行|执行|编译|生成|导出|修改|完善|推进|完成))(?:[^。！？\n]{2,120}))[。：:…!！]?$/u.test(
       tail,
     )
   ) {
     return true;
   }
   return (
-    tail.length <= 140 &&
-    /(?:导出|读取|检索|查找|查看|检查|核对|核验|运行|执行|编译|生成|补充|调整|步骤|清单)[:：]$/u.test(tail)
+    tail.length <= 180 &&
+    /(?:导出|读取|检索|查找|查看|检查|核对|核验|运行|执行|编译|生成|补充|调整|步骤|清单|之前|如下)[:：]$/u.test(tail)
   );
 }
 
@@ -337,6 +345,19 @@ export function shouldNudgeMidActionTransition(opts: {
   return looksLikeMidActionTransition(opts.stepText);
 }
 
+export function shouldNudgeEmptyAfterReasoning(opts: {
+  isForcedSummary: boolean;
+  nudgesUsed: number;
+  stepText: string;
+  stepReasoning: string;
+  hasPendingInteraction: boolean;
+}): boolean {
+  if (opts.isForcedSummary || opts.nudgesUsed >= 3 || opts.hasPendingInteraction) {
+    return false;
+  }
+  return !opts.stepText.trim() && opts.stepReasoning.trim().length > 0;
+}
+
 export function shouldNudgeIncompleteSteps(opts: {
   isForcedSummary: boolean;
   stepsSoFar: AgentStepRecord[];
@@ -344,15 +365,21 @@ export function shouldNudgeIncompleteSteps(opts: {
   taskSteps?: TaskStepItem[];
   hasPendingInteraction: boolean;
   forceCheckSteps?: boolean;
+  stepText?: string;
 }): boolean {
   if (opts.isForcedSummary || opts.nudgesUsed >= 3 || opts.hasPendingInteraction) return false;
   const explicitStepsUsed = opts.stepsSoFar.some((st) =>
     st.toolCalls.some((tc) => tc.name === "update_steps"),
   );
   if (!explicitStepsUsed && !opts.forceCheckSteps) return false;
-  const hasPending = Boolean(opts.taskSteps?.some((s) => s.status === "pending"));
   const hasFailed = Boolean(opts.taskSteps?.some((s) => s.status === "failed"));
-  return hasPending && !hasFailed;
+  if (hasFailed) return false;
+  const hasPending = Boolean(opts.taskSteps?.some((s) => s.status === "pending"));
+  if (hasPending) return true;
+  const hasInProgress = Boolean(opts.taskSteps?.some((s) => s.status === "in_progress"));
+  if (!hasInProgress) return false;
+  const txt = opts.stepText?.trim() ?? "";
+  return !txt || looksLikeMidActionTransition(txt);
 }
 
 export async function runIncomingToolBatch<TCall extends { id: string; name: string; argsJson: string }>(
