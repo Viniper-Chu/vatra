@@ -9,7 +9,13 @@ import {
   shortenDisplayPath,
 } from "../../../shared/path-utils";
 import type { ChatMessage, InteractionTelemetryInput, ToolCallRecord } from "../../../shared/protocol";
-import type { StreamSplitResult } from "../../../shared/turn-stream-split";
+import {
+  aggregateDiffStats,
+  deriveLiveStreamingVerb,
+  formatClaudeDuration,
+  summarizeClaudeActionBatch,
+  type StreamSplitResult,
+} from "../../../shared/turn-stream-split";
 import { renderMarkdownHtml } from "../../lib/markdown";
 import { openContextMenu, type ContextMenuItem } from "../ContextMenu";
 import {
@@ -59,18 +65,7 @@ function formatTurnWallDuration(ms: number): string {
   if (safeMs < 60_000) {
     return formatDuration(safeMs);
   }
-  const totalSec = Math.round(safeMs / 1000);
-  const mins = Math.floor(totalSec / 60);
-  const secs = totalSec % 60;
-  return secs > 0 ? `${mins}分${secs}秒` : `${mins}分`;
-}
-
-function formatClockLive(ms: number): string {
-  const totalSec = Math.max(1, Math.round(ms / 1000));
-  if (totalSec < 60) return `${totalSec}s`;
-  const mins = Math.floor(totalSec / 60);
-  const secs = totalSec % 60;
-  return secs > 0 ? `${mins}分${secs}秒` : `${mins}分`;
+  return formatClaudeDuration(safeMs);
 }
 
 const EXPLORATION_TOOLS = new Set(["read_file", "search_text", "list_files", "search_question_bank"]);
@@ -191,6 +186,7 @@ export const InterleavedTurnStream: React.FC<InterleavedTurnStreamProps> = ({
   const [thoughtOpen, setThoughtOpen] = useState(false);
   const [expandedToolIds, setExpandedToolIds] = useState<Record<string, boolean>>({});
   const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({});
+  const [expandedRollups, setExpandedRollups] = useState<Record<string, boolean>>({});
 
   const isStreaming = message.status === "streaming";
   const thinkingSegments = message.thinkingSegments;
@@ -203,10 +199,16 @@ export const InterleavedTurnStream: React.FC<InterleavedTurnStreamProps> = ({
     return (message.reasoningRaw ?? "").trim();
   }, [thinkingSegments, message.reasoningRaw]);
 
+  const diffTotals = useMemo(
+    () => aggregateDiffStats(message.toolCalls ?? []),
+    [message.toolCalls],
+  );
+  const liveVerb = useMemo(() => deriveLiveStreamingVerb(message), [message]);
+  const liveClock = formatClaudeDuration(liveWallMs ?? 1000);
+
   const headerLabel = useMemo(() => {
     if (isStreaming) {
-      const elapsedStr = formatClockLive(liveWallMs ?? 1000);
-      return activeSeg ? `正在思考 ${elapsedStr}` : `正在执行 ${elapsedStr}`;
+      return `${liveVerb} ${liveClock}`;
     }
     const wallMs = Math.max(0, message.updatedAt - message.createdAt);
     const thoughtMs = thinkingSegments.reduce(
@@ -217,18 +219,15 @@ export const InterleavedTurnStream: React.FC<InterleavedTurnStreamProps> = ({
     const displayMs = wallMs >= 100 ? wallMs : thoughtMs > 0 ? thoughtMs : wallMs;
     const durText = formatTurnWallDuration(displayMs);
     return message.status === "stopped" ? `用时 ${durText}（已停止）` : `用时 ${durText}`;
-  }, [isStreaming, liveWallMs, activeSeg, message.updatedAt, message.createdAt, message.status, thinkingSegments]);
-
-  const liveActivityHint = useMemo(() => {
-    if (!isStreaming) return "";
-    const runningTool = [...(message.toolCalls ?? [])]
-      .reverse()
-      .find((tc) => tc.status === "running" && !HIDDEN_ORCHESTRATION_TOOLS.has(tc.name));
-    if (runningTool) return runningTool.title;
-    const activeStep = message.taskSteps?.find((s) => s.status === "in_progress");
-    if (activeStep) return activeStep.title;
-    return "";
-  }, [isStreaming, message.toolCalls, message.taskSteps]);
+  }, [
+    isStreaming,
+    liveVerb,
+    liveClock,
+    message.updatedAt,
+    message.createdAt,
+    message.status,
+    thinkingSegments,
+  ]);
 
   const toggleThought = () => {
     const next = !thoughtOpen;
@@ -704,6 +703,39 @@ export const InterleavedTurnStream: React.FC<InterleavedTurnStreamProps> = ({
     return out;
   }, [split.interleavedSteps, split.trailingToolCalls, isStreaming]);
 
+  const renderClaudeToolRollup = (items: ToolCallRecord[], blkKey: string) => {
+    const summary = summarizeClaudeActionBatch(items, workspaceDir);
+    if (!summary.text) return null;
+    const open = Boolean(expandedRollups[blkKey]);
+    return (
+      <div
+        key={blkKey}
+        className="v-claude-rollup"
+        data-expanded={open ? "true" : "false"}
+        data-failed={summary.failedCount > 0 ? "true" : "false"}
+      >
+        <button
+          type="button"
+          className="v-claude-rollup-head"
+          aria-expanded={open}
+          onClick={() => setExpandedRollups((prev) => ({ ...prev, [blkKey]: !open }))}
+        >
+          <span className={summary.running ? "v-shimmer-text" : undefined}>{summary.text}</span>
+          {summary.added > 0 || summary.removed > 0 ? (
+            <span className="v-rollup-diff v-tabular">
+              {summary.added > 0 ? <span className="v-diff-add">+{summary.added}</span> : null}
+              {summary.removed > 0 ? <span className="v-diff-del">-{summary.removed}</span> : null}
+            </span>
+          ) : null}
+          <ChevronIcon size={11} rotated={open} />
+        </button>
+        {open ? (
+          <div className="v-claude-rollup-detail">{renderToolList(items, blkKey)}</div>
+        ) : null}
+      </div>
+    );
+  };
+
   const hasContent = userImageCount > 0 || split.hasProcessContent;
   if (!hasContent) return null;
 
@@ -715,111 +747,120 @@ export const InterleavedTurnStream: React.FC<InterleavedTurnStreamProps> = ({
     (message.subagentRuns?.length ?? 0) > 0;
   const thoughtExpandedInDrawer = !hasStepOrTaskBlocks || Boolean(activeSeg) || thoughtOpen;
 
-  return (
-    <div className="v-turn-process" data-open={processOpen ? "true" : "false"}>
-      <button
-        type="button"
-        className="v-ghost-btn v-process-toggle v-tabular"
-        aria-expanded={processOpen}
-        title={processOpen ? "收起思考与执行过程" : "展开查看思考与执行过程"}
-        onClick={onToggleProcess}
-      >
-        {isStreaming ? (
-          <AsymmetricInfinityMark size={13} active />
-        ) : (
-          <ChevronIcon size={12} rotated={processOpen} />
-        )}
-        <span className={isStreaming ? "v-shimmer-text" : undefined}>{headerLabel}</span>
-        {liveActivityHint ? <span className="v-process-live-hint">{liveActivityHint}</span> : null}
-        {isStreaming ? <ChevronIcon size={11} rotated={processOpen} /> : null}
-      </button>
+  const processBodyNode = (
+    <div className="v-turn-process-body" data-live={isStreaming ? "true" : "false"}>
+      {userImageCount > 0 ? (
+        <div className="v-claude-static-line">已读取 {userImageCount} 张图像</div>
+      ) : null}
 
-      {processOpen ? (
-        <div className="v-turn-process-body">
-          {userImageCount > 0 ? (
-            <div className="v-process-exec-box">
-              <div className="v-trace-row">
-                <div className="v-trace-row-head">
-                  <span className="v-trace-tool-badge" data-kind="info">
-                    <ToolReadEyeIcon size={12} />
-                  </span>
-                  <span className="v-trace-content">
-                    <span className="v-trace-verb">已读取 {userImageCount} 张图像</span>
-                  </span>
-                </div>
-              </div>
-            </div>
-          ) : null}
+      <PlanHandoffsBlock handoffs={message.planHandoffs ?? []} isStreaming={isStreaming} />
 
-          <PlanHandoffsBlock handoffs={message.planHandoffs ?? []} isStreaming={isStreaming} />
-
-          {thinkingText ? (
-            hasStepOrTaskBlocks ? (
-              <div className="v-process-thought-card">
-                <button
-                  type="button"
-                  className="v-ghost-btn v-thinking-toggle"
-                  aria-expanded={thoughtExpandedInDrawer}
-                  onClick={toggleThought}
-                >
-                  {activeSeg ? (
-                    <AsymmetricInfinityMark size={12} active />
-                  ) : (
-                    <ChevronIcon size={11} rotated={thoughtExpandedInDrawer} />
-                  )}
-                  <span>{activeSeg ? "正在思考过程" : "思考过程"}</span>
-                </button>
-                {thoughtExpandedInDrawer ? (
-                  <div
-                    className="v-process-thought-body"
-                    dangerouslySetInnerHTML={{
-                      __html: renderMarkdownHtml(thinkingText, { workspaceDir }),
-                    }}
-                  />
-                ) : null}
-              </div>
-            ) : (
+      {thinkingText ? (
+        hasStepOrTaskBlocks ? (
+          <div className="v-process-thought-card">
+            <button
+              type="button"
+              className="v-ghost-btn v-thinking-toggle"
+              aria-expanded={thoughtExpandedInDrawer}
+              onClick={toggleThought}
+            >
+              {activeSeg ? <AsymmetricInfinityMark size={12} active /> : null}
+              <span>{activeSeg ? "正在思考过程" : "思考过程"}</span>
+              <ChevronIcon size={11} rotated={thoughtExpandedInDrawer} />
+            </button>
+            {thoughtExpandedInDrawer ? (
               <div
                 className="v-process-thought-body"
                 dangerouslySetInnerHTML={{
                   __html: renderMarkdownHtml(thinkingText, { workspaceDir }),
                 }}
               />
-            )
-          ) : null}
-
-          {processBlocks.map((blk) =>
-            blk.kind === "narration" ? (
-              <div
-                key={blk.key}
-                className="v-prose v-process-narration"
-                dangerouslySetInnerHTML={{
-                  __html: renderMarkdownHtml(blk.text, { workspaceDir }),
-                }}
-              />
-            ) : (
-              <div key={blk.key} className="v-process-exec-box">
-                {renderToolList(blk.items, blk.key)}
-              </div>
-            ),
-          )}
-
-          <SubagentBoard
-            runs={message.subagentRuns ?? []}
-            multiAgent={message.patternTrace?.multiAgent}
-            isStreaming={isStreaming}
+            ) : null}
+          </div>
+        ) : (
+          <div
+            className="v-process-thought-body"
+            dangerouslySetInnerHTML={{
+              __html: renderMarkdownHtml(thinkingText, { workspaceDir }),
+            }}
           />
-
-          <TaskStepsBlock
-            steps={message.taskSteps ?? []}
-            planRevisions={message.patternTrace?.planRevisions}
-            isStreaming={isStreaming}
-            createdAt={message.createdAt}
-            updatedAt={message.updatedAt}
-            hideElapsed
-          />
-        </div>
+        )
       ) : null}
+
+      {processBlocks.map((blk) =>
+        blk.kind === "narration" ? (
+          <div
+            key={blk.key}
+            className="v-prose v-process-narration"
+            dangerouslySetInnerHTML={{
+              __html: renderMarkdownHtml(blk.text, { workspaceDir }),
+            }}
+          />
+        ) : (
+          renderClaudeToolRollup(blk.items, blk.key)
+        ),
+      )}
+
+      <SubagentBoard
+        runs={message.subagentRuns ?? []}
+        multiAgent={message.patternTrace?.multiAgent}
+        isStreaming={isStreaming}
+      />
+
+      <TaskStepsBlock
+        steps={message.taskSteps ?? []}
+        planRevisions={message.patternTrace?.planRevisions}
+        isStreaming={isStreaming}
+        createdAt={message.createdAt}
+        updatedAt={message.updatedAt}
+        hideElapsed
+      />
+    </div>
+  );
+
+  return (
+    <div
+      className="v-turn-process"
+      data-open={processOpen ? "true" : "false"}
+      data-streaming={isStreaming ? "true" : "false"}
+    >
+      {!isStreaming ? (
+        <>
+          <button
+            type="button"
+            className="v-ghost-btn v-process-toggle v-claude-collapse-toggle v-tabular"
+            aria-expanded={processOpen}
+            title={processOpen ? "收起思考与执行过程" : "展开查看思考与执行过程"}
+            onClick={onToggleProcess}
+          >
+            <span>{headerLabel}</span>
+            {diffTotals.added > 0 || diffTotals.removed > 0 ? (
+              <span className="v-rollup-diff">
+                {diffTotals.added > 0 ? <span className="v-diff-add">+{diffTotals.added}</span> : null}
+                {diffTotals.removed > 0 ? <span className="v-diff-del">-{diffTotals.removed}</span> : null}
+              </span>
+            ) : null}
+            <ChevronIcon size={11} rotated={processOpen} />
+          </button>
+          {processOpen ? processBodyNode : null}
+        </>
+      ) : (
+        <>
+          {processOpen ? processBodyNode : null}
+          <button
+            type="button"
+            className="v-ghost-btn v-claude-live-ticker v-tabular"
+            aria-expanded={processOpen}
+            title={processOpen ? "收起实时过程" : "展开查看实时过程"}
+            onClick={onToggleProcess}
+          >
+            <AsymmetricInfinityMark size={13} active />
+            <span className="v-shimmer-text">{liveVerb}</span>
+            <span>{liveClock}</span>
+            <ChevronIcon size={11} rotated={processOpen} />
+          </button>
+        </>
+      )}
     </div>
   );
 };

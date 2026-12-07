@@ -20,12 +20,15 @@ export const GoalBanner: React.FC<GoalBannerProps> = ({ goalState, onDismiss }) 
 
   const total = goalState.criteria.length;
   const passed = goalState.criteria.filter((c) => c.status === "passed").length;
+  const hasFiniteCap = goalState.maxIterations > 0 && Number.isFinite(goalState.maxIterations);
   const ratio =
     goalState.status === "achieved"
       ? 100
       : total > 0
         ? Math.round((passed / total) * 100)
-        : Math.min(92, Math.round((goalState.currentIteration / Math.max(1, goalState.maxIterations)) * 80));
+        : hasFiniteCap
+          ? Math.min(92, Math.round((goalState.currentIteration / Math.max(1, goalState.maxIterations)) * 80))
+          : Math.min(92, 16 + goalState.currentIteration * 12);
 
   return (
     <div className="v-goal-banner-wrap">
@@ -49,7 +52,11 @@ export const GoalBanner: React.FC<GoalBannerProps> = ({ goalState, onDismiss }) 
             {GOAL_STATUS_LABELS[goalState.status]}
           </span>
           <span className="v-tabular v-goal-metrics">
-            {total > 0 ? `${passed}/${total} 项达标` : `第 ${goalState.currentIteration}/${goalState.maxIterations} 轮`}
+            {total > 0
+              ? `${passed}/${total} 项达标`
+              : hasFiniteCap
+                ? `第 ${goalState.currentIteration}/${goalState.maxIterations} 轮`
+                : `第 ${goalState.currentIteration} 轮`}
           </span>
           <span className="v-goal-chevron" data-expanded={expanded ? "true" : "false"}>
             <ChevronDownIcon size={11} />

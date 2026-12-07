@@ -24,9 +24,18 @@ function parseRetryAfterMs(res: Response, fallbackMs: number): number {
   if (!raw) return fallbackMs;
   const secs = Number(raw);
   if (Number.isFinite(secs) && secs >= 0) {
-    return Math.min(4000, Math.max(200, Math.round(secs * 1000)));
+    return Math.min(4500, Math.max(200, Math.round(secs * 1000)));
   }
   return fallbackMs;
+}
+
+function hasConnRefused(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const rec = error as { code?: unknown; message?: unknown; cause?: unknown; errors?: unknown };
+  if (rec.code === "ECONNREFUSED") return true;
+  if (typeof rec.message === "string" && /ECONNREFUSED/iu.test(rec.message)) return true;
+  if (Array.isArray(rec.errors) && rec.errors.some((e) => hasConnRefused(e))) return true;
+  return hasConnRefused(rec.cause);
 }
 
 export async function fetchWithTransientRetry(
@@ -40,11 +49,11 @@ export async function fetchWithTransientRetry(
   },
 ): Promise<Response> {
   const { signal, isLocal = false } = opts;
-  const maxRetries = isLocal ? 0 : Math.max(0, opts.maxRetries ?? 2);
-  const headerTimeoutMs = opts.headerTimeoutMs ?? 120_000;
+  const maxRetries = Math.max(0, opts.maxRetries ?? 3);
+  const headerTimeoutMs = opts.headerTimeoutMs ?? 300_000;
 
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
-    const backoff = attempt === 0 ? 700 : 1800;
+    const backoff = attempt === 0 ? 900 : attempt === 1 ? 2200 : 4500;
     const attemptController = new AbortController();
     let timedOut = false;
     const onOuterAbort = () => attemptController.abort();
@@ -88,6 +97,9 @@ export async function fetchWithTransientRetry(
       }
       const msg = error instanceof Error ? error.message : String(error);
       const causeCode = (error as { cause?: { code?: string } } | undefined)?.cause?.code ?? "";
+      if (isLocal && hasConnRefused(error)) {
+        throw error;
+      }
       const isTransient = TRANSIENT_NETWORK_RE.test(`${msg} ${causeCode}`);
       if (attempt < maxRetries && isTransient) {
         await waitAbortable(backoff, signal);

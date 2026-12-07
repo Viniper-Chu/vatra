@@ -590,9 +590,9 @@ body[data-col-resizing="true"] * {
 }
 .v-prose > *:first-child { margin-top: 0; }
 .v-prose > *:last-child { margin-bottom: 0; }
-.v-prose p { margin: 0.6em 0; }
-.v-prose ul, .v-prose ol { margin: 0.6em 0; padding-left: 1.45em; }
-.v-prose li + li { margin-top: 0.25em; }
+.v-prose p { margin: 0.65em 0; }
+.v-prose ul, .v-prose ol { margin: 0.62em 0; padding-left: 1.45em; }
+.v-prose li + li { margin-top: 0.34em; }
 .v-prose h1, .v-prose h2, .v-prose h3, .v-prose h4 {
   margin: 1.05em 0 0.45em;
   line-height: 1.32;
@@ -727,6 +727,17 @@ body[data-col-resizing="true"] * {
 .v-composer-dock {
   flex-shrink: 0;
   padding: 6px 24px 18px;
+}
+.v-composer-ambient-strip {
+  max-width: 740px;
+  margin: 0 auto 6px;
+  padding: 0 12px;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--text-muted);
 }
 .v-composer-shell {
   max-width: 740px;
@@ -1226,6 +1237,7 @@ body[data-col-resizing="true"] * {
     transform: none !important;
   }
   .v-dot-pulse,
+  .v-step-dash-active,
   .v-voice-rec-dot,
   .v-voice-spinner {
     animation: none;

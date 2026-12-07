@@ -14,7 +14,7 @@ import type {
 } from "../../../shared/protocol";
 import { renderMarkdownHtml } from "../../lib/markdown";
 import { openContextMenu, type ContextMenuItem } from "../ContextMenu";
-import { ArrowRightMiniIcon, AsymmetricInfinityMark, BookOpenIcon, ChevronIcon, ChevronLeftIcon, ChevronRightIcon, CodeOpenIcon, CopyIcon, ExternalOpenIcon, FileTextIcon, FolderIcon, FolderOpenIcon, HistoryUndoIcon, ImageFileIcon, MathDifferentialIcon, OpenInPanelIcon, SearchGlassIcon, ShieldIcon, SplitModelIcon, StepDoneCircleIcon, StepFailedCircleIcon, StepPendingCircleIcon, TerminalIcon } from "../Icons";
+import { ArrowRightMiniIcon, AsymmetricInfinityMark, BookOpenIcon, ChevronIcon, ChevronLeftIcon, ChevronRightIcon, CodeOpenIcon, CopyIcon, ExternalOpenIcon, FileTextIcon, FolderIcon, FolderOpenIcon, HistoryUndoIcon, ImageFileIcon, MathDifferentialIcon, OpenInPanelIcon, SearchGlassIcon, ShieldIcon, SplitModelIcon, StepCheckIcon, StepDashedCircleIcon, StepFailedCircleIcon, TerminalIcon } from "../Icons";
 
 // 从用户划选的 Range 中精准提取含 KaTeX 原始 LaTeX 的文本，避免双层 MathML 重复
 export function extractSelectionWithLatex(containerRoot: HTMLElement): { text: string; rect: DOMRect } | null {
@@ -738,101 +738,43 @@ export const TaskStepsBlock: React.FC<{
   createdAt: number;
   updatedAt: number;
   hideElapsed?: boolean;
-}> = ({ steps, planRevisions, isStreaming, createdAt, updatedAt, hideElapsed = false }) => {
-  const hasActive = steps.some((s) => s.status === "in_progress" || s.status === "pending");
-  const [expanded, setExpanded] = useState<boolean>(() => isStreaming || hasActive);
-  const [userToggled, setUserToggled] = useState(false);
-
-  const liveMs = useLiveElapsedMs(isStreaming && !hideElapsed ? createdAt : null);
-
-  useEffect(() => {
-    if (!userToggled && (isStreaming || hasActive)) {
-      setExpanded(true);
-    }
-  }, [hasActive, isStreaming, userToggled]);
-
+}> = ({ steps, isStreaming }) => {
   if (!steps || steps.length === 0) return null;
 
-  const doneCount = steps.filter((s) => s.status === "done" || s.status === "skipped").length;
-  const total = steps.length;
-  const totalMs = isStreaming
-    ? (liveMs ?? Math.max(1000, updatedAt - createdAt))
-    : Math.max(1000, updatedAt - createdAt);
-  const activeStep = steps.find((s) => s.status === "in_progress");
-  const isRunningStep = isStreaming && (Boolean(activeStep) || steps.some((s) => s.status === "pending"));
-
   return (
-    <div className="v-steps-block">
-      <button
-        type="button"
-        className="v-ghost-btn v-steps-head v-tabular"
-        onClick={() => {
-          setUserToggled(true);
-          setExpanded((prev) => !prev);
-        }}
-        title={expanded ? "收起分步执行表单" : "展开查看分步执行表单"}
-      >
-        {!hideElapsed ? <span className="v-steps-time">用时 {formatStepElapsed(totalMs)}</span> : null}
-        <ChevronRightIcon size={11} className={expanded ? "v-steps-chev is-open" : "v-steps-chev"} />
-        <span className="v-steps-head-progress" data-running={isRunningStep ? "true" : "false"}>
-          {isRunningStep ? (
-            <AsymmetricInfinityMark size={13} active />
-          ) : doneCount === total ? (
-            <StepDoneCircleIcon size={14} />
-          ) : (
-            <StepPendingCircleIcon size={14} />
-          )}
-          <span>
-            {hideElapsed ? `步骤进度 ${doneCount}/${total}` : `${doneCount}/${total} 步`}
+    <div className="v-steps-block v-steps-claude-list">
+      {steps.map((step) => (
+        <div
+          key={step.id}
+          className="v-steps-claude-row"
+          data-status={step.status}
+          data-tip={step.note ? `${step.title} (${step.note})` : step.title}
+        >
+          <span className="v-steps-icon" aria-hidden="true">
+            {step.status === "done" ? (
+              <StepCheckIcon size={13} />
+            ) : step.status === "in_progress" ? (
+              <StepDashedCircleIcon
+                size={13}
+                className={isStreaming ? "v-step-dash-active" : undefined}
+              />
+            ) : step.status === "failed" ? (
+              <StepFailedCircleIcon size={13} />
+            ) : step.status === "skipped" ? (
+              <span className="v-step-skip-dot" />
+            ) : (
+              <StepDashedCircleIcon size={13} />
+            )}
           </span>
-        </span>
-        {isStreaming && activeStep ? (
-          <span className="v-steps-current">正在执行：{activeStep.title}</span>
-        ) : null}
-      </button>
-
-      {expanded ? (
-        <div className="v-steps-card">
-          {planRevisions && planRevisions.length > 0 ? (
-            <div className="v-steps-revision-banner">
-              计划已根据执行反馈动态调整 {planRevisions.length} 次：{planRevisions[planRevisions.length - 1]!.reason}
-            </div>
-          ) : null}
-          {steps.map((step) => (
-            <div
-              key={step.id}
-              className="v-steps-row"
-              data-status={step.status}
-              data-tip={step.note ? `${step.title} (${step.note})` : step.title}
-            >
-              <span className="v-steps-icon" aria-hidden="true">
-                {step.status === "done" ? (
-                  <StepDoneCircleIcon size={16} />
-                ) : step.status === "in_progress" ? (
-                  isStreaming ? (
-                    <AsymmetricInfinityMark size={15} active />
-                  ) : (
-                    <StepPendingCircleIcon size={16} />
-                  )
-                ) : step.status === "failed" ? (
-                  <StepFailedCircleIcon size={16} />
-                ) : step.status === "skipped" ? (
-                  <span className="v-step-skip-dot" />
-                ) : (
-                  <StepPendingCircleIcon size={16} />
-                )}
-              </span>
-              <span className="v-steps-title-wrap">
-                <span className="v-steps-title">{step.title}</span>
-                {step.dependsOn?.length ? (
-                  <span className="v-steps-deps v-tabular">依赖 {step.dependsOn.join(", ")}</span>
-                ) : null}
-                {step.note ? <span className="v-steps-note">{step.note}</span> : null}
-              </span>
-            </div>
-          ))}
+          <span className="v-steps-title-wrap">
+            <span className="v-steps-title">{step.title}</span>
+            {step.dependsOn?.length ? (
+              <span className="v-steps-deps v-tabular">依赖 {step.dependsOn.join(", ")}</span>
+            ) : null}
+            {step.note ? <span className="v-steps-note">{step.note}</span> : null}
+          </span>
         </div>
-      ) : null}
+      ))}
     </div>
   );
 };

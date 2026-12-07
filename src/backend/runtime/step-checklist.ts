@@ -289,16 +289,33 @@ export const FORCED_STEP_LIMIT_NOTICE =
 
 export function looksLikeMidActionTransition(stepText: string): boolean {
   const trimmed = (stepText ?? "").trim();
-  if (!trimmed || trimmed.length > 180 || trimmed.includes("\n")) return false;
+  if (!trimmed || trimmed.length > 480) return false;
+  if (/[?？]$/u.test(trimmed)) return false;
   if (
-    /(?:已完成分步|全部.*完成|均已.*达成|总结如下|答案如下|!\[[^\]]*\]\(|\[[^\]]+\]\([^)]+\))/u.test(
+    /^(?:#{1,6}\s|[-*]\s|\d+[.、]\s)/mu.test(trimmed) ||
+    /(?:!\[[^\]]*\]\(|\[[^\]]+\]\([^)]+\)|已完成分步|全部.*已完成|均已.*达成|总结如下|答案如下|最终报告|最终输出)/u.test(
       trimmed,
     )
   ) {
     return false;
   }
-  return /(?:^|[。！？；;]\s*)(?:现在|接下来|下一步|下面|先查|先读|先看|准备读取|准备检索|准备编译|马上|紧接着)(?:[^。！？\n]{2,75})[。：:…!！]?$/u.test(
-    trimmed,
+  const paragraphs = trimmed
+    .split(/\r?\n/u)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  const tail = paragraphs.at(-1) ?? "";
+  if (!tail) return false;
+
+  if (
+    /(?:^|[。！？；;，,]\s*)(?:(?:现在|接下来|下一步|下面|马上|紧接着)(?:[^。！？\n]{2,95})|(?:首先|随后|顺便)?\s*(?:我将|我先|我来|我会|我们先|将要|准备|开始|先去|先查|先读|先看|先核对|先检索|先导出|先编译|先生成|先补充|先调整|先验证|先测试|先排查|先修复|继续(?:排查|读取|检索|查看|检查|核对|核验|运行|执行|编译|生成|导出|修改|完善|推进|完成))(?:[^。！？\n]{2,95}))[。：:…!！]?$/u.test(
+      tail,
+    )
+  ) {
+    return true;
+  }
+  return (
+    tail.length <= 140 &&
+    /(?:导出|读取|检索|查找|查看|检查|核对|核验|运行|执行|编译|生成|补充|调整|步骤|清单)[:：]$/u.test(tail)
   );
 }
 
@@ -311,7 +328,7 @@ export function shouldNudgeMidActionTransition(opts: {
 }): boolean {
   if (
     opts.isForcedSummary ||
-    opts.nudgesUsed >= 4 ||
+    opts.nudgesUsed >= 3 ||
     opts.hasPendingInteraction ||
     opts.stepsSoFar.length === 0
   ) {
@@ -326,12 +343,13 @@ export function shouldNudgeIncompleteSteps(opts: {
   nudgesUsed: number;
   taskSteps?: TaskStepItem[];
   hasPendingInteraction: boolean;
+  forceCheckSteps?: boolean;
 }): boolean {
-  if (opts.isForcedSummary || opts.nudgesUsed >= 5 || opts.hasPendingInteraction) return false;
+  if (opts.isForcedSummary || opts.nudgesUsed >= 3 || opts.hasPendingInteraction) return false;
   const explicitStepsUsed = opts.stepsSoFar.some((st) =>
     st.toolCalls.some((tc) => tc.name === "update_steps"),
   );
-  if (!explicitStepsUsed) return false;
+  if (!explicitStepsUsed && !opts.forceCheckSteps) return false;
   const hasPending = Boolean(opts.taskSteps?.some((s) => s.status === "pending"));
   const hasFailed = Boolean(opts.taskSteps?.some((s) => s.status === "failed"));
   return hasPending && !hasFailed;

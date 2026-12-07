@@ -6,7 +6,7 @@ export interface SseFrame {
 export async function* readSseFrames(
   body: ReadableStream<Uint8Array>,
   signal: AbortSignal,
-  idleTimeoutMs = 150_000,
+  idleTimeoutMs = 300_000,
 ): AsyncIterable<SseFrame> {
   const reader = body.getReader();
   const decoder = new TextDecoder("utf-8");

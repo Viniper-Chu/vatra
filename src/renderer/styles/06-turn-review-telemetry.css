@@ -1,6 +1,6 @@
 /* Step 3: 交错过程流、Shell 卡片、行内 +/- Diff、底部审查汇总卡与体验诊断 */
 
-/* Codex 式顶部统一折叠过程抽屉：用时汇总、思考过程、次级文字与独立代码执行容器分离 */
+/* Claude 式无框过程流 + Codex 式完成后顶部一键折叠 */
 .v-turn-process {
   display: flex;
   flex-direction: column;
@@ -11,12 +11,12 @@
   align-self: flex-start;
   display: inline-flex;
   align-items: center;
-  gap: 7px;
+  gap: 6px;
   padding: 3px 9px;
   margin-left: -9px;
   border-radius: 7px;
-  font-size: 12.5px;
-  font-weight: 500;
+  font-size: 13px;
+  font-weight: 450;
   color: var(--text-muted);
   transition: color 140ms ease, background-color 140ms ease;
 }
@@ -37,12 +37,12 @@
 }
 
 .v-turn-process-body {
-  margin-left: 5px;
-  padding: 2px 0 4px 14px;
-  border-left: 1.5px solid var(--border-hairline);
+  margin-left: 0;
+  padding: 2px 0 4px;
+  border-left: none;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 9px;
 }
 
 .v-process-thought-card {
@@ -62,28 +62,108 @@
 .v-process-thought-body > *:last-child { margin-bottom: 0; }
 
 .v-process-narration {
-  font-size: calc(var(--chat-prose-size) * 0.93);
-  line-height: 1.58;
+  font-size: calc(var(--chat-prose-size) * 0.94);
+  line-height: 1.62;
   color: var(--text-secondary);
+}
+
+/* Claude Code 式无框无图标单行动作聚合（默认紧凑一行，点击沿细线展开明细） */
+.v-claude-rollup {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.v-claude-rollup-head {
+  appearance: none;
+  border: none;
+  background: transparent;
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  padding: 2px 7px;
+  margin-left: -7px;
+  border-radius: 6px;
+  font-size: 13px;
+  line-height: 1.48;
+  font-weight: 400;
+  color: var(--text-muted);
+  cursor: pointer;
+  text-align: left;
+  transition: color 140ms ease, background-color 140ms ease;
+}
+
+.v-claude-rollup-head:hover,
+.v-claude-rollup[data-expanded="true"] > .v-claude-rollup-head {
+  color: var(--text-primary);
+  background: var(--bg-hover);
+}
+
+.v-claude-rollup[data-failed="true"] > .v-claude-rollup-head {
+  color: var(--text-secondary);
+}
+
+.v-claude-rollup-head svg {
+  opacity: 0.6;
+  flex-shrink: 0;
+  transition: transform 130ms ease, opacity 130ms ease;
+}
+
+.v-claude-rollup-head:hover svg,
+.v-claude-rollup[data-expanded="true"] > .v-claude-rollup-head svg {
+  opacity: 0.95;
+}
+
+.v-rollup-diff {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12.5px;
+  font-weight: 500;
+  margin-left: 2px;
+}
+
+.v-claude-rollup-detail {
+  margin: 1px 0 4px 3px;
+  padding: 3px 0 3px 12px;
+  border-left: 1.5px solid var(--border-hairline);
+}
+
+.v-claude-static-line {
+  font-size: 13px;
+  color: var(--text-muted);
+  padding: 2px 0;
+}
+
+.v-claude-live-ticker {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 3px 8px;
+  margin: 2px 0 0 -8px;
+  border-radius: 7px;
+  font-size: 13px;
+  font-weight: 450;
+  color: var(--text-muted);
+}
+
+.v-claude-live-ticker:hover {
+  color: var(--text-primary);
+  background: var(--bg-hover);
 }
 
 .v-process-exec-box {
   display: flex;
   flex-direction: column;
   gap: 3px;
-  padding: 6px 8px;
-  border-radius: 10px;
-  background: rgba(15, 23, 42, 0.028);
-  border: 1px solid var(--border-hairline);
-}
-
-html[data-resolved-theme="dark"] .v-process-exec-box {
-  background: rgba(255, 255, 255, 0.032);
-  border-color: var(--border-tool-card);
+  padding: 2px 0;
 }
 
 .v-final-output[data-after-process="true"] {
-  margin-top: 4px;
+  margin-top: 6px;
   padding-top: 12px;
   border-top: 1px solid var(--border-hairline);
 }

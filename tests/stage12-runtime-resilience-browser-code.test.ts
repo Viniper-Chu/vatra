@@ -418,7 +418,7 @@ test("5. browser_automate 端口防环绕、无头 Chrome CDP 交互、console.e
   }
 });
 
-test("6. fetchWithTransientRetry 在云端 503 自动退避重试并在 local 模式直通", async () => {
+test("6. fetchWithTransientRetry 在云端与本地 503 自动退避重试，显式 maxRetries: 0 时直通", async () => {
   let count = 0;
   const retryServer = http.createServer((_req, res) => {
     count += 1;
@@ -435,9 +435,19 @@ test("6. fetchWithTransientRetry 在云端 503 自动退避重试并在 local �
   const sig = new AbortController().signal;
 
   try {
+    const noRetryRes = await fetchWithTransientRetry(
+      `http://127.0.0.1:${retryPort}/v1/chat`,
+      {},
+      { signal: sig, isLocal: true, maxRetries: 0 },
+    );
+    assert.equal(noRetryRes.status, 503);
+    await noRetryRes.text();
+
+    count = 0;
     const localRes = await fetchWithTransientRetry(`http://127.0.0.1:${retryPort}/v1/chat`, {}, { signal: sig, isLocal: true });
-    assert.equal(localRes.status, 503);
-    await localRes.text();
+    assert.equal(localRes.status, 200);
+    assert.equal(await localRes.text(), "recovered");
+    assert.equal(count, 2);
 
     count = 0;
     const cloudRes = await fetchWithTransientRetry(`http://127.0.0.1:${retryPort}/v1/chat`, {}, { signal: sig, isLocal: false });

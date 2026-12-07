@@ -946,6 +946,53 @@ html[data-resolved-theme="dark"] .v-steps-row[data-status="done"] .v-steps-icon 
   white-space: nowrap;
 }
 
+/* Claude 式无框虚线圆圈内联任务清单 */
+.v-steps-claude-list {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin: 4px 0 2px;
+  padding: 2px 0;
+}
+.v-steps-claude-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 0;
+  font-size: 13px;
+  line-height: 1.46;
+  color: var(--text-secondary);
+}
+.v-steps-claude-row .v-steps-icon {
+  width: 15px;
+  height: 15px;
+  color: var(--text-muted);
+}
+.v-steps-claude-row[data-status="done"] {
+  color: var(--text-muted);
+  opacity: 0.64;
+}
+.v-steps-claude-row[data-status="skipped"] {
+  color: var(--text-muted);
+  opacity: 0.54;
+}
+.v-steps-claude-row[data-status="in_progress"] {
+  color: var(--text-primary);
+  font-weight: 500;
+}
+.v-steps-claude-row[data-status="in_progress"] .v-steps-icon {
+  color: var(--accent);
+}
+.v-steps-claude-row[data-status="failed"] {
+  color: var(--danger);
+}
+.v-steps-claude-row[data-status="failed"] .v-steps-icon {
+  color: var(--danger);
+}
+.v-step-dash-active {
+  animation: v-step-spin 7.5s linear infinite;
+}
+
 /* Codex 风格回答内嵌图片、文件链接与底部交付条 */
 .v-ans-figure {
   margin: 10px 0;

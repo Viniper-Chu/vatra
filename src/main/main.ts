@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, nativeTheme, shell, type MenuItemConstructorOptions } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, nativeTheme, powerSaveBlocker, shell, type MenuItemConstructorOptions } from "electron";
 import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync } from "node:fs";
 import http from "node:http";
@@ -14,6 +14,7 @@ interface BackendConnectionInfo {
 let mainWindow: BrowserWindow | null = null;
 let backendProc: ChildProcess | null = null;
 let backendInfo: BackendConnectionInfo | null = null;
+let powerSaveBlockerId: number | null = null;
 const streamRequests = new Map<string, http.ClientRequest>();
 
 function appRootDir(): string {
@@ -405,6 +406,9 @@ if (!singleLock) {
     });
     installApplicationMenu();
     backendInfo = await startBackendProcess();
+    if (powerSaveBlockerId === null) {
+      powerSaveBlockerId = powerSaveBlocker.start("prevent-app-suspension");
+    }
     registerIpc();
     await createMainWindow();
 
@@ -422,6 +426,10 @@ if (!singleLock) {
   });
 
   app.on("before-quit", () => {
+    if (powerSaveBlockerId !== null && powerSaveBlocker.isStarted(powerSaveBlockerId)) {
+      powerSaveBlocker.stop(powerSaveBlockerId);
+      powerSaveBlockerId = null;
+    }
     for (const subId of [...streamRequests.keys()]) {
       closeBackendStream(subId);
     }

@@ -1054,25 +1054,12 @@ export const App: React.FC = () => {
               onPreviewCheckpoint={handlePreviewCheckpoint}
               onSelectSession={(sid) => void handleSelectSession(sid)}
               onRestoreCheckpoint={handleRestoreCheckpoint}
-              onOpenWorkbenchDiff={() => {
-                setWorkbenchTab("diff");
-                setWorkbenchOpen(true);
-              }}
+              onOpenWorkbenchDiff={() => { setWorkbenchTab("diff"); setWorkbenchOpen(true); }}
               onMessageFeedback={handleMessageFeedback}
               onRecordTelemetry={handleRecordTelemetry}
-              onExportSessionPdf={
-                activeSession
-                  ? () => handleExportSessionPdf(activeSession.summary.id)
-                  : undefined
-              }
-              onQuoteSelection={(text) => {
-                setQuotedText(text);
-                setComposerFocusKey((k) => k + 1);
-              }}
-              onFillStarterPrompt={(promptText) => {
-                handleDraftChange(promptText);
-                setComposerFocusKey((k) => k + 1);
-              }}
+              onExportSessionPdf={activeSession ? () => handleExportSessionPdf(activeSession.summary.id) : undefined}
+              onQuoteSelection={(text) => { setQuotedText(text); setComposerFocusKey((k) => k + 1); }}
+              onFillStarterPrompt={(promptText) => { handleDraftChange(promptText); setComposerFocusKey((k) => k + 1); }}
             />
 
             <Composer
@@ -1093,6 +1080,7 @@ export const App: React.FC = () => {
               compactedUntilMessageId={activeSession?.compactedUntilMessageId}
               currentModelMeta={currentModel}
               isRunning={Boolean(activeSession?.summary.isRunning)}
+              activeJobsCount={backgroundJobs.filter((j) => j.status === "running").length}
               focusRequestKey={composerFocusKey}
               onDraftChange={handleDraftChange}
               onClearQuotedText={() => setQuotedText(null)}

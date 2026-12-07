@@ -2,7 +2,6 @@ import { randomUUID } from "node:crypto";
 import { safeJsonParseObj } from "../../shared/path-utils";
 import type {
   AgentStepRecord,
-  ChatMessage,
   SessionGoalState,
   WorkbenchArtifact,
 } from "../../shared/protocol";
@@ -23,9 +22,6 @@ import { compactInFlightSteps } from "./context-compactor";
 import { ToolLoopGuard } from "./loop-guard";
 import {
   deriveAutoTitle,
-  MAX_AGENT_STEPS,
-  MAX_GOAL_ITERATIONS,
-  MAX_MID_TURN_COMPACTIONS,
   type TurnModeRuntimeContext,
 } from "./runtime-helpers";
 import {
@@ -57,7 +53,7 @@ async function runLinearReActLoop(
     phase: "single" | "execute";
     tools: ToolSchemaDef[];
     systemPrompt?: string;
-    maxSteps: number;
+    maxSteps?: number;
     enableStepNudge: boolean;
     initialSegments?: LinearContinuationSegment[];
   },
@@ -83,6 +79,7 @@ async function runLinearReActLoop(
 
   const stepsSoFar = assistantMessage.agentSteps ?? [];
   const stepOffset = stepsSoFar.length;
+  const stepCap = opts.maxSteps ?? Number.POSITIVE_INFINITY;
   let workingHistory = [...frozenHistory];
   const continuationSegments: LinearContinuationSegment[] = [...(opts.initialSegments ?? [])];
   const loopGuard = new ToolLoopGuard();
@@ -90,13 +87,13 @@ async function runLinearReActLoop(
   let transitionNudges = 0;
   let midTurnCompactions = 0;
 
-  for (let loopIdx = 0; loopIdx <= opts.maxSteps; loopIdx++) {
+  for (let loopIdx = 0; ; loopIdx++) {
     if (controller.signal.aborted) {
       throw new DOMException("Aborted", "AbortError");
     }
 
     const stepIdx = stepOffset + loopIdx;
-    const isForcedSummary = loopIdx === opts.maxSteps;
+    const isForcedSummary = Number.isFinite(stepCap) && loopIdx >= stepCap;
     const stepTools = opts.tools;
     const segmentsForStep: LinearContinuationSegment[] = isForcedSummary
       ? [
@@ -145,7 +142,6 @@ async function runLinearReActLoop(
       if (
         finishReason === "length" &&
         !isForcedSummary &&
-        midTurnCompactions < MAX_MID_TURN_COMPACTIONS &&
         ctx.compactInFlightIfNeeded
       ) {
         const cRes = await ctx.compactInFlightIfNeeded({
@@ -179,6 +175,7 @@ async function runLinearReActLoop(
           taskSteps: assistantMessage.taskSteps,
           hasPendingInteraction:
             ctx.pendingApprovals.has(sessionId) || ctx.pendingQuestions.has(sessionId),
+          forceCheckSteps: Boolean(ctx.inheritedPendingSteps),
         });
       if (hasRemainingPending && assistantMessage.taskSteps) {
         incompleteStepNudges += 1;
@@ -254,6 +251,8 @@ async function runLinearReActLoop(
       toolCalls: stepToolResults,
     };
     stepsSoFar.push(nextAgentStep);
+    incompleteStepNudges = 0;
+    transitionNudges = 0;
     compactInFlightSteps(stepsSoFar);
     continuationSegments.push({ kind: "agent_step", step: nextAgentStep });
     if (ctx.compactInFlightIfNeeded) {
@@ -281,6 +280,7 @@ async function runLinearReActLoop(
       agentSteps: [...stepsSoFar],
     });
     maybeFlush(true);
+    if (isForcedSummary) break;
   }
 }
 
@@ -373,21 +373,17 @@ export async function executeWorkflowOrSingleTurn(
     let exitPlanText = "";
     let lastPlanText = "";
     const stepsSoFar = assistantMessage.agentSteps ?? [];
+    let planHistory = [...frozenHistory];
+    const planSegments: LinearContinuationSegment[] = stepsSoFar.map((s) => ({ kind: "agent_step", step: s }));
+    let planCompactions = 0;
 
-    for (let stepIdx = 0; stepIdx <= MAX_AGENT_STEPS; stepIdx++) {
+    for (let stepIdx = 0; ; stepIdx++) {
       if (controller.signal.aborted) {
         throw new DOMException("Aborted", "AbortError");
       }
-      const isForcedEnd = stepIdx === MAX_AGENT_STEPS;
-      const stepMessages: ChatMessage[] =
-        stepsSoFar.length > 0
-          ? [
-              ...frozenHistory,
-              { ...assistantMessage, content: "", reasoningRaw: "", agentSteps: stepsSoFar },
-            ]
-          : frozenHistory;
+      const stepMessages = buildLinearContinuationMessages(planHistory, assistantMessage, planSegments);
 
-      const { stepReasoning, stepText, incomingToolCalls } = await streamOneStep({
+      const { stepReasoning, stepText, incomingToolCalls, stepUsage, finishReason } = await streamOneStep({
         phase: session.dualModelEnabled ? "plan" : "single",
         stepConnection: useConn,
         stepApiKey: useKey,
@@ -396,7 +392,6 @@ export async function executeWorkflowOrSingleTurn(
         stepLocalPolicy: useLocal,
         stepMessages,
         stepTools: planTools,
-        stepToolChoice: isForcedEnd ? "none" : undefined,
         stepSystemPrompt: planPrompt,
       });
       if (stepText.trim()) lastPlanText = stepText;
@@ -405,6 +400,29 @@ export async function executeWorkflowOrSingleTurn(
       const nonExitCalls = incomingToolCalls.filter((c) => c.name !== "exit_plan_mode");
 
       if (nonExitCalls.length === 0 && !exitCall) {
+        if (finishReason === "length" && ctx.compactInFlightIfNeeded) {
+          const cRes = await ctx.compactInFlightIfNeeded({
+            workingHistory: planHistory,
+            continuationSegments: planSegments,
+            stepUsage,
+            finishReason,
+            compactionsUsed: planCompactions,
+            stepConnection: useConn,
+            stepApiKey: useKey,
+            stepModelId: useModel,
+          });
+          if (cRes.compacted) {
+            planHistory = cRes.nextHistory;
+            planSegments.splice(0, planSegments.length, ...cRes.nextSegments, {
+              kind: "nudge_exchange",
+              assistantText: stepText,
+              userNudge: "上下文已自动压缩释放空间，请继续完成只读调研并输出完整方案。",
+            });
+            planCompactions += 1;
+            maybeFlush(true);
+            continue;
+          }
+        }
         if (stepsSoFar.length > 0) {
           stepsSoFar.push({
             stepIndex: stepIdx,
@@ -455,12 +473,32 @@ export async function executeWorkflowOrSingleTurn(
         });
       }
 
-      stepsSoFar.push({
+      const nextPlanStep: AgentStepRecord = {
         stepIndex: stepIdx,
         ...(stepReasoning ? { reasoning: stepReasoning } : {}),
         content: stepText,
         toolCalls: stepToolResults,
-      });
+      };
+      stepsSoFar.push(nextPlanStep);
+      compactInFlightSteps(stepsSoFar);
+      planSegments.push({ kind: "agent_step", step: nextPlanStep });
+      if (ctx.compactInFlightIfNeeded && !exitCall && !publishedPlan) {
+        const cRes = await ctx.compactInFlightIfNeeded({
+          workingHistory: planHistory,
+          continuationSegments: planSegments,
+          stepUsage,
+          finishReason,
+          compactionsUsed: planCompactions,
+          stepConnection: useConn,
+          stepApiKey: useKey,
+          stepModelId: useModel,
+        });
+        if (cRes.compacted) {
+          planHistory = cRes.nextHistory;
+          planSegments.splice(0, planSegments.length, ...cRes.nextSegments);
+          planCompactions += 1;
+        }
+      }
       assistantMessage.agentSteps = stepsSoFar;
       ctx.emit({
         type: "trace.updated",
@@ -531,25 +569,21 @@ export async function executeWorkflowOrSingleTurn(
       .join("\n\n");
 
     const stepsSoFar = assistantMessage.agentSteps ?? [];
-    for (let stepIdx = 0; stepIdx <= MAX_AGENT_STEPS; stepIdx++) {
+    let grillHistory = [...frozenHistory];
+    const grillSegments: LinearContinuationSegment[] = stepsSoFar.map((s) => ({ kind: "agent_step", step: s }));
+    let grillCompactions = 0;
+    for (let stepIdx = 0; ; stepIdx++) {
       if (controller.signal.aborted) {
         throw new DOMException("Aborted", "AbortError");
       }
-      const isForcedEnd = stepIdx === MAX_AGENT_STEPS;
-      const stepMessages: ChatMessage[] =
-        stepsSoFar.length > 0
-          ? [
-              ...frozenHistory,
-              { ...assistantMessage, content: "", reasoningRaw: "", agentSteps: stepsSoFar },
-            ]
-          : frozenHistory;
+      const stepMessages = buildLinearContinuationMessages(grillHistory, assistantMessage, grillSegments);
 
       if (stepsSoFar.length > 0 && assistantMessage.content.trim()) {
         assistantMessage.content += "\n\n";
         ctx.emit({ type: "text.delta", sessionId, messageId: assistantMessage.id, delta: "\n\n" });
       }
 
-      const { stepReasoning, stepText, incomingToolCalls } = await streamOneStep({
+      const { stepReasoning, stepText, incomingToolCalls, stepUsage, finishReason } = await streamOneStep({
         phase: session.dualModelEnabled ? "plan" : "single",
         stepConnection: useConn,
         stepApiKey: useKey,
@@ -558,11 +592,33 @@ export async function executeWorkflowOrSingleTurn(
         stepLocalPolicy: useLocal,
         stepMessages,
         stepTools: grillTools,
-        stepToolChoice: isForcedEnd ? "none" : undefined,
         stepSystemPrompt: grillPrompt,
       });
 
       if (incomingToolCalls.length === 0) {
+        if (finishReason === "length" && ctx.compactInFlightIfNeeded) {
+          const cRes = await ctx.compactInFlightIfNeeded({
+            workingHistory: grillHistory,
+            continuationSegments: grillSegments,
+            stepUsage,
+            finishReason,
+            compactionsUsed: grillCompactions,
+            stepConnection: useConn,
+            stepApiKey: useKey,
+            stepModelId: useModel,
+          });
+          if (cRes.compacted) {
+            grillHistory = cRes.nextHistory;
+            grillSegments.splice(0, grillSegments.length, ...cRes.nextSegments, {
+              kind: "nudge_exchange",
+              assistantText: stepText,
+              userNudge: "上下文已自动压缩释放空间，请继续澄清追问或收敛最终纪要。",
+            });
+            grillCompactions += 1;
+            maybeFlush(true);
+            continue;
+          }
+        }
         if (stepsSoFar.length > 0) {
           stepsSoFar.push({
             stepIndex: stepIdx,
@@ -598,12 +654,32 @@ export async function executeWorkflowOrSingleTurn(
           }),
         );
       }
-      stepsSoFar.push({
+      const nextGrillStep: AgentStepRecord = {
         stepIndex: stepIdx,
         ...(stepReasoning ? { reasoning: stepReasoning } : {}),
         content: stepText,
         toolCalls: stepToolResults,
-      });
+      };
+      stepsSoFar.push(nextGrillStep);
+      compactInFlightSteps(stepsSoFar);
+      grillSegments.push({ kind: "agent_step", step: nextGrillStep });
+      if (ctx.compactInFlightIfNeeded) {
+        const cRes = await ctx.compactInFlightIfNeeded({
+          workingHistory: grillHistory,
+          continuationSegments: grillSegments,
+          stepUsage,
+          finishReason,
+          compactionsUsed: grillCompactions,
+          stepConnection: useConn,
+          stepApiKey: useKey,
+          stepModelId: useModel,
+        });
+        if (cRes.compacted) {
+          grillHistory = cRes.nextHistory;
+          grillSegments.splice(0, grillSegments.length, ...cRes.nextSegments);
+          grillCompactions += 1;
+        }
+      }
       assistantMessage.agentSteps = stepsSoFar;
       ctx.emit({
         type: "trace.updated",
@@ -618,6 +694,7 @@ export async function executeWorkflowOrSingleTurn(
     let currentGoal: SessionGoalState = session.goalState && session.goalState.status !== "achieved"
       ? {
           ...session.goalState,
+          maxIterations: 0,
           status: "active",
           updatedAt: Date.now(),
         }
@@ -627,7 +704,7 @@ export async function executeWorkflowOrSingleTurn(
           status: "active",
           criteria: [],
           currentIteration: 1,
-          maxIterations: MAX_GOAL_ITERATIONS,
+          maxIterations: 0,
           updatedAt: Date.now(),
         };
     ctx.db.updateSessionGoalState(sessionId, currentGoal, ctx.runningSessionIds());
@@ -657,23 +734,28 @@ export async function executeWorkflowOrSingleTurn(
     let goalHistory = [...frozenHistory];
     const goalSegments: LinearContinuationSegment[] = stepsSoFar.map((s) => ({ kind: "agent_step", step: s }));
     let goalCompactions = 0;
+    let consecutiveZeroToolIters = 0;
 
-    for (let iter = currentGoal.currentIteration; iter <= currentGoal.maxIterations; iter++) {
+    for (let iter = currentGoal.currentIteration; ; iter++) {
       if (controller.signal.aborted) {
         throw new DOMException("Aborted", "AbortError");
       }
+      const goalRoundTag =
+        currentGoal.maxIterations > 0 && Number.isFinite(currentGoal.maxIterations)
+          ? `第 ${iter}/${currentGoal.maxIterations} 轮`
+          : `第 ${iter} 轮`;
       const goalPrompt = [
         extraSystemPrompt,
-        `[目标模式 /goal - 第 ${iter}/${currentGoal.maxIterations} 轮]\n总目标：${currentGoal.objective}\n- 请先通过 update_goal_state 建立清晰可验证的标准清单；\n- 每完成关键实现与核验后更新 criteria 状态与依据；\n- 全部验收标准均已实测通过时，务必调用 update_goal_state 将 status 设为 "achieved" 后再做最终答复。`,
+        `[目标模式 /goal - ${goalRoundTag}]\n总目标：${currentGoal.objective}\n- 请先通过 update_goal_state 建立清晰可验证的标准清单；\n- 每完成关键实现与核验后更新 criteria 状态与依据；\n- 全部验收标准均已实测通过时，务必调用 update_goal_state 将 status 设为 "achieved" 后再做最终答复。`,
       ]
         .filter(Boolean)
         .join("\n\n");
 
-      for (let stepIdx = 0; stepIdx <= MAX_AGENT_STEPS; stepIdx++) {
+      let iterHadTools = false;
+      for (let stepIdx = 0; ; stepIdx++) {
         if (controller.signal.aborted) {
           throw new DOMException("Aborted", "AbortError");
         }
-        const isForcedEnd = stepIdx === MAX_AGENT_STEPS;
         const stepMessages = buildLinearContinuationMessages(goalHistory, assistantMessage, goalSegments);
 
         if (
@@ -694,15 +776,12 @@ export async function executeWorkflowOrSingleTurn(
           stepLocalPolicy: goalUseLocal,
           stepMessages,
           stepTools: goalTools,
-          stepToolChoice: isForcedEnd ? "none" : undefined,
           stepSystemPrompt: goalPrompt,
         });
 
         if (incomingToolCalls.length === 0) {
           if (
             finishReason === "length" &&
-            !isForcedEnd &&
-            goalCompactions < MAX_MID_TURN_COMPACTIONS &&
             ctx.compactInFlightIfNeeded
           ) {
             const cRes = await ctx.compactInFlightIfNeeded({
@@ -727,20 +806,19 @@ export async function executeWorkflowOrSingleTurn(
               continue;
             }
           }
-          if (stepsSoFar.length > 0 || iter < currentGoal.maxIterations) {
-            const closingGoalStep: AgentStepRecord = {
-              stepIndex: stepsSoFar.length,
-              ...(stepReasoning ? { reasoning: stepReasoning } : {}),
-              content: stepText,
-              toolCalls: [],
-            };
-            stepsSoFar.push(closingGoalStep);
-            goalSegments.push({ kind: "agent_step", step: closingGoalStep });
-            assistantMessage.agentSteps = stepsSoFar;
-          }
+          const closingGoalStep: AgentStepRecord = {
+            stepIndex: stepsSoFar.length,
+            ...(stepReasoning ? { reasoning: stepReasoning } : {}),
+            content: stepText,
+            toolCalls: [],
+          };
+          stepsSoFar.push(closingGoalStep);
+          goalSegments.push({ kind: "agent_step", step: closingGoalStep });
+          assistantMessage.agentSteps = stepsSoFar;
           break;
         }
 
+        iterHadTools = true;
         const stepToolResults = await runIncomingToolBatch(
           incomingToolCalls,
           controller.signal,
@@ -812,29 +890,31 @@ export async function executeWorkflowOrSingleTurn(
       ) {
         break;
       }
-      if (iter < currentGoal.maxIterations) {
-        currentGoal = {
-          ...currentGoal,
-          status: "verifying",
-          currentIteration: iter + 1,
-          updatedAt: Date.now(),
-        };
-        ctx.db.updateSessionGoalState(sessionId, currentGoal, ctx.runningSessionIds());
-        ctx.emit({
-          type: "goal.updated",
-          sessionId,
-          goalState: currentGoal,
-          workflowMode: "goal",
-        });
-        const verifyNoteStep: AgentStepRecord = {
-          stepIndex: stepsSoFar.length,
-          content: `自动续核验：当前目标尚未标记 achieved，进入第 ${iter + 1} 轮复核与推进。`,
-          toolCalls: [],
-        };
-        stepsSoFar.push(verifyNoteStep);
-        goalSegments.push({ kind: "agent_step", step: verifyNoteStep });
-        assistantMessage.agentSteps = stepsSoFar;
+      consecutiveZeroToolIters = iterHadTools ? 0 : consecutiveZeroToolIters + 1;
+      if (consecutiveZeroToolIters >= 3) {
+        break;
       }
+      currentGoal = {
+        ...currentGoal,
+        status: "verifying",
+        currentIteration: iter + 1,
+        updatedAt: Date.now(),
+      };
+      ctx.db.updateSessionGoalState(sessionId, currentGoal, ctx.runningSessionIds());
+      ctx.emit({
+        type: "goal.updated",
+        sessionId,
+        goalState: currentGoal,
+        workflowMode: "goal",
+      });
+      const verifyNoteStep: AgentStepRecord = {
+        stepIndex: stepsSoFar.length,
+        content: `自动续核验：当前目标尚未标记 achieved，进入第 ${iter + 1} 轮复核与推进。`,
+        toolCalls: [],
+      };
+      stepsSoFar.push(verifyNoteStep);
+      goalSegments.push({ kind: "agent_step", step: verifyNoteStep });
+      assistantMessage.agentSteps = stepsSoFar;
     }
 
     if (currentGoal.status === "achieved") {
@@ -873,7 +953,6 @@ export async function executeWorkflowOrSingleTurn(
       phase: approvedPlanArtifact ? "execute" : "single",
       tools: baseTools,
       systemPrompt: stepSystem,
-      maxSteps: MAX_AGENT_STEPS,
       enableStepNudge: true,
     });
   }

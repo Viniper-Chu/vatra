@@ -52,10 +52,10 @@ export interface ActiveRun {
 export const INTERRUPTED_CONTINUE_PROMPT =
   "上一条回答在生成中途中断，请紧接上文末尾直接续写剩余部分，不要重复已经输出的内容。";
 
-export const MAX_AGENT_STEPS = 256;
-export const MAX_PLAN_STEPS = 32;
-export const MAX_GOAL_ITERATIONS = 8;
-export const MAX_MID_TURN_COMPACTIONS = 12;
+export const MAX_AGENT_STEPS = Number.POSITIVE_INFINITY;
+export const MAX_PLAN_STEPS = Number.POSITIVE_INFINITY;
+export const MAX_GOAL_ITERATIONS = Number.POSITIVE_INFINITY;
+export const MAX_MID_TURN_COMPACTIONS = Number.POSITIVE_INFINITY;
 
 export function resolveModelLabel(connection: ConnectionConfig, modelId: string): string {
   return connection.models.find((m) => m.id === modelId)?.label ?? modelId;
@@ -132,6 +132,7 @@ export interface TurnModeRuntimeContext {
   approvedPlanArtifact?: WorkbenchArtifact;
   frozenHistory: ChatMessage[];
   lastUserContent: string;
+  inheritedPendingSteps?: boolean;
   controller: AbortController;
   collector?: TurnCheckpointCollector;
   maybeFlush: (force?: boolean) => void;
@@ -140,6 +141,7 @@ export interface TurnModeRuntimeContext {
   compactInFlightIfNeeded?: (opts: {
     workingHistory: ChatMessage[];
     continuationSegments: Array<{ kind: "agent_step"; step: import("../../shared/protocol").AgentStepRecord } | { kind: "nudge_exchange"; assistantText: string; userNudge: string }>;
+    originalUserMessage?: ChatMessage;
     stepUsage?: TurnUsage;
     finishReason?: string | null;
     compactionsUsed: number;

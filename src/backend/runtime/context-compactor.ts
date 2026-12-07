@@ -48,17 +48,27 @@ export function compactInFlightSteps(
   }
 
   const cutoff = steps.length - keepRecentSteps;
+  const deepCutoff = steps.length > 32 ? steps.length - 24 : -1;
   let compactedTools = 0;
   for (let i = 0; i < cutoff; i++) {
     const st = steps[i];
     if (!st?.toolCalls?.length) continue;
+    const isDeepOld = i < deepCutoff;
+    const limit = isDeepOld ? 560 : maxOutputChars;
     for (let j = 0; j < st.toolCalls.length; j++) {
       const tc = st.toolCalls[j]!;
-      if (typeof tc.output !== "string" || tc.output.length <= maxOutputChars) continue;
-      const omitted = tc.output.length - 1200;
-      const head = tc.output.slice(0, 700);
-      const tail = tc.output.slice(-500);
-      tc.output = `${head}\n...[本轮前序步骤输出已折叠 ${omitted} 字符以保护上下文窗口；如需重查可按行号 read_file]...\n${tail}`;
+      if (typeof tc.output !== "string" || tc.output.length <= limit) continue;
+      if (isDeepOld) {
+        const omitted = tc.output.length - 480;
+        const head = tc.output.slice(0, 320);
+        const tail = tc.output.slice(-160);
+        tc.output = `${head}\n...[极早步骤输出已二次摘要，省去 ${omitted} 字符]...\n${tail}`;
+      } else {
+        const omitted = tc.output.length - 1200;
+        const head = tc.output.slice(0, 700);
+        const tail = tc.output.slice(-500);
+        tc.output = `${head}\n...[本轮前序步骤输出已折叠 ${omitted} 字符以保护上下文窗口；如需重查可按行号 read_file]...\n${tail}`;
+      }
       compactedTools += 1;
     }
   }
@@ -204,7 +214,7 @@ export async function compactMessagesInternal(db: VatraDatabase, params: {
       const ctrl = new AbortController();
       const onOuterAbort = () => ctrl.abort();
       signal?.addEventListener("abort", onOuterAbort, { once: true });
-      const timer = setTimeout(() => ctrl.abort(), 16000);
+      const timer = setTimeout(() => ctrl.abort(), 45000);
       timer.unref?.();
       try {
         const adapter = getProtocolAdapter(connection.protocol);
@@ -300,6 +310,7 @@ export async function autoCompactInFlightTurn(params: {
   modelId: string;
   taskSteps?: TaskStepItem[];
   keepTailSteps?: number;
+  originalUserMessage?: ChatMessage;
   signal?: AbortSignal;
   emit: (event: ChatStreamEvent) => void;
 }): Promise<{
@@ -318,6 +329,7 @@ export async function autoCompactInFlightTurn(params: {
     modelId,
     taskSteps,
     keepTailSteps = 2,
+    originalUserMessage,
     signal,
     emit,
   } = params;
@@ -341,7 +353,16 @@ export async function autoCompactInFlightTurn(params: {
   const keptSegments = continuationSegments.slice(cutoff);
 
   const rawNonSummaryUsers = workingHistory.filter((m) => m.role === "user" && !m.id.startsWith("ctx_sum_"));
-  const currentUserMsg = rawNonSummaryUsers.at(-1);
+  const prevSummaryMsg = workingHistory.find((m) => m.role === "user" && m.id.startsWith("ctx_sum_"));
+  let extractedTaskPrompt = "";
+  if (prevSummaryMsg) {
+    const marker = "[当前任务指令]\n";
+    const markerIdx = prevSummaryMsg.content.indexOf(marker);
+    if (markerIdx >= 0) {
+      extractedTaskPrompt = prevSummaryMsg.content.slice(markerIdx + marker.length).trim();
+    }
+  }
+  const currentUserMsg = rawNonSummaryUsers.at(-1) ?? originalUserMessage;
   const priorMessages = workingHistory.filter((m) => m.id !== currentUserMsg?.id);
   const res = await compactMessagesInternal(db, {
     sessionId,
@@ -371,17 +392,22 @@ export async function autoCompactInFlightTurn(params: {
     compactedUntilMessageId: anchorBeforeLive,
   });
 
-  const mergedUserContent = currentUserMsg
-    ? `[已自动压缩的早先工作上下文与阶段进展]\n${res.summaryText}\n\n[当前任务指令]\n${currentUserMsg.content}`
+  const taskPromptText = currentUserMsg?.content || extractedTaskPrompt;
+  const mergedUserContent = taskPromptText
+    ? `[已自动压缩的早先工作上下文与阶段进展]\n${res.summaryText}\n\n[当前任务指令]\n${taskPromptText}`
     : `[已自动压缩的早先工作上下文与阶段进展]\n${res.summaryText}`;
+  const keepAttachments = currentUserMsg?.attachments ?? prevSummaryMsg?.attachments;
+  const keepRefFiles = currentUserMsg?.referencedFiles ?? prevSummaryMsg?.referencedFiles;
+  const keepRefBlock = currentUserMsg?.referencedContextBlock ?? prevSummaryMsg?.referencedContextBlock;
   const summaryUserMsg: ChatMessage = {
     id: `ctx_sum_${sessionId}`,
     sessionId,
-    parentId: currentUserMsg?.parentId ?? null,
+    parentId: currentUserMsg?.parentId ?? prevSummaryMsg?.parentId ?? null,
     role: "user",
     content: mergedUserContent,
-    ...(currentUserMsg?.attachments?.length ? { attachments: currentUserMsg.attachments } : {}),
-    ...(currentUserMsg?.referencedFiles?.length ? { referencedFiles: currentUserMsg.referencedFiles } : {}),
+    ...(keepAttachments?.length ? { attachments: keepAttachments } : {}),
+    ...(keepRefFiles?.length ? { referencedFiles: keepRefFiles } : {}),
+    ...(keepRefBlock?.trim() ? { referencedContextBlock: keepRefBlock } : {}),
     thinkingSegments: [],
     toolCalls: [],
     status: "completed",

@@ -74,6 +74,7 @@ interface ComposerProps {
   compactedUntilMessageId?: string | null;
   currentModelMeta?: ModelDescriptor;
   isRunning: boolean;
+  activeJobsCount?: number;
   focusRequestKey?: number;
   onDraftChange: (next: string) => void;
   onClearQuotedText: () => void;
@@ -116,6 +117,7 @@ export const Composer: React.FC<ComposerProps> = ({
   compactedUntilMessageId,
   currentModelMeta,
   isRunning,
+  activeJobsCount = 0,
   focusRequestKey,
   onDraftChange,
   onClearQuotedText,
@@ -396,9 +398,20 @@ export const Composer: React.FC<ComposerProps> = ({
   };
 
   const showOfflineBanner = Boolean(currentConnection?.isLocal && currentStatus && !currentStatus.online);
+  const activeSubagentsCount = branchMessages.reduce((sum, msg) => {
+    if (msg.status !== "streaming" || !msg.subagentRuns?.length) return sum;
+    return sum + msg.subagentRuns.filter((r) => r.status === "running" || r.status === "queued").length;
+  }, 0);
+  const hasAmbientActivity = activeSubagentsCount > 0 || activeJobsCount > 0;
 
   return (
     <div className="v-composer-dock">
+      {hasAmbientActivity ? (
+        <div className="v-composer-ambient-strip v-tabular" aria-live="polite">
+          {activeSubagentsCount > 0 ? <span>{activeSubagentsCount} 个子代理正在工作</span> : null}
+          {activeJobsCount > 0 ? <span>{activeJobsCount} 个后台命令正在运行</span> : null}
+        </div>
+      ) : null}
       <div
         className="v-composer-shell"
         data-drag={draggingFiles ? "true" : undefined}
@@ -519,7 +532,7 @@ export const Composer: React.FC<ComposerProps> = ({
           value={draftText}
           placeholder={
             isRunning
-              ? "生成中：按 Enter 加入待发队列，按 ⌘+Enter 立即引导回答…"
+              ? "输入消息按 Enter 排队待发，按 ⌘+Enter 立即引导…"
               : hasWorkspace
                 ? "输入消息，输入 / 调用命令或 @ 引用文件…"
                 : "输入消息或数学问题（输入 / 调用命令）…"

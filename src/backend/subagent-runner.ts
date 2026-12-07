@@ -33,6 +33,8 @@ import { executeOfficeDocumentTool, OFFICE_DOCUMENT_TOOL_DEF } from "./office-do
 import { getProtocolAdapter } from "./providers";
 import type { ToolSchemaDef } from "./providers/types";
 import { SEARCH_QUESTION_BANK_TOOL_DEF, searchLocalQuestionBank } from "./question-bank";
+import { compactInFlightSteps } from "./runtime/context-compactor";
+import { ToolLoopGuard } from "./runtime/loop-guard";
 import {
   buildCollaborationTrace,
   normalizeRole,
@@ -96,8 +98,6 @@ export const DELEGATE_SUBAGENTS_TOOL_DEF: ToolSchemaDef = {
     required: ["tasks"],
   },
 };
-
-const MAX_SUBAGENT_STEPS = 12;
 
 export interface DelegateSubagentsParams {
   sessionId: string;
@@ -291,7 +291,7 @@ export async function executeDelegateSubagents(
     const systemPrompt = [
       spec.meta.guidance,
       `当前工作区：${workspaceRoot}。${spec.forcedReadOnly ? "严格只读：不得写入/编辑文件或执行变更命令。" : "可在授权后读写工作区文件；如无必要勿执行无关破坏命令。"}`,
-      "禁止递归委派子智能体。请在不超过 12 轮工具调用内直接返回面向主协调者的清晰发现与核心结论。",
+      "禁止递归委派子智能体。按需充分调用工具查证、核验并直接返回面向主协调者的清晰发现与核心结论。",
     ].join("\n");
 
     const baseUserMsg: ChatMessage = {
@@ -309,6 +309,7 @@ export async function executeDelegateSubagents(
 
     const adapter = getProtocolAdapter(connection.protocol);
     const steps: AgentStepRecord[] = [];
+    const subLoopGuard = new ToolLoopGuard();
     let finalText = "";
     let totalIn = 0;
     let totalOut = 0;
@@ -316,12 +317,11 @@ export async function executeDelegateSubagents(
     let totalCache = 0;
 
     try {
-      for (let stepIdx = 0; stepIdx <= MAX_SUBAGENT_STEPS; stepIdx++) {
+      for (let stepIdx = 0; ; stepIdx++) {
         if (signal.aborted) {
           throw new DOMException("Aborted", "AbortError");
         }
 
-        const isLastForcedSummary = stepIdx === MAX_SUBAGENT_STEPS;
         const stepMessages: ChatMessage[] =
           steps.length > 0
             ? [
@@ -353,7 +353,7 @@ export async function executeDelegateSubagents(
           modelId,
           reasoningEffort: reasoningEffort ?? "low",
           messages: stepMessages,
-          tools: isLastForcedSummary ? undefined : allowedTools,
+          tools: allowedTools,
           extraSystemPrompt: systemPrompt,
           localPolicy,
           signal,
@@ -375,7 +375,7 @@ export async function executeDelegateSubagents(
           finalText = finalText ? `${finalText}\n\n${stepText.trim()}` : stepText.trim();
         }
 
-        if (calls.length === 0 || isLastForcedSummary) {
+        if (calls.length === 0) {
           if (steps.length > 0) {
             steps.push({
               stepIndex: stepIdx,
@@ -396,6 +396,18 @@ export async function executeDelegateSubagents(
           spec.record.toolCallCount += 1;
           spec.record.toolSummaries.push(summarizeArgsSnippet(c.name, parsed));
           emitRecord(spec.record);
+
+          const loopCheck = subLoopGuard.checkBeforeCall(c.name, c.argsJson);
+          if (loopCheck.blocked) {
+            toolResults.push({
+              id: c.id,
+              name: c.name,
+              argsJson: c.argsJson,
+              output: loopCheck.reason ?? "连续重复相同调用已拦截，请调整参数或汇总结论。",
+              isError: true,
+            });
+            continue;
+          }
 
           let outText = "";
           let isError = false;
@@ -627,6 +639,7 @@ export async function executeDelegateSubagents(
             isError = true;
           }
 
+          outText = subLoopGuard.recordAfterCall(c.name, c.argsJson, isError, outText);
           toolResults.push({
             id: c.id,
             name: c.name,
@@ -642,6 +655,7 @@ export async function executeDelegateSubagents(
           content: stepText,
           toolCalls: toolResults,
         });
+        compactInFlightSteps(steps);
       }
 
       if (totalIn || totalOut || totalReason) {

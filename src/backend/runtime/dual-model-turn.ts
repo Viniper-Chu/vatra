@@ -1,7 +1,6 @@
 import { safeJsonParseObj } from "../../shared/path-utils";
 import type {
   AgentStepRecord,
-  ChatMessage,
   PlanHandoffRecord,
 } from "../../shared/protocol";
 import { MEMORY_MANAGE_TOOL_DEF } from "../memory-store";
@@ -20,9 +19,6 @@ import {
 import { compactInFlightSteps } from "./context-compactor";
 import { ToolLoopGuard } from "./loop-guard";
 import {
-  MAX_AGENT_STEPS,
-  MAX_MID_TURN_COMPACTIONS,
-  MAX_PLAN_STEPS,
   resolveModelLabel,
   type TurnModeRuntimeContext,
 } from "./runtime-helpers";
@@ -30,7 +26,6 @@ import {
   buildIncompleteStepsNudgePrompt,
   buildLinearContinuationMessages,
   extractInitialStepsFromPlanText,
-  FORCED_STEP_LIMIT_NOTICE,
   MID_ACTION_TRANSITION_NUDGE_PROMPT,
   runIncomingToolBatch,
   shouldNudgeIncompleteSteps,
@@ -62,7 +57,7 @@ export async function executeDualModelTurn(ctx: TurnModeRuntimeContext): Promise
     executorLocalPolicy,
   } = ctx;
 
-  // Antigravity 式内嵌「规划 + 执行」双模型协同引擎（支持最多 1 次退回重审）
+  // Antigravity 式内嵌「规划 + 执行」双模型协同引擎（支持按需退回重审，单阶段均无固定步数上限）
   const plannerModelId = session.plannerModelId;
   const plannerEffort = session.plannerReasoningEffort;
   const executorModelId = session.executorModelId;
@@ -75,7 +70,7 @@ export async function executeDualModelTurn(ctx: TurnModeRuntimeContext): Promise
   let replanCount = 0;
   let pendingReplanReason: string | undefined;
 
-  for (let outerIdx = 0; outerIdx < 2; outerIdx++) {
+  for (let outerIdx = 0; outerIdx < 7; outerIdx++) {
     if (controller.signal.aborted) {
       throw new DOMException("Aborted", "AbortError");
     }
@@ -119,28 +114,23 @@ export async function executeDualModelTurn(ctx: TurnModeRuntimeContext): Promise
       EXIT_PLAN_MODE_TOOL_DEF,
     ];
     const planStepsSoFar: AgentStepRecord[] = [];
+    let planHistory = [...frozenHistory];
+    const planSegments: LinearContinuationSegment[] = [];
+    let planCompactions = 0;
     let planTransferred = false;
 
-    for (let pStep = 0; pStep <= MAX_PLAN_STEPS; pStep++) {
+    for (let pStep = 0; ; pStep++) {
       if (controller.signal.aborted) {
         throw new DOMException("Aborted", "AbortError");
       }
-      const stepTools = pStep === MAX_PLAN_STEPS ? [EXIT_PLAN_MODE_TOOL_DEF] : planTools;
-      const stepMessages: ChatMessage[] =
-        planStepsSoFar.length > 0
-          ? [
-              ...frozenHistory,
-              {
-                ...assistantMessage,
-                content: "",
-                reasoningRaw: "",
-                agentSteps: planStepsSoFar,
-              },
-            ]
-          : frozenHistory;
+      const stepMessages = buildLinearContinuationMessages(
+        planHistory,
+        assistantMessage,
+        planSegments,
+      );
 
       const stepSystemPrompt = [extraSystemPrompt, basePlanNotice].filter(Boolean).join("\n\n");
-      const { stepReasoning, stepText, incomingToolCalls } = await streamOneStep({
+      const { stepReasoning, stepText, incomingToolCalls, stepUsage, finishReason } = await streamOneStep({
         phase: "plan",
         stepConnection: plannerConnection,
         stepApiKey: plannerApiKey,
@@ -148,12 +138,36 @@ export async function executeDualModelTurn(ctx: TurnModeRuntimeContext): Promise
         stepEffort: plannerEffort,
         stepLocalPolicy: plannerLocalPolicy,
         stepMessages,
-        stepTools,
+        stepTools: planTools,
         stepSystemPrompt,
       });
 
       const exitCall = incomingToolCalls.find((c) => c.name === "exit_plan_mode");
       const otherPlanCalls = incomingToolCalls.filter((c) => c.name !== "exit_plan_mode");
+
+      if (otherPlanCalls.length === 0 && !exitCall && finishReason === "length" && ctx.compactInFlightIfNeeded) {
+        const cRes = await ctx.compactInFlightIfNeeded({
+          workingHistory: planHistory,
+          continuationSegments: planSegments,
+          stepUsage,
+          finishReason,
+          compactionsUsed: planCompactions,
+          stepConnection: plannerConnection,
+          stepApiKey: plannerApiKey,
+          stepModelId: plannerModelId,
+        });
+        if (cRes.compacted) {
+          planHistory = cRes.nextHistory;
+          planSegments.splice(0, planSegments.length, ...cRes.nextSegments, {
+            kind: "nudge_exchange",
+            assistantText: stepText,
+            userNudge: "上下文已自动压缩释放空间，请继续完成只读勘察或调用 exit_plan_mode 移交执行。",
+          });
+          planCompactions += 1;
+          maybeFlush(true);
+          continue;
+        }
+      }
 
       if (otherPlanCalls.length > 0) {
         const stepToolResults: AgentStepRecord["toolCalls"] = [];
@@ -184,12 +198,32 @@ export async function executeDualModelTurn(ctx: TurnModeRuntimeContext): Promise
             output: "已移交执行模型",
           });
         }
-        planStepsSoFar.push({
+        const nextPlanStep: AgentStepRecord = {
           stepIndex: pStep,
           ...(stepReasoning ? { reasoning: stepReasoning } : {}),
           content: stepText,
           toolCalls: stepToolResults,
-        });
+        };
+        planStepsSoFar.push(nextPlanStep);
+        compactInFlightSteps(planStepsSoFar);
+        planSegments.push({ kind: "agent_step", step: nextPlanStep });
+        if (ctx.compactInFlightIfNeeded && !exitCall) {
+          const cRes = await ctx.compactInFlightIfNeeded({
+            workingHistory: planHistory,
+            continuationSegments: planSegments,
+            stepUsage,
+            finishReason,
+            compactionsUsed: planCompactions,
+            stepConnection: plannerConnection,
+            stepApiKey: plannerApiKey,
+            stepModelId: plannerModelId,
+          });
+          if (cRes.compacted) {
+            planHistory = cRes.nextHistory;
+            planSegments.splice(0, planSegments.length, ...cRes.nextSegments);
+            planCompactions += 1;
+          }
+        }
       }
 
       if (exitCall) {
@@ -242,11 +276,11 @@ export async function executeDualModelTurn(ctx: TurnModeRuntimeContext): Promise
       UPDATE_STEPS_TOOL_DEF,
       ASK_USER_QUESTION_TOOL_DEF,
       PUBLISH_ARTIFACT_TOOL_DEF,
-      ...(replanCount < 1 ? [ENTER_PLAN_MODE_TOOL_DEF] : []),
+      ...(replanCount < 6 ? [ENTER_PLAN_MODE_TOOL_DEF] : []),
     ];
     const execPrompt = [
       extraSystemPrompt,
-      `[协同模式：执行阶段]\n当前由「执行模型（${executorLabel}）」按下方规划方案向用户呈现最终完整解答或执行工作区与桌面操作核验。${replanCount < 1 ? "仅在原方案前提完全失效无法继续时，方可调用 enter_plan_mode({ reason }) 退回规划模型重审。" : ""}\n\n<execution_plan>\n${handoff.plan}\n</execution_plan>`,
+      `[协同模式：执行阶段]\n当前由「执行模型（${executorLabel}）」按下方规划方案向用户呈现最终完整解答或执行工作区与桌面操作核验。${replanCount < 6 ? "仅在原方案前提完全失效无法继续时，方可调用 enter_plan_mode({ reason }) 退回规划模型重审。" : ""}\n\n<execution_plan>\n${handoff.plan}\n</execution_plan>`,
     ]
       .filter(Boolean)
       .join("\n\n");
@@ -274,27 +308,15 @@ export async function executeDualModelTurn(ctx: TurnModeRuntimeContext): Promise
     let execCompactions = 0;
     let requestedReplan = false;
 
-    for (let eStep = 0; eStep <= MAX_AGENT_STEPS; eStep++) {
+    for (let eStep = 0; ; eStep++) {
       if (controller.signal.aborted) {
         throw new DOMException("Aborted", "AbortError");
       }
-      const isForcedSummary = eStep === MAX_AGENT_STEPS;
       const stepTools = execBaseTools.length > 0 ? execBaseTools : undefined;
-      const execSegsForStep: LinearContinuationSegment[] = isForcedSummary
-        ? [
-            ...execContinuationSegments,
-            {
-              kind: "nudge_exchange",
-              assistantText: "已完成前序多步工具执行。",
-              userNudge: FORCED_STEP_LIMIT_NOTICE,
-            },
-          ]
-        : execContinuationSegments;
-
       const stepMessages = buildLinearContinuationMessages(
         execHistory,
         assistantMessage,
-        execSegsForStep,
+        execContinuationSegments,
       );
 
       if (
@@ -320,12 +342,11 @@ export async function executeDualModelTurn(ctx: TurnModeRuntimeContext): Promise
         stepLocalPolicy: executorLocalPolicy,
         stepMessages,
         stepTools,
-        stepToolChoice: isForcedSummary && execBaseTools.length > 0 ? "none" : undefined,
         stepSystemPrompt: execPrompt,
       });
 
       const replanCall =
-        replanCount < 1 ? incomingToolCalls.find((c) => c.name === "enter_plan_mode") : undefined;
+        replanCount < 6 ? incomingToolCalls.find((c) => c.name === "enter_plan_mode") : undefined;
       if (replanCall) {
         const parsed = safeJsonParseObj(replanCall.argsJson);
         pendingReplanReason =
@@ -347,8 +368,6 @@ export async function executeDualModelTurn(ctx: TurnModeRuntimeContext): Promise
       if (incomingToolCalls.length === 0) {
         if (
           finishReason === "length" &&
-          !isForcedSummary &&
-          execCompactions < MAX_MID_TURN_COMPACTIONS &&
           ctx.compactInFlightIfNeeded
         ) {
           const cRes = await ctx.compactInFlightIfNeeded({
@@ -374,12 +393,13 @@ export async function executeDualModelTurn(ctx: TurnModeRuntimeContext): Promise
           }
         }
         const hasRemainingPending = shouldNudgeIncompleteSteps({
-          isForcedSummary,
+          isForcedSummary: false,
           stepsSoFar: execStepsSoFar,
           nudgesUsed: execIncompleteNudges,
           taskSteps: assistantMessage.taskSteps,
           hasPendingInteraction:
             ctx.pendingApprovals.has(sessionId) || ctx.pendingQuestions.has(sessionId),
+          forceCheckSteps: Boolean(ctx.inheritedPendingSteps),
         });
         if (hasRemainingPending && assistantMessage.taskSteps) {
           execIncompleteNudges += 1;
@@ -393,7 +413,7 @@ export async function executeDualModelTurn(ctx: TurnModeRuntimeContext): Promise
         }
         if (
           shouldNudgeMidActionTransition({
-            isForcedSummary,
+            isForcedSummary: false,
             stepsSoFar: execStepsSoFar,
             nudgesUsed: execTransitionNudges,
             stepText,
@@ -454,6 +474,8 @@ export async function executeDualModelTurn(ctx: TurnModeRuntimeContext): Promise
         toolCalls: stepToolResults,
       };
       execStepsSoFar.push(nextExecStep);
+      execIncompleteNudges = 0;
+      execTransitionNudges = 0;
       compactInFlightSteps(execStepsSoFar);
       execContinuationSegments.push({ kind: "agent_step", step: nextExecStep });
       if (ctx.compactInFlightIfNeeded) {

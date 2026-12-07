@@ -609,6 +609,18 @@ export const StepFailedCircleIcon: React.FC<IconProps> = ({ size = 16 }) => (
   </svg>
 );
 
+export const StepCheckIcon: React.FC<IconProps> = ({ size = 14 }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.9} strokeLinecap="round" strokeLinejoin="round">
+    <path d="M5 12.6 9.8 17.2 19 7.8" />
+  </svg>
+);
+
+export const StepDashedCircleIcon: React.FC<IconProps> = ({ size = 14, className }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.7} strokeLinecap="round" className={className}>
+    <circle cx="12" cy="12" r="8.2" strokeDasharray="3.3 2.8" />
+  </svg>
+);
+
 export const ArrowUpCircleIcon: React.FC<IconProps> = ({ size = 14 }) => (
   <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round">
     <circle cx="12" cy="12" r="8.5" />

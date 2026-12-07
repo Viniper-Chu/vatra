@@ -33,7 +33,6 @@ import { buildLinearContinuationMessages } from "./step-checklist";
 import { estimateMessageContextTokens, estimateTokens, measureMessageEffectiveTokens } from "./token-estimator";
 import {
   formatConnectionError,
-  MAX_MID_TURN_COMPACTIONS,
   resolveModelLabel,
   type ActiveRun,
   type PendingApprovalEntry,
@@ -285,6 +284,35 @@ args: {
     }
   }
 
+  let inheritedPendingSteps = false;
+  if (
+    lastRawUserMsg &&
+    lastPriorAssistant?.taskSteps &&
+    lastPriorAssistant.taskSteps.some((s) => s.status === "pending" || s.status === "in_progress") &&
+    /^(?:继续|接着|continue)/iu.test(lastRawUserMsg.content.trim())
+  ) {
+    inheritedPendingSteps = true;
+    if (!assistantMessage.taskSteps || assistantMessage.taskSteps.length === 0) {
+      let hasActive = false;
+      const cloned = lastPriorAssistant.taskSteps.map((s) => {
+        if (s.status === "in_progress") hasActive = true;
+        return { ...s };
+      });
+      if (!hasActive) {
+        const firstPending = cloned.find((s) => s.status === "pending");
+        if (firstPending) firstPending.status = "in_progress";
+      }
+      assistantMessage.taskSteps = cloned;
+      host.db.updateMessage(assistantMessage);
+      host.emit({
+        type: "steps.updated",
+        sessionId,
+        messageId: assistantMessage.id,
+        steps: cloned,
+      });
+    }
+  }
+
   // @file 快照与当轮尾部上下文均写入 referencedContextBlock 并由适配器固定渲染；同一轮前缀保持不可变以守护 KV 缓存
   const frozenHistory = compactedHistory.map((msg, idx) => {
     if (idx === compactedHistory.length - 1 && msg.role === "user") {
@@ -346,6 +374,10 @@ args: {
     }
     return msg;
   });
+
+  const frozenUserMsg =
+    [...frozenHistory].reverse().find((m) => m.role === "user" && !m.id.startsWith("ctx_sum_")) ??
+    lastRawUserMsg;
 
   const closeThinkingSegment = () => {
     if (!currentSegment) return;
@@ -641,19 +673,13 @@ args: {
       approvedPlanArtifact,
       frozenHistory,
       lastUserContent,
+      inheritedPendingSteps,
       controller,
       collector,
       maybeFlush,
       resetSessionWorkflowToDefault,
       streamOneStep,
       compactInFlightIfNeeded: async (compactOpts) => {
-        if (compactOpts.compactionsUsed >= MAX_MID_TURN_COMPACTIONS) {
-          return {
-            compacted: false,
-            nextHistory: compactOpts.workingHistory,
-            nextSegments: compactOpts.continuationSegments,
-          };
-        }
         const limit =
           compactOpts.contextLimit ??
           compactOpts.stepConnection.models.find((m) => m.id === compactOpts.stepModelId)?.contextTokens ??
@@ -680,7 +706,19 @@ args: {
             nextSegments: compactOpts.continuationSegments,
           };
         }
-        const keepTailSteps = hitLength && compactOpts.continuationSegments.length <= 2 ? 0 : 2;
+        const keepTailSteps = hitLength ? (compactOpts.continuationSegments.length <= 2 ? 0 : 1) : 2;
+        if (
+          !hitLength &&
+          compactOpts.workingHistory.length === 1 &&
+          compactOpts.workingHistory[0]?.id.startsWith("ctx_sum_") &&
+          compactOpts.continuationSegments.length <= keepTailSteps
+        ) {
+          return {
+            compacted: false,
+            nextHistory: compactOpts.workingHistory,
+            nextSegments: compactOpts.continuationSegments,
+          };
+        }
         const res = await autoCompactInFlightTurn({
           db: host.db,
           sessionId,
@@ -691,6 +729,7 @@ args: {
           modelId: compactOpts.stepModelId,
           taskSteps: assistantMessage.taskSteps,
           keepTailSteps,
+          originalUserMessage: compactOpts.originalUserMessage ?? frozenUserMsg,
           signal: controller.signal,
           emit: (ev) => host.emit(ev),
         });

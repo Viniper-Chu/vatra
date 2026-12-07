@@ -126,7 +126,7 @@ before(async () => {
       if (sysMsg.includes("Planner") || sysMsg.includes("Researcher") || sysMsg.includes("Reviewer")) {
         if (sysMsg.includes("Reviewer") && workerFailOnce) {
           workerFailOnce = false;
-          res.writeHead(500, { "Content-Type": "application/json" });
+          res.writeHead(422, { "Content-Type": "application/json" });
           res.end(JSON.stringify({ error: { message: "transient worker glitch" } }));
           return;
         }

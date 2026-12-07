@@ -46,6 +46,7 @@ export class ToolLoopGuard {
     const parsed = repairAndParseToolArgs(rawArgsJson);
     const args = parsed.ok ? parsed.value : {};
     const action = typeof args.action === "string" ? args.action : "";
+    const sig = signatureForCall(name, rawArgsJson);
 
     if (!isError) {
       const mutatesFiles =
@@ -56,6 +57,20 @@ export class ToolLoopGuard {
         this.exactCounts.clear();
         this.consecutiveToolErrors.clear();
         return output;
+      }
+      const mutatesExternalState =
+        name === "run_command" ||
+        name === "job_start" ||
+        name === "math_generate_plot" ||
+        (name === "math_doc_manage" && action !== "lint_typography") ||
+        (name === "office_document_tool" && action.startsWith("create_"));
+      if (mutatesExternalState) {
+        for (const k of this.exactCounts.keys()) {
+          if (k !== sig) {
+            this.exactCounts.delete(k);
+          }
+        }
+        this.consecutiveToolErrors.clear();
       }
       const mutatesBrowser =
         name === "browser_automate" &&
@@ -69,7 +84,6 @@ export class ToolLoopGuard {
       }
     }
 
-    const sig = signatureForCall(name, rawArgsJson);
     const nextTotal = (this.exactCounts.get(sig) ?? 0) + 1;
     this.exactCounts.set(sig, nextTotal);
 

@@ -1,7 +1,21 @@
-import { HIDDEN_ORCHESTRATION_TOOLS, safeJsonParseObj } from "./path-utils";
+import {
+  baseFileName,
+  HIDDEN_ORCHESTRATION_TOOLS,
+  RAW_ACTION_TARGETS,
+  safeJsonParseObj,
+  shortenDisplayPath,
+} from "./path-utils";
 import type { AgentStepRecord, ChatMessage, ToolCallRecord } from "./protocol";
 
 const FILE_MUTATE_TOOLS = new Set(["write_file", "edit_file"]);
+const SHELL_ROLLUP_TOOLS = new Set(["run_command", "job_start", "job_list", "job_output", "job_kill"]);
+const SESSION_ROLLUP_TOOLS = new Set([
+  "list_sessions",
+  "read_session",
+  "configure_session",
+  "create_session",
+  "send_session_message",
+]);
 
 export interface StreamSplitResult {
   interleavedSteps: Array<{
@@ -193,4 +207,339 @@ export function splitMessageForInterleaving(message: ChatMessage): StreamSplitRe
     hasProcessContent:
       hasThinking || hasVisibleInterleaved || uncoveredVisible.length > 0 || hasAuxiliaryBlocks,
   };
+}
+
+export interface ActionRollupSummary {
+  text: string;
+  added: number;
+  removed: number;
+  failedCount: number;
+  running: boolean;
+  kind: "cmd" | "read" | "edit" | "search" | "session" | "mixed";
+  primaryFilePath?: string;
+}
+
+export function formatClaudeDuration(ms: number): string {
+  const totalSec = Math.max(1, Math.round(Math.max(0, ms) / 1000));
+  if (totalSec < 60) return `${totalSec}s`;
+  const hours = Math.floor(totalSec / 3600);
+  const mins = Math.floor((totalSec % 3600) / 60);
+  const secs = totalSec % 60;
+  if (hours > 0) {
+    const minPart = mins > 0 || secs > 0 ? `${mins}分` : "";
+    const secPart = secs > 0 ? `${secs}秒` : "";
+    return `${hours}小时${minPart}${secPart}`;
+  }
+  return secs > 0 ? `${mins}分${secs}秒` : `${mins}分`;
+}
+
+export function aggregateDiffStats(toolCalls: ToolCallRecord[]): { added: number; removed: number } {
+  let added = 0;
+  let removed = 0;
+  for (const tc of toolCalls) {
+    if (tc.diffStat) {
+      added += tc.diffStat.added ?? 0;
+      removed += tc.diffStat.removed ?? 0;
+    }
+  }
+  return { added, removed };
+}
+
+function summarizeSingleShellAction(
+  tc: ToolCallRecord,
+  workspaceDir?: string | null,
+): string {
+  const args = safeJsonParseObj(tc.argsJson);
+  const rawCmd = String(args.command ?? tc.target ?? "").trim();
+  const running = tc.status === "running";
+  const failed = tc.status === "error" || Boolean(tc.isError);
+  const verb = running ? "正在运行" : "已运行";
+
+  if (tc.name === "job_start") return `${verb}后台命令`;
+  if (tc.name === "job_list") return "已查看后台进程";
+  if (tc.name === "job_output") return "已读取后台输出";
+  if (tc.name === "job_kill") return "已终止后台进程";
+
+  let label = "1 条命令";
+  if (rawCmd) {
+    const singleCompact =
+      !rawCmd.includes("\n") &&
+      !rawCmd.includes(";") &&
+      !rawCmd.includes("&&") &&
+      !rawCmd.includes("|") &&
+      rawCmd.length <= 40;
+    const shortened = shortenDisplayPath(rawCmd, workspaceDir);
+    if (singleCompact && !shortened.includes("~/") && !shortened.includes("/Users/")) {
+      label = shortened;
+    } else if (/xelatex|lualatex|pdflatex/iu.test(rawCmd)) {
+      label = "LaTeX 编译";
+    } else if (/math_knowledge/iu.test(rawCmd)) {
+      label = "本地题库检索";
+    } else if (/math_handout/iu.test(rawCmd)) {
+      label = "讲义排版脚本";
+    } else if (/sqlite3/iu.test(rawCmd)) {
+      label = "SQLite 查询";
+    } else if (/npm\s+test|vitest|pytest|node\s+--test/iu.test(rawCmd)) {
+      label = "测试校验";
+    } else if (/\bpython3?\b/iu.test(rawCmd)) {
+      label = "Python 脚本";
+    } else if (/\bgit\s+/iu.test(rawCmd)) {
+      label = "Git 检查";
+    } else if (/\b(?:rg|grep)\b/iu.test(rawCmd)) {
+      label = "文件文本检索";
+    }
+  }
+  return `${verb} ${label}${failed && !running ? "（未通过）" : ""}`;
+}
+
+function summarizeSingleAction(tc: ToolCallRecord, workspaceDir?: string | null): ActionRollupSummary {
+  const args = safeJsonParseObj(tc.argsJson);
+  const fp = tc.filePath || (typeof args.path === "string" ? args.path : "");
+  const displayName = fp ? baseFileName(fp) : "";
+  const { added, removed } = tc.diffStat ?? { added: 0, removed: 0 };
+  const running = tc.status === "running";
+  const failedCount = tc.status === "error" || tc.isError ? 1 : 0;
+
+  if (SHELL_ROLLUP_TOOLS.has(tc.name)) {
+    return {
+      text: summarizeSingleShellAction(tc, workspaceDir),
+      added,
+      removed,
+      failedCount,
+      running,
+      kind: "cmd",
+    };
+  }
+  if (tc.name === "read_file") {
+    const verb = running ? "正在读取" : failedCount ? "未读取" : "已读取";
+    const rangeTag = tc.lineRange && !failedCount ? ` #${tc.lineRange}` : "";
+    return {
+      text: `${verb} ${displayName || "文件"}${rangeTag}`,
+      added: 0,
+      removed: 0,
+      failedCount,
+      running,
+      kind: "read",
+      primaryFilePath: fp || undefined,
+    };
+  }
+  if (FILE_MUTATE_TOOLS.has(tc.name) || (tc.name === "code_intelligence" && tc.riskLevel === "write")) {
+    const verb = running
+      ? "正在更新"
+      : tc.fileActionKind === "created"
+        ? "已新建"
+        : "已更新";
+    return {
+      text: `${verb} ${displayName || tc.target || "文件"}`,
+      added,
+      removed,
+      failedCount,
+      running,
+      kind: "edit",
+      primaryFilePath: fp || undefined,
+    };
+  }
+  if (tc.name === "search_text" || tc.name === "search_question_bank") {
+    const q = tc.searchQuery || (typeof args.query === "string" ? args.query : "");
+    return {
+      text: `已在${displayName || "工作区"}中检索${q ? `「${q.slice(0, 24)}」` : ""}`,
+      added: 0,
+      removed: 0,
+      failedCount,
+      running,
+      kind: "search",
+      primaryFilePath: fp || undefined,
+    };
+  }
+  if (tc.name === "list_files") {
+    return {
+      text: `已列出 ${displayName || "工作区目录"}`,
+      added: 0,
+      removed: 0,
+      failedCount,
+      running,
+      kind: "read",
+    };
+  }
+  if (SESSION_ROLLUP_TOOLS.has(tc.name)) {
+    const cleanTarget =
+      tc.target && !tc.target.startsWith("sess_")
+        ? shortenDisplayPath(tc.target, workspaceDir).slice(0, 28)
+        : "";
+    const text =
+      tc.name === "send_session_message"
+        ? `发送消息给 ${cleanTarget || "另外 1 个会话"}`
+        : tc.name === "read_session"
+          ? `已读取会话 ${cleanTarget || ""}`.trim()
+          : `${tc.title}${cleanTarget ? ` ${cleanTarget}` : ""}`;
+    return { text, added: 0, removed: 0, failedCount, running, kind: "session" };
+  }
+  const cleanTarget =
+    tc.target && !RAW_ACTION_TARGETS.has(tc.target.trim())
+      ? shortenDisplayPath(tc.target, workspaceDir).slice(0, 32)
+      : "";
+  const titleText = shortenDisplayPath(tc.title || tc.name, workspaceDir);
+  return {
+    text: cleanTarget && !titleText.includes(cleanTarget) ? `${titleText} ${cleanTarget}` : titleText,
+    added,
+    removed,
+    failedCount,
+    running,
+    kind: "mixed",
+    primaryFilePath: fp || undefined,
+  };
+}
+
+/**
+ * 将连续的工具批次提炼为 Claude Code 风格的单行无框聚合摘要，避免长串终端/脚本命令直接铺屏。
+ */
+export function summarizeClaudeActionBatch(
+  items: ToolCallRecord[],
+  workspaceDir?: string | null,
+): ActionRollupSummary {
+  const visible = items.filter((tc) => !HIDDEN_ORCHESTRATION_TOOLS.has(tc.name));
+  if (visible.length === 0) {
+    return { text: "", added: 0, removed: 0, failedCount: 0, running: false, kind: "mixed" };
+  }
+  if (visible.length === 1) {
+    return summarizeSingleAction(visible[0]!, workspaceDir);
+  }
+
+  let cmdCount = 0;
+  let readCount = 0;
+  let searchCount = 0;
+  let listCount = 0;
+  let editCount = 0;
+  let webCount = 0;
+  let sessionCount = 0;
+  let otherCount = 0;
+  let failedCount = 0;
+  let running = false;
+  let firstEditFile = "";
+
+  for (const tc of visible) {
+    if (tc.status === "running") running = true;
+    if (tc.status === "error" || tc.isError) failedCount += 1;
+    if (SHELL_ROLLUP_TOOLS.has(tc.name)) {
+      cmdCount += 1;
+    } else if (FILE_MUTATE_TOOLS.has(tc.name) || (tc.name === "code_intelligence" && tc.riskLevel === "write")) {
+      editCount += 1;
+      if (!firstEditFile && tc.filePath) firstEditFile = baseFileName(tc.filePath);
+    } else if (tc.name === "read_file" || tc.name === "code_intelligence") {
+      readCount += 1;
+    } else if (tc.name === "search_text" || tc.name === "search_question_bank") {
+      searchCount += 1;
+    } else if (tc.name === "list_files") {
+      listCount += 1;
+    } else if (tc.name === "web_search" || tc.name === "web_fetch" || tc.name === "browser_automate") {
+      webCount += 1;
+    } else if (SESSION_ROLLUP_TOOLS.has(tc.name)) {
+      sessionCount += 1;
+    } else {
+      otherCount += 1;
+    }
+  }
+
+  const { added, removed } = aggregateDiffStats(visible);
+  const total = visible.length;
+  let baseText = "";
+  let kind: ActionRollupSummary["kind"] = "mixed";
+
+  if (cmdCount === total) {
+    kind = "cmd";
+    baseText = running ? `正在运行命令（共 ${cmdCount} 条）` : `已运行 ${cmdCount} 条命令`;
+  } else if (cmdCount > 0) {
+    kind = "mixed";
+    const rest = total - cmdCount;
+    baseText = `已运行 ${cmdCount} 条命令及 ${rest} 项操作`;
+  } else if (editCount === total) {
+    kind = "edit";
+    baseText =
+      editCount === 1 && firstEditFile
+        ? `已更新 ${firstEditFile}`
+        : `已更新 ${editCount} 个文件`;
+  } else if (editCount > 0 && readCount + searchCount + listCount === total - editCount) {
+    kind = "edit";
+    if (editCount === 1 && firstEditFile && readCount > 0 && searchCount + listCount === 0) {
+      baseText = `已更新 ${firstEditFile} 并读取 ${readCount} 个文件`;
+    } else {
+      baseText = `已更新 ${editCount} 个文件及 ${total - editCount} 项查看`;
+    }
+  } else if (readCount + searchCount + listCount === total) {
+    kind = searchCount > readCount ? "search" : "read";
+    const parts: string[] = [];
+    if (readCount > 0) parts.push(`读取 ${readCount} 个文件`);
+    if (searchCount > 0) parts.push(`检索 ${searchCount} 次`);
+    if (listCount > 0) parts.push(`列出 ${listCount} 个目录`);
+    baseText = `已${parts.join("、")}`;
+  } else if (sessionCount === total) {
+    kind = "session";
+    baseText = `已处理 ${sessionCount} 项会话协同`;
+  } else if (webCount === total) {
+    kind = "search";
+    baseText = `已执行 ${webCount} 项网页查阅`;
+  } else {
+    kind = "mixed";
+    const lead =
+      editCount > 0
+        ? `更新 ${editCount} 个文件`
+        : readCount > 0
+          ? `读取 ${readCount} 个文件`
+          : searchCount > 0
+            ? `检索 ${searchCount} 次`
+            : webCount > 0
+              ? `网页查阅 ${webCount} 次`
+              : `执行 ${otherCount || total} 项操作`;
+    const rest =
+      editCount > 0
+        ? total - editCount
+        : readCount > 0
+          ? total - readCount
+          : searchCount > 0
+            ? total - searchCount
+            : webCount > 0
+              ? total - webCount
+              : 0;
+    baseText = rest > 0 ? `已${lead}及 ${rest} 项操作` : `已${lead}`;
+  }
+
+  const text = failedCount > 0 ? `${baseText}，${failedCount} 项未通过` : baseText;
+  return { text, added, removed, failedCount, running, kind };
+}
+
+/**
+ * 推导流式执行底部的即时状态动词，对应 Claude Code 实时状态栏。
+ */
+export function deriveLiveStreamingVerb(message: ChatMessage): string {
+  const runningTool = [...(message.toolCalls ?? [])]
+    .reverse()
+    .find((tc) => tc.status === "running" && !HIDDEN_ORCHESTRATION_TOOLS.has(tc.name));
+  if (runningTool) {
+    if (runningTool.name === "read_file" || runningTool.name === "list_files") return "正在读取";
+    if (
+      runningTool.name === "search_text" ||
+      runningTool.name === "search_question_bank" ||
+      runningTool.name === "web_search" ||
+      runningTool.name === "web_fetch"
+    ) {
+      return "正在检索";
+    }
+    if (
+      FILE_MUTATE_TOOLS.has(runningTool.name) ||
+      (runningTool.name === "code_intelligence" && runningTool.riskLevel === "write")
+    ) {
+      return "正在编辑";
+    }
+    if (SHELL_ROLLUP_TOOLS.has(runningTool.name)) return "正在运行命令";
+    if (runningTool.name === "delegate_subagents") return "正在协同调度";
+    return "正在执行";
+  }
+  const activeThinking = message.thinkingSegments.some((s) => !s.endedAt);
+  if (activeThinking) return "正在思考";
+  if ((message.subagentRuns ?? []).some((r) => r.status === "running" || r.status === "queued")) {
+    return "正在协同推进";
+  }
+  return (message.agentSteps?.length ?? 0) > 0 || (message.toolCalls?.length ?? 0) > 0
+    ? "正在推进"
+    : "正在生成";
 }
