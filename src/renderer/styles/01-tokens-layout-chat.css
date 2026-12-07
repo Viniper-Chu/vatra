@@ -35,9 +35,6 @@ html[data-resolved-theme="light"] {
   --danger-soft: rgba(220, 38, 38, 0.09);
   --success: #15803D;
   --success-soft: rgba(21, 128, 61, 0.09);
-  --live-red: #D93F34;
-  --live-red-soft: rgba(217, 63, 52, 0.085);
-  --live-red-border: rgba(217, 63, 52, 0.24);
   --link-blue: #1B64DA;
   --link-blue-hover: #134BA8;
   --link-blue-soft: rgba(27, 100, 218, 0.085);
@@ -100,9 +97,6 @@ html[data-resolved-theme="dark"] {
   --danger-soft: rgba(248, 113, 113, 0.13);
   --success: #4ADE80;
   --success-soft: rgba(74, 222, 128, 0.12);
-  --live-red: #FF6B60;
-  --live-red-soft: rgba(255, 107, 96, 0.13);
-  --live-red-border: rgba(255, 107, 96, 0.28);
   --link-blue: #6EA6FF;
   --link-blue-hover: #96BFFF;
   --link-blue-soft: rgba(110, 166, 255, 0.13);
@@ -407,16 +401,34 @@ body[data-col-resizing="true"] * {
   white-space: nowrap;
   font-size: 13px;
 }
+.v-session-time {
+  font-size: 11px;
+  color: var(--text-muted);
+  flex-shrink: 0;
+  margin-left: 4px;
+  transition: opacity 120ms ease;
+}
 .v-session-more {
+  position: absolute;
+  right: 6px;
   width: 24px;
   height: 24px;
   border-radius: 7px;
   opacity: 0;
+  pointer-events: none;
   flex-shrink: 0;
 }
 .v-session-row:hover .v-session-more,
+.v-session-row[data-menu-open="true"] .v-session-more,
 .v-session-more[data-open="true"] {
   opacity: 1;
+  pointer-events: auto;
+}
+.v-session-row:hover .v-session-time,
+.v-session-row[data-menu-open="true"] .v-session-time,
+.v-session-row:hover .v-session-badge,
+.v-session-row[data-menu-open="true"] .v-session-badge {
+  opacity: 0;
 }
 
 .v-sidebar-footer {
@@ -1266,7 +1278,6 @@ body[data-col-resizing="true"] * {
     transform: none !important;
   }
   .v-dot-pulse,
-  .v-live-red-dot,
   .v-step-dash-active,
   .v-voice-rec-dot,
   .v-voice-spinner {

@@ -214,8 +214,12 @@ html[data-resolved-theme="dark"] .v-question-option[data-selected="true"] {
   gap: 8px;
   padding: 5px 8px 5px 6px;
   border-radius: 10px;
-  background: var(--bg-hover);
+  background: var(--bg-tool-card);
   border: 1px solid var(--border-hairline);
+  transition: border-color 140ms ease;
+}
+.v-artifact-card:hover {
+  border-color: var(--border-composer);
 }
 .v-artifact-open-btn {
   flex: 1;
@@ -1030,10 +1034,12 @@ html[data-resolved-theme="dark"] .v-steps-row[data-status="done"] .v-steps-icon 
   display: flex;
   flex-direction: column;
   gap: 3px;
-  padding: 7px 11px;
-  border-radius: 10px;
-  background: var(--bg-tool-card);
-  border: 1px solid var(--border-hairline);
+  margin-left: 6px;
+  padding: 2px 0 4px 14px;
+  border: none;
+  border-left: 1.5px solid var(--border-hairline);
+  border-radius: 0;
+  background: transparent;
 }
 .v-steps-claude-row {
   display: flex;
@@ -1169,8 +1175,8 @@ html[data-resolved-theme="dark"] .v-steps-row[data-status="done"] .v-steps-icon 
 }
 .v-deliverable-img-card {
   width: 210px;
-  border-radius: 12px;
-  background: var(--bg-elevated);
+  border-radius: 10px;
+  background: var(--bg-tool-card);
   border: 1px solid var(--border-hairline);
   overflow: hidden;
   display: flex;
@@ -1250,8 +1256,12 @@ html[data-resolved-theme="dark"] .v-steps-row[data-status="done"] .v-steps-icon 
   gap: 8px;
   padding: 5px 8px;
   border-radius: 10px;
-  background: var(--bg-elevated);
+  background: var(--bg-tool-card);
   border: 1px solid var(--border-hairline);
+  transition: border-color 140ms ease;
+}
+.v-deliverable-file-card:hover {
+  border-color: var(--border-composer);
 }
 .v-deliverable-file-main {
   flex: 1;

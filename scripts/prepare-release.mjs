@@ -46,7 +46,7 @@ const protocolSrc = existsSync(join(rootDir, "src", "shared", "protocol", "domai
   ? readFileSync(join(rootDir, "src", "shared", "protocol", "domain-types.ts"), "utf8")
   : readFileSync(join(rootDir, "src", "shared", "protocol.ts"), "utf8");
 const verMatch = /VATRA_APP_VERSION\s*=\s*"([^"]+)"/u.exec(protocolSrc);
-const expectedVersion = "0.0.4";
+const expectedVersion = "0.0.5";
 
 if (String(pkg.version) !== expectedVersion || !verMatch || verMatch[1] !== expectedVersion) {
   throw new Error(

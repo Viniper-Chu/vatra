@@ -466,6 +466,7 @@ export const App: React.FC = () => {
         event.type === "run.stopped" ||
         event.type === "run.error"
       ) {
+        const isTerminalDone = event.type === "run.completed" || event.type === "run.stopped";
         setSessions((prev) =>
           prev.map((s) =>
             s.id === event.sessionId
@@ -473,6 +474,7 @@ export const App: React.FC = () => {
                   ...s,
                   isRunning: false,
                   updatedAt: event.message.updatedAt,
+                  ...(isTerminalDone ? { lastCompletedAt: event.message.updatedAt } : {}),
                   hasInterrupted: event.message.status === "interrupted",
                 }
               : s,
@@ -493,6 +495,7 @@ export const App: React.FC = () => {
               ? false
               : prev.summary.isRunning;
         const nextInterrupted = view.visibleMessages.some((m) => m.status === "interrupted");
+        const isTerminalDone = event.type === "run.completed" || event.type === "run.stopped";
         return {
           ...prev,
           summary: {
@@ -500,6 +503,7 @@ export const App: React.FC = () => {
             isRunning: nextRunning,
             activeLeafId: view.effectiveLeafId,
             hasInterrupted: nextInterrupted,
+            ...(isTerminalDone ? { lastCompletedAt: event.message.updatedAt } : {}),
           },
           pendingApproval:
             event.type === "run.completed" || event.type === "run.stopped" || event.type === "run.error"

@@ -254,12 +254,7 @@ const DeepSeekThoughtBox: React.FC<{
           onToggle(!nextCollapsed);
         }}
       >
-        <span
-          className="v-stream-lead-dot"
-          data-tone={activeSeg ? "live" : "thought"}
-          aria-hidden="true"
-        />
-        <span>{activeSeg ? "正在深度思考" : "深度思考"}</span>
+        <span className="v-dsh-thought-title">{activeSeg ? "正在深度思考" : "深度思考"}</span>
         {nonEmptySegs.length > 1 ? (
           <span className="v-dsh-thought-meta v-tabular">共 {nonEmptySegs.length} 段</span>
         ) : null}
@@ -320,12 +315,7 @@ const DeepSeekThoughtBox: React.FC<{
 const ProcessNarrationItem: React.FC<{ text: string; workspaceDir?: string | null }> = React.memo(
   ({ text, workspaceDir }) => {
     const html = useMemo(() => renderMarkdownHtml(text, { workspaceDir }), [text, workspaceDir]);
-    return (
-      <div className="v-process-narration-row">
-        <span className="v-stream-lead-dot" data-tone="narration" aria-hidden="true" />
-        <div className="v-prose v-process-narration" dangerouslySetInnerHTML={{ __html: html }} />
-      </div>
-    );
+    return <div className="v-prose v-process-narration" dangerouslySetInnerHTML={{ __html: html }} />;
   },
 );
 
@@ -864,11 +854,6 @@ export const InterleavedTurnStream: React.FC<InterleavedTurnStreamProps> = ({
           aria-expanded={open}
           onClick={() => setExpandedRollups((prev) => ({ ...prev, [blkKey]: !open }))}
         >
-          <span
-            className="v-stream-lead-dot"
-            data-tone={summary.running ? "live" : summary.failedCount > 0 ? "error" : "action"}
-            aria-hidden="true"
-          />
           <span className={summary.running ? "v-shimmer-text" : undefined}>{summary.text}</span>
           {summary.added > 0 || summary.removed > 0 ? (
             <span className="v-rollup-diff v-tabular">
@@ -898,10 +883,7 @@ export const InterleavedTurnStream: React.FC<InterleavedTurnStreamProps> = ({
   const processBodyNode = (
     <div className="v-turn-process-body" data-live={isStreaming ? "true" : "false"}>
       {userImageCount > 0 ? (
-        <div className="v-claude-static-line" style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
-          <span className="v-stream-lead-dot" data-tone="thought" aria-hidden="true" />
-          <span>已读取 {userImageCount} 张图像</span>
-        </div>
+        <div className="v-claude-static-line">已读取 {userImageCount} 张图像</div>
       ) : null}
 
       <PlanHandoffsBlock handoffs={message.planHandoffs ?? []} isStreaming={isStreaming} />
@@ -939,11 +921,6 @@ export const InterleavedTurnStream: React.FC<InterleavedTurnStreamProps> = ({
     </div>
   );
 
-  const completedDotTone =
-    message.status === "stopped" || message.status === "error" || message.status === "interrupted"
-      ? "muted"
-      : "done";
-
   return (
     <div
       className="v-turn-process"
@@ -958,7 +935,6 @@ export const InterleavedTurnStream: React.FC<InterleavedTurnStreamProps> = ({
           title={processOpen ? "收起实时过程" : "展开查看实时过程"}
           onClick={onToggleProcess}
         >
-          <span className="v-live-red-dot" aria-hidden="true" />
           <span className="v-live-run-title">{runningHeaderTitle}</span>
           <LiveClockTicker startedAt={message.createdAt} />
           {diffTotals.added > 0 || diffTotals.removed > 0 ? (
@@ -977,7 +953,6 @@ export const InterleavedTurnStream: React.FC<InterleavedTurnStreamProps> = ({
           title={processOpen ? "收起思考与执行过程" : "展开查看思考与执行过程"}
           onClick={onToggleProcess}
         >
-          <span className="v-stream-lead-dot" data-tone={completedDotTone} aria-hidden="true" />
           <span>{headerLabel}</span>
           {taskSteps.length > 0 ? (
             <span className="v-process-step-count v-tabular">

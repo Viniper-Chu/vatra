@@ -339,6 +339,7 @@ export function rowToSessionSummary(
   hasInterrupted: boolean,
   artifactCount: number,
   projectFolderPath: string | null,
+  lastCompletedAt: number | null = null,
 ): SessionSummary {
   const id = String(row.id);
   const connectionId = String(row.connection_id);
@@ -395,6 +396,7 @@ export function rowToSessionSummary(
     hasInterrupted,
     hasContextSummary: Boolean(row.context_summary),
     isRunning: runningSessionIds.has(id),
+    lastCompletedAt,
     createdAt: Number(row.created_at),
     updatedAt: Number(row.updated_at),
   };

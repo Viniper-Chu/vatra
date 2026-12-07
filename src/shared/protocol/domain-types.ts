@@ -5,7 +5,7 @@ import type {
   VendorPresetId,
 } from "../model-presets";
 
-export const VATRA_APP_VERSION = "0.0.4";
+export const VATRA_APP_VERSION = "0.0.5";
 
 export type ThemeMode = "light" | "dark" | "system";
 export type ChatFontScale = "compact" | "default" | "comfortable";
@@ -884,6 +884,7 @@ export interface SessionSummary {
   hasInterrupted: boolean;
   hasContextSummary?: boolean;
   isRunning: boolean;
+  lastCompletedAt?: number | null;
   createdAt: number;
   updatedAt: number;
 }

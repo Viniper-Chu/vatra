@@ -374,13 +374,13 @@ test("3. Qwen4 原生 <function=><parameter=> 兜底解析 + 单思考空正文�
   assert.ok(assistant.content.includes("截断恢复已完成"));
 });
 
-test("4. v0.0.4 版本一致性、DSH 限高滚窗、可收缩规划卡与容器防重叠 CSS 契约", () => {
+test("4. v0.0.5 版本一致性、DSH 限高滚窗、可收缩规划卡与容器防重叠 CSS 契约", () => {
   const pkg = JSON.parse(readFileSync(join(process.cwd(), "package.json"), "utf8")) as { version: string };
-  assert.equal(pkg.version, "0.0.4");
-  assert.equal(VATRA_APP_VERSION, "0.0.4");
+  assert.equal(pkg.version, "0.0.5");
+  assert.equal(VATRA_APP_VERSION, "0.0.5");
 
   const prepareScript = readFileSync(join(process.cwd(), "scripts", "prepare-release.mjs"), "utf8");
-  assert.ok(prepareScript.includes('expectedVersion = "0.0.4"'));
+  assert.ok(prepareScript.includes('expectedVersion = "0.0.5"'));
 
   const tokensCss = readFileSync(join(process.cwd(), "src", "renderer", "styles", "01-tokens-layout-chat.css"), "utf8");
   const composerCss = readFileSync(join(process.cwd(), "src", "renderer", "styles", "02-composer-trace-diff.css"), "utf8");
@@ -395,7 +395,9 @@ test("4. v0.0.4 版本一致性、DSH 限高滚窗、可收缩规划卡与容器
     "utf8",
   );
 
-  assert.ok(tokensCss.includes("--live-red:") && tokensCss.includes("--link-blue:"));
+  assert.ok(tokensCss.includes("--link-blue:") && tokensCss.includes("--diff-add-fg:"));
+  assert.equal(tokensCss.includes("--live-red:"), false, "运行态不再使用刺眼红 Token");
+  assert.equal(streamCss.includes("v-live-red-dot"), false, "运行态不再渲染红点");
   assert.ok(composerCss.includes("container-name: chat-stage;") && composerCss.includes("@container chat-stage (max-width: 860px)"));
   assert.ok(planCss.includes(".v-steps-collapse-head") && planCss.includes(".v-steps-panel"));
   assert.ok(

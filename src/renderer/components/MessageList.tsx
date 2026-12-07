@@ -1,6 +1,6 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { BranchSiblingInfo } from "../../shared/branch-tree";
-import { baseFileName, fileExtBadge, isImagePath } from "../../shared/path-utils";
+import { baseFileName, fileExtBadge, isImagePath, safeJsonParseObj } from "../../shared/path-utils";
 import type { ApprovalDecision, ChatMessage, InteractionTelemetryInput, PendingToolApproval, PendingUserQuestion, UserQuestionAnswer, WorkbenchArtifact, WorkspaceCheckpoint } from "../../shared/protocol";
 import { renderMarkdownHtml } from "../lib/markdown";
 import { AskUserQuestionCard, CompletedQuestionStrip } from "./AskUserQuestionCard";
@@ -52,6 +52,15 @@ interface MessageListProps {
   onSelectSession?: (sessionId: string) => void;
 }
 
+
+const EMPTY_CHECKPOINTS: WorkspaceCheckpoint[] = [];
+const EMPTY_ARTIFACTS: WorkbenchArtifact[] = [];
+
+function useLatestCallback<T extends (...args: never[]) => unknown>(fn: T): T {
+  const ref = useRef(fn);
+  ref.current = fn;
+  return useCallback(((...args: never[]) => ref.current(...args)) as T, []);
+}
 
 const AssistantMessageItem: React.FC<{
   message: ChatMessage;
@@ -165,8 +174,9 @@ const AssistantMessageItem: React.FC<{
     };
   }, [messageCheckpoints, message.toolCalls, message.updatedAt]);
 
-  // 汇总本轮助手产出或修改的工作区图片与文件（供回答下方 Codex 式画廊与打开/访达交互）
+  // 汇总本轮助手产出或修改的工作区图片与文件（仅在完全输出结束后计算，并与 TurnChangesReviewBar 去重）
   const deliverables = useMemo(() => {
+    if (isMsgStreaming) return [];
     const seen = new Set<string>();
     const list: Array<{ path: string; isImage: boolean }> = [];
     const pushPath = (rawPath: string) => {
@@ -200,10 +210,29 @@ const AssistantMessageItem: React.FC<{
       }
     }
     return list;
-  }, [messageCheckpoints, message.toolCalls]);
+  }, [isMsgStreaming, messageCheckpoints, message.toolCalls]);
 
-  const deliverableImages = useMemo(() => deliverables.filter((d) => d.isImage), [deliverables]);
-  const deliverableFiles = useMemo(() => deliverables.filter((d) => !d.isImage), [deliverables]);
+  const deliverableImages = useMemo(
+    () => (isMsgStreaming ? [] : deliverables.filter((d) => d.isImage)),
+    [isMsgStreaming, deliverables],
+  );
+  const deliverableFiles = useMemo(() => {
+    if (isMsgStreaming) return [];
+    const coveredByReviewBar = new Set<string>();
+    for (const cp of messageCheckpoints) {
+      for (const f of cp.files) {
+        coveredByReviewBar.add(f.relativePath);
+      }
+    }
+    for (const tc of message.toolCalls ?? []) {
+      if (tc.status !== "completed") continue;
+      if (tc.name !== "write_file" && tc.name !== "edit_file") continue;
+      const args = safeJsonParseObj(tc.argsJson);
+      const rawPath = tc.filePath || (typeof args.path === "string" ? args.path : "");
+      if (rawPath) coveredByReviewBar.add(rawPath);
+    }
+    return deliverables.filter((d) => !d.isImage && !coveredByReviewBar.has(d.path));
+  }, [isMsgStreaming, deliverables, messageCheckpoints, message.toolCalls]);
 
   useEffect(() => {
     if (!onResolveImagePreview || deliverableImages.length === 0) return;
@@ -667,18 +696,20 @@ const AssistantMessageItem: React.FC<{
         </div>
       ) : null}
 
-      <TurnChangesReviewBar
-        message={message}
-        messageCheckpoints={messageCheckpoints}
-        isRunning={isRunning}
-        onPreviewCheckpoint={onPreviewCheckpoint}
-        onRestoreCheckpoint={onRestoreCheckpoint}
-        onOpenWorkbenchDiff={onOpenWorkbenchDiff}
-        onFileAction={(filePath, action) => onFileAction(filePath, action, message.id)}
-        onRecordTelemetry={(input) => {
-          void onRecordTelemetry(input).catch(() => undefined);
-        }}
-      />
+      {!isMsgStreaming ? (
+        <TurnChangesReviewBar
+          message={message}
+          messageCheckpoints={messageCheckpoints}
+          isRunning={isRunning}
+          onPreviewCheckpoint={onPreviewCheckpoint}
+          onRestoreCheckpoint={onRestoreCheckpoint}
+          onOpenWorkbenchDiff={onOpenWorkbenchDiff}
+          onFileAction={(filePath, action) => onFileAction(filePath, action, message.id)}
+          onRecordTelemetry={(input) => {
+            void onRecordTelemetry(input).catch(() => undefined);
+          }}
+        />
+      ) : null}
 
       {(message.blindVerifications?.length ?? 0) > 0 ? (
         <BlindVerificationsBlock records={message.blindVerifications!} />
@@ -785,6 +816,7 @@ export const MessageList: React.FC<MessageListProps> = ({
     return () => window.removeEventListener("keydown", onKey);
   }, [lightbox]);
 
+  const currentSessionId = messages[0]?.sessionId ?? null;
   const userTurns = useMemo(() => messages.filter((m) => m.role === "user"), [messages]);
   const lastAssistantId = useMemo(
     () => messages.filter((m) => m.role === "assistant").at(-1)?.id ?? null,
@@ -794,6 +826,77 @@ export const MessageList: React.FC<MessageListProps> = ({
     () => checkpoints.filter((cp) => cp.messageId === null),
     [checkpoints],
   );
+  const checkpointsByMessageId = useMemo(() => {
+    const map = new Map<string, WorkspaceCheckpoint[]>();
+    for (const cp of checkpoints) {
+      if (!cp.messageId) continue;
+      const arr = map.get(cp.messageId);
+      if (arr) arr.push(cp);
+      else map.set(cp.messageId, [cp]);
+    }
+    return map;
+  }, [checkpoints]);
+  const artifactsByMessageId = useMemo(() => {
+    const map = new Map<string, WorkbenchArtifact[]>();
+    const pushTo = (msgId: string, art: WorkbenchArtifact) => {
+      const arr = map.get(msgId);
+      if (arr) {
+        if (!arr.some((x) => x.id === art.id)) arr.push(art);
+      } else {
+        map.set(msgId, [art]);
+      }
+    };
+    for (const art of artifacts) {
+      if (art.messageId) pushTo(art.messageId, art);
+    }
+    for (const m of messages) {
+      for (const aid of m.artifactIds ?? []) {
+        const hit = artifacts.find((a) => a.id === aid);
+        if (hit) pushTo(m.id, hit);
+      }
+    }
+    return map;
+  }, [artifacts, messages]);
+
+  const stableOnRegenerate = useLatestCallback(onRegenerate);
+  const stableOnBlindVerify = useLatestCallback(onBlindVerify);
+  const stableOnSwitchBranch = useLatestCallback(onSwitchBranch);
+  const stableOnResumeInterrupted = useLatestCallback(onResumeInterrupted);
+  const stableOnRespondApproval = useLatestCallback(onRespondApproval);
+  const stableOnRespondQuestion = useLatestCallback(onRespondQuestion);
+  const stableOnOpenArtifact = useLatestCallback(onOpenArtifact);
+  const stableOnApprovePlan = useLatestCallback(onApprovePlan);
+  const stableOnSaveCodeToWorkbench = useLatestCallback(onSaveCodeToWorkbench);
+  const stableOnFileAction = useLatestCallback(onFileAction);
+  const resolveImageRef = useRef(onResolveImagePreview);
+  resolveImageRef.current = onResolveImagePreview;
+  const stableResolveImageFn = useMemo(
+    () =>
+      onResolveImagePreview
+        ? (filePath: string) =>
+            resolveImageRef.current ? resolveImageRef.current(filePath) : Promise.resolve(null)
+        : undefined,
+    [Boolean(onResolveImagePreview)],
+  );
+  const stableOnPreviewCheckpoint = useLatestCallback(onPreviewCheckpoint);
+  const stableOnRestoreCheckpoint = useLatestCallback(onRestoreCheckpoint);
+  const stableOnOpenWorkbenchDiff = useLatestCallback(onOpenWorkbenchDiff);
+  const stableOnMessageFeedback = useLatestCallback(onMessageFeedback);
+  const stableOnRecordTelemetry = useLatestCallback(onRecordTelemetry);
+  const stableOnQuoteSelection = useLatestCallback(onQuoteSelection);
+  const stableOnExportSessionPdf = useCallback(
+    () => (exportPdfRef.current ? exportPdfRef.current() : Promise.resolve()),
+    [],
+  );
+  const exportPdfRef = useRef(onExportSessionPdf);
+  exportPdfRef.current = onExportSessionPdf;
+  const stableExportPdfProp = onExportSessionPdf ? stableOnExportSessionPdf : undefined;
+  const selectSessionRef = useRef(onSelectSession);
+  selectSessionRef.current = onSelectSession;
+  const stableOnSelectSession = useCallback((sid: string) => {
+    selectSessionRef.current?.(sid);
+  }, []);
+  const stableSelectSessionProp = onSelectSession ? stableOnSelectSession : undefined;
 
   const updateActiveTurnFromScroll = () => {
     const el = scrollRef.current;
@@ -817,6 +920,16 @@ export const MessageList: React.FC<MessageListProps> = ({
     stickToBottomRef.current = distance < 72;
     updateActiveTurnFromScroll();
   };
+
+  useEffect(() => {
+    stickToBottomRef.current = true;
+    const el = scrollRef.current;
+    if (el) {
+      el.scrollTop = el.scrollHeight;
+      updateActiveTurnFromScroll();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentSessionId]);
 
   useEffect(() => {
     const el = scrollRef.current;
@@ -994,7 +1107,7 @@ export const MessageList: React.FC<MessageListProps> = ({
                 onQuoteSelection={onQuoteSelection}
               />
             ) : (
-                <MemoAssistantMessageItem
+              <MemoAssistantMessageItem
                 key={msg.id}
                 message={msg}
                 userImageCount={
@@ -1003,35 +1116,33 @@ export const MessageList: React.FC<MessageListProps> = ({
                     : 0
                 }
                 branchInfo={branchByMessageId[msg.id]}
-                messageCheckpoints={checkpoints.filter((cp) => cp.messageId === msg.id)}
-                messageArtifacts={artifacts.filter(
-                  (a) => a.messageId === msg.id || (msg.artifactIds?.includes(a.id) ?? false),
-                )}
+                messageCheckpoints={checkpointsByMessageId.get(msg.id) ?? EMPTY_CHECKPOINTS}
+                messageArtifacts={artifactsByMessageId.get(msg.id) ?? EMPTY_ARTIFACTS}
                 workspaceDir={workspaceDir}
-                pendingApproval={pendingApproval}
-                pendingQuestion={pendingQuestion}
+                pendingApproval={pendingApproval?.messageId === msg.id ? pendingApproval : null}
+                pendingQuestion={pendingQuestion?.messageId === msg.id ? pendingQuestion : null}
                 isLastAssistant={msg.id === lastAssistantId}
                 isRunning={isRunning}
-                onRegenerate={onRegenerate}
-                onBlindVerify={onBlindVerify}
-                onSwitchBranch={onSwitchBranch}
-                onResumeInterrupted={onResumeInterrupted}
-                onRespondApproval={onRespondApproval}
-                onRespondQuestion={onRespondQuestion}
-                onOpenArtifact={onOpenArtifact}
-                onApprovePlan={onApprovePlan}
-                onSaveCodeToWorkbench={onSaveCodeToWorkbench}
-                onFileAction={onFileAction}
-                onResolveImagePreview={onResolveImagePreview}
+                onRegenerate={stableOnRegenerate}
+                onBlindVerify={stableOnBlindVerify}
+                onSwitchBranch={stableOnSwitchBranch}
+                onResumeInterrupted={stableOnResumeInterrupted}
+                onRespondApproval={stableOnRespondApproval}
+                onRespondQuestion={stableOnRespondQuestion}
+                onOpenArtifact={stableOnOpenArtifact}
+                onApprovePlan={stableOnApprovePlan}
+                onSaveCodeToWorkbench={stableOnSaveCodeToWorkbench}
+                onFileAction={stableOnFileAction}
+                onResolveImagePreview={stableResolveImageFn}
                 onOpenLightbox={setLightbox}
-                onPreviewCheckpoint={onPreviewCheckpoint}
-                onRestoreCheckpoint={onRestoreCheckpoint}
-                onOpenWorkbenchDiff={onOpenWorkbenchDiff}
-                onMessageFeedback={onMessageFeedback}
-                onRecordTelemetry={onRecordTelemetry}
-                onQuoteSelection={onQuoteSelection}
-                onExportSessionPdf={onExportSessionPdf}
-                onSelectSession={onSelectSession}
+                onPreviewCheckpoint={stableOnPreviewCheckpoint}
+                onRestoreCheckpoint={stableOnRestoreCheckpoint}
+                onOpenWorkbenchDiff={stableOnOpenWorkbenchDiff}
+                onMessageFeedback={stableOnMessageFeedback}
+                onRecordTelemetry={stableOnRecordTelemetry}
+                onQuoteSelection={stableOnQuoteSelection}
+                onExportSessionPdf={stableExportPdfProp}
+                onSelectSession={stableSelectSessionProp}
               />
             ),
           )}

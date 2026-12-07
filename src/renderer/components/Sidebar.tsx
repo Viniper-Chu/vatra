@@ -124,8 +124,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const [editingProjectName, setEditingProjectName] = useState("");
 
   const [dragVisual, setDragVisual] = useState<ActiveDragVisual | null>(null);
+  const [nowTick, setNowTick] = useState(() => Date.now());
   const justDraggedUntilRef = useRef(0);
   const sortMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const id = window.setInterval(() => setNowTick(Date.now()), 30_000);
+    return () => window.clearInterval(id);
+  }, []);
 
   useEffect(() => {
     const onGlobalClick = (e: MouseEvent) => {
@@ -610,6 +616,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     <SessionItemRow
       key={s.id}
       session={s}
+      nowTick={nowTick}
       mainSurface={mainSurface}
       activeSessionId={activeSessionId}
       editingId={editingId}

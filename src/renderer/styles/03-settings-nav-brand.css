@@ -804,7 +804,11 @@ html[data-resolved-theme="dark"] {
   background: var(--accent);
   animation: v-cursor-blink 0.9s steps(2, start) infinite;
 }
-.v-prose-streaming > *:last-child::after {
+.v-prose-streaming > p:last-child::after,
+.v-prose-streaming > h1:last-child::after,
+.v-prose-streaming > h2:last-child::after,
+.v-prose-streaming > h3:last-child::after,
+.v-prose-streaming > blockquote:last-child > p:last-child::after {
   content: "";
   display: inline-block;
   width: 6px;

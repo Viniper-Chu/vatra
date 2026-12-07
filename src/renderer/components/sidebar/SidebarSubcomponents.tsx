@@ -1,6 +1,7 @@
 import React from "react";
 import { folderBaseName } from "../../../shared/path-utils";
 import type { MainSurface, SidebarSortMode, ProjectIconKind, ProjectSummary, SessionSummary } from "../../../shared/protocol";
+import { formatRelativeCompletedAgo } from "../../../shared/turn-stream-split";
 import {
   AsymmetricInfinityMark,
   BookClosedIcon,
@@ -57,6 +58,7 @@ export function renderProjectGlyph(kind: ProjectIconKind, collapsed: boolean): R
 
 export interface SessionItemRowProps {
   session: SessionSummary;
+  nowTick: number;
   mainSurface: MainSurface;
   activeSessionId: string | null;
   editingId: string | null;
@@ -88,6 +90,7 @@ export interface SessionItemRowProps {
 
 export const SessionItemRow: React.FC<SessionItemRowProps> = ({
   session: s,
+  nowTick,
   mainSurface,
   activeSessionId,
   editingId,
@@ -121,6 +124,11 @@ export const SessionItemRow: React.FC<SessionItemRowProps> = ({
       ? dragVisual.dropTarget.position
       : null;
 
+  const doneAtText =
+    !isEditing && !s.isRunning && s.lastCompletedAt
+      ? formatRelativeCompletedAgo(s.lastCompletedAt, nowTick, "compact")
+      : null;
+
   return (
     <div
       key={s.id}
@@ -129,6 +137,7 @@ export const SessionItemRow: React.FC<SessionItemRowProps> = ({
       data-session-pinned={s.pinned ? "true" : "false"}
       data-drop-line={dropHere ?? undefined}
       data-dragging={dragVisual?.kind === "session" && dragVisual.id === s.id ? "true" : "false"}
+      data-menu-open={isMenuOpen ? "true" : "false"}
       className="v-session-row"
       data-active={isActive ? "true" : "false"}
       onPointerDown={(e) => onDragStart(e, "session", s.id, s.title)}
@@ -176,6 +185,15 @@ export const SessionItemRow: React.FC<SessionItemRowProps> = ({
       {!isEditing && s.queuedCount > 0 ? (
         <span className="v-session-badge v-tabular" title={`排队 ${s.queuedCount} 条`}>
           {s.queuedCount}
+        </span>
+      ) : null}
+
+      {doneAtText ? (
+        <span
+          className="v-session-time v-tabular"
+          title={`上次任务结束于 ${new Date(s.lastCompletedAt!).toLocaleString("zh-CN")}`}
+        >
+          {doneAtText}
         </span>
       ) : null}
 

@@ -518,6 +518,7 @@ export class VatraDatabase {
     queuedCountBySession: Map<string, number>;
     interruptedBySession: Map<string, boolean>;
     artifactCountBySession: Map<string, number>;
+    lastCompletedAtBySession: Map<string, number>;
     projectFolders: Map<string, string | null>;
   } {
     const queueRows = this.db
@@ -544,10 +545,24 @@ export class VatraDatabase {
       artifactCountBySession.set(r.session_id, Number(r.cnt));
     }
 
+    const completedRows = this.db
+      .prepare(
+        "SELECT session_id, MAX(updated_at) AS ts FROM messages WHERE role = 'assistant' AND status IN ('completed', 'stopped') GROUP BY session_id",
+      )
+      .all() as Array<{ session_id: string; ts: number | null }>;
+    const lastCompletedAtBySession = new Map<string, number>();
+    for (const r of completedRows) {
+      const ts = Number(r.ts);
+      if (Number.isFinite(ts) && ts > 0) {
+        lastCompletedAtBySession.set(r.session_id, ts);
+      }
+    }
+
     return {
       queuedCountBySession,
       interruptedBySession,
       artifactCountBySession,
+      lastCompletedAtBySession,
       projectFolders: this.getProjectFolderMap(),
     };
   }
@@ -556,8 +571,13 @@ export class VatraDatabase {
     const rows = this.db
       .prepare("SELECT * FROM sessions ORDER BY pinned DESC, sort_order ASC, updated_at DESC, created_at DESC")
       .all() as Array<Record<string, unknown>>;
-    const { queuedCountBySession, interruptedBySession, artifactCountBySession, projectFolders } =
-      this.getSessionMetaMaps();
+    const {
+      queuedCountBySession,
+      interruptedBySession,
+      artifactCountBySession,
+      lastCompletedAtBySession,
+      projectFolders,
+    } = this.getSessionMetaMaps();
     return rows.map((row) => {
       const id = String(row.id);
       const pid = row.project_id == null ? null : String(row.project_id);
@@ -568,6 +588,7 @@ export class VatraDatabase {
         interruptedBySession.get(id) ?? false,
         artifactCountBySession.get(id) ?? 0,
         pid ? (projectFolders.get(pid) ?? null) : null,
+        lastCompletedAtBySession.get(id) ?? null,
       );
     });
   }
@@ -586,8 +607,14 @@ export class VatraDatabase {
     const aRow = this.db
       .prepare("SELECT COUNT(*) AS cnt FROM session_artifacts WHERE session_id = ?")
       .get(sessionId) as { cnt: number };
+    const cRow = this.db
+      .prepare(
+        "SELECT MAX(updated_at) AS ts FROM messages WHERE session_id = ? AND role = 'assistant' AND status IN ('completed', 'stopped')",
+      )
+      .get(sessionId) as { ts?: number | null } | undefined;
     const pid = row.project_id == null ? null : String(row.project_id);
     const projectFolder = pid ? (this.getProject(pid)?.folderPath ?? null) : null;
+    const lastCompletedTs = cRow?.ts != null ? Number(cRow.ts) : 0;
     return rowToSessionSummary(
       row,
       runningSessionIds,
@@ -595,6 +622,7 @@ export class VatraDatabase {
       Boolean(iRow?.hit),
       Number(aRow?.cnt ?? 0),
       projectFolder,
+      Number.isFinite(lastCompletedTs) && lastCompletedTs > 0 ? lastCompletedTs : null,
     );
   }
 

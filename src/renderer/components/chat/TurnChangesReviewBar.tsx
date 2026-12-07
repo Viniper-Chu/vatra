@@ -89,7 +89,7 @@ export const TurnChangesReviewBar: React.FC<TurnChangesReviewBarProps> = ({
     return { files, totalAdded, totalRemoved };
   }, [messageCheckpoints, message.toolCalls]);
 
-  if (summary.files.length === 0) return null;
+  if (message.status === "streaming" || summary.files.length === 0) return null;
 
   const latestCheckpoint = messageCheckpoints.at(-1) ?? null;
 

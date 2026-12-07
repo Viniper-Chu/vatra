@@ -59,8 +59,58 @@ function mapToolRecordFromStep(
   };
 }
 
+/**
+ * 剥离代码块围栏之外的流式 XML 工具调用标记，防止模型原生工具调用碎片段闪烁或泄漏进聊天画布。
+ */
+export function stripStreamingToolCallMarkup(text: string): string {
+  if (!text || (!text.includes("<tool_call") && !text.includes("<function="))) {
+    return text;
+  }
+  const fenceParts = text.split(/(```[\s\S]*?(?:```|$)|~~~[\s\S]*?(?:~~~|$))/gu);
+  let changed = false;
+  const cleanedParts = fenceParts.map((part, idx) => {
+    if (idx % 2 === 1) return part;
+    const next = part
+      .replace(/<tool_call\b[^>]*>[\s\S]*?(?:<\/tool_call>|$)/giu, "")
+      .replace(/<\/tool_call>/giu, "")
+      .replace(/<function=[A-Za-z0-9_.-]+>[\s\S]*?(?:<\/function>|$)/giu, "");
+    if (next !== part) changed = true;
+    return next;
+  });
+  if (!changed) return text;
+  return cleanedParts.join("").replace(/\n{3,}/gu, "\n\n").trim();
+}
+
+/**
+ * 格式化任务结束的相对时间：compact 用于左侧会话栏，footer 用于对话最下方。
+ */
+export function formatRelativeCompletedAgo(
+  completedAt: number,
+  nowTs = Date.now(),
+  style: "compact" | "footer" = "compact",
+  status: "completed" | "stopped" = "completed",
+): string {
+  const diffMs = Math.max(0, nowTs - completedAt);
+  const mins = Math.floor(diffMs / 60_000);
+  const hours = Math.floor(mins / 60);
+  const days = Math.floor(hours / 24);
+  if (style === "compact") {
+    if (mins < 1) return "刚刚";
+    if (mins < 60) return `${mins}分钟前`;
+    if (hours < 24) return `${hours}小时前`;
+    if (days < 30) return `${days}天前`;
+    return `${Math.floor(days / 30)}个月前`;
+  }
+  const verb = status === "stopped" ? "停止" : "完成";
+  if (mins < 1) return `刚刚${verb}`;
+  if (mins < 60) return `${mins} 分钟前${verb}`;
+  if (hours < 24) return `${hours} 小时前${verb}`;
+  if (days < 30) return `${days} 天前${verb}`;
+  return `${Math.floor(days / 30)} 个月前${verb}`;
+}
+
 function advanceNarrationCursor(content: string, consumed: number, snippet: string): number | null {
-  const needle = snippet.trim();
+  const needle = stripStreamingToolCallMarkup(snippet).trim();
   if (!needle) return null;
   const idx = content.indexOf(needle, consumed);
   if (idx !== -1 && idx - consumed <= 2400) {
@@ -76,6 +126,23 @@ function advanceNarrationCursor(content: string, consumed: number, snippet: stri
         return tIdx + tail.length;
       }
       return hIdx + Math.min(needle.length, content.length - hIdx);
+    }
+  }
+  const compactTail = needle.replace(/\s+/gu, " ").trim().slice(-20).trim();
+  if (compactTail.replace(/\s+/gu, "").length >= 4) {
+    const escaped = compactTail
+      .split("")
+      .map((ch) => {
+        if (ch === " ") return "\\s*";
+        const lit = ch.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+        return /[，。；：！？、,.:;!?]/u.test(ch) ? `${lit}\\s*` : lit;
+      })
+      .join("");
+    const windowEnd = Math.min(content.length, consumed + Math.max(2400, needle.length + 400));
+    const windowSlice = content.slice(consumed, windowEnd);
+    const m = new RegExp(escaped, "u").exec(windowSlice);
+    if (m) {
+      return consumed + m.index + m[0].length;
     }
   }
   return null;
@@ -100,7 +167,7 @@ export function splitMessageForInterleaving(message: ChatMessage): StreamSplitRe
 
   if (rawSteps.length === 0) {
     if (message.status === "streaming" && visibleToolCalls.length > 0) {
-      const liveNar = message.content.trim();
+      const liveNar = stripStreamingToolCallMarkup(message.content.trim());
       return {
         interleavedSteps: [
           {
@@ -117,7 +184,7 @@ export function splitMessageForInterleaving(message: ChatMessage): StreamSplitRe
     return {
       interleavedSteps: [],
       trailingToolCalls: visibleToolCalls,
-      concludingMarkdown: message.content,
+      concludingMarkdown: stripStreamingToolCallMarkup(message.content),
       hasProcessContent: hasThinking || visibleToolCalls.length > 0 || hasAuxiliaryBlocks,
     };
   }
@@ -133,7 +200,7 @@ export function splitMessageForInterleaving(message: ChatMessage): StreamSplitRe
     return {
       interleavedSteps: [],
       trailingToolCalls: visibleToolCalls,
-      concludingMarkdown: message.content,
+      concludingMarkdown: stripStreamingToolCallMarkup(message.content),
       hasProcessContent: hasThinking || visibleToolCalls.length > 0 || hasAuxiliaryBlocks,
     };
   }
@@ -142,7 +209,7 @@ export function splitMessageForInterleaving(message: ChatMessage): StreamSplitRe
   let consumed = 0;
   const coveredToolIds = new Set<string>();
   const interleavedSteps = intermediateSteps.map((st) => {
-    const rawNar = st.content?.trim() ?? "";
+    const rawNar = stripStreamingToolCallMarkup(st.content ?? "");
     if (rawNar) {
       const nextPos = advanceNarrationCursor(message.content, consumed, rawNar);
       if (nextPos !== null) {
@@ -164,7 +231,7 @@ export function splitMessageForInterleaving(message: ChatMessage): StreamSplitRe
     consumed > 0 ? message.content.slice(consumed).replace(/^\s+/u, "") : message.content;
 
   if (uncoveredVisible.length > 0 && message.status === "streaming") {
-    const liveNar = tailFromContent.trim();
+    const liveNar = stripStreamingToolCallMarkup(tailFromContent.trim());
     interleavedSteps.push({
       stepIndex: lastToolStepIdx + 1,
       ...(liveNar ? { narration: liveNar } : {}),
@@ -180,11 +247,11 @@ export function splitMessageForInterleaving(message: ChatMessage): StreamSplitRe
 
   const postToolSteps = rawSteps.slice(lastToolStepIdx + 1);
   const postStepsMarkdown = postToolSteps
-    .map((s) => s.content?.trim() ?? "")
+    .map((s) => stripStreamingToolCallMarkup(s.content ?? ""))
     .filter(Boolean)
     .join("\n\n");
 
-  let concludingMarkdown = tailFromContent;
+  let concludingMarkdown = stripStreamingToolCallMarkup(tailFromContent);
   if (postStepsMarkdown) {
     concludingMarkdown = postStepsMarkdown;
   } else if (message.status !== "streaming" && postToolSteps.length > 0 && !postStepsMarkdown) {

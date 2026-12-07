@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import type { BranchSiblingInfo } from "../../../shared/branch-tree";
 import type { ChatMessage, InteractionTelemetryInput } from "../../../shared/protocol";
+import { formatRelativeCompletedAgo } from "../../../shared/turn-stream-split";
 import {
   BlindVerifyIcon,
   CheckIcon,
@@ -58,8 +59,6 @@ export function formatRelativeModifiedAgo(modifiedAt: number, nowTs = Date.now()
 export const AssistantTurnFooter: React.FC<AssistantTurnFooterProps> = ({
   message,
   branchInfo,
-  hasFileModifications,
-  lastModifiedAt,
   isLastAssistant,
   isRunning,
   copiedReply,
@@ -92,24 +91,18 @@ export const AssistantTurnFooter: React.FC<AssistantTurnFooterProps> = ({
   }
 
   const completedTs = message.updatedAt || message.createdAt;
-  const clockLabel = formatAbsoluteTime(completedTs, nowTick);
-  const modifiedLabel =
-    hasFileModifications && lastModifiedAt
-      ? formatRelativeModifiedAgo(lastModifiedAt, nowTick)
-      : null;
+  const doneStatus = message.status === "stopped" ? "stopped" : "completed";
+  const relativeDoneLabel = formatRelativeCompletedAgo(completedTs, nowTick, "footer", doneStatus);
 
   return (
     <div className="v-msg-foot v-msg-foot-always v-tabular" data-always="true">
-      <span className="v-msg-time-pill" title={new Date(completedTs).toLocaleString("zh-CN")}>
+      <span
+        className="v-msg-time-pill"
+        title={`${doneStatus === "stopped" ? "停止于" : "完成于"} ${new Date(completedTs).toLocaleString("zh-CN")}`}
+      >
         <ClockMiniIcon size={11} />
-        <span>{clockLabel}</span>
+        <span>{relativeDoneLabel}</span>
       </span>
-
-      {modifiedLabel ? (
-        <span className="v-msg-modified-pill" title={new Date(lastModifiedAt!).toLocaleString("zh-CN")}>
-          <span>{modifiedLabel}</span>
-        </span>
-      ) : null}
 
       <div className="v-msg-foot-actions">
         {message.content ? (

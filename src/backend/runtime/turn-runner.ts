@@ -454,6 +454,84 @@ args: {
     let stepFinishReason: string | null = null;
     const incomingToolCalls: Array<{ id: string; name: AgentToolName; argsJson: string }> = [];
 
+    const canFilterXmlDelta =
+      stepToolChoice !== "none" && Boolean(stepTools && stepTools.length > 0);
+    let xmlHoldback = "";
+    let suppressXmlDelta = false;
+    let xmlSuppressBuf = "";
+
+    const isInsideMarkdownFence = (prefixText: string): boolean => {
+      const matches = prefixText.match(/(?:^|\n)[ \t]*(?:```|~~~)/gu);
+      return Boolean(matches && matches.length % 2 === 1);
+    };
+
+    const emitSafeTextDelta = (delta: string) => {
+      if (!delta) return;
+      host.emit({
+        type: "text.delta",
+        sessionId,
+        messageId: assistantMessage.id,
+        delta,
+      });
+    };
+
+    const feedXmlTextDelta = (chunk: string) => {
+      if (!canFilterXmlDelta) {
+        emitSafeTextDelta(chunk);
+        return;
+      }
+      let cursor = 0;
+      while (cursor < chunk.length) {
+        if (suppressXmlDelta) {
+          xmlSuppressBuf += chunk.slice(cursor);
+          const closeMatch = /<\/tool_call>/iu.exec(xmlSuppressBuf);
+          if (!closeMatch) return;
+          const afterClose = xmlSuppressBuf.slice(closeMatch.index + closeMatch[0].length);
+          xmlSuppressBuf = "";
+          suppressXmlDelta = false;
+          chunk = afterClose;
+          cursor = 0;
+          continue;
+        }
+        const combined = xmlHoldback + chunk.slice(cursor);
+        xmlHoldback = "";
+        cursor = chunk.length;
+        const lower = combined.toLowerCase();
+        const tagIdx = lower.indexOf("<tool_call");
+        if (tagIdx >= 0) {
+          const uptoTag =
+            stepText.slice(0, Math.max(0, stepText.length - combined.length)) +
+            combined.slice(0, tagIdx);
+          if (!isInsideMarkdownFence(uptoTag)) {
+            emitSafeTextDelta(combined.slice(0, tagIdx));
+            suppressXmlDelta = true;
+            xmlSuppressBuf = "";
+            chunk = combined.slice(tagIdx);
+            cursor = 0;
+            continue;
+          }
+        }
+        let holdLen = 0;
+        const maxCheck = Math.min(combined.length, 10);
+        for (let len = maxCheck; len >= 1; len--) {
+          const tailLower = combined.slice(-len).toLowerCase();
+          if ("<tool_call".startsWith(tailLower)) {
+            const uptoTail = stepText.slice(0, Math.max(0, stepText.length - len));
+            if (!isInsideMarkdownFence(uptoTail)) {
+              holdLen = len;
+            }
+            break;
+          }
+        }
+        if (holdLen > 0) {
+          emitSafeTextDelta(combined.slice(0, combined.length - holdLen));
+          xmlHoldback = combined.slice(-holdLen);
+        } else {
+          emitSafeTextDelta(combined);
+        }
+      }
+    };
+
     const stream = adapter.stream({
       connection: stepConnection,
       apiKey: stepApiKey,
@@ -515,12 +593,7 @@ args: {
         closeThinkingSegment();
         stepText += ev.text;
         assistantMessage.content += ev.text;
-        host.emit({
-          type: "text.delta",
-          sessionId,
-          messageId: assistantMessage.id,
-          delta: ev.text,
-        });
+        feedXmlTextDelta(ev.text);
         maybeFlush();
       } else if (ev.type === "tool-call") {
         closeThinkingSegment();
@@ -529,6 +602,11 @@ args: {
         stepUsage = ev.usage;
         if (ev.finishReason) stepFinishReason = ev.finishReason;
       }
+    }
+
+    if (xmlHoldback) {
+      emitSafeTextDelta(xmlHoldback);
+      xmlHoldback = "";
     }
 
     closeThinkingSegment();
