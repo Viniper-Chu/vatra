@@ -3,6 +3,11 @@ import { VENDOR_PRESETS } from "../../shared/model-presets";
 import { safeJsonParse } from "../../shared/path-utils";
 import type { TurnUsage } from "../../shared/protocol";
 import { resolveLocalCuaDriverBinary } from "../macos-env";
+import {
+  BUILTIN_VATRA_APP_BUILTIN_ID,
+  BUILTIN_VATRA_APP_MCP_ID,
+  SESSION_MCP_ALL_TOOL_DEFS,
+} from "../session-mcp-defs";
 
 function ensureColumn(db: DatabaseSync, table: string, column: string, definitionSql: string): void {
   const cols = db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
@@ -350,20 +355,6 @@ export function migrateSchema(db: DatabaseSync, interruptedOnBoot: Array<{ sessi
   reconcileInterruptedStreaming(db, interruptedOnBoot);
   backfillLegacyMessageParents(db);
   backfillLegacyUsageEvents(db);
-  migrateLegacyVatreRows(db);
-}
-
-function migrateLegacyVatreRows(db: DatabaseSync): void {
-  db.exec(`
-    UPDATE settings
-    SET update_repo = 'Viniper-Chu/vatra'
-    WHERE update_repo = 'Viniper-Chu/vatre';
-
-    UPDATE mcp_servers
-    SET builtin_id = REPLACE(builtin_id, 'vatre-', 'vatra-'),
-        name = REPLACE(name, 'vatre-', 'vatra-')
-    WHERE builtin_id LIKE 'vatre-%' OR name LIKE 'vatre-%';
-  `);
 }
 
 function reconcileInterruptedStreaming(db: DatabaseSync, interruptedOnBoot: Array<{ sessionId: string; assistantMessageId: string }>): void {
@@ -658,6 +649,28 @@ export function ensureDatabaseDefaults(db: DatabaseSync): void {
         "http://127.0.0.1:18765",
         JSON.stringify(["shuyanqiao_ocr_repair"]),
         "本机 18765 默认未激活（启动服务后可在此一键启用）",
+        nowMcp,
+      );
+  }
+
+  const hasVatraAppMcp = db
+    .prepare("SELECT id FROM mcp_servers WHERE id = ?")
+    .get(BUILTIN_VATRA_APP_MCP_ID);
+  if (!hasVatraAppMcp) {
+    db
+      .prepare(`
+        INSERT INTO mcp_servers (
+          id, name, description, transport, builtin_id, command, args_json, url, enabled,
+          tool_names_json, last_status, last_message, updated_at
+        ) VALUES (?, ?, ?, 'builtin', ?, NULL, '[]', NULL, 1, ?, 'ready', ?, ?)
+      `)
+      .run(
+        BUILTIN_VATRA_APP_MCP_ID,
+        "vatra-app-tools (跨会话编排与模型调控)",
+        "对标 Codex codex-app-tools：允许 Agent 列出并读取 Vatra 其他会话、调整当前或目标会话模型/思考程度，或新建/跨会话发送消息并接收回复。",
+        BUILTIN_VATRA_APP_BUILTIN_ID,
+        JSON.stringify(SESSION_MCP_ALL_TOOL_DEFS.map((t) => t.name)),
+        "Vatra 内置跨会话编排与模型调控 MCP 已就绪",
         nowMcp,
       );
   }

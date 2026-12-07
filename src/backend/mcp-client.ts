@@ -4,6 +4,7 @@ import { assertSafeExternalFetchUrl } from "./net-policy";
 import type { ToolSchemaDef } from "./providers/types";
 import { resolveXelatexBinary, runPythonJson } from "./python-runner";
 import { DEFAULT_SHUYANQIAO_ENDPOINT, probeShuyanqiaoHealth } from "./shuyanqiao-bridge";
+import { BUILTIN_VATRA_APP_BUILTIN_ID, SESSION_MCP_ALL_TOOL_DEFS } from "./session-mcp-defs";
 
 export interface McpToolSchemaSummary {
   name: string;
@@ -42,7 +43,7 @@ export const MCP_CALL_TOOL_DEF: ToolSchemaDef = {
 
 export function isReadOnlyExternalMcpTool(toolName: string, inspectSchema = false): boolean {
   if (inspectSchema) return true;
-  return /^(?:list_|get_|verify_|check_|health_|clipboard_read|parse_visual|zoom|page$)/iu.test(
+  return /^(?:list_|read_|get_|verify_|check_|health_|clipboard_read|parse_visual|zoom|page$)/iu.test(
     toolName.trim(),
   );
 }
@@ -466,6 +467,13 @@ export async function probeMcpServer(
         ok: true,
         toolNames: ["shuyanqiao_ocr_repair"],
         message: h.message,
+      };
+    }
+    if (server.builtinId === BUILTIN_VATRA_APP_BUILTIN_ID) {
+      return {
+        ok: true,
+        toolNames: SESSION_MCP_ALL_TOOL_DEFS.map((t) => t.name),
+        message: "Vatra 内置跨会话编排与模型调控 MCP 已就绪",
       };
     }
 

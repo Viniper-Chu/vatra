@@ -4,12 +4,24 @@ import type {
   ChatMessage,
   ChatStreamEvent,
   PlanHandoffRecord,
+  SessionSummary,
   SubagentRunRecord,
   ThemeMode,
   ToolCallRecord,
   WorkbenchArtifact,
   WorkspaceCheckpoint,
 } from "../../shared/protocol";
+
+export function upsertSessionSummary(
+  list: SessionSummary[],
+  incoming: SessionSummary,
+): SessionSummary[] {
+  const idx = list.findIndex((s) => s.id === incoming.id);
+  if (idx >= 0) {
+    return list.map((s, i) => (i === idx ? incoming : s));
+  }
+  return [incoming, ...list];
+}
 
 export function resolveDomTheme(mode: ThemeMode): "light" | "dark" {
   if (mode === "light" || mode === "dark") return mode;

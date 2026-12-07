@@ -207,12 +207,7 @@ test("代码行数上限（TS/TSX <= 1250、CSS <= 1500）、Vatra 品牌归一�
   }
   assert.deepEqual(oversized, [], `存在超出单文件行数上限的模块:\n${oversized.join("\n")}`);
 
-  const legacyVatreWhitelist = new Set([
-    "src/backend/db/schema-migrations.ts",
-    "src/backend/keychain.ts",
-    "src/backend/server.ts",
-    "scripts/retire-viniper-and-deploy.mjs",
-  ]);
+  const legacyVatreWhitelist = new Set<string>([]);
 
   const legacyHits: string[] = [];
   for (const f of tsFiles) {
@@ -233,6 +228,9 @@ test("代码行数上限（TS/TSX <= 1250、CSS <= 1500）、Vatra 品牌归一�
     }
     if (!legacyVatreWhitelist.has(rel) && /vatre/iu.test(content)) {
       legacyHits.push(`${rel} 含未列入迁移白名单的 vatre 旧名残留`);
+    }
+    if (/retire-viniper|start_viniper|viniper_desktop/iu.test(content)) {
+      legacyHits.push(`${rel} 含已退役的 viniper 桌面/脚本引用`);
     }
   }
 

@@ -25,7 +25,7 @@ import { resolveLocalPolicy } from "../local-qwen-probe";
 import { executeMathDocManage } from "../math-doc-engine";
 import { executeMathGeneratePlot } from "../math-plot-engine";
 import { executeMathSympySolve } from "../math-solver";
-import { callExternalMcpTool, isReadOnlyExternalMcpTool } from "../mcp-client";
+import { callExternalMcpTool } from "../mcp-client";
 import { executeMemoryManageTool } from "../memory-store";
 import { executeOfficeDocumentTool } from "../office-doc-tools";
 import { searchLocalQuestionBank } from "../question-bank";
@@ -43,6 +43,11 @@ import {
   isHardBlockedDestructiveCommand,
   needsUserApproval,
 } from "../workspace-tools";
+import {
+  BUILTIN_VATRA_APP_MCP_ID,
+  isSessionMcpToolName,
+} from "../session-mcp-defs";
+import { buildExtendedToolMetadata } from "./tool-metadata";
 import {
   EXTENDED_TOOL_NAMES,
   isMutatingToolCall,
@@ -75,6 +80,13 @@ export interface ToolRuntimeHost {
     call: { id: string; argsJson: string };
     signal: AbortSignal;
   }): Promise<AgentStepRecord["toolCalls"][number]>;
+  executeSessionMcp(opts: {
+    callerSessionId?: string;
+    crossSessionDepth?: number;
+    toolName: string;
+    args: Record<string, unknown>;
+    signal?: AbortSignal;
+  }): Promise<{ output: string; isError?: boolean; targetSessionId?: string }>;
 }
 
 function executePublishArtifact(
@@ -413,114 +425,6 @@ async function requestApprovalGate(
   return { allowed: true };
 }
 
-function buildExtendedToolMetadata(
-  name: ExecutableToolName,
-  args: Record<string, unknown>,
-  rawArgsJson: string,
-  callId: string,
-): ToolCallRecord {
-  const isExternalMcp = name === "mcp_call_tool";
-  const isJobMutating = name === "job_start" || name === "job_kill";
-  const actionTag = String(args.action ?? "");
-  const externalInspectSchema = isExternalMcp && Boolean(args.inspectSchema);
-  const externalMcpRiskLevel: "read" | "command" =
-    isExternalMcp && isReadOnlyExternalMcpTool(String(args.toolName ?? ""), externalInspectSchema)
-      ? "read"
-      : "command";
-
-  const title =
-    name === "math_sympy_solve"
-      ? `SymPy 符号验算（${String(args.operation ?? "simplify")}）`
-      : name === "math_generate_plot"
-        ? `SymPy 矢量配图（${String(args.mode ?? "function_2d")}）`
-        : name === "math_doc_manage"
-          ? `数学讲义排版引擎（${actionTag || "lint_typography"}）`
-          : name === "office_document_tool"
-            ? `办公文档与表格工具（${actionTag || "inspect"}）`
-            : name === "shuyanqiao_ocr_repair"
-              ? `数研桥 18765 对照修复（${actionTag || "health"}）`
-              : name === "delegate_subagents"
-                ? `多子智能体协同（${Array.isArray(args.tasks) ? args.tasks.length : 0} 个角色）`
-                : name === "run_prompt_chain"
-                  ? `提示词链多阶段处理「${String(args.goal ?? "").slice(0, 24)}」`
-                  : name === "evaluate_and_optimize"
-                    ? `${args.mode === "reflection" ? "自我反思审校" : "独立评估与优化闭环"}`
-                    : name === "job_start"
-                  ? `启动后台进程 ${String(args.command ?? "").slice(0, 32)}`
-                  : name === "job_list"
-                    ? "列出托管后台进程"
-                    : name === "job_output"
-                      ? `查看后台进程输出 (${String(args.jobId ?? "")})`
-                      : name === "job_kill"
-                        ? `终止后台进程 (${String(args.jobId ?? "")})`
-                        : name === "search_question_bank"
-                          ? `检索本地题库「${String(args.query ?? "").slice(0, 24)}」`
-                          : name === "web_search"
-                            ? `联网搜索「${String(args.query ?? "").slice(0, 24)}」`
-                            : name === "web_fetch"
-                              ? `抓取网页 ${String(args.url ?? "").slice(0, 42)}`
-                              : `调用 MCP 工具 ${String(args.toolName ?? "")}`;
-
-  const deliverablePath =
-    name === "math_doc_manage" ||
-    name === "office_document_tool" ||
-    name === "shuyanqiao_ocr_repair"
-      ? String(args.filePath ?? args.outputPath ?? "").trim()
-      : name === "math_generate_plot"
-        ? String(args.outputPath ?? args.slug ?? "").trim()
-        : "";
-
-  const target =
-    name === "math_sympy_solve"
-      ? String(args.expression ?? "").slice(0, 60)
-      : name === "math_generate_plot" || name === "math_doc_manage"
-        ? String(args.title ?? args.slug ?? args.filePath ?? "").slice(0, 60)
-        : name === "office_document_tool" || name === "shuyanqiao_ocr_repair"
-          ? String(args.filePath ?? args.outputPath ?? actionTag).slice(0, 60)
-          : name === "delegate_subagents"
-            ? String(args.mode ?? "parallel")
-            : name === "run_prompt_chain"
-              ? String(args.goal ?? "prompt_chain").slice(0, 60)
-              : name === "evaluate_and_optimize"
-                ? String(args.mode ?? "evaluator_optimizer")
-                : name === "job_start"
-              ? String(args.command ?? "").slice(0, 80)
-              : name === "job_list" || name === "job_output" || name === "job_kill"
-                ? String(args.jobId ?? "all").slice(0, 60)
-                : name === "search_question_bank" || name === "web_search"
-                  ? String(args.query ?? "").slice(0, 60)
-                  : name === "web_fetch"
-                    ? String(args.url ?? "").slice(0, 80)
-                    : `${String(args.serverId ?? "")}:${String(args.toolName ?? "")}`;
-
-  return {
-    id: callId,
-    name,
-    argsJson: rawArgsJson,
-    title,
-    target,
-    ...(deliverablePath ? { filePath: deliverablePath } : {}),
-    ...(name === "search_question_bank" || name === "web_search"
-      ? { searchQuery: String(args.query ?? "").slice(0, 80) }
-      : {}),
-    riskLevel: isJobMutating
-      ? "command"
-      : isExternalMcp
-        ? externalMcpRiskLevel
-        : name === "math_generate_plot" ||
-            (name === "math_doc_manage" && actionTag !== "lint_typography") ||
-            (name === "office_document_tool" &&
-              (actionTag === "create_pdf" ||
-                actionTag === "create_docx" ||
-                actionTag === "create_xlsx" ||
-                actionTag === "create_pptx"))
-          ? "write"
-          : "read",
-    status: "running",
-    startedAt: Date.now(),
-  };
-}
-
 async function executeExtendedToolCall(
   host: ToolRuntimeHost,
   opts: {
@@ -529,6 +433,7 @@ async function executeExtendedToolCall(
     agentWorkspaceRoot: string;
     boundWorkspaceRoot: string | null;
     readOnlyWorkspace?: boolean;
+    crossSessionDepth?: number;
     collector?: TurnCheckpointCollector;
     call: { id: string; name: ExecutableToolName; argsJson: string };
     controller: AbortController;
@@ -542,6 +447,7 @@ async function executeExtendedToolCall(
     agentWorkspaceRoot,
     boundWorkspaceRoot,
     readOnlyWorkspace,
+    crossSessionDepth,
     collector,
     call,
     controller,
@@ -623,7 +529,7 @@ async function executeExtendedToolCall(
     onPublished?.(artifact);
   };
 
-  let execRes: { output: string; isError?: boolean };
+  let execRes: { output: string; isError?: boolean; targetSessionId?: string };
   if (call.name === "math_sympy_solve") {
     execRes = await executeMathSympySolve(args, controller.signal);
   } else if (call.name === "math_generate_plot") {
@@ -895,12 +801,32 @@ async function executeExtendedToolCall(
     execRes = await executeWebSearch(args, controller.signal);
   } else if (call.name === "web_fetch") {
     execRes = await executeWebFetch(args, controller.signal);
+  } else if (isSessionMcpToolName(call.name)) {
+    execRes = await host.executeSessionMcp({
+      callerSessionId: sessionId,
+      crossSessionDepth,
+      toolName: call.name,
+      args,
+      signal: controller.signal,
+    });
   } else {
     const serverId = String(args.serverId ?? "").trim();
     const toolName = String(args.toolName ?? "").trim();
     const server = host.db.getMcpServer(serverId);
     if (!server || !server.enabled) {
       execRes = { output: `未找到或未启用 ID 为「${serverId}」的 MCP 服务。`, isError: true };
+    } else if (server.id === BUILTIN_VATRA_APP_MCP_ID || server.builtinId === "vatra-app-tools") {
+      const toolArgs =
+        args.arguments && typeof args.arguments === "object" && !Array.isArray(args.arguments)
+          ? (args.arguments as Record<string, unknown>)
+          : {};
+      execRes = await host.executeSessionMcp({
+        callerSessionId: sessionId,
+        crossSessionDepth,
+        toolName,
+        args: toolArgs,
+        signal: controller.signal,
+      });
     } else {
       const toolArgs =
         args.arguments && typeof args.arguments === "object" && !Array.isArray(args.arguments)
@@ -916,6 +842,9 @@ async function executeExtendedToolCall(
     }
   }
 
+  if (execRes.targetSessionId) {
+    record.target = execRes.targetSessionId;
+  }
   record.status = execRes.isError ? "error" : "completed";
   record.isError = execRes.isError;
   record.output = execRes.output;
@@ -1069,6 +998,7 @@ export async function executeRegisteredToolCall(
     boundWorkspaceRoot: string | null;
     projectId?: string | null;
     readOnlyWorkspace?: boolean;
+    crossSessionDepth?: number;
     workflowMode: WorkflowMode;
     collector?: TurnCheckpointCollector;
     call: { id: string; name: AgentToolName; argsJson: string };
@@ -1087,6 +1017,7 @@ export async function executeRegisteredToolCall(
     boundWorkspaceRoot,
     projectId,
     readOnlyWorkspace,
+    crossSessionDepth,
     workflowMode,
     collector,
     call,
@@ -1187,6 +1118,7 @@ export async function executeRegisteredToolCall(
       agentWorkspaceRoot: workspaceRoot,
       boundWorkspaceRoot,
       readOnlyWorkspace,
+      crossSessionDepth,
       collector,
       call: { id: call.id, name: call.name as ExecutableToolName, argsJson: call.argsJson },
       controller,

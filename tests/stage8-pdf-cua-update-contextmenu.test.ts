@@ -4,7 +4,7 @@ import http from "node:http";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
-import type { McpServerConfig } from "../src/shared/protocol";
+import { VATRA_APP_VERSION, type McpServerConfig } from "../src/shared/protocol";
 import { VatraDatabase } from "../src/backend/db";
 import { scanDiscoveredSkills } from "../src/backend/extensions-store";
 import { createMemorySecretStore } from "../src/backend/keychain";
@@ -255,14 +255,14 @@ test("4. GitHub Release 更新检测、干跑安装演练与会话 Markdown 导�
     res.writeHead(200, { "Content-Type": "application/json" });
     res.end(
       JSON.stringify({
-        tag_name: "v0.0.2",
-        name: "Vatra v0.0.2",
+        tag_name: "v0.0.3",
+        name: "Vatra v0.0.3",
         body: "测试更新说明：优化右键菜单与更新动画。",
-        html_url: "https://github.com/Viniper-Chu/vatra/releases/tag/v0.0.2",
+        html_url: "https://github.com/Viniper-Chu/vatra/releases/tag/v0.0.3",
         assets: [
           {
-            name: "Vatra-0.0.2-mac-arm64.zip",
-            browser_download_url: "https://example.com/Vatra-0.0.2-mac-arm64.zip",
+            name: "Vatra-0.0.3-mac-arm64.zip",
+            browser_download_url: "https://example.com/Vatra-0.0.3-mac-arm64.zip",
           },
         ],
       }),
@@ -276,28 +276,28 @@ test("4. GitHub Release 更新检测、干跑安装演练与会话 Markdown 导�
 
     const upAvailable = await dispatchRpc(ctx, "app.checkUpdate", { apiBaseUrl });
     assert.equal(upAvailable.hasUpdate, true);
-    assert.equal(upAvailable.currentVersion, "0.0.1");
-    assert.equal(upAvailable.latestVersion, "0.0.2");
-    assert.equal(upAvailable.downloadUrl, "https://example.com/Vatra-0.0.2-mac-arm64.zip");
+    assert.equal(upAvailable.currentVersion, VATRA_APP_VERSION);
+    assert.equal(upAvailable.latestVersion, "0.0.3");
+    assert.equal(upAvailable.downloadUrl, "https://example.com/Vatra-0.0.3-mac-arm64.zip");
 
     returnNotFound = true;
     const noRel = await dispatchRpc(ctx, "app.checkUpdate", { apiBaseUrl });
     assert.equal(noRel.hasUpdate, false);
-    assert.match(noRel.statusText, /0\.0\.1/);
+    assert.ok(noRel.statusText.includes(VATRA_APP_VERSION));
 
-    const sim = await dispatchRpc(ctx, "app.checkUpdate", { simulateVersion: "0.0.3" });
+    const sim = await dispatchRpc(ctx, "app.checkUpdate", { simulateVersion: "0.0.4" });
     assert.equal(sim.hasUpdate, true);
     assert.equal(sim.simulated, true);
-    assert.equal(sim.latestVersion, "0.0.3");
+    assert.equal(sim.latestVersion, "0.0.4");
 
     const dryInstall = await dispatchRpc(ctx, "app.installUpdate", {
       downloadUrl: sim.downloadUrl!,
-      targetVersion: "0.0.3",
+      targetVersion: "0.0.4",
       dryRun: true,
     });
     assert.equal(dryInstall.ok, true);
     assert.equal(dryInstall.dryRun, true);
-    assert.equal(dryInstall.targetVersion, "0.0.3");
+    assert.equal(dryInstall.targetVersion, "0.0.4");
   } finally {
     await new Promise<void>((resolveClose) => mockGhServer.close(() => resolveClose()));
   }

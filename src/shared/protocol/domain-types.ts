@@ -5,7 +5,7 @@ import type {
   VendorPresetId,
 } from "../model-presets";
 
-export const VATRA_APP_VERSION = "0.0.1";
+export const VATRA_APP_VERSION = "0.0.2";
 
 export type ThemeMode = "light" | "dark" | "system";
 export type ChatFontScale = "compact" | "default" | "comfortable";
@@ -46,6 +46,11 @@ export type MathAndMcpToolName =
   | "office_document_tool"
   | "search_question_bank"
   | "mcp_call_tool"
+  | "list_sessions"
+  | "read_session"
+  | "configure_session"
+  | "create_session"
+  | "send_session_message"
   | "web_search"
   | "web_fetch"
   | "memory_manage"
@@ -515,7 +520,12 @@ export interface McpServerConfig {
   name: string;
   description: string;
   transport: McpTransport;
-  builtinId?: "vatra-math-solver" | "vatra-question-bank" | "vatra-math-doc" | "vatra-shuyanqiao";
+  builtinId?:
+    | "vatra-math-solver"
+    | "vatra-question-bank"
+    | "vatra-math-doc"
+    | "vatra-shuyanqiao"
+    | "vatra-app-tools";
   command?: string;
   args?: string[];
   url?: string;

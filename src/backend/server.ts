@@ -1,13 +1,13 @@
 import { randomBytes } from "node:crypto";
-import { copyFileSync, cpSync, existsSync, mkdirSync } from "node:fs";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
-import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { RPC_METHODS, type ChatStreamEvent, type RpcMethod } from "../shared/protocol";
 import { defaultDataDir, VatraDatabase } from "./db";
 import { createMacKeychainStore, type SecretStore } from "./keychain";
 import { dispatchRpc } from "./rpc-router";
 import { RunManager } from "./run-manager";
+import { handleSessionMcpJsonRpc } from "./session-mcp";
 
 export interface BackendServerOptions {
   dataDir?: string;
@@ -28,50 +28,12 @@ export interface StartedBackendServer {
 
 const VALID_METHODS = new Set<string>(RPC_METHODS);
 
-function migrateLegacyVatreStorage(dataDir: string, dbPath: string, useHostFallback: boolean): void {
-  if (!existsSync(dbPath)) {
-    const legacyDbCandidates = [join(dataDir, "vatre.sqlite")];
-    if (useHostFallback) {
-      legacyDbCandidates.push(join(defaultDataDir("Vatre"), "vatre.sqlite"));
-    }
-    for (const cand of legacyDbCandidates) {
-      if (cand !== dbPath && existsSync(cand)) {
-        mkdirSync(dirname(dbPath), { recursive: true });
-        copyFileSync(cand, dbPath);
-        for (const suffix of ["-wal", "-shm"]) {
-          if (existsSync(`${cand}${suffix}`)) {
-            copyFileSync(`${cand}${suffix}`, `${dbPath}${suffix}`);
-          }
-        }
-        break;
-      }
-    }
-  }
-  if (useHostFallback) {
-    const home = homedir();
-    if (home) {
-      const legacyDot = join(home, ".vatre");
-      const targetDot = join(home, ".vatra");
-      if (existsSync(legacyDot) && !existsSync(targetDot)) {
-        cpSync(legacyDot, targetDot, { recursive: true });
-      }
-    }
-  }
-}
-
 export async function startVatraBackend(options: BackendServerOptions = {}): Promise<StartedBackendServer> {
-  const useHostFallback =
-    !options.dataDir &&
-    !options.dbPath &&
-    !process.env.VATRA_DATA_DIR &&
-    !process.env.VATRE_DATA_DIR;
   const dataDir =
     options.dataDir ??
     process.env.VATRA_DATA_DIR ??
-    process.env.VATRE_DATA_DIR ??
     defaultDataDir("Vatra");
   const dbPath = options.dbPath ?? join(dataDir, "vatra.sqlite");
-  migrateLegacyVatreStorage(dataDir, dbPath, useHostFallback);
   const db = new VatraDatabase({ dbPath });
   const secrets = options.secrets ?? createMacKeychainStore("app.vatra.credentials");
   const runs = new RunManager(db, secrets);
@@ -138,6 +100,45 @@ export async function startVatraBackend(options: BackendServerOptions = {}): Pro
       return;
     }
 
+    if (req.method === "POST" && (reqUrl.pathname === "/api/mcp" || reqUrl.pathname === "/mcp")) {
+      try {
+        const rawBody = await readBody(req);
+        const parsed = JSON.parse(rawBody || "{}") as {
+          jsonrpc?: string;
+          id?: unknown;
+          method?: string;
+          params?: Record<string, unknown>;
+        };
+        const callerHeader = req.headers["x-vatra-session-id"];
+        const callerSessionId =
+          typeof callerHeader === "string" && callerHeader.trim() ? callerHeader.trim() : undefined;
+        const depthHeader = req.headers["x-vatra-cross-session-depth"];
+        const parsedDepth = typeof depthHeader === "string" ? Number(depthHeader) : NaN;
+        const mcpRes = await handleSessionMcpJsonRpc(runs.sessionMcpHost, parsed, {
+          callerSessionId,
+          crossSessionDepth: Number.isFinite(parsedDepth) ? parsedDepth : undefined,
+        });
+        if (mcpRes.body === null) {
+          res.writeHead(mcpRes.status);
+          res.end();
+        } else {
+          res.writeHead(mcpRes.status, { "Content-Type": "application/json" });
+          res.end(JSON.stringify(mcpRes.body));
+        }
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        res.writeHead(400, { "Content-Type": "application/json" });
+        res.end(
+          JSON.stringify({
+            jsonrpc: "2.0",
+            id: null,
+            error: { code: -32700, message },
+          }),
+        );
+      }
+      return;
+    }
+
     res.writeHead(404, { "Content-Type": "application/json" });
     res.end(JSON.stringify({ ok: false, error: "Not found" }));
   });
@@ -152,6 +153,29 @@ export async function startVatraBackend(options: BackendServerOptions = {}): Pro
     throw new Error("无法绑定本地后端端口。");
   }
 
+  const endpointFile = join(dataDir, "runtime-endpoint.json");
+  try {
+    mkdirSync(dataDir, { recursive: true });
+    writeFileSync(
+      endpointFile,
+      JSON.stringify(
+        {
+          port: addr.port,
+          pid: process.pid,
+          token,
+          mcpUrl: `http://127.0.0.1:${addr.port}/api/mcp`,
+          dataDir,
+          updatedAt: Date.now(),
+        },
+        null,
+        2,
+      ),
+      { mode: 0o600 },
+    );
+  } catch {
+    // non-fatal if directory is read-only in custom harnesses
+  }
+
   // 启动时自动拉起上次未完成的任务（若对应连接在线且密钥就绪）
   void runs.autoResumeInterruptedSessions();
 
@@ -163,6 +187,11 @@ export async function startVatraBackend(options: BackendServerOptions = {}): Pro
     runs,
     async close() {
       runs.dispose();
+      try {
+        rmSync(endpointFile, { force: true });
+      } catch {
+        // ignore
+      }
       await new Promise<void>((resolve) => server.close(() => resolve()));
       db.close();
     },

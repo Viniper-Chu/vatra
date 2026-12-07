@@ -478,7 +478,8 @@ export function rowToMcpServer(row: Record<string, unknown>): McpServerConfig {
     bRaw === "vatra-math-solver" ||
     bRaw === "vatra-question-bank" ||
     bRaw === "vatra-math-doc" ||
-    bRaw === "vatra-shuyanqiao"
+    bRaw === "vatra-shuyanqiao" ||
+    bRaw === "vatra-app-tools"
       ? bRaw
       : undefined;
   return {

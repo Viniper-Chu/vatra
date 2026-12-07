@@ -46,7 +46,7 @@ const protocolSrc = existsSync(join(rootDir, "src", "shared", "protocol", "domai
   ? readFileSync(join(rootDir, "src", "shared", "protocol", "domain-types.ts"), "utf8")
   : readFileSync(join(rootDir, "src", "shared", "protocol.ts"), "utf8");
 const verMatch = /VATRA_APP_VERSION\s*=\s*"([^"]+)"/u.exec(protocolSrc);
-const expectedVersion = "0.0.1";
+const expectedVersion = "0.0.2";
 
 if (String(pkg.version) !== expectedVersion || !verMatch || verMatch[1] !== expectedVersion) {
   throw new Error(
@@ -111,13 +111,13 @@ runOrThrow("/usr/bin/ditto", ["-c", "-k", "--keepParent", manifest.appPath, zipP
 const releaseNotes = [
   `# Vatra v${expectedVersion}`,
   "",
-  "- **DeepSeek 2026 模型接入与开箱即用**：默认启用 `DeepSeek`（`deepseek-flash` V4.1 Flash 支持视觉识图，配合 `deepseek-v4-pro` 1M/384K 工具+思考链 `reasoning_content` 精准对齐），本机 `Qwen4`（`127.0.0.1:18080`）与 `数研桥 MCP` 保留为可一键启用的可选预设。",
-  "- **Codex 式真实路径跳转与多页预览**：修复含空格目录（如 `Application Support`）及 `#L10-L20`/`:line` 行锚点跳转；支持点击工作台预览（`.pdf` 最多渲染前 6 页逐页浏览）、`⌘+点击` 默认应用打开、`⌥+点击` 访达定位。",
-  "- **交错思考过程、行内 `+/-` Diff 与体验诊断**：融合多 Agent 交互呈现——区分读/写/新建/搜索/终端/网页/记忆等前置小图标、Shell `$` 命令执行卡片、文件改动行内展开双栏行号红绿差异、底部「N 个文件已更改 +X -Y > [审查]」汇总结算卡、完成时刻与动态距今修改时间、👍/👎 反馈及本地 SQLite 体验诊断 JSON 导出。",
-  "- **非对称灶火锋感 `V` 标志与签名安装**：重绘同源三态 `V` 矢量图标、内置 `create_pdf`/`create_pptx` 办公输出、`cua-driver` 桌面操控、Codex 式应用更新与全应用原生右键菜单。",
+  "- **Codex 式跨会话消息协同与自调模型/思考程度（Self-MCP）**：内置并默认启用 `vatra-app-tools` MCP（同步开放 HTTP `/api/mcp` 与独立 stdio MCP 入口 `dist/backend/vatra-mcp-stdio.js`），支持 Agent 在多会话间检索（`list_sessions` / `read_session`）、新建并指派任务（`create_session`）、跨会话实时发消息协作（`send_session_message`），以及自主调整自身或目标会话的模型连接与思考深度（`configure_session`），侧栏与顶栏实时同步更新。",
+  "- **语音输入整合进主发送按钮**：参照 Codex / ChatGPT 极简交互，空闲空草稿时右下角主按钮直接为麦克风「语音输入」（录音态显示计时脉冲与一键取消 `Esc`），有文本或附件时自动切换为「发送」，非空草稿仍可通过 `+` 菜单追加离线语音转写。",
+  "- **全新 Vatra 建筑感双翼 `V` 徽标与缓存刷新**：重绘深邃曜石蓝基底搭配冰银结构翼与 Vatra 炽金火翼的双切面 `V` 标志，清理内嵌 `electron.icns` 并刷新 macOS LaunchServices / 图标缓存。",
+  "- **签名启动修复与多平台适配增强**：改用带 Electron 权限声明的苹果原生 ad-hoc 签名修复系统拦截报错，补充 DeepSeek 参数兼容降级重试与火山方舟预设支持。",
   "",
   "### 安装说明（Apple Silicon macOS）",
-  `下载 \`${zipName}\` 解压后将 \`Vatra.app\` 拖入 \`/Applications\` 即可使用；首次使用云端模型请在设置 → 模型连接中填入有效 DeepSeek API Key。`,
+  `下载 \`${zipName}\` 解压后将 \`Vatra.app\` 拖入 \`/Applications\` 即可使用；支持本机 \`Qwen4 35B A3B\`（\`127.0.0.1:18080\`）及 DeepSeek / OpenAI / Anthropic / Gemini / 火山方舟。`,
   "",
 ].join("\n");
 

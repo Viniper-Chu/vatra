@@ -866,6 +866,73 @@ body[data-col-resizing="true"] * {
   opacity: 0.32;
   cursor: not-allowed;
 }
+.v-send-btn[data-mode="voice-idle"] {
+  background: var(--bg-segment);
+  color: var(--text-primary);
+  border: 1px solid var(--border-composer);
+}
+.v-send-btn[data-mode="voice-idle"]:hover {
+  background: var(--bg-hover);
+  color: var(--accent);
+  border-color: var(--accent);
+}
+.v-send-btn[data-mode="voice-confirm"] {
+  background: var(--accent);
+  color: var(--accent-fg);
+}
+.v-send-btn[data-mode="voice-busy"] {
+  opacity: 0.85;
+  cursor: progress;
+}
+.v-voice-action-cluster {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.v-voice-rec-pill {
+  height: 30px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 6px 0 9px;
+  border-radius: 999px;
+  background: var(--danger-soft);
+  border: 1px solid rgba(220, 38, 38, 0.28);
+  color: var(--danger);
+  font-size: 12px;
+  font-weight: 500;
+}
+.v-voice-rec-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--danger);
+  animation: v-voice-pulse 1.2s ease-in-out infinite;
+}
+.v-voice-rec-time {
+  min-width: 28px;
+}
+.v-voice-rec-cancel {
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border-radius: 50%;
+  color: var(--danger);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.v-voice-spinner {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.35);
+  border-top-color: currentColor;
+  animation: v-spin 0.75s linear infinite;
+}
+@keyframes v-spin {
+  to { transform: rotate(360deg); }
+}
 .v-stop-btn {
   width: 30px;
   height: 30px;
@@ -1145,6 +1212,7 @@ body[data-col-resizing="true"] * {
   .v-ghost-btn,
   .v-send-btn,
   .v-stop-btn,
+  .v-voice-rec-pill,
   .v-segmented-item,
   .v-primary-btn,
   .v-danger-btn,
@@ -1157,7 +1225,9 @@ body[data-col-resizing="true"] * {
     transition: opacity 120ms ease, background-color 120ms ease !important;
     transform: none !important;
   }
-  .v-dot-pulse {
+  .v-dot-pulse,
+  .v-voice-rec-dot,
+  .v-voice-spinner {
     animation: none;
   }
 }

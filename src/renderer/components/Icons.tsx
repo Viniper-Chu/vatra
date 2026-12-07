@@ -5,17 +5,11 @@ interface IconProps {
   className?: string;
 }
 
-const VATRA_MAIN_WING_PATH =
-  "M 7.8 15.2 C 7.5 13.8, 10.6 11.4, 12.6 11.8 C 14.6 12.2, 16.5 15.0, 19.3 20.8 C 22.8 28.1, 26.2 35.4, 29.6 40.9 C 30.3 42.0, 31.4 42.0, 32.2 40.7 C 37.0 32.9, 43.4 22.4, 51.8 11.9 C 53.5 9.8, 55.3 8.9, 56.8 9.6 C 58.0 10.2, 58.6 11.6, 57.6 13.3 C 53.4 20.6, 44.2 35.8, 34.4 50.6 C 32.2 53.9, 29.9 55.3, 27.6 54.7 C 25.4 54.1, 23.6 51.9, 21.7 48.2 C 16.9 38.7, 11.8 26.4, 7.8 15.2 Z";
+const VATRA_LEFT_FACET_PATH =
+  "M 9.5 13.0 L 21.6 13.0 L 31.8 39.2 L 26.8 51.6 L 23.8 51.6 L 9.5 13.0 Z";
 
-const VATRA_ECHO_WING_PATH =
-  "M 20.6 14.0 C 20.3 12.6, 22.6 10.9, 24.5 11.5 C 26.2 12.1, 27.6 14.8, 29.1 18.6 C 30.4 22.0, 31.3 25.3, 31.8 28.4 C 32.0 29.6, 30.9 30.4, 29.8 29.8 C 28.5 29.0, 27.0 26.9, 25.1 23.2 C 23.2 19.6, 21.4 16.1, 20.6 14.0 Z";
-
-const VATRA_WAKE_WING_PATH =
-  "M 35.0 28.6 C 35.6 26.0, 38.0 21.0, 40.9 16.1 C 43.0 12.6, 44.8 10.1, 46.2 9.4 C 47.1 9.0, 48.1 9.8, 47.5 11.0 C 46.6 12.9, 44.6 16.2, 42.3 20.1 C 39.9 24.0, 37.8 27.4, 36.4 29.3 C 35.6 30.2, 34.6 29.6, 35.0 28.6 Z";
-
-const VATRA_SPARK_PATH =
-  "M 32.6 31.6 C 33.4 33.0, 34.4 34.1, 35.4 34.9 C 34.2 35.7, 33.2 36.9, 32.5 38.4 C 31.8 36.9, 30.9 35.7, 29.8 34.9 C 30.9 34.0, 31.8 32.9, 32.6 31.6 Z";
+const VATRA_FLAME_FACET_PATH =
+  "M 42.4 12.2 L 54.5 12.2 L 36.2 52.4 C 34.9 54.8, 32.8 55.6, 30.8 54.8 C 29.3 54.2, 28.4 52.8, 29.2 50.8 L 42.4 12.2 Z";
 
 const INFINITY_CENTER_PATH =
   "M 12.40 8.15 C 12.90 8.57,13.54 9.10,14.11 9.54 C 14.68 9.98,15.24 10.43,15.80 10.81 C 16.36 11.18,16.91 11.54,17.45 11.82 C 17.98 12.10,18.51 12.33,19.02 12.48 C 19.53 12.63,20.02 12.71,20.48 12.71 C 20.94 12.71,21.38 12.63,21.78 12.47 C 22.18 12.31,22.56 12.06,22.88 11.76 C 23.20 11.45,23.48 11.06,23.70 10.63 C 23.93 10.20,24.11 9.70,24.22 9.20 C 24.34 8.69,24.40 8.14,24.40 7.61 C 24.40 7.08,24.34 6.53,24.22 6.04 C 24.11 5.55,23.93 5.06,23.70 4.65 C 23.48 4.25,23.20 3.88,22.88 3.60 C 22.56 3.32,22.18 3.11,21.78 2.99 C 21.38 2.86,20.94 2.82,20.48 2.86 C 20.02 2.90,19.53 3.03,19.02 3.22 C 18.51 3.42,17.98 3.70,17.45 4.03 C 16.91 4.35,16.36 4.76,15.80 5.19 C 15.24 5.62,14.68 6.11,14.11 6.60 C 13.54 7.10,12.90 7.69,12.40 8.15 C 11.90 8.61,11.52 8.99,11.09 9.38 C 10.65 9.77,10.22 10.17,9.79 10.51 C 9.37 10.85,8.94 11.17,8.53 11.43 C 8.12 11.70,7.71 11.92,7.32 12.07 C 6.94 12.23,6.56 12.33,6.20 12.36 C 5.85 12.39,5.51 12.36,5.21 12.26 C 4.90 12.16,4.61 11.99,4.37 11.77 C 4.12 11.54,3.91 11.25,3.73 10.93 C 3.56 10.60,3.42 10.21,3.34 9.82 C 3.25 9.43,3.20 8.98,3.20 8.56 C 3.20 8.14,3.25 7.70,3.34 7.30 C 3.42 6.90,3.56 6.49,3.73 6.15 C 3.91 5.81,4.12 5.50,4.37 5.26 C 4.61 5.01,4.90 4.82,5.21 4.69 C 5.51 4.56,5.85 4.50,6.20 4.50 C 6.56 4.50,6.94 4.56,7.32 4.68 C 7.71 4.80,8.12 4.99,8.53 5.21 C 8.94 5.44,9.37 5.72,9.79 6.03 C 10.22 6.33,10.65 6.68,11.09 7.04 C 11.52 7.39,11.90 7.73,12.40 8.15 Z";
@@ -27,45 +21,40 @@ export const VatraMark: React.FC<IconProps & { animated?: boolean }> = ({
   size = 28,
   animated = false,
   className,
-}) => (
-  <svg
-    width={size}
-    height={size}
-    viewBox="0 0 64 64"
-    fill="none"
-    className={className ? `v-vatra-mark ${className}` : "v-vatra-mark"}
-    data-animated={animated ? "true" : "false"}
-    aria-hidden="true"
-  >
-    <path
-      className="v-vatra-wing-main"
-      d={VATRA_MAIN_WING_PATH}
-      fill="currentColor"
-      fillRule="nonzero"
-    />
-    <path
-      className="v-vatra-wing-echo"
-      d={VATRA_ECHO_WING_PATH}
-      fill="currentColor"
-      fillOpacity={0.78}
-      fillRule="nonzero"
-    />
-    <path
-      className="v-vatra-wing-wake"
-      d={VATRA_WAKE_WING_PATH}
-      fill="currentColor"
-      fillOpacity={0.68}
-      fillRule="nonzero"
-    />
-    <path
-      className="v-vatra-spark"
-      d={VATRA_SPARK_PATH}
-      fill="var(--gold, #E09132)"
-      fillOpacity={0.94}
-      fillRule="nonzero"
-    />
-  </svg>
-);
+}) => {
+  const flameId = `v_mark_${useId().replace(/:/gu, "")}`;
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 64 64"
+      fill="none"
+      className={className ? `v-vatra-mark ${className}` : "v-vatra-mark"}
+      data-animated={animated ? "true" : "false"}
+      aria-hidden="true"
+    >
+      <defs>
+        <linearGradient id={flameId} x1="54" y1="12" x2="30" y2="54" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="#FDBA74" />
+          <stop offset="48%" stopColor="#F97316" />
+          <stop offset="100%" stopColor="#EA580C" />
+        </linearGradient>
+      </defs>
+      <path
+        className="v-vatra-wing-main"
+        d={VATRA_LEFT_FACET_PATH}
+        fill="currentColor"
+        fillRule="nonzero"
+      />
+      <path
+        className="v-vatra-wing-wake"
+        d={VATRA_FLAME_FACET_PATH}
+        fill={`url(#${flameId})`}
+        fillRule="nonzero"
+      />
+    </svg>
+  );
+};
 
 export const AsymmetricInfinityMark: React.FC<IconProps & { active?: boolean }> = ({
   size = 18,

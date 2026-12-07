@@ -25,6 +25,7 @@ export type ProviderProtocol = "openai-chat" | "anthropic" | "gemini";
 export type VendorPresetId =
   | "local-qwen4"
   | "deepseek"
+  | "volcengine-ark"
   | "openai"
   | "claude"
   | "gemini"
@@ -124,6 +125,33 @@ export const VENDOR_PRESETS: Record<VendorPresetId, VendorPreset> = {
         supportedEfforts: ["low", "high", "max"],
         contextTokens: 131072,
         maxOutputTokens: 32768,
+      },
+    ],
+  },
+  "volcengine-ark": {
+    id: "volcengine-ark",
+    displayName: "火山方舟 (DeepSeek / 豆包)",
+    protocol: "openai-chat",
+    defaultBaseUrl: "https://ark.cn-beijing.volces.com/api/v3",
+    requiresApiKey: true,
+    isLocal: false,
+    defaultModelId: "deepseek-r1-250528",
+    defaultEffort: "high",
+    description: "火山方舟 OpenAI 兼容接口（支持 UUID API Key 与推理接入点 ID）",
+    defaultModels: [
+      {
+        id: "deepseek-r1-250528",
+        label: "DeepSeek R1 (方舟)",
+        supportedEfforts: ["low", "high"],
+        contextTokens: 131072,
+        maxOutputTokens: 16384,
+      },
+      {
+        id: "deepseek-v3-250324",
+        label: "DeepSeek V3 (方舟)",
+        supportedEfforts: ["off"],
+        contextTokens: 131072,
+        maxOutputTokens: 16384,
       },
     ],
   },
@@ -237,6 +265,7 @@ export const VENDOR_PRESETS: Record<VendorPresetId, VendorPreset> = {
 export const VENDOR_PRESET_LIST: VendorPreset[] = [
   VENDOR_PRESETS["local-qwen4"],
   VENDOR_PRESETS.deepseek,
+  VENDOR_PRESETS["volcengine-ark"],
   VENDOR_PRESETS.openai,
   VENDOR_PRESETS.claude,
   VENDOR_PRESETS.gemini,

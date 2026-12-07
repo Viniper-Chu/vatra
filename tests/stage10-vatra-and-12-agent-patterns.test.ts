@@ -321,43 +321,21 @@ after(() => {
   rmSync(tmpRoot, { recursive: true, force: true });
 });
 
-test("1. Vatra 身份人设、内置 vatra-* MCP 与旧 vatre SQLite 数据无损迁移", async () => {
+test("1. Vatra 身份人设、内置 vatra-* MCP 与最新默认仓库配置", async () => {
   assert.ok(VATRA_BASE_SYSTEM_PROMPT.includes("你是 Vatra"));
 
-  const legacyDir = join(tmpRoot, "legacy-data");
-  mkdirSync(legacyDir, { recursive: true });
-  const legacyDbFile = join(legacyDir, "vatre.sqlite");
-  const raw = new DatabaseSync(legacyDbFile);
-  raw.exec(`
-    CREATE TABLE settings (
-      id INTEGER PRIMARY KEY,
-      theme_mode TEXT DEFAULT 'system',
-      update_repo TEXT NOT NULL DEFAULT 'Viniper-Chu/vatre'
-    );
-    INSERT INTO settings (id, theme_mode, update_repo) VALUES (1, 'light', 'Viniper-Chu/vatre');
-    CREATE TABLE mcp_servers (
-      id TEXT PRIMARY KEY,
-      name TEXT NOT NULL,
-      description TEXT NOT NULL DEFAULT '',
-      transport TEXT NOT NULL DEFAULT 'builtin',
-      builtin_id TEXT,
-      enabled INTEGER NOT NULL DEFAULT 1,
-      tool_names_json TEXT NOT NULL DEFAULT '[]',
-      updated_at INTEGER NOT NULL DEFAULT 0
-    );
-    INSERT INTO mcp_servers (id, name, description, transport, builtin_id, enabled, tool_names_json, updated_at)
-    VALUES ('builtin-math-solver', 'vatre-math-solver (SymPy)', 'old', 'builtin', 'vatre-math-solver', 1, '["math_sympy_solve"]', 100);
-  `);
-  raw.close();
-
-  const migratedServer = await startVatraBackend({ dataDir: legacyDir, secrets });
+  const freshDir = join(tmpRoot, "vatra-fresh-data");
+  const backend = await startVatraBackend({ dataDir: freshDir, secrets });
   try {
-    assert.equal(migratedServer.db.getSettings().updateRepo, "Viniper-Chu/vatra");
-    const solver = migratedServer.db.getMcpServer("builtin-math-solver");
+    assert.equal(backend.db.getSettings().updateRepo, "Viniper-Chu/vatra");
+    const solver = backend.db.getMcpServer("builtin-math-solver");
     assert.equal(solver?.builtinId, "vatra-math-solver");
     assert.ok(solver?.name.startsWith("vatra-math-solver"));
+    const appMcp = backend.db.getMcpServer("builtin-vatra-app");
+    assert.equal(appMcp?.builtinId, "vatra-app-tools");
+    assert.equal(appMcp?.enabled, true);
   } finally {
-    await migratedServer.close();
+    await backend.close();
   }
 });
 

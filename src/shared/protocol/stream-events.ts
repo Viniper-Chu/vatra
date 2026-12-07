@@ -41,6 +41,11 @@ export type ChatStreamEvent =
       title: string;
     }
   | {
+      type: "session.upserted";
+      sessionId: string;
+      session: SessionSummary;
+    }
+  | {
       type: "queue.updated";
       sessionId: string;
       queuedMessages: QueuedMessage[];

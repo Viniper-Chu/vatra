@@ -17,6 +17,7 @@ import type { VatraDatabase } from "../db";
 import type { ResolvedLocalPolicy } from "../local-qwen-probe";
 import { isLoopbackUrl } from "../net-policy";
 import type { ToolSchemaDef } from "../providers/types";
+import type { SelfSessionOverride } from "../session-mcp";
 import type { ToolRuntimeHost } from "../tools/tool-registry";
 
 export interface ApprovalDecisionPayload {
@@ -42,6 +43,8 @@ export interface ActiveRun {
   assistantMessageId: string;
   controller: AbortController;
   steerRequested: boolean;
+  crossSessionDepth?: number;
+  selfOverride?: SelfSessionOverride;
   donePromise: Promise<void>;
 }
 
@@ -118,6 +121,7 @@ export interface TurnModeRuntimeContext {
   hasBoundWorkspace: boolean;
   boundWorkspaceRoot: string | null;
   workflowMode: WorkflowMode;
+  crossSessionDepth?: number;
   extraSystemPrompt?: string;
   extraReadOnlyTools: ToolSchemaDef[];
   extraAllTools: ToolSchemaDef[];

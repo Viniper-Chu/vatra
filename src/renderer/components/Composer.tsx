@@ -34,9 +34,10 @@ import {
   WorkspaceMentionPopover,
   type SlashCommandItem,
 } from "./composer/ComposerPopovers";
+import { ComposerPrimaryAction } from "./composer/ComposerPrimaryAction";
+import { useVoiceInput } from "./composer/useVoiceInput";
 import { ContextTelemetry } from "./ContextTelemetry";
 import { FullAccessConfirmModal } from "./FullAccessConfirmModal";
-import { startWavRecording, type WavRecorderSession } from "../lib/wav-recorder";
 import {
   AlertTriangleIcon,
   AsymmetricInfinityMark,
@@ -50,10 +51,8 @@ import {
   PaperclipIcon,
   PlusIcon,
   RefreshIcon,
-  SendArrowIcon,
   ShieldIcon,
   SplitModelIcon,
-  StopSquareIcon,
   TargetGoalIcon,
 } from "./Icons";
 
@@ -143,17 +142,23 @@ export const Composer: React.FC<ComposerProps> = ({
   const [confirmingFullAccess, setConfirmingFullAccess] = useState(false);
   const [probing, setProbing] = useState(false);
 
-  const [voiceRecording, setVoiceRecording] = useState(false);
-  const [voiceBusy, setVoiceBusy] = useState(false);
-  const [voiceError, setVoiceError] = useState<string | null>(null);
-  const recorderRef = useRef<WavRecorderSession | null>(null);
-
-  useEffect(() => {
-    return () => {
-      recorderRef.current?.cancel();
-      recorderRef.current = null;
-    };
-  }, []);
+  const {
+    voiceSupported,
+    voiceRecording,
+    voiceBusy,
+    voiceElapsedSec,
+    voiceError,
+    setVoiceError,
+    startVoice,
+    stopAndTranscribeVoice,
+    cancelVoice,
+    toggleVoice,
+  } = useVoiceInput({
+    draftText,
+    onDraftChange,
+    onVoiceTranscribe,
+    focusInput: () => textareaRef.current?.focus(),
+  });
 
   const [mentionMatch, setMentionMatch] = useState<{ startIdx: number; query: string } | null>(null);
   const [mentionFiles, setMentionFiles] = useState<WorkspaceFileItem[]>([]);
@@ -386,42 +391,6 @@ export const Composer: React.FC<ComposerProps> = ({
     }
   };
 
-  const handleToggleVoice = async () => {
-    if (voiceBusy || !onVoiceTranscribe) return;
-    setVoiceError(null);
-    if (!voiceRecording) {
-      try {
-        const session = await startWavRecording();
-        recorderRef.current = session;
-        setVoiceRecording(true);
-      } catch (err) {
-        setVoiceError(err instanceof Error ? err.message : String(err));
-      }
-      return;
-    }
-
-    setVoiceRecording(false);
-    setVoiceBusy(true);
-    try {
-      const wavBase64 = await (recorderRef.current ? recorderRef.current.stop() : Promise.resolve(""));
-      recorderRef.current = null;
-      if (!wavBase64) return;
-      const res = await onVoiceTranscribe(wavBase64);
-      if (res.ok && res.transcript.trim()) {
-        const prefix = draftText.trimEnd();
-        onDraftChange(prefix ? `${prefix} ${res.transcript.trim()}` : res.transcript.trim());
-        window.requestAnimationFrame(() => textareaRef.current?.focus());
-      } else if (!res.ok) {
-        setVoiceError(res.error || "离线语音识别未成功，请确认本机语音模型可用。");
-      }
-    } catch (err) {
-      recorderRef.current = null;
-      setVoiceError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setVoiceBusy(false);
-    }
-  };
-
   const showOfflineBanner = Boolean(currentConnection?.isLocal && currentStatus && !currentStatus.online);
 
   return (
@@ -572,9 +541,20 @@ export const Composer: React.FC<ComposerProps> = ({
 
             if (voiceRecording && e.key === "Escape") {
               e.preventDefault();
-              recorderRef.current?.cancel();
-              recorderRef.current = null;
-              setVoiceRecording(false);
+              cancelVoice();
+              return;
+            }
+            if (
+              voiceRecording &&
+              e.key === "Enter" &&
+              !e.shiftKey &&
+              !e.metaKey &&
+              !e.ctrlKey &&
+              !draftText.trim() &&
+              attachments.length === 0
+            ) {
+              e.preventDefault();
+              void stopAndTranscribeVoice();
               return;
             }
 
@@ -714,6 +694,24 @@ export const Composer: React.FC<ComposerProps> = ({
                     </span>
                     <span className="v-plus-hotkey">@</span>
                   </button>
+
+                  {voiceSupported ? (
+                    <button
+                      type="button"
+                      className="v-popover-item"
+                      disabled={voiceBusy}
+                      onClick={() => {
+                        setPlusMenuOpen(false);
+                        void toggleVoice();
+                      }}
+                    >
+                      <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+                        <MicIcon size={14} />
+                        <span>{voiceRecording ? "结束语音并转写" : "语音输入（追加到草稿）"}</span>
+                      </span>
+                      <span className="v-plus-hotkey">语音</span>
+                    </button>
+                  ) : null}
 
                   <div className="v-popover-divider" />
                   <div className="v-popover-group-label">对话模式</div>
@@ -1127,28 +1125,6 @@ export const Composer: React.FC<ComposerProps> = ({
               </button>
             ) : null}
 
-            {onVoiceTranscribe ? (
-              <button
-                type="button"
-                className="v-ghost-btn v-icon-btn v-voice-btn"
-                data-recording={voiceRecording ? "true" : undefined}
-                data-busy={voiceBusy ? "true" : undefined}
-                style={{ width: 28, height: 28 }}
-                disabled={voiceBusy}
-                data-tip={
-                  voiceBusy
-                    ? "正在离线识别语音…"
-                    : voiceRecording
-                      ? "点击结束录音并转为文字 (Esc 取消)"
-                      : "本机离线语音输入 (faster-whisper)"
-                }
-                aria-label={voiceRecording ? "停止语音输入" : "开始语音输入"}
-                onClick={() => void handleToggleVoice()}
-              >
-                <MicIcon size={14} />
-              </button>
-            ) : null}
-
             <ContextTelemetry
               messages={branchMessages}
               model={currentModel}
@@ -1157,53 +1133,22 @@ export const Composer: React.FC<ComposerProps> = ({
               onCompactContext={onCompactSession ? () => void onCompactSession() : undefined}
             />
 
-            {isRunning ? (
-              <>
-                {draftText.trim() ? (
-                  <>
-                    <button
-                      type="button"
-                      className="v-ghost-btn v-mode-pill"
-                      data-tip="待当前回答结束后自动发送"
-                      data-kbd="↵"
-                      onClick={() => void submitEnqueue()}
-                    >
-                      排队 ↵
-                    </button>
-                    <button
-                      type="button"
-                      className="v-primary-btn v-mode-pill"
-                      data-tip="立即中断并转向此新指令"
-                      data-kbd="⌘↵"
-                      onClick={() => void submitSteer()}
-                    >
-                      引导 ⌘↵
-                    </button>
-                  </>
-                ) : null}
-                <button
-                  type="button"
-                  className="v-stop-btn"
-                  data-tip="停止当前生成"
-                  aria-label="停止生成"
-                  onClick={() => void onStop()}
-                >
-                  <StopSquareIcon size={12} />
-                </button>
-              </>
-            ) : (
-              <button
-                type="button"
-                className="v-send-btn"
-                disabled={!draftText.trim() && attachments.length === 0}
-                data-tip="发送消息"
-                data-kbd="↵"
-                aria-label="发送"
-                onClick={() => void submitSend()}
-              >
-                <SendArrowIcon size={16} />
-              </button>
-            )}
+            <ComposerPrimaryAction
+              isRunning={isRunning}
+              hasText={Boolean(draftText.trim())}
+              hasAttachments={attachments.length > 0}
+              voiceSupported={voiceSupported}
+              voiceRecording={voiceRecording}
+              voiceBusy={voiceBusy}
+              voiceElapsedSec={voiceElapsedSec}
+              onSend={() => void submitSend()}
+              onEnqueue={() => void submitEnqueue()}
+              onSteer={() => void submitSteer()}
+              onStop={() => void onStop()}
+              onStartVoice={() => void startVoice()}
+              onStopVoice={() => void stopAndTranscribeVoice()}
+              onCancelVoice={cancelVoice}
+            />
           </div>
         </div>
       </div>

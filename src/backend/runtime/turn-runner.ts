@@ -336,7 +336,7 @@ args: {
     stepToolChoice?: "auto" | "none";
     stepSystemPrompt?: string;
   }) => {
-    const {
+    let {
       phase,
       stepConnection,
       stepApiKey,
@@ -348,6 +348,16 @@ args: {
       stepToolChoice,
       stepSystemPrompt,
     } = opts;
+    if (phase !== "plan" && activeRun.selfOverride) {
+      stepConnection = activeRun.selfOverride.connection;
+      stepApiKey = activeRun.selfOverride.apiKey;
+      stepModelId = activeRun.selfOverride.modelId;
+      stepEffort = activeRun.selfOverride.reasoningEffort;
+      stepLocalPolicy = activeRun.selfOverride.localPolicy;
+      assistantMessage.connectionId = stepConnection.id;
+      assistantMessage.modelId = stepModelId;
+      assistantMessage.reasoningEffort = stepEffort;
+    }
     activeModelErrorConn = stepConnection;
     const adapter = getProtocolAdapter(stepConnection.protocol);
     const modelLabel = resolveModelLabel(stepConnection, stepModelId);
@@ -507,6 +517,7 @@ args: {
       hasBoundWorkspace,
       boundWorkspaceRoot,
       workflowMode,
+      crossSessionDepth: activeRun.crossSessionDepth,
       extraSystemPrompt,
       extraReadOnlyTools,
       extraAllTools,

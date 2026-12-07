@@ -26,6 +26,11 @@ export const EXTENDED_TOOL_NAMES = new Set<string>([
   "mcp_call_tool",
   "web_search",
   "web_fetch",
+  "list_sessions",
+  "read_session",
+  "configure_session",
+  "create_session",
+  "send_session_message",
 ]);
 
 /**
@@ -52,5 +57,11 @@ export function isMutatingToolCall(name: string, parsedArgs: Record<string, unkn
       Boolean(parsedArgs.inspectSchema),
     );
   }
-  return name === "job_start" || name === "job_kill";
+  return (
+    name === "job_start" ||
+    name === "job_kill" ||
+    name === "configure_session" ||
+    name === "create_session" ||
+    name === "send_session_message"
+  );
 }

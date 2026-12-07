@@ -42,7 +42,7 @@ run("/usr/bin/codesign", ["--verify", "--deep", "--strict", sourceApp]);
 
 const destinationApp = join("/Applications", `${productName}.app`);
 const replaceRunning = process.argv.includes("--replace-running");
-const listRunningVatraPids = () => {
+const listRunningBundlePids = () => {
   const psOut = run("/bin/ps", ["-axo", "pid=,comm="]);
   const pids = [];
   for (const line of psOut.split(/\r?\n/u)) {
@@ -52,14 +52,14 @@ const listRunningVatraPids = () => {
     if (!match) continue;
     const pid = Number(match[1]);
     const comm = match[2];
-    if (comm.startsWith(`${destinationApp}/`) && pid !== process.pid) {
+    if (pid !== process.pid && comm.startsWith(`${destinationApp}/`)) {
       pids.push(pid);
     }
   }
   return pids;
 };
 
-const runningPids = listRunningVatraPids();
+const runningPids = listRunningBundlePids();
 if (runningPids.length > 0) {
   if (!replaceRunning) {
     throw new Error("/Applications/Vatra.app 正在运行；请先退出或追加 --replace-running 再安装。");
@@ -72,10 +72,10 @@ if (runningPids.length > 0) {
     }
   }
   const deadline = Date.now() + 4000;
-  while (Date.now() < deadline && listRunningVatraPids().length > 0) {
+  while (Date.now() < deadline && listRunningBundlePids().length > 0) {
     await new Promise((r) => setTimeout(r, 150));
   }
-  for (const pid of listRunningVatraPids()) {
+  for (const pid of listRunningBundlePids()) {
     try {
       process.kill(pid, "SIGKILL");
     } catch {
@@ -122,9 +122,17 @@ if (backupApp && existsSync(backupApp)) {
 
 const now = new Date();
 await utimes(destinationApp, now, now);
+const icnsDest = join(destinationApp, "Contents", "Resources", "Vatra.icns");
+if (existsSync(icnsDest)) {
+  await utimes(icnsDest, now, now).catch(() => undefined);
+}
+spawnSync("/usr/bin/xattr", ["-dr", "com.apple.quarantine", destinationApp], {
+  cwd: rootDir,
+  encoding: "utf8",
+});
 run(
   "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister",
-  ["-f", destinationApp],
+  ["-f", "-R", "-trusted", destinationApp],
   { timeout: 15000 },
 );
 run("/usr/bin/codesign", ["--verify", "--deep", "--strict", destinationApp]);

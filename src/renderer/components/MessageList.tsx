@@ -55,6 +55,7 @@ interface MessageListProps {
   onQuoteSelection: (quotedText: string) => void;
   onExportSessionPdf?: () => Promise<void>;
   onFillStarterPrompt?: (promptText: string) => void;
+  onSelectSession?: (sessionId: string) => void;
 }
 
 
@@ -92,6 +93,7 @@ const AssistantMessageItem: React.FC<{
   onRecordTelemetry: (input: InteractionTelemetryInput) => Promise<unknown>;
   onQuoteSelection: (quotedText: string) => void;
   onExportSessionPdf?: () => Promise<void>;
+  onSelectSession?: (sessionId: string) => void;
 }> = ({
   message,
   userImageCount = 0,
@@ -122,6 +124,7 @@ const AssistantMessageItem: React.FC<{
   onRecordTelemetry,
   onQuoteSelection,
   onExportSessionPdf,
+  onSelectSession,
 }) => {
   const [copiedReply, setCopiedReply] = useState(false);
   const [blindTriggering, setBlindTriggering] = useState(false);
@@ -471,6 +474,7 @@ const AssistantMessageItem: React.FC<{
         onRecordTelemetry={(input) => {
           void onRecordTelemetry(input).catch(() => undefined);
         }}
+        onSelectSession={onSelectSession}
       />
 
       <ReActTimelineView steps={message.agentSteps ?? []} expanded={reactExpanded} />
@@ -779,6 +783,7 @@ export const MessageList: React.FC<MessageListProps> = ({
   onQuoteSelection,
   onExportSessionPdf,
   onFillStarterPrompt,
+  onSelectSession,
 }) => {
   const areaRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -1048,6 +1053,7 @@ export const MessageList: React.FC<MessageListProps> = ({
                 onRecordTelemetry={onRecordTelemetry}
                 onQuoteSelection={onQuoteSelection}
                 onExportSessionPdf={onExportSessionPdf}
+                onSelectSession={onSelectSession}
               />
             ),
           )}

@@ -1083,6 +1083,18 @@ export class VatraDatabase {
       .run(JSON.stringify(patternTrace), now, messageId);
   }
 
+  updateMessageExecutionIdentity(
+    messageId: string,
+    connectionId: string,
+    modelId: string,
+    reasoningEffort: string,
+  ): void {
+    const now = Date.now();
+    this.db
+      .prepare("UPDATE messages SET connection_id = ?, model_id = ?, reasoning_effort = ?, updated_at = ? WHERE id = ?")
+      .run(connectionId, modelId, reasoningEffort, now, messageId);
+  }
+
   updateMessageReferencedContext(messageId: string, block: string | null): void {
     const now = Date.now();
     this.db

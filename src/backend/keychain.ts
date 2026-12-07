@@ -58,12 +58,7 @@ export function createMacKeychainStore(serviceName = "app.vatra.credentials"): S
   return {
     async get(accountId: string): Promise<string | undefined> {
       const account = sanitizeIdentifier(accountId);
-      const current = await readGenericPassword(safeService, account);
-      if (current !== undefined) return current;
-      if (safeService === "app.vatra.credentials") {
-        return readGenericPassword("app.vatre.credentials", account);
-      }
-      return undefined;
+      return readGenericPassword(safeService, account);
     },
 
     async set(accountId: string, secret: string): Promise<void> {

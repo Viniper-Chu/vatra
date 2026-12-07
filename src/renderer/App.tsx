@@ -51,6 +51,7 @@ import {
   upsertArtifact,
   upsertBackgroundJob,
   upsertCheckpoint,
+  upsertSessionSummary,
 } from "./state/session-stream-reducer";
 import { useVatraChatActions } from "./state/use-vatra-chat-actions";
 import { useVatraDomainActions } from "./state/use-vatra-domain-actions";
@@ -271,6 +272,30 @@ export const App: React.FC = () => {
             ? { ...prev, summary: { ...prev.summary, title: event.title } }
             : prev,
         );
+        return;
+      }
+
+      if (event.type === "session.upserted") {
+        const s = event.session;
+        setSessions((prev) => upsertSessionSummary(prev, s));
+        setActiveSession((prev) =>
+          prev && prev.summary.id === event.sessionId ? { ...prev, summary: s } : prev,
+        );
+        if (latestDraftRef.current.sessionId === event.sessionId) {
+          setDraftSelection({
+            comboId: s.comboId ?? null,
+            connectionId: s.connectionId,
+            modelId: s.modelId,
+            reasoningEffort: s.reasoningEffort,
+            dualModelEnabled: s.dualModelEnabled,
+            plannerConnectionId: s.plannerConnectionId,
+            plannerModelId: s.plannerModelId,
+            plannerReasoningEffort: s.plannerReasoningEffort,
+            executorConnectionId: s.executorConnectionId,
+            executorModelId: s.executorModelId,
+            executorReasoningEffort: s.executorReasoningEffort,
+          });
+        }
         return;
       }
 
@@ -1008,6 +1033,7 @@ export const App: React.FC = () => {
               onFileAction={handleFileAction}
               onResolveImagePreview={handleResolveImagePreview}
               onPreviewCheckpoint={handlePreviewCheckpoint}
+              onSelectSession={(sid) => void handleSelectSession(sid)}
               onRestoreCheckpoint={handleRestoreCheckpoint}
               onOpenWorkbenchDiff={() => {
                 setWorkbenchTab("diff");

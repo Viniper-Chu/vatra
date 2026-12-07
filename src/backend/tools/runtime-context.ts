@@ -11,6 +11,11 @@ import { MATH_DOC_MANAGE_TOOL_DEF } from "../math-doc-engine";
 import { MATH_GENERATE_PLOT_TOOL_DEF } from "../math-plot-engine";
 import { MATH_SYMPY_SOLVE_TOOL_DEF } from "../math-solver";
 import { MCP_CALL_TOOL_DEF } from "../mcp-client";
+import {
+  BUILTIN_VATRA_APP_BUILTIN_ID,
+  SESSION_MCP_ALL_TOOL_DEFS,
+  SESSION_MCP_READONLY_TOOL_DEFS,
+} from "../session-mcp-defs";
 import { buildMemoryContextPrompt } from "../memory-store";
 import { OFFICE_DOCUMENT_TOOL_DEF } from "../office-doc-tools";
 import type { ToolSchemaDef } from "../providers/types";
@@ -81,6 +86,9 @@ export function buildAgentRuntimeContext(opts: {
     EVALUATE_AND_OPTIMIZE_TOOL_DEF,
     JOB_LIST_TOOL_DEF,
     JOB_OUTPUT_TOOL_DEF,
+    ...(mcpServers.some((s) => s.builtinId === BUILTIN_VATRA_APP_BUILTIN_ID && s.enabled)
+      ? SESSION_MCP_READONLY_TOOL_DEFS
+      : []),
   ];
   const extraAllTools: ToolSchemaDef[] = [
     WEB_SEARCH_TOOL_DEF,
@@ -92,6 +100,9 @@ export function buildAgentRuntimeContext(opts: {
     JOB_LIST_TOOL_DEF,
     JOB_OUTPUT_TOOL_DEF,
     JOB_KILL_TOOL_DEF,
+    ...(mcpServers.some((s) => s.builtinId === BUILTIN_VATRA_APP_BUILTIN_ID && s.enabled)
+      ? SESSION_MCP_ALL_TOOL_DEFS
+      : []),
   ];
 
   const mathSolverOn = mcpServers.some(

@@ -172,9 +172,13 @@ function applyReasoningParams(
   const isDeepSeek = connection.presetId === "deepseek" || connection.baseUrl.includes("api.deepseek.com");
   if (isDeepSeek) {
     if (effort === "off") {
-      body.thinking = { type: "disabled" };
-    } else {
-      body.thinking = { type: "enabled" };
+      if (modelId.includes("v4") || modelId.includes("flash") || modelId.includes("reasoner")) {
+        body.thinking = { type: "disabled" };
+      }
+      return;
+    }
+    body.thinking = { type: "enabled" };
+    if (modelId.includes("v4") || modelId.includes("flash")) {
       const mapped = effort === "minimal" ? "low" : effort === "medium" || effort === "xhigh" ? "high" : effort;
       body.reasoning_effort = mapped;
     }
@@ -328,6 +332,37 @@ export const openAICompatibleAdapter: ProtocolAdapter = {
         }
       }
       throw error;
+    }
+
+    if (!res.ok) {
+      const errText = await readHttpErrorText(res);
+      if (res.status === 400 && (!isLocal || isDeepSeek)) {
+        const fallbackBody: Record<string, unknown> = { ...body };
+        let retryNeeded = false;
+        if (/thinking|reasoning_effort/iu.test(errText)) {
+          delete fallbackBody.thinking;
+          delete fallbackBody.reasoning_effort;
+          retryNeeded = true;
+        }
+        if (isDeepSeek && modelId === "deepseek-flash" && /model|not\s*exist/iu.test(errText)) {
+          fallbackBody.model = reasoningEffort === "off" ? "deepseek-chat" : "deepseek-reasoner";
+          delete fallbackBody.reasoning_effort;
+          retryNeeded = true;
+        }
+        if (retryNeeded) {
+          res = await fetch(url, {
+            method: "POST",
+            headers,
+            body: JSON.stringify(fallbackBody),
+            signal,
+          });
+        } else {
+          throw new Error(errText);
+        }
+      } else {
+        const dsDiag = formatDeepSeekAuthDiagnostic(res.status, apiKey, connection.baseUrl, connection.presetId);
+        throw new Error(dsDiag ?? errText);
+      }
     }
 
     if (!res.ok) {

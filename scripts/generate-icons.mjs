@@ -40,10 +40,10 @@ func renderIcon(size: Int, outPath: String) throws {
   ctx.setShouldAntialias(true)
   ctx.clear(CGRect(x: 0, y: 0, width: canvas, height: canvas))
 
-  // Apple HIG 824/1024 主体占比瓷白圆角底板（512px 画布内为 412x412，四角留足透明边距）
-  let bodySize = canvas * (824.0 / 1024.0)
+  // Apple HIG ~828/1024 深曜石海军蓝圆角底板（四角留足透明边距）
+  let bodySize = canvas * (828.0 / 1024.0)
   let inset = (canvas - bodySize) / 2.0
-  let cornerR = bodySize * (94.0 / 412.0)
+  let cornerR = bodySize * (96.0 / 424.0)
   let rect = CGRect(x: inset, y: inset, width: bodySize, height: bodySize)
   let bgPath = CGPath(roundedRect: rect, cornerWidth: cornerR, cornerHeight: cornerR, transform: nil)
 
@@ -51,9 +51,9 @@ func renderIcon(size: Int, outPath: String) throws {
   ctx.setShadow(
     offset: CGSize(width: 0, height: -4.0 * scaleFactor),
     blur: 14.0 * scaleFactor,
-    color: CGColor(srgbRed: 0.06, green: 0.10, blue: 0.20, alpha: 0.16)
+    color: CGColor(srgbRed: 0.03, green: 0.05, blue: 0.12, alpha: 0.34)
   )
-  ctx.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1))
+  ctx.setFillColor(CGColor(srgbRed: 0x0B / 255.0, green: 0x0F / 255.0, blue: 0x17 / 255.0, alpha: 1.0))
   ctx.addPath(bgPath)
   ctx.fillPath()
   ctx.restoreGState()
@@ -61,52 +61,64 @@ func renderIcon(size: Int, outPath: String) throws {
   ctx.saveGState()
   ctx.addPath(bgPath)
   ctx.clip()
-  let topColor = CGColor(srgbRed: 1.0, green: 1.0, blue: 1.0, alpha: 1.0)
-  let botColor = CGColor(srgbRed: 0xF1 / 255.0, green: 0xF5 / 255.0, blue: 0xFB / 255.0, alpha: 1.0)
-  if let grad = CGGradient(colorsSpace: colorSpace, colors: [topColor, botColor] as CFArray, locations: [0.0, 1.0]) {
+  let topBg = CGColor(srgbRed: 0x0B / 255.0, green: 0x0F / 255.0, blue: 0x17 / 255.0, alpha: 1.0)
+  let midBg = CGColor(srgbRed: 0x11 / 255.0, green: 0x18 / 255.0, blue: 0x27 / 255.0, alpha: 1.0)
+  let botBg = CGColor(srgbRed: 0x17 / 255.0, green: 0x23 / 255.0, blue: 0x3B / 255.0, alpha: 1.0)
+  var bgLocs: [CGFloat] = [0.0, 0.55, 1.0]
+  if let grad = CGGradient(colorsSpace: colorSpace, colors: [topBg, midBg, botBg] as CFArray, locations: &bgLocs) {
     ctx.drawLinearGradient(
       grad,
-      start: CGPoint(x: canvas * 0.5, y: inset + bodySize),
-      end: CGPoint(x: canvas * 0.5, y: inset),
+      start: CGPoint(x: inset, y: inset + bodySize),
+      end: CGPoint(x: inset + bodySize, y: inset),
       options: []
     )
   }
+  let glowCenter = CGPoint(x: inset + bodySize * 0.62, y: inset + bodySize * 0.54)
+  let glowInner = CGColor(srgbRed: 0xF9 / 255.0, green: 0x73 / 255.0, blue: 0x16 / 255.0, alpha: 0.22)
+  let glowOuter = CGColor(srgbRed: 0xF9 / 255.0, green: 0x73 / 255.0, blue: 0x16 / 255.0, alpha: 0.0)
+  var glowLocs: [CGFloat] = [0.0, 1.0]
+  if let rad = CGGradient(colorsSpace: colorSpace, colors: [glowInner, glowOuter] as CFArray, locations: &glowLocs) {
+    ctx.drawRadialGradient(rad, startCenter: glowCenter, startRadius: 0, endCenter: glowCenter, endRadius: bodySize * 0.52, options: [])
+  }
   ctx.restoreGState()
 
-  // 细微外缘收边
-  let rimInset = inset + 0.8 * scaleFactor
+  // 细微冷银高光内描边
+  let rimInset = inset + 1.2 * scaleFactor
   let rimRect = CGRect(
     x: rimInset,
     y: rimInset,
-    width: bodySize - 1.6 * scaleFactor,
-    height: bodySize - 1.6 * scaleFactor
+    width: bodySize - 2.4 * scaleFactor,
+    height: bodySize - 2.4 * scaleFactor
   )
   let rimPath = CGPath(
     roundedRect: rimRect,
-    cornerWidth: cornerR - 0.8 * scaleFactor,
-    cornerHeight: cornerR - 0.8 * scaleFactor,
+    cornerWidth: cornerR - 1.2 * scaleFactor,
+    cornerHeight: cornerR - 1.2 * scaleFactor,
     transform: nil
   )
   ctx.addPath(rimPath)
-  ctx.setStrokeColor(CGColor(srgbRed: 0x0F / 255.0, green: 0x17 / 255.0, blue: 0x2A / 255.0, alpha: 0.09))
-  ctx.setLineWidth(1.6 * scaleFactor)
+  ctx.setStrokeColor(CGColor(srgbRed: 0xE2 / 255.0, green: 0xE8 / 255.0, blue: 0xF0 / 255.0, alpha: 0.15))
+  ctx.setLineWidth(2.4 * scaleFactor)
   ctx.strokePath()
 
-  // 居中映射 64x64 矢量标志到 300x300（@512px）区域，翻转 Y 轴对齐 CoreGraphics 左下原点
-  let markBox = bodySize * 0.728
+  // 居中映射 64x64 双面建筑风 V 标志
+  let markBox = bodySize * 0.80
   let markOrigin = (canvas - markBox) / 2.0
   let s = markBox / 64.0
   func mapPt(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
     return CGPoint(x: markOrigin + x * s, y: canvas - (markOrigin + y * s))
   }
 
-  let indigoStart = CGColor(srgbRed: 0x19 / 255.0, green: 0x34 / 255.0, blue: 0x64 / 255.0, alpha: 1.0)
-  let indigoMid = CGColor(srgbRed: 0x25 / 255.0, green: 0x4B / 255.0, blue: 0x85 / 255.0, alpha: 1.0)
-  let indigoEnd = CGColor(srgbRed: 0x3E / 255.0, green: 0x74 / 255.0, blue: 0xEA / 255.0, alpha: 1.0)
-  let accentStart = CGColor(srgbRed: 0x2B / 255.0, green: 0x5A / 255.0, blue: 0xA8 / 255.0, alpha: 1.0)
-  let accentEnd = CGColor(srgbRed: 0x60 / 255.0, green: 0x94 / 255.0, blue: 0xF6 / 255.0, alpha: 1.0)
-  let emberStart = CGColor(srgbRed: 0xF2 / 255.0, green: 0xA4 / 255.0, blue: 0x44 / 255.0, alpha: 1.0)
-  let emberEnd = CGColor(srgbRed: 0xD9 / 255.0, green: 0x77 / 255.0, blue: 0x36 / 255.0, alpha: 1.0)
+  let silverStart = CGColor(srgbRed: 0xF8 / 255.0, green: 0xFA / 255.0, blue: 0xFC / 255.0, alpha: 1.0)
+  let silverMid = CGColor(srgbRed: 0xCB / 255.0, green: 0xD5 / 255.0, blue: 0xE1 / 255.0, alpha: 1.0)
+  let silverEnd = CGColor(srgbRed: 0x94 / 255.0, green: 0xA3 / 255.0, blue: 0xB8 / 255.0, alpha: 1.0)
+  let flameStart = CGColor(srgbRed: 0xFE / 255.0, green: 0xD7 / 255.0, blue: 0xAA / 255.0, alpha: 1.0)
+  let flameMid = CGColor(srgbRed: 0xFB / 255.0, green: 0x92 / 255.0, blue: 0x3C / 255.0, alpha: 1.0)
+  let flameEnd = CGColor(srgbRed: 0xEA / 255.0, green: 0x58 / 255.0, blue: 0x0C / 255.0, alpha: 1.0)
+  let ribStart = CGColor(srgbRed: 1.0, green: 1.0, blue: 1.0, alpha: 0.26)
+  let ribEnd = CGColor(srgbRed: 1.0, green: 1.0, blue: 1.0, alpha: 0.08)
+  let edgeStart = CGColor(srgbRed: 0xFF / 255.0, green: 0xF7 / 255.0, blue: 0xED / 255.0, alpha: 0.36)
+  let edgeEnd = CGColor(srgbRed: 0xFF / 255.0, green: 0xF7 / 255.0, blue: 0xED / 255.0, alpha: 0.08)
 
   func fillGradientSvgPath(_ d: String, colors: [CGColor], locs: [CGFloat], startPt: CGPoint, endPt: CGPoint) {
     let filled = CGMutablePath()
@@ -121,6 +133,11 @@ func renderIcon(size: Int, outPath: String) throws {
       case "M":
         if i + 1 < tokens.count, let x = Double(tokens[i]), let y = Double(tokens[i + 1]) {
           filled.move(to: mapPt(CGFloat(x), CGFloat(y)))
+          i += 2
+        }
+      case "L":
+        if i + 1 < tokens.count, let x = Double(tokens[i]), let y = Double(tokens[i + 1]) {
+          filled.addLine(to: mapPt(CGFloat(x), CGFloat(y)))
           i += 2
         }
       case "C":
@@ -170,15 +187,15 @@ func renderIcon(size: Int, outPath: String) throws {
     ctx.restoreGState()
   }
 
-  let mainWing = "M 7.8 15.2 C 7.5 13.8, 10.6 11.4, 12.6 11.8 C 14.6 12.2, 16.5 15.0, 19.3 20.8 C 22.8 28.1, 26.2 35.4, 29.6 40.9 C 30.3 42.0, 31.4 42.0, 32.2 40.7 C 37.0 32.9, 43.4 22.4, 51.8 11.9 C 53.5 9.8, 55.3 8.9, 56.8 9.6 C 58.0 10.2, 58.6 11.6, 57.6 13.3 C 53.4 20.6, 44.2 35.8, 34.4 50.6 C 32.2 53.9, 29.9 55.3, 27.6 54.7 C 25.4 54.1, 23.6 51.9, 21.7 48.2 C 16.9 38.7, 11.8 26.4, 7.8 15.2 Z"
-  let echoWing = "M 20.6 14.0 C 20.3 12.6, 22.6 10.9, 24.5 11.5 C 26.2 12.1, 27.6 14.8, 29.1 18.6 C 30.4 22.0, 31.3 25.3, 31.8 28.4 C 32.0 29.6, 30.9 30.4, 29.8 29.8 C 28.5 29.0, 27.0 26.9, 25.1 23.2 C 23.2 19.6, 21.4 16.1, 20.6 14.0 Z"
-  let wakeWing = "M 35.0 28.6 C 35.6 26.0, 38.0 21.0, 40.9 16.1 C 43.0 12.6, 44.8 10.1, 46.2 9.4 C 47.1 9.0, 48.1 9.8, 47.5 11.0 C 46.6 12.9, 44.6 16.2, 42.3 20.1 C 39.9 24.0, 37.8 27.4, 36.4 29.3 C 35.6 30.2, 34.6 29.6, 35.0 28.6 Z"
-  let emberSpark = "M 32.6 31.6 C 33.4 33.0, 34.4 34.1, 35.4 34.9 C 34.2 35.7, 33.2 36.9, 32.5 38.4 C 31.8 36.9, 30.9 35.7, 29.8 34.9 C 30.9 34.0, 31.8 32.9, 32.6 31.6 Z"
+  let leftWing = "M 9.5 13.0 L 21.6 13.0 L 31.8 39.2 L 26.8 51.6 L 23.8 51.6 L 9.5 13.0 Z"
+  let leftRib = "M 11.4 13.0 L 14.2 13.0 L 26.4 45.2 L 24.4 49.4 L 11.4 13.0 Z"
+  let flameWing = "M 42.4 12.2 L 54.5 12.2 L 36.2 52.4 C 34.9 54.8, 32.8 55.6, 30.8 54.8 C 29.3 54.2, 28.4 52.8, 29.2 50.8 L 42.4 12.2 Z"
+  let flameSpecular = "M 51.4 12.2 L 54.5 12.2 L 36.8 51.1 L 34.9 52.0 L 51.4 12.2 Z"
 
-  fillGradientSvgPath(mainWing, colors: [indigoStart, indigoMid, indigoEnd], locs: [0.0, 0.52, 1.0], startPt: mapPt(8.0, 12.0), endPt: mapPt(56.0, 52.0))
-  fillGradientSvgPath(echoWing, colors: [accentStart, accentEnd], locs: [0.0, 1.0], startPt: mapPt(22.0, 11.0), endPt: mapPt(46.0, 29.0))
-  fillGradientSvgPath(wakeWing, colors: [accentStart, accentEnd], locs: [0.0, 1.0], startPt: mapPt(35.0, 29.0), endPt: mapPt(47.0, 10.0))
-  fillGradientSvgPath(emberSpark, colors: [emberStart, emberEnd], locs: [0.0, 1.0], startPt: mapPt(30.0, 32.0), endPt: mapPt(35.0, 38.0))
+  fillGradientSvgPath(leftWing, colors: [silverStart, silverMid, silverEnd], locs: [0.0, 0.55, 1.0], startPt: mapPt(12.0, 12.0), endPt: mapPt(31.0, 54.0))
+  fillGradientSvgPath(leftRib, colors: [ribStart, ribEnd], locs: [0.0, 1.0], startPt: mapPt(11.4, 13.0), endPt: mapPt(26.0, 49.0))
+  fillGradientSvgPath(flameWing, colors: [flameStart, flameMid, flameEnd], locs: [0.0, 0.42, 1.0], startPt: mapPt(54.0, 11.0), endPt: mapPt(30.0, 53.0))
+  fillGradientSvgPath(flameSpecular, colors: [edgeStart, edgeEnd], locs: [0.0, 1.0], startPt: mapPt(53.0, 12.0), endPt: mapPt(35.0, 52.0))
 
   guard let cgImg = ctx.makeImage() else {
     fputs("Failed to make CGImage\\n", stderr)

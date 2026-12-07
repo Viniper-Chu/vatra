@@ -17,6 +17,7 @@ import {
   ExternalOpenIcon,
   FolderOpenIcon,
   OpenInPanelIcon,
+  SplitModelIcon,
   TerminalIcon,
   ToolCreateSparkIcon,
   ToolDirTreeIcon,
@@ -38,6 +39,7 @@ export interface InterleavedTurnStreamProps {
   userImageCount?: number;
   onFileAction: (filePath: string, action: "preview" | "open" | "reveal", messageId?: string) => void;
   onRecordTelemetry?: (input: InteractionTelemetryInput) => void;
+  onSelectSession?: (sessionId: string) => void;
 }
 
 export interface StreamSplitResult {
@@ -53,6 +55,13 @@ export interface StreamSplitResult {
 const EXPLORATION_TOOLS = new Set(["read_file", "search_text", "list_files", "search_question_bank"]);
 const FILE_MUTATE_TOOLS = new Set(["write_file", "edit_file"]);
 const SHELL_TOOLS = new Set(["run_command", "job_start", "job_status", "job_kill"]);
+const SESSION_MCP_TOOLS = new Set([
+  "list_sessions",
+  "read_session",
+  "configure_session",
+  "create_session",
+  "send_session_message",
+]);
 
 function normalizeSpacePrefixSearch(content: string, consumed: number, snippet: string): number | null {
   const needle = snippet.trim();
@@ -172,6 +181,7 @@ function renderToolIcon(tc: ToolCallRecord): React.ReactNode {
   if (tc.name === "search_text" || tc.name === "search_question_bank") return <ToolSearchRadarIcon size={13} />;
   if (tc.name === "web_search" || tc.name === "web_fetch") return <ToolWebGlobeIcon size={13} />;
   if (tc.name === "memory_manage") return <ToolMemoryPinIcon size={13} />;
+  if (SESSION_MCP_TOOLS.has(tc.name)) return <SplitModelIcon size={13} />;
   return <ToolMcpCubeIcon size={13} />;
 }
 
@@ -227,6 +237,7 @@ export const InterleavedTurnStream: React.FC<InterleavedTurnStreamProps> = ({
   userImageCount = 0,
   onFileAction,
   onRecordTelemetry,
+  onSelectSession,
 }) => {
   const [thinkingOpen, setThinkingOpen] = useState(false);
   const [expandedToolIds, setExpandedToolIds] = useState<Record<string, boolean>>({});
@@ -529,6 +540,29 @@ export const InterleavedTurnStream: React.FC<InterleavedTurnStreamProps> = ({
               {op === "save" ? "已写入长期记忆" : op === "delete" ? "已删除记忆" : "已检索长期记忆"}
             </span>
             {args.name ? <span className="v-trace-target-name">{String(args.name)}</span> : null}
+          </>
+        );
+      }
+      if (SESSION_MCP_TOOLS.has(tc.name)) {
+        const targetSid = tc.target?.startsWith("sess_") ? tc.target : "";
+        return (
+          <>
+            <span className="v-trace-verb">{tc.title}</span>
+            {targetSid && onSelectSession ? (
+              <button
+                type="button"
+                className="v-ghost-btn v-trace-jump-btn"
+                title={`切换至会话：${targetSid}`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onSelectSession(targetSid);
+                }}
+              >
+                切换至该会话
+              </button>
+            ) : tc.target ? (
+              <span className="v-trace-target-name">{tc.target.slice(0, 56)}</span>
+            ) : null}
           </>
         );
       }

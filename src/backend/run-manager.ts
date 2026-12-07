@@ -25,6 +25,11 @@ import { BackgroundJobManager } from "./job-manager";
 import type { SecretStore } from "./keychain";
 import { resolveLocalPolicy } from "./local-qwen-probe";
 import { closeStdioMcpSession } from "./mcp-client";
+import {
+  executeSessionMcpToolCall,
+  type SelfSessionOverride,
+  type SessionMcpHost,
+} from "./session-mcp";
 import { expandCustomSlashCommand } from "./slash-commands-store";
 import { extractReferencedFiles } from "./workspace-tools";
 
@@ -331,6 +336,7 @@ export class RunManager {
     shouldAutoRenameFrom?: string;
     workflowMode?: WorkflowMode;
     approvedPlanArtifact?: WorkbenchArtifact;
+    crossSessionDepth?: number;
   }): { runId: string; sessionId: string; assistantMessageId: string } {
     const {
       session,
@@ -346,6 +352,7 @@ export class RunManager {
       shouldAutoRenameFrom,
       workflowMode,
       approvedPlanArtifact,
+      crossSessionDepth,
     } = args;
 
     const sessionId = session.id;
@@ -371,6 +378,7 @@ export class RunManager {
       assistantMessageId: assistantMessage.id,
       controller,
       steerRequested: false,
+      ...(typeof crossSessionDepth === "number" ? { crossSessionDepth } : {}),
       donePromise,
     };
     this.activeRuns.set(sessionId, activeRun);
@@ -493,6 +501,7 @@ export class RunManager {
       workflowMode?: WorkflowMode;
       attachments?: ChatAttachment[];
       approvedPlanArtifact?: WorkbenchArtifact;
+      crossSessionDepth?: number;
     },
   ): Promise<{ runId: string; sessionId: string; assistantMessageId: string }> {
     const trimmedRaw = rawContent.trim();
@@ -640,6 +649,7 @@ export class RunManager {
       shouldAutoRenameFrom: allMessages.length === 0 ? effectiveUserPrompt : undefined,
       workflowMode: effectiveWorkflow,
       approvedPlanArtifact: opts?.approvedPlanArtifact,
+      crossSessionDepth: opts?.crossSessionDepth,
     });
   }
 
@@ -899,6 +909,69 @@ export class RunManager {
     });
   }
 
+  async waitForSessionIdle(
+    sessionId: string,
+    timeoutMs: number,
+    signal?: AbortSignal,
+  ): Promise<boolean> {
+    const active = this.activeRuns.get(sessionId);
+    if (!active) return true;
+    return await new Promise<boolean>((resolve) => {
+      let settled = false;
+      const done = (ok: boolean) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        signal?.removeEventListener("abort", onAbort);
+        resolve(ok);
+      };
+      const onAbort = () => done(false);
+      const timer = setTimeout(() => done(!this.activeRuns.has(sessionId)), Math.max(50, timeoutMs));
+      if (signal) {
+        if (signal.aborted) {
+          done(false);
+          return;
+        }
+        signal.addEventListener("abort", onAbort, { once: true });
+      }
+      void active.donePromise.finally(() => done(true));
+    });
+  }
+
+  get sessionMcpHost(): SessionMcpHost {
+    return {
+      db: this.db,
+      secrets: this.secrets,
+      runningSessionIds: () => this.runningSessionIds(),
+      emit: (event) => this.emit(event),
+      isRunning: (sid) => this.activeRuns.has(sid),
+      waitForSessionIdle: (sid, timeoutMs, signal) =>
+        this.waitForSessionIdle(sid, timeoutMs, signal),
+      enqueueMessage: (sid, content) => this.enqueue(sid, content),
+      steerRun: (sid, content) => this.steer(sid, { content }),
+      dispatchSessionRun: async (sid, content, opts) => {
+        const started = await this.startRun(sid, content, {
+          clearDraft: false,
+          workflowMode: opts?.workflowMode,
+          crossSessionDepth: opts?.crossSessionDepth,
+        });
+        const donePromise = this.activeRuns.get(sid)?.donePromise ?? Promise.resolve();
+        return { ...started, donePromise };
+      },
+      applySelfSessionOverride: (sid, next: SelfSessionOverride) => {
+        const active = this.activeRuns.get(sid);
+        if (!active) return;
+        active.selfOverride = next;
+        this.db.updateMessageExecutionIdentity(
+          active.assistantMessageId,
+          next.connection.id,
+          next.modelId,
+          next.reasoningEffort,
+        );
+      },
+    };
+  }
+
   private get toolHost(): ToolRuntimeHost {
     return {
       db: this.db,
@@ -910,6 +983,7 @@ export class RunManager {
       waitForUserApproval: (sessionId, messageId, toolCall, preview, signal) =>
         this.waitForUserApproval(sessionId, messageId, toolCall, preview, signal),
       waitForUserQuestion: (opts) => this.waitForUserQuestion(opts),
+      executeSessionMcp: (opts) => executeSessionMcpToolCall(this.sessionMcpHost, opts),
     };
   }
 

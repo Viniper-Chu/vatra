@@ -58,6 +58,7 @@ const appPayloadDir = join(resourcesDir, "app");
 
 await rename(join(contentsDir, "MacOS", "Electron"), join(contentsDir, "MacOS", productName));
 await rm(join(resourcesDir, "default_app.asar"), { force: true });
+await rm(join(resourcesDir, "electron.icns"), { force: true });
 await mkdir(appPayloadDir, { recursive: true });
 
 await cp(join(rootDir, "dist"), join(appPayloadDir, "dist"), { recursive: true });
@@ -138,12 +139,26 @@ function collectSigningTargets(rootBundle) {
   return targets;
 }
 
+const entitlementsPath = join(rootDir, "assets", "macos", "entitlements.plist");
+spawnSync("/usr/bin/xattr", ["-cr", appPath], { cwd: rootDir, encoding: "utf8" });
+
 const signingIdentity = String(process.env.VATRA_MACOS_SIGNING_IDENTITY || "-").trim() || "-";
 const targets = collectSigningTargets(appPath);
 for (let i = 0; i < targets.length; i++) {
   const t = targets[i];
+  const needsEntitlements =
+    existsSync(entitlementsPath) &&
+    (t === appPath ||
+      t.endsWith(".app") ||
+      t.endsWith(`/${productName}`) ||
+      t.includes("/Electron Helper"));
+  const signArgs = ["--force", "--sign", signingIdentity, "--timestamp=none"];
+  if (needsEntitlements) {
+    signArgs.push("--entitlements", entitlementsPath);
+  }
+  signArgs.push(t);
   process.stdout.write(`[macOS signing ${i + 1}/${targets.length}] ${relative(appPath, t) || "Vatra.app"}\n`);
-  run("/usr/bin/codesign", ["--force", "--sign", signingIdentity, "--timestamp=none", t]);
+  run("/usr/bin/codesign", signArgs);
 }
 
 run("/usr/bin/codesign", ["--verify", "--deep", "--strict", appPath]);

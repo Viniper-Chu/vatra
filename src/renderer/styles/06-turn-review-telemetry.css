@@ -219,6 +219,20 @@
   text-decoration-color: var(--accent);
 }
 
+.v-trace-jump-btn {
+  padding: 1px 7px;
+  margin-left: 4px;
+  font-size: 11.5px;
+  border-radius: 999px;
+  border: 1px solid var(--border-composer);
+  color: var(--accent);
+  background: var(--bg-segment);
+}
+.v-trace-jump-btn:hover {
+  background: var(--bg-hover);
+  border-color: var(--accent);
+}
+
 .v-edit-diff-toggle {
   appearance: none;
   border: 1px solid var(--border-composer);
