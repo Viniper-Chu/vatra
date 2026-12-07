@@ -5,11 +5,23 @@ interface IconProps {
   className?: string;
 }
 
-const VATRA_LEFT_FACET_PATH =
-  "M 9.5 13.0 L 21.6 13.0 L 31.8 39.2 L 26.8 51.6 L 23.8 51.6 L 9.5 13.0 Z";
+const VATRA_INDIGO_RIBBON_PATH =
+  "M 10.2 16.0 C 12.8 15.6, 15.6 17.6, 18.4 23.0 C 21.4 28.8, 25.0 39.8, 28.2 48.2 C 29.6 51.4, 31.8 51.6, 34.8 48.0 C 36.0 46.5, 37.2 44.8, 37.8 45.2 C 36.2 49.8, 33.2 54.4, 29.8 54.6 C 26.6 54.8, 24.0 49.6, 19.6 37.4 C 15.8 26.8, 12.8 19.2, 10.2 16.0 Z";
 
-const VATRA_FLAME_FACET_PATH =
-  "M 42.4 12.2 L 54.5 12.2 L 36.2 52.4 C 34.9 54.8, 32.8 55.6, 30.8 54.8 C 29.3 54.2, 28.4 52.8, 29.2 50.8 L 42.4 12.2 Z";
+const VATRA_TEAL_RIBBON_PATH =
+  "M 14.2 16.4 C 17.6 16.8, 21.0 20.6, 23.8 28.0 C 26.2 34.8, 28.2 43.0, 30.0 47.0 C 31.3 49.6, 33.4 49.6, 36.4 45.6 C 37.2 44.6, 38.0 44.8, 37.4 46.4 C 34.8 50.8, 32.0 52.4, 29.4 51.2 C 27.0 50.0, 24.6 43.6, 21.4 33.8 C 18.8 25.6, 16.4 19.4, 14.2 16.4 Z";
+
+const VATRA_GOLD_RIBBON_PATH =
+  "M 30.2 46.8 C 31.4 48.2, 33.2 47.6, 35.4 44.0 C 38.6 38.8, 41.8 29.4, 46.2 22.0 C 49.2 17.0, 52.0 13.8, 54.6 12.6 C 55.2 12.3, 55.6 13.0, 55.0 13.8 C 52.0 17.4, 48.4 23.6, 44.6 32.4 C 41.2 40.2, 38.4 46.6, 35.2 49.2 C 33.0 50.8, 30.8 49.8, 29.6 47.6 Z";
+
+const VATRA_CORAL_RIBBON_PATH =
+  "M 29.8 43.8 C 31.0 45.4, 32.8 44.8, 34.8 41.2 C 37.8 35.8, 40.6 27.0, 44.8 20.4 C 47.4 16.2, 49.8 14.0, 51.6 13.2 C 52.2 13.0, 52.4 13.6, 51.8 14.4 C 49.0 17.8, 45.8 23.8, 42.4 32.0 C 39.4 39.2, 36.8 44.8, 34.2 46.8 C 32.2 48.2, 30.2 46.8, 29.2 44.6 Z";
+
+const VATRA_TERRACOTTA_RIBBON_PATH =
+  "M 29.2 40.4 C 30.4 42.2, 32.0 41.6, 33.8 38.2 C 36.4 33.0, 38.8 25.0, 42.4 19.2 C 44.6 15.8, 46.6 14.4, 48.2 14.0 C 48.8 13.8, 49.0 14.4, 48.4 15.0 C 45.8 18.0, 43.0 23.8, 40.0 31.2 C 37.4 37.6, 35.2 42.6, 33.0 44.2 C 31.2 45.4, 29.6 44.0, 28.8 41.6 Z";
+
+const VATRA_ECHO_FEATHER_PATH =
+  "M 43.0 35.4 C 45.4 29.4, 48.8 23.4, 53.2 19.2 C 55.4 17.1, 57.4 15.8, 59.0 15.4 C 59.4 15.3, 59.5 15.8, 59.0 16.3 C 56.4 18.6, 53.0 22.8, 49.6 28.4 C 47.0 32.6, 44.8 35.6, 43.2 36.4 C 42.8 36.6, 42.7 36.0, 43.0 35.4 Z";
 
 const INFINITY_CENTER_PATH =
   "M 12.40 8.15 C 12.90 8.57,13.54 9.10,14.11 9.54 C 14.68 9.98,15.24 10.43,15.80 10.81 C 16.36 11.18,16.91 11.54,17.45 11.82 C 17.98 12.10,18.51 12.33,19.02 12.48 C 19.53 12.63,20.02 12.71,20.48 12.71 C 20.94 12.71,21.38 12.63,21.78 12.47 C 22.18 12.31,22.56 12.06,22.88 11.76 C 23.20 11.45,23.48 11.06,23.70 10.63 C 23.93 10.20,24.11 9.70,24.22 9.20 C 24.34 8.69,24.40 8.14,24.40 7.61 C 24.40 7.08,24.34 6.53,24.22 6.04 C 24.11 5.55,23.93 5.06,23.70 4.65 C 23.48 4.25,23.20 3.88,22.88 3.60 C 22.56 3.32,22.18 3.11,21.78 2.99 C 21.38 2.86,20.94 2.82,20.48 2.86 C 20.02 2.90,19.53 3.03,19.02 3.22 C 18.51 3.42,17.98 3.70,17.45 4.03 C 16.91 4.35,16.36 4.76,15.80 5.19 C 15.24 5.62,14.68 6.11,14.11 6.60 C 13.54 7.10,12.90 7.69,12.40 8.15 C 11.90 8.61,11.52 8.99,11.09 9.38 C 10.65 9.77,10.22 10.17,9.79 10.51 C 9.37 10.85,8.94 11.17,8.53 11.43 C 8.12 11.70,7.71 11.92,7.32 12.07 C 6.94 12.23,6.56 12.33,6.20 12.36 C 5.85 12.39,5.51 12.36,5.21 12.26 C 4.90 12.16,4.61 11.99,4.37 11.77 C 4.12 11.54,3.91 11.25,3.73 10.93 C 3.56 10.60,3.42 10.21,3.34 9.82 C 3.25 9.43,3.20 8.98,3.20 8.56 C 3.20 8.14,3.25 7.70,3.34 7.30 C 3.42 6.90,3.56 6.49,3.73 6.15 C 3.91 5.81,4.12 5.50,4.37 5.26 C 4.61 5.01,4.90 4.82,5.21 4.69 C 5.51 4.56,5.85 4.50,6.20 4.50 C 6.56 4.50,6.94 4.56,7.32 4.68 C 7.71 4.80,8.12 4.99,8.53 5.21 C 8.94 5.44,9.37 5.72,9.79 6.03 C 10.22 6.33,10.65 6.68,11.09 7.04 C 11.52 7.39,11.90 7.73,12.40 8.15 Z";
@@ -22,7 +34,11 @@ export const VatraMark: React.FC<IconProps & { animated?: boolean }> = ({
   animated = false,
   className,
 }) => {
-  const flameId = `v_mark_${useId().replace(/:/gu, "")}`;
+  const baseId = `v_mark_${useId().replace(/:/gu, "")}`;
+  const goldId = `${baseId}_gold`;
+  const coralId = `${baseId}_coral`;
+  const terraId = `${baseId}_terra`;
+  const echoId = `${baseId}_echo`;
   return (
     <svg
       width={size}
@@ -34,22 +50,59 @@ export const VatraMark: React.FC<IconProps & { animated?: boolean }> = ({
       aria-hidden="true"
     >
       <defs>
-        <linearGradient id={flameId} x1="54" y1="12" x2="30" y2="54" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#FDBA74" />
-          <stop offset="48%" stopColor="#F97316" />
-          <stop offset="100%" stopColor="#EA580C" />
+        <linearGradient id={goldId} x1="54" y1="13" x2="31" y2="49" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="#F2D76B" />
+          <stop offset="55%" stopColor="#E7BA4A" />
+          <stop offset="100%" stopColor="#DC9B35" />
+        </linearGradient>
+        <linearGradient id={coralId} x1="52" y1="14" x2="30" y2="46" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="#F26C3B" />
+          <stop offset="100%" stopColor="#DE572B" />
+        </linearGradient>
+        <linearGradient id={terraId} x1="48" y1="14" x2="29" y2="44" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="#C87551" />
+          <stop offset="100%" stopColor="#B55F3D" />
+        </linearGradient>
+        <linearGradient id={echoId} x1="59" y1="15" x2="43" y2="36" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="#F39D5D" />
+          <stop offset="100%" stopColor="#EEC567" />
         </linearGradient>
       </defs>
       <path
         className="v-vatra-wing-main"
-        d={VATRA_LEFT_FACET_PATH}
-        fill="currentColor"
+        d={VATRA_INDIGO_RIBBON_PATH}
+        fill="var(--vatra-crayon-indigo, #122D59)"
+        fillRule="nonzero"
+      />
+      <path
+        className="v-vatra-wing-main"
+        d={VATRA_TEAL_RIBBON_PATH}
+        fill="var(--vatra-crayon-teal, #116B62)"
         fillRule="nonzero"
       />
       <path
         className="v-vatra-wing-wake"
-        d={VATRA_FLAME_FACET_PATH}
-        fill={`url(#${flameId})`}
+        d={VATRA_GOLD_RIBBON_PATH}
+        fill={`url(#${goldId})`}
+        fillRule="nonzero"
+      />
+      <path
+        className="v-vatra-wing-wake"
+        d={VATRA_CORAL_RIBBON_PATH}
+        fill={`url(#${coralId})`}
+        fillRule="nonzero"
+      />
+      <path
+        className="v-vatra-wing-wake"
+        d={VATRA_TERRACOTTA_RIBBON_PATH}
+        fill={`url(#${terraId})`}
+        fillRule="nonzero"
+      />
+      <path
+        className="v-vatra-wing-echo"
+        d={VATRA_ECHO_FEATHER_PATH}
+        fill={`url(#${echoId})`}
+        fillOpacity={0.78}
         fillRule="nonzero"
       />
     </svg>

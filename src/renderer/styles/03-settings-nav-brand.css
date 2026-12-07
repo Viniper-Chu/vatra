@@ -625,7 +625,16 @@ html[data-font-scale="comfortable"] {
   padding: 0 4px;
 }
 
-/* 5. 非对称无穷艺术符号与金属扫光 + 动态流线 Vatra 标志 */
+/* 5. 非对称无穷艺术符号与金属扫光 + 暖白干蜡笔 Vatra 标志 */
+:root,
+html[data-resolved-theme="light"] {
+  --vatra-crayon-indigo: #122D59;
+  --vatra-crayon-teal: #116B62;
+}
+html[data-resolved-theme="dark"] {
+  --vatra-crayon-indigo: #4A7AE0;
+  --vatra-crayon-teal: #22A396;
+}
 .v-vatra-mark {
   display: inline-block;
   flex-shrink: 0;
@@ -639,7 +648,7 @@ html[data-font-scale="comfortable"] {
   animation: v-vatra-breathe 3.8s ease-in-out infinite;
 }
 .v-vatra-mark[data-animated="true"] .v-vatra-wing-echo {
-  transform-origin: 27px 20px;
+  transform-origin: 50px 25px;
   animation: v-vatra-float-echo 3.8s ease-in-out infinite;
 }
 .v-vatra-mark[data-animated="true"] .v-vatra-wing-wake {

@@ -115,6 +115,7 @@ const releaseNotes = [
   "- **超长链路续航、三级容错编辑与 macOS 沙箱命令执行**：将单轮步数预算提升至 `64`（规划 `16`、`/goal` 核验 `5` 轮、子智能体 `12` 步），在 ReAct、`/goal` 与双模型执行链路统一启用滚动微压缩（保留最近 4 步全文）与并发防环路保护；新增行尾空格/CRLF 与块缩进重对齐三级 `edit_file` + 最接近行号提示，Shell 升级头尾截取（6KB+10KB）、进程组超时查杀与可选 `sandbox-exec` 工作区写隔离（`sandbox: true`）。",
   "- **深层代码智能 `code_intelligence` 与内置无头 Chrome CDP 引擎 `browser_automate`**：支持并发只读工具安全批量执行（单轮上限 6 路）、文件路径字典序互斥锁；新增单次大纲定位（`outline`）、并发切片读取（`batch_read`）、并发多路检索（`batch_search`）与失败整批零落盘回滚的原子跨文件编辑（`multi_edit`）；内置无头 Chrome DevTools 协议控制（页面导航、带 `ref` 编号快照、点击、输入、按键、脚本求值、控制台报错捕获与全页截图预览）。",
   "- **流式输出与时间线细节打磨**：统一 `/goal` 与双模型多步空文本换行防重复拼接；在 `InterleavedTurnStream` 与 `ToolCallsTimeline` 补全 `code_intelligence`（含行级 `+N -M` 变更展开）、`browser_automate`（截图直击预览）与 `job_list`/`job_output` 图标与归类渲染。",
+  "- **暖棉白底干蜡笔 V 品牌图标热修**：桌面超椭圆图标（Vatra.icns）与界面徽标同步升级为暖棉白底、深靛松青至陶橙奶油黄渐变带单缕余韵飞白的干油画棒手绘风格。",
   "",
   "### 安装说明（Apple Silicon macOS）",
   `下载 \`${zipName}\` 解压后将 \`Vatra.app\` 拖入 \`/Applications\` 即可使用；支持本机 \`Qwen4 35B A3B\`（\`127.0.0.1:18080\`）及 DeepSeek / OpenAI / Anthropic / Gemini / 火山方舟。`,
