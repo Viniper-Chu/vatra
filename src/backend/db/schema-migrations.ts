@@ -255,6 +255,7 @@ export function migrateSchema(db: DatabaseSync, interruptedOnBoot: Array<{ sessi
   // 幂等补齐增量结构列
   ensureColumn(db, "settings", "theme_mode", "TEXT NOT NULL DEFAULT 'system'");
   ensureColumn(db, "settings", "sidebar_collapsed", "INTEGER NOT NULL DEFAULT 0");
+  ensureColumn(db, "settings", "subagent_access", "TEXT NOT NULL DEFAULT 'inherit'");
   ensureColumn(db, "settings", "response_style", "TEXT NOT NULL DEFAULT 'default'");
   ensureColumn(db, "settings", "font_scale", "TEXT NOT NULL DEFAULT 'default'");
   ensureColumn(db, "settings", "sidebar_width", "INTEGER NOT NULL DEFAULT 248");

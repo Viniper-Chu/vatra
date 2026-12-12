@@ -226,7 +226,7 @@ before(async () => {
                             arguments: JSON.stringify({
                               mode: "parallel",
                               tasks: [
-                                { role: "researcher", title: "只读规范核查", prompt: "尝试核查工作区并确认只读隔离" },
+                                { role: "researcher", readOnly: true, title: "只读规范核查", prompt: "尝试核查工作区并确认只读隔离" },
                                 { role: "math_verifier", title: "导数 SymPy 验算", prompt: "计算 x^3 - 3x 的导数" },
                                 { role: "coder", title: "输出 Markdown 报告", prompt: "写入 subagent-output.md" },
                               ],
@@ -579,7 +579,7 @@ test("2. delegate_subagents 云端并行 vs 本地单槽串行、/plan 只读隔
   const resRun = lastAssistant.subagentRuns?.find((r) => r.role === "researcher");
   const mathRun = lastAssistant.subagentRuns?.find((r) => r.role === "math_verifier");
   const coderRun = lastAssistant.subagentRuns?.find((r) => r.role === "coder");
-  assert.ok(resRun?.outputSummary.includes("只读约束"), "researcher 试图写入应被强制只读拦截");
+  assert.ok(resRun?.outputSummary.includes("只读约束"), "明确要求只读的调研任务不得写入");
   assert.ok(mathRun?.outputSummary.includes("3*x**2 - 3") || mathRun?.outputSummary.includes("3\\cdot x^2 - 3") || mathRun?.outputSummary.includes("x**2"), "math_verifier 应返回 SymPy 求导结果");
   assert.equal(existsSync(join(wsDir, "subagent-output.md")), true);
   assert.ok(readFileSync(join(wsDir, "subagent-output.md"), "utf8").includes("子智能体编写产物"));

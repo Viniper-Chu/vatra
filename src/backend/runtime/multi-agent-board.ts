@@ -13,36 +13,31 @@ import { resolveLocalPolicy } from "../local-qwen-probe";
 import { getProtocolAdapter } from "../providers";
 import { estimateTokens } from "./token-estimator";
 
-export const ROLE_META: Record<SubagentRoleId, { label: string; guidance: string; alwaysReadOnly: boolean }> = {
+export const ROLE_META: Record<SubagentRoleId, { label: string; guidance: string }> = {
   planner: {
     label: "规划员",
     guidance:
-      "你担任架构与任务规划子智能体（Planner）。请只读勘察任务上下文与工作区结构，输出清晰的子任务边界、依赖关系、风险检查点与可验证验收标准，禁止直接改写文件。",
-    alwaysReadOnly: true,
+      "你担任架构与任务规划子智能体（Planner）。请勘察任务上下文与工作区结构，输出清晰的子任务边界、依赖关系、风险检查点与可验证验收标准，仅在受委派时落实修改。",
   },
   researcher: {
     label: "调研员",
     guidance:
-      "你担任只读调研子智能体（Researcher）。请检索工作区代码、文档、本地题库或网络资料，给出带精确路径或出处依据的简明发现摘要，禁止尝试修改文件。",
-    alwaysReadOnly: true,
+      "你担任调研子智能体（Researcher）。请检索工作区代码、文档、本地题库或网络资料，给出带精确路径或出处依据的简明发现摘要，需要交付文件时按任务要求保存。",
   },
   math_verifier: {
     label: "数学验算员",
     guidance:
       "你担任数学符号验算子智能体（Math Verifier）。请优先调用 math_sympy_solve 对导数、极值、方程根、不等式或立体几何坐标作精确符号/数值验证，结论清晰严谨。",
-    alwaysReadOnly: true,
   },
   coder: {
     label: "执行编写员",
     guidance:
       "你担任实现编写子智能体（Coder）。可在授权范围内创建或修改目标文件、编写文档与脚本，并主动运行轻量检查验证结果。",
-    alwaysReadOnly: false,
   },
   reviewer: {
     label: "审校员",
     guidance:
-      "你担任质量审校子智能体（Reviewer）。请只读检查代码逻辑、边界条件或数学排版规范（可用 math_doc_manage lint_typography），给出可验证的审校结论，不直接改写文件。",
-    alwaysReadOnly: true,
+      "你担任质量审校子智能体（Reviewer）。请检查代码逻辑、边界条件或数学排版规范（可用 math_doc_manage lint_typography），给出可验证的审校结论，若任务明确要求修复则动手修改并验证。",
   },
 };
 
@@ -90,8 +85,8 @@ export function buildCollaborationTrace(opts: {
   const failedItems = opts.records.filter((r) => r.status === "error" || r.status === "stopped");
   const partialFailureNote =
     failedItems.length > 0
-      ? `共 ${failedItems.length} 个子分支未完成（已保留其余分支有效成果）：${failedItems
-          .map((f) => `${f.roleLabel}「${f.title}」(${f.status})`)
+      ? `未完成的子任务：${failedItems
+          .map((f) => `${f.roleLabel}「${f.title}」（${f.status === "stopped" ? "已停止" : "执行失败"}）`)
           .join("、")}`
       : undefined;
 

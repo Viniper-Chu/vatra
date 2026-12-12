@@ -61,6 +61,7 @@ export class RunManager {
   readonly jobs: BackgroundJobManager;
   private readonly activeRuns = new Map<string, ActiveRun>();
   private readonly listeners = new Map<string, Set<(event: ChatStreamEvent) => void>>();
+  private readonly childStops = new Map<string, () => void>();
   private readonly pendingApprovals = new Map<string, PendingApprovalEntry>();
   private readonly pendingQuestions = new Map<string, PendingQuestionEntry>();
   private readonly sessionApprovedCategories = new Map<string, Set<string>>();
@@ -452,8 +453,11 @@ export class RunManager {
       throw new Error("当前对话仍在生成中，请稍候再批准执行。");
     }
     const existing = this.db.getArtifact(artifactId);
-    if (!existing || existing.sessionId !== sessionId) {
+    if (!existing || existing.sessionId !== sessionId || existing.kind !== "plan") {
       throw new Error("未找到对应的规划方案。");
+    }
+    if (existing.meta.approvalStatus === "completed" || existing.meta.approvalStatus === "approved") {
+      throw new Error("此方案已经批准执行，不能重复提交。");
     }
     const updatedArtifact = this.db.upsertArtifact({
       id: existing.id,
@@ -492,15 +496,21 @@ export class RunManager {
     const promptText = note?.trim()
       ? `已批准方案「${updatedArtifact.title}」，请按方案落地执行并注意补充说明：${note.trim()}`
       : `已批准方案「${updatedArtifact.title}」，请按方案开始落地执行与验证。`;
-    const started = await this.startRun(sessionId, promptText, {
-      workflowMode: "default",
-      clearDraft: false,
-      approvedPlanArtifact: updatedArtifact,
-    });
-    return {
-      ...started,
-      artifact: updatedArtifact,
-    };
+    try {
+      const started = await this.startRun(sessionId, promptText, {
+        workflowMode: "default",
+        clearDraft: false,
+        approvedPlanArtifact: updatedArtifact,
+      });
+      return { ...started, artifact: updatedArtifact };
+    } catch (error) {
+      const restored = this.db.upsertArtifact({
+        ...existing,
+        meta: { ...existing.meta, approvalStatus: "awaiting_approval" },
+      });
+      this.emit({ type: "artifact.upserted", sessionId, messageId: existing.messageId, artifact: restored });
+      throw error;
+    }
   }
 
   async startRun(
@@ -663,6 +673,17 @@ export class RunManager {
       approvedPlanArtifact: opts?.approvedPlanArtifact,
       crossSessionDepth: opts?.crossSessionDepth,
     });
+  }
+
+  resetToolApprovals(sessionId: string): void {
+    this.sessionApprovedCategories.delete(sessionId);
+  }
+
+  stopSubagent(sessionId: string, subagentId: string): { stopped: boolean } {
+    const stop = this.childStops.get(sessionId + ":" + subagentId);
+    if (!stop) return { stopped: false };
+    stop();
+    return { stopped: true };
   }
 
   stopRun(sessionId: string): { stopped: boolean } {
@@ -952,6 +973,7 @@ export class RunManager {
 
   get sessionMcpHost(): SessionMcpHost {
     return {
+      resetToolApprovals: (sid) => this.resetToolApprovals(sid),
       db: this.db,
       secrets: this.secrets,
       runningSessionIds: () => this.runningSessionIds(),
@@ -991,6 +1013,7 @@ export class RunManager {
       runningSessionIds: () => this.runningSessionIds(),
       emit: (event) => this.emit(event),
       getExcludedBrowserPorts: () => this.excludedLocalPorts,
+      childStops: this.childStops,
       sessionApprovedCategories: this.sessionApprovedCategories,
       resolveSessionExecutionTarget: (sessionId) => this.resolveSessionExecutionTarget(sessionId),
       waitForUserApproval: (sessionId, messageId, toolCall, preview, signal) =>

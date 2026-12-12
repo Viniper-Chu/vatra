@@ -1,3 +1,4 @@
+import { SubagentBoard } from "./SubagentBoard";
 import { WebActivity } from "./WebActivity";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -42,7 +43,6 @@ import {
 import {
   formatDuration,
   PlanHandoffsBlock,
-  SubagentBoard,
   TaskStepsBlock,
 } from "./ToolCallsTimeline";
 import { UnifiedDiffView } from "./UnifiedDiffView";
@@ -821,11 +821,16 @@ export const InterleavedTurnStream: React.FC<InterleavedTurnStreamProps> = ({
     const out: Array<
       | { kind: "narration"; key: string; text: string }
       | { kind: "plan"; key: string }
+      | { kind: "children"; key: string }
       | { kind: "tools" | "web"; key: string; items: ToolCallRecord[] }
     > = [];
     const append = (items: ToolCallRecord[]) => {
       for (const tc of items) {
         if (HIDDEN_ORCHESTRATION_TOOLS.has(tc.name)) continue;
+        if (tc.name === "delegate_subagents" && message.subagentRuns?.some(r => r.parentToolCallId === tc.id)) {
+          out.push({ kind: "children", key: tc.id });
+          continue;
+        }
         const kind = tc.name === "web_search" || tc.name === "web_fetch" ? "web" : "tools";
         const last = out.at(-1);
         if (last?.kind === kind) last.items.push(tc);
@@ -848,8 +853,13 @@ export const InterleavedTurnStream: React.FC<InterleavedTurnStreamProps> = ({
       if (message.planHandoffs?.length) out.unshift({ kind: "plan", key: "plan" });
       else out.push({ kind: "plan", key: "plan" });
     }
+    for (const run of message.subagentRuns ?? []) {
+      if (!out.some(b => b.kind === "children" && b.key === run.parentToolCallId)) {
+        out.push({ kind: "children", key: run.parentToolCallId });
+      }
+    }
     return out;
-  }, [split.interleavedSteps, split.trailingToolCalls, message.taskSteps, message.planHandoffs]);
+  }, [split.interleavedSteps, split.trailingToolCalls, message.taskSteps, message.planHandoffs, message.subagentRuns]);
 
   const renderClaudeToolRollup = (items: ToolCallRecord[], blkKey: string) => {
     const summary = summarizeClaudeActionBatch(items, workspaceDir);
@@ -922,16 +932,19 @@ export const InterleavedTurnStream: React.FC<InterleavedTurnStreamProps> = ({
             hideElapsed
           />
         );
+        if (blk.kind === "children") return (
+          <SubagentBoard
+            key={blk.key} sessionId={message.sessionId} calls={message.toolCalls}
+            runs={(message.subagentRuns ?? []).filter(r => r.parentToolCallId === blk.key)}
+            multiAgent={message.subagentRuns?.at(-1)?.parentToolCallId === blk.key ? message.patternTrace?.multiAgent : undefined}
+            isStreaming={isStreaming}
+          />
+        );
         if (blk.kind === "web") return <WebActivity key={blk.key} items={blk.items} />;
         if (blk.kind === "narration") return <ProcessNarrationItem key={blk.key} text={blk.text} workspaceDir={workspaceDir} />;
         return renderClaudeToolRollup(blk.items, blk.key);
       })}
 
-      <SubagentBoard
-        runs={message.subagentRuns ?? []}
-        multiAgent={message.patternTrace?.multiAgent}
-        isStreaming={isStreaming}
-      />
     </div>
   );
 

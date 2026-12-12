@@ -1,3 +1,4 @@
+import { executionHistory, planHasExecutionEvidence, planWasFulfilled } from "./plan-execution";
 import { EXAM_GUIDANCE, ExamCheckpoint, ExamWorkflow, isExamTurn } from "./exam-workflow";
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
@@ -177,7 +178,7 @@ args: {
 
   // 读取历史上下文压缩摘要，并在 >55% 时先微压缩陈旧工具输出，仍 >75% 时自动折叠较早轮次
   const sessionSnap = host.db.getSessionDetail(sessionId, host.runningSessionIds());
-  let compactedHistory = historyForProvider;
+  let compactedHistory = executionHistory(historyForProvider, approvedPlanArtifact);
   if (sessionSnap?.contextSummary && sessionSnap.compactedUntilMessageId) {
     const cutIdx = compactedHistory.findIndex((m) => m.id === sessionSnap.compactedUntilMessageId);
     const slicedTail = cutIdx >= 0 ? compactedHistory.slice(cutIdx + 1) : [];
@@ -435,6 +436,11 @@ args: {
       assistantMessage.reasoningEffort = stepEffort;
     }
     activeModelErrorConn = stepConnection;
+    host.toolHost.delegation = {
+      phase, connection: stepConnection, apiKey: stepApiKey, modelId: stepModelId,
+      userGoal: lastRawUserMsg?.content ?? "",
+      reasoningEffort: stepEffort ?? "low", localPolicy: stepLocalPolicy, tools: stepTools, extraSystemPrompt,
+    };
     const adapter = getProtocolAdapter(stepConnection.protocol);
     const modelLabel = resolveModelLabel(stepConnection, stepModelId);
     let stepReasoning = "";
@@ -784,6 +790,29 @@ args: {
     return { stepReasoning, stepText, incomingToolCalls, stepUsage, finishReason: stepFinishReason };
   };
 
+  const finishPlan = (success: boolean) => {
+    if (approvedPlanArtifact) {
+      const doneArtifact = host.db.upsertArtifact({
+        id: approvedPlanArtifact.id,
+        sessionId,
+        messageId: approvedPlanArtifact.messageId,
+        kind: approvedPlanArtifact.kind,
+        title: approvedPlanArtifact.title,
+        content: approvedPlanArtifact.content,
+        meta: {
+          ...approvedPlanArtifact.meta,
+          approvalStatus: success ? "completed" : "incomplete",
+        },
+      });
+      host.emit({
+        type: "artifact.upserted",
+        sessionId,
+        messageId: doneArtifact.messageId,
+        artifact: doneArtifact,
+      });
+    }
+  };
+
   try {
     const lastUserContent = [...frozenHistory].reverse().find((m) => m.role === "user")?.content ?? "";
     const resetSessionWorkflowToDefault = () => {
@@ -969,6 +998,7 @@ args: {
         );
         const canPromoteDone =
           !abortedRun &&
+          (!approvedPlanArtifact || planHasExecutionEvidence(approvedPlanArtifact, assistantMessage)) &&
           !assistantMessage.taskSteps.some((s) => s.status === "failed") &&
           (!usedExplicitSteps
             ? assistantMessage.taskSteps.some((s) => s.status === "in_progress" || s.status === "pending")
@@ -1023,26 +1053,7 @@ args: {
     } catch {
       // 遥测失败不影响主流程完成
     }
-    if (approvedPlanArtifact) {
-      const doneArtifact = host.db.upsertArtifact({
-        id: approvedPlanArtifact.id,
-        sessionId,
-        messageId: approvedPlanArtifact.messageId,
-        kind: approvedPlanArtifact.kind,
-        title: approvedPlanArtifact.title,
-        content: approvedPlanArtifact.content,
-        meta: {
-          ...approvedPlanArtifact.meta,
-          approvalStatus: "completed",
-        },
-      });
-      host.emit({
-        type: "artifact.upserted",
-        sessionId,
-        messageId: doneArtifact.messageId,
-        artifact: doneArtifact,
-      });
-    }
+    if (approvedPlanArtifact) finishPlan(planWasFulfilled(approvedPlanArtifact, assistantMessage));
     host.emit({
       type: "run.completed",
       sessionId,
@@ -1051,6 +1062,7 @@ args: {
     });
   } catch (error) {
     closeThinkingSegment();
+    if (approvedPlanArtifact) finishPlan(false);
     if (error instanceof ExamCheckpoint) {
       assistantMessage.content += "\n\n" + error.message;
       assistantMessage.agentSteps?.push({

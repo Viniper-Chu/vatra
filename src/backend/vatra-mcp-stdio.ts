@@ -91,6 +91,7 @@ function createOfflineSessionHost(db: VatraDatabase): SessionMcpHost {
     db,
     secrets,
     runningSessionIds: () => new Set<string>(),
+    resetToolApprovals: () => undefined, // Offline mode has no session approval cache.
     emit: () => undefined,
     isRunning: () => false,
     waitForSessionIdle: async () => true,

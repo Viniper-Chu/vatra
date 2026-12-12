@@ -97,6 +97,12 @@ export type ChatStreamEvent =
       completedAt: number;
     }
   | {
+      type: "text.reset";
+      sessionId: string;
+      messageId: string;
+      content: string;
+    }
+  | {
       type: "text.delta";
       sessionId: string;
       messageId: string;

@@ -128,7 +128,7 @@ export class VatraDatabase {
   getSettings(): AppSettings {
     const row = this.db
       .prepare(
-        `SELECT theme_mode, response_style, font_scale, sidebar_collapsed, sidebar_width, sidebar_sort_mode, new_session_draft, default_permission_mode,
+        `SELECT theme_mode, subagent_access, response_style, font_scale, sidebar_collapsed, sidebar_width, sidebar_sort_mode, new_session_draft, default_permission_mode,
                 default_dual_model_enabled, default_combo_id, default_planner_connection_id, default_planner_model_id, default_planner_effort,
                 default_executor_connection_id, default_executor_model_id, default_executor_effort, question_bank_dirs_json, update_repo
          FROM settings WHERE id = 1`,
@@ -136,6 +136,7 @@ export class VatraDatabase {
       .get() as Record<string, unknown>;
     return {
       themeMode: (row?.theme_mode as ThemeMode) || "system",
+      subagentAccess: row?.subagent_access === "read_only" ? "read_only" : "inherit",
       responseStyle: normalizeResponseStyle(row?.response_style),
       fontScale: normalizeFontScale(row?.font_scale),
       sidebarCollapsed: Boolean(row?.sidebar_collapsed),
@@ -162,6 +163,8 @@ export class VatraDatabase {
     const current = this.getSettings();
     const next: AppSettings = {
       themeMode: patch.themeMode ?? current.themeMode,
+      subagentAccess: patch.subagentAccess === "read_only" || patch.subagentAccess === "inherit"
+        ? patch.subagentAccess : current.subagentAccess,
       responseStyle: normalizeResponseStyle(patch.responseStyle ?? current.responseStyle),
       fontScale: patch.fontScale ? normalizeFontScale(patch.fontScale) : current.fontScale,
       sidebarCollapsed: patch.sidebarCollapsed ?? current.sidebarCollapsed,
@@ -192,13 +195,14 @@ export class VatraDatabase {
     this.db
       .prepare(
         `UPDATE settings SET
-           theme_mode = ?, response_style = ?, font_scale = ?, sidebar_collapsed = ?, sidebar_width = ?, sidebar_sort_mode = ?, new_session_draft = ?, default_permission_mode = ?,
+           theme_mode = ?, subagent_access = ?, response_style = ?, font_scale = ?, sidebar_collapsed = ?, sidebar_width = ?, sidebar_sort_mode = ?, new_session_draft = ?, default_permission_mode = ?,
            default_dual_model_enabled = ?, default_combo_id = ?, default_planner_connection_id = ?, default_planner_model_id = ?, default_planner_effort = ?,
            default_executor_connection_id = ?, default_executor_model_id = ?, default_executor_effort = ?, question_bank_dirs_json = ?, update_repo = ?
          WHERE id = 1`,
       )
       .run(
         next.themeMode,
+        next.subagentAccess,
         next.responseStyle,
         next.fontScale,
         next.sidebarCollapsed ? 1 : 0,

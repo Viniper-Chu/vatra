@@ -156,7 +156,7 @@ export function splitMessageForInterleaving(message: ChatMessage): StreamSplitRe
   const toolCalls = message.toolCalls ?? [];
   const toolById = new Map(toolCalls.map((t) => [t.id, t]));
   const rawSteps: AgentStepRecord[] = message.agentSteps ?? [];
-  const visibleToolCalls = toolCalls.filter((tc) => !HIDDEN_ORCHESTRATION_TOOLS.has(tc.name));
+  const visibleToolCalls = toolCalls.filter((tc) => !tc.subagentId && !HIDDEN_ORCHESTRATION_TOOLS.has(tc.name));
   const hasThinking =
     message.thinkingSegments.length > 0 ||
     Boolean(message.reasoningRaw?.trim()) ||

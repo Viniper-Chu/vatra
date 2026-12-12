@@ -44,7 +44,7 @@ export function isMutatingToolCall(name: string, parsedArgs: Record<string, unkn
   const action = String(parsedArgs.action ?? "");
   if (name === "memory_manage") return action === "save" || action === "delete";
   if (name === "math_generate_plot") return true;
-  if (name === "math_doc_manage") return action !== "lint_typography";
+  if (name === "math_doc_manage") return action !== "lint_typography" || Boolean(parsedArgs.applyFix);
   if (name === "office_document_tool") {
     return (
       action === "create_pdf" ||
@@ -94,4 +94,29 @@ export function isReadOnlyToolCallSafe(name: string, argsJson: string): boolean 
     return parsed.ok && String(parsed.value.action ?? "outline") !== "multi_edit";
   }
   return false;
+}
+
+// Keep native operations in the workspace tool path so a GUI success never substitutes for an exit code.
+export function desktopOperationIssue(args: Record<string, unknown>, goal: string): string | undefined {
+  if (args.serverId !== "local-cua-driver" || args.inspectSchema === true) return;
+  const requested = /(?:强制退出|强制结束|杀掉进程|kill_app|force quit)/iu.test(goal);
+  const inspect = (tool: string, input: unknown): string | undefined => {
+    if (tool === "kill_app" && !requested) return "用户未要求强制退出整个应用。仅关闭本任务创建的窗口，或保留当前窗口。";
+    if (!input || typeof input !== "object") return;
+    const data = input as Record<string, unknown>;
+    if (Array.isArray(data.steps)) {
+      for (const step of data.steps) {
+        const reason = inspect(String(step?.tool ?? ""), step?.args ?? step);
+        if (reason) return reason;
+      }
+    }
+    const openingShell = /^(?:launch_app|open_app)$/u.test(tool) &&
+      /(?:com\.apple\.terminal|iterm2?|terminal(?:\.app)?|终端)/iu.test(String(data.bundle_id ?? data.app ?? data.name ?? ""));
+    const typingShell = /^(?:clipboard_write|type_text|paste_text|set_value)$/u.test(tool) &&
+      /(?:^|&&|[;\n|])\s*(?:sudo\s+)?(?:rm|mv|cp|mkdir|rmdir|cd|chmod|zsh|bash|git|python3?|node|npm|ls|find|test|cat|touch)\s/iu.test(String(data.text ?? data.value ?? ""));
+    if ((openingShell && !/(?:打开|启动|显示|操作).{0,8}(?:终端|Terminal|iTerm)/iu.test(goal)) || typingShell) {
+      return "请通过 run_command 在当前工作区执行已授权的命令并检查退出码，禁止用剪贴板或终端窗口代替命令工具。";
+    }
+  };
+  return inspect(String(args.toolName ?? ""), args.arguments);
 }

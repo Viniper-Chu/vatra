@@ -1,3 +1,4 @@
+import { fallbackPlan, reportsMissingTools } from "./plan-execution";
 import { randomUUID } from "node:crypto";
 import { safeJsonParseObj } from "../../shared/path-utils";
 import type {
@@ -89,6 +90,7 @@ async function runLinearReActLoop(
   let incompleteStepNudges = 0;
   let transitionNudges = 0;
   let midTurnCompactions = 0;
+  let correctedToolClaim = false;
 
   for (let loopIdx = 0; ; loopIdx++) {
     if (controller.signal.aborted) {
@@ -142,6 +144,20 @@ async function runLinearReActLoop(
     });
 
     if (incomingToolCalls.length === 0) {
+      if (!correctedToolClaim && !isForcedSummary && reportsMissingTools(stepText) &&
+          stepTools.some(t => t.name === "run_command") &&
+          !assistantMessage.toolCalls.some(t => t.status === "denied" || t.name === "run_command")) {
+        correctedToolClaim = true;
+        continuationSegments.push({
+          kind: "nudge_exchange", assistantText: stepText,
+          userNudge: "当前执行阶段已提供 run_command、write_file 和 edit_file。请依据当前工具列表和授权边界处理，不要沿用规划阶段权限，也不要操控终端窗口代替工具。若已有成功操作，只做核验，不重复执行。",
+        });
+        if (assistantMessage.content.endsWith(stepText)) {
+          assistantMessage.content = assistantMessage.content.slice(0, -stepText.length);
+          ctx.emit({ type: "text.reset", sessionId, messageId: assistantMessage.id, content: assistantMessage.content });
+        }
+        continue;
+      }
       if (
         finishReason === "length" &&
         !isForcedSummary &&
@@ -398,7 +414,7 @@ export async function executeWorkflowOrSingleTurn(
     ];
     const planPrompt = [
       extraSystemPrompt,
-      `[规划模式 /plan]\n当前处于只读调研与方案制定阶段，严禁修改文件或执行写入命令。请按需使用 list_files / search_text / read_file / web_search 只读查探现场；如有关键需求或设计取舍需对齐，可调用 ask_user_question 向用户展示单选/多选问询卡；最后请调用 publish_artifact（kind: "plan", awaitApproval: true）产出清晰可执行的分步方案，供用户在右侧「计划」面板确认后再执行。`,
+      `[规划模式 /plan]\n本轮仅做调研与方案，主会话和所有子任务均只读。用户选择范围不等于切换到执行阶段。不要委派写入或删除，也不要把本阶段限制写成工具缺失或让用户手工执行。批准后自动进入可操作的执行阶段。请按需使用 list_files / search_text / read_file / web_search 只读查探现场；如有关键需求或设计取舍需对齐，可调用 ask_user_question 向用户展示单选/多选问询卡；最后请调用 publish_artifact（kind: "plan", awaitApproval: true）产出清晰可执行的分步方案，供用户在右侧「计划」面板确认后再执行。`,
     ]
       .filter(Boolean)
       .join("\n\n");
@@ -548,7 +564,15 @@ export async function executeWorkflowOrSingleTurn(
     }
 
     if (!publishedPlan) {
-      const fallbackPlanBody = (exitPlanText || lastPlanText || assistantMessage.content).trim();
+      const draftText = (exitPlanText || lastPlanText || assistantMessage.content).trim();
+      const fallbackPlanBody = fallbackPlan(lastUserContent, assistantMessage, draftText);
+      if (fallbackPlanBody !== draftText) {
+        const summary = "已整理执行范围与核验步骤。当前处于只读规划阶段，批准后将按主会话权限执行。";
+        assistantMessage.content = summary;
+        const last = assistantMessage.agentSteps?.at(-1);
+        if (last && !last.toolCalls.length) last.content = summary;
+        ctx.emit({ type: "text.reset", sessionId, messageId: assistantMessage.id, content: summary });
+      }
       if (fallbackPlanBody) {
         const createdPlan = ctx.db.upsertArtifact({
           sessionId,
@@ -960,7 +984,7 @@ export async function executeWorkflowOrSingleTurn(
     const stepSystem = [
       extraSystemPrompt,
       approvedPlanArtifact
-        ? `[按已批准方案执行]\n请严格按照下方用户已批准的执行方案落实操作、核验结果并作总结：\n\n<approved_plan>\n${approvedPlanArtifact.content}\n</approved_plan>`
+        ? `[按已批准方案执行]\n规划阶段已经结束，旧的只读限制和工具可用性描述已失效。当前可用 run_command、write_file、edit_file。委派执行任务时默认继承当前权限。以本轮真实权限审批为准。禁止用桌面操控终端代替内置命令；成功后直接复验，不重复操作。以下方案仅用于确定目标和范围：\n\n<approved_plan>\n${approvedPlanArtifact.content}\n</approved_plan>`
         : undefined,
     ]
       .filter(Boolean)

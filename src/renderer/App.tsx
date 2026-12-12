@@ -62,6 +62,7 @@ export const App: React.FC = () => {
     themeMode: "system",
     fontScale: "default",
     responseStyle: "default",
+    subagentAccess: "inherit",
     sidebarCollapsed: false,
     sidebarWidth: 248,
     sidebarSortMode: "project",

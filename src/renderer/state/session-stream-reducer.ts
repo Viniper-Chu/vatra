@@ -221,6 +221,7 @@ export function applyStreamEventToAllMessages(
       };
     }
 
+    if (event.type === "text.reset") return { ...m, content: event.content };
     if (event.type === "text.delta") {
       return {
         ...m,

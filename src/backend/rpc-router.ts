@@ -762,6 +762,9 @@ export async function dispatchRpc<M extends RpcMethod>(
         runningIds,
       );
       if (!updated) throw new Error("会话不存在。");
+      if (current.permissionMode !== updated.permissionMode || current.effectiveWorkspaceDir !== updated.effectiveWorkspaceDir) {
+        ctx.runs.resetToolApprovals(p.sessionId);
+      }
       return updated as VatraRpcMap[M]["result"];
     }
 
@@ -883,6 +886,7 @@ export async function dispatchRpc<M extends RpcMethod>(
         sessionId: session.id,
       });
       const updated = ctx.db.updateSessionSandbox(p.sessionId, created, runningIds)!;
+      ctx.runs.resetToolApprovals(p.sessionId);
       const sandbox = await inspectSandbox({
         sandboxPath: updated.sandboxPath,
         baseDir: updated.sandboxBaseDir,
@@ -909,13 +913,15 @@ export async function dispatchRpc<M extends RpcMethod>(
       }
       const session = ctx.db.getSessionSummary(p.sessionId, runningIds);
       if (!session) throw new Error("会话不存在。");
-      return (await resolveSandbox({
+      const resolved = await resolveSandbox({
         action: p.action,
         session,
         dataDir: ctx.db.dataDir,
         db: ctx.db,
         runningIds,
-      })) as VatraRpcMap[M]["result"];
+      });
+      ctx.runs.resetToolApprovals(p.sessionId);
+      return resolved as VatraRpcMap[M]["result"];
     }
 
     case "chat.send": {
@@ -927,6 +933,10 @@ export async function dispatchRpc<M extends RpcMethod>(
       })) as VatraRpcMap[M]["result"];
     }
 
+    case "chat.stopSubagent": {
+      const p = params as VatraRpcMap["chat.stopSubagent"]["params"];
+      return ctx.runs.stopSubagent(p.sessionId, p.subagentId) as VatraRpcMap[M]["result"];
+    }
     case "chat.stop": {
       const p = params as VatraRpcMap["chat.stop"]["params"];
       return ctx.runs.stopRun(p.sessionId) as VatraRpcMap[M]["result"];

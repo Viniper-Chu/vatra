@@ -28,6 +28,7 @@ export interface SelfSessionOverride {
 }
 
 export interface SessionMcpHost {
+  resetToolApprovals(sessionId: string): void;
   db: VatraDatabase;
   secrets: SecretStore;
   runningSessionIds(): ReadonlySet<string>;
@@ -382,7 +383,12 @@ async function applySessionConfiguration(
       },
       runningIds,
     );
-    if (updatedAccess) session = updatedAccess;
+    if (updatedAccess) {
+      if (session.permissionMode !== updatedAccess.permissionMode || session.effectiveWorkspaceDir !== updatedAccess.effectiveWorkspaceDir) {
+        host.resetToolApprovals(targetSessionId);
+      }
+      session = updatedAccess;
+    }
   }
 
   host.emit({ type: "session.upserted", sessionId: session.id, session });

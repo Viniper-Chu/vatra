@@ -8,6 +8,7 @@ import type {
   GoalCriterionItem,
   MathCanvasSpec,
   SessionGoalState,
+  SubagentRunRecord,
   ToolCallRecord,
   WorkbenchArtifact,
   WorkflowMode,
@@ -228,6 +229,7 @@ async function executeWorkspaceCall(
     hasBoundWorkspace: boolean;
     collector?: TurnCheckpointCollector;
     call: { id: string; name: AgentToolName; argsJson: string };
+    subagent?: SubagentRunRecord;
     controller: AbortController;
     maybeFlush: (force?: boolean) => void;
   },
@@ -251,7 +253,8 @@ async function executeWorkspaceCall(
     id: call.id,
     name: wsName,
     argsJson: call.argsJson,
-    title: meta.title,
+    ...(opts.subagent ? { subagentId: opts.subagent.id } : {}),
+    title: opts.subagent ? "[" + opts.subagent.title + "] " + meta.title : meta.title,
     target: meta.target,
     ...(meta.filePath ? { filePath: meta.filePath } : {}),
     ...(meta.lineRange ? { lineRange: meta.lineRange } : {}),
@@ -371,6 +374,7 @@ export async function executeRegisteredToolCall(
     workflowMode: WorkflowMode;
     collector?: TurnCheckpointCollector;
     call: { id: string; name: AgentToolName; argsJson: string };
+    subagent?: SubagentRunRecord;
     controller: AbortController;
     maybeFlush: (force?: boolean) => void;
     currentGoal?: SessionGoalState;
@@ -485,6 +489,28 @@ export async function executeRegisteredToolCall(
       sessionId,
       assistantMessage,
       agentWorkspaceRoot: workspaceRoot,
+      subagent: opts.subagent,
+      executeChild: async (subagent, child, childController) => {
+        try {
+          return await executeRegisteredToolCall(host, {
+            ...opts,
+            controller: childController,
+            subagent,
+            readOnlyWorkspace: Boolean(readOnlyWorkspace || subagent.readOnly),
+            call: child,
+          });
+        } catch (error) {
+          const record = assistantMessage.toolCalls.find(t => t.id === child.id && t.subagentId === subagent.id);
+          if (record && (record.status === "running" || record.status === "awaiting_approval")) {
+            record.status = childController.signal.aborted ? "denied" : "error";
+            record.isError = true;
+            record.output = childController.signal.aborted ? "已停止子任务。" : "工具执行异常，请检查已执行结果。";
+            record.endedAt = Date.now();
+            host.emit({ type: "tool.completed", sessionId, messageId: assistantMessage.id, toolCall: { ...record } });
+          }
+          throw error;
+        }
+      },
       boundWorkspaceRoot,
       readOnlyWorkspace,
       crossSessionDepth,
@@ -512,6 +538,7 @@ export async function executeRegisteredToolCall(
     workspaceRoot,
     hasBoundWorkspace,
     collector: hasBoundWorkspace ? collector : undefined,
+    subagent: opts.subagent,
     call,
     controller,
     maybeFlush,

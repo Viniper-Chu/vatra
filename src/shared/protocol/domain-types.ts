@@ -241,7 +241,7 @@ export interface MathCanvasSpec {
 }
 
 export interface WorkbenchArtifactMeta {
-  approvalStatus?: "draft" | "awaiting_approval" | "approved" | "completed";
+  approvalStatus?: "draft" | "awaiting_approval" | "approved" | "completed" | "incomplete";
   approvedAt?: number;
   language?: string;
   filePath?: string;
@@ -286,6 +286,7 @@ export interface PlanHandoffRecord {
 export type ApprovalDecision = "approve_once" | "approve_session" | "revise" | "deny";
 
 export interface ToolCallRecord {
+  subagentId?: string;
   id: string;
   name: ExecutableToolName;
   argsJson: string;
@@ -397,6 +398,7 @@ export function normalizeResponseStyle(value: unknown): ResponseStyle {
 
 export interface AppSettings {
   responseStyle: ResponseStyle;
+  subagentAccess: "inherit" | "read_only";
   themeMode: ThemeMode;
   fontScale: ChatFontScale;
   sidebarCollapsed: boolean;
@@ -452,6 +454,9 @@ export interface SubagentRunRecord {
   task: string;
   modelLabel: string;
   readOnly: boolean;
+  permissionMode?: PermissionMode;
+  readOnlyReason?: "phase" | "settings" | "task";
+  toolResults?: Array<{ id: string; name: AgentToolName; status: "running" | "completed" | "error"; detail?: string }>;
   status: "queued" | "running" | "completed" | "error" | "stopped";
   toolCallCount: number;
   toolSummaries: string[];

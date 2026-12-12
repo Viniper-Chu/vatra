@@ -6,6 +6,7 @@ const pathLockTails = new Map<string, Promise<void>>();
 export async function withWorkspaceWriteLock<T>(
   targetKeys: string | string[],
   fn: () => Promise<T>,
+  signal?: AbortSignal,
 ): Promise<T> {
   const rawList = Array.isArray(targetKeys) ? targetKeys : [targetKeys];
   const uniqueSorted = [...new Set(rawList.map((k) => k.trim()).filter(Boolean))].sort();
@@ -21,7 +22,27 @@ export async function withWorkspaceWriteLock<T>(
     });
     const chained = prev.then(() => next, () => next);
     pathLockTails.set(key, chained);
-    await prev.catch(() => undefined);
+    if (signal) {
+      // A cancelled waiter must not unlock the operation ahead of it.
+      let onAbort: () => void = () => {};
+      try {
+        signal.throwIfAborted();
+        await Promise.race([prev, new Promise<never>((_, reject) => {
+          onAbort = () => reject(signal.reason);
+          signal.addEventListener("abort", onAbort, { once: true });
+        })]);
+      } catch (error) {
+        release();
+        void chained.then(() => {
+          if (pathLockTails.get(key) === chained) pathLockTails.delete(key);
+        });
+        throw error;
+      } finally {
+        signal.removeEventListener("abort", onAbort);
+      }
+    } else {
+      await prev.catch(() => undefined);
+    }
     return () => {
       release();
       if (pathLockTails.get(key) === chained) {

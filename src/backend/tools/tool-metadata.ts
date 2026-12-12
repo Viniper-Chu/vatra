@@ -167,7 +167,8 @@ export function buildExtendedToolMetadata(
               ? "write"
               : "read"
             : name === "math_generate_plot" ||
-                (name === "math_doc_manage" && actionTag !== "lint_typography") ||
+                (name === "shuyanqiao_ocr_repair" && actionTag === "ocr_and_normalize") ||
+                (name === "math_doc_manage" && (actionTag !== "lint_typography" || args.applyFix === true)) ||
                 (name === "office_document_tool" &&
                   (actionTag === "create_pdf" ||
                     actionTag === "create_docx" ||

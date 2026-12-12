@@ -1,39 +1,25 @@
+import { CODE_INTELLIGENCE_READONLY_DEF } from "./code-intelligence";
 import { randomUUID } from "node:crypto";
-import { safeJsonParseObj } from "../shared/path-utils";
+import { PERMISSION_MODE_LABELS } from "../shared/protocol";
+import { repairAndParseToolArgs } from "../shared/path-utils";
 import type {
   AgentPhase,
   AgentStepRecord,
   AgentToolName,
-  ApprovalDecision,
   ChatMessage,
   ConnectionConfig,
   MultiAgentCollaborationTrace,
   PermissionMode,
   SubagentRunRecord,
   TurnUsage,
-  WorkbenchArtifact,
-  WorkspaceCheckpoint,
 } from "../shared/protocol";
-import { BROWSER_AUTOMATE_TOOL_DEF, executeBrowserAutomateTool } from "./browser-automation";
-import type { TurnCheckpointCollector } from "./checkpoint-store";
-import {
-  CODE_INTELLIGENCE_READONLY_DEF,
-  CODE_INTELLIGENCE_TOOL_DEF,
-  executeCodeIntelligenceTool,
-} from "./code-intelligence";
 import type { VatraDatabase } from "./db";
-import type { BackgroundJobManager } from "./job-manager";
-import { JOB_LIST_TOOL_DEF, JOB_OUTPUT_TOOL_DEF } from "./job-manager";
 import { type ResolvedLocalPolicy } from "./local-qwen-probe";
 import { isLocalConnectionEndpoint } from "./net-policy";
-import { executeMathDocManage, MATH_DOC_MANAGE_TOOL_DEF } from "./math-doc-engine";
-import { executeMathGeneratePlot, MATH_GENERATE_PLOT_TOOL_DEF } from "./math-plot-engine";
-import { executeMathSympySolve, MATH_SYMPY_SOLVE_TOOL_DEF } from "./math-solver";
-import { executeOfficeDocumentTool, OFFICE_DOCUMENT_TOOL_DEF } from "./office-doc-tools";
 import { getProtocolAdapter } from "./providers";
 import type { ToolSchemaDef } from "./providers/types";
-import { SEARCH_QUESTION_BANK_TOOL_DEF, searchLocalQuestionBank } from "./question-bank";
 import { compactInFlightSteps } from "./runtime/context-compactor";
+import { canChangeFiles, needsFileChange, reportsMissingTools } from "./runtime/plan-execution";
 import { ToolLoopGuard } from "./runtime/loop-guard";
 import {
   buildCollaborationTrace,
@@ -43,21 +29,24 @@ import {
   summarizeArgsSnippet,
 } from "./runtime/multi-agent-board";
 import { estimateTokens } from "./runtime/token-estimator";
-import { executeShuyanqiaoOcrRepair, SHUYANQIAO_OCR_REPAIR_TOOL_DEF } from "./shuyanqiao-bridge";
 import { isMutatingToolCall } from "./tools/tool-policy";
-import { executeWebFetch, executeWebSearch, WEB_FETCH_TOOL_DEF, WEB_SEARCH_TOOL_DEF } from "./web-tools";
-import {
-  describeToolCall,
-  executeWorkspaceTool,
-  needsUserApproval,
-  READ_ONLY_WORKSPACE_TOOL_DEFS,
-  WORKSPACE_TOOL_DEFS,
-} from "./workspace-tools";
+
+const CHILD_TOOLS = new Set<AgentToolName>([
+  "list_files", "search_text", "read_file", "write_file", "edit_file", "run_command",
+  "code_intelligence", "web_search", "web_fetch", "browser_automate",
+  "math_sympy_solve", "math_generate_plot", "math_doc_manage", "office_document_tool",
+  "search_question_bank", "shuyanqiao_ocr_repair", "job_start", "job_list", "job_output", "job_kill",
+  "mcp_call_tool",
+]);
+const CHILD_READ_TOOLS = new Set<AgentToolName>([
+  "list_files", "search_text", "read_file", "code_intelligence", "web_search", "web_fetch",
+  "math_sympy_solve", "search_question_bank", "job_list", "job_output",
+]);
 
 export const DELEGATE_SUBAGENTS_TOOL_DEF: ToolSchemaDef = {
   name: "delegate_subagents",
   description:
-    "将复杂多面任务拆解委派给多个专职子智能体协同完成（最多 4 个角色：planner 规划拆解、researcher 调研、math_verifier 数学验算、coder 编写实现、reviewer 审校验收）。支持 parallel 并行、sequential 顺序接力或 collaborative 共享黑板与集成交叉审查；异常分支自动重试一次并保留部分成功结果；主协调者可按波次动态追加委派。",
+    "将复杂多面任务拆解委派给多个专职子智能体协同完成（最多 4 个角色：planner 规划拆解、researcher 调研、math_verifier 数学验算、coder 编写实现、reviewer 审校验收）。支持 parallel 并行、sequential 顺序接力或 collaborative 共享黑板与集成交叉审查；执行阶段各角色默认继承主会话权限、启用的工具和工作区，已执行操作的分支不自动重放；主协调者可按波次动态追加委派。",
   inputSchema: {
     type: "object",
     properties: {
@@ -89,7 +78,7 @@ export const DELEGATE_SUBAGENTS_TOOL_DEF: ToolSchemaDef = {
             },
             title: { type: "string", description: "简短子任务标题（用于 UI 展示）" },
             prompt: { type: "string", description: "给该子智能体的明确任务指令与交付要求" },
-            readOnly: { type: "boolean", description: "是否强制只读（planner / researcher / math_verifier / reviewer 始终只读）" },
+            readOnly: { type: "boolean", description: "仅在任务明确要求只读时设为 true。默认继承主会话，不能放宽规划阶段或设置的只读限制" },
           },
           required: ["role", "title", "prompt"],
         },
@@ -107,37 +96,24 @@ export interface DelegateSubagentsParams {
   permissionMode: PermissionMode;
   readOnlyWorkspace?: boolean;
   workspaceRoot: string;
-  boundWorkspaceRoot: string | null;
+  tools: ToolSchemaDef[];
+  systemPrompt?: string;
+  childStops: Map<string, () => void>;
+  executeTool: (
+    sub: SubagentRunRecord, call: { id: string; name: AgentToolName; argsJson: string }, controller: AbortController,
+  ) => Promise<AgentStepRecord["toolCalls"][number]>;
   connection: ConnectionConfig;
   apiKey?: string;
   modelId: string;
   reasoningEffort: ChatMessage["reasoningEffort"];
   localPolicy?: ResolvedLocalPolicy;
-  collector?: TurnCheckpointCollector;
-  approvedCategories?: Set<string>;
   signal: AbortSignal;
   db: VatraDatabase;
-  jobManager: BackgroundJobManager;
   args: Record<string, unknown>;
   waveNumber?: number;
   existingRecords?: SubagentRunRecord[];
-  requestApproval?: (opts: {
-    toolName: AgentToolName;
-    toolCallId: string;
-    title: string;
-    target: string;
-    preview: string;
-    riskLevel: "write" | "command" | "sensitive";
-  }) => Promise<{ decision: ApprovalDecision | "timeout"; feedback?: string }>;
   onSubagentUpdated?: (record: SubagentRunRecord) => void;
   onMultiAgentUpdated?: (trace: MultiAgentCollaborationTrace) => void;
-  onArtifactPublished?: (input: {
-    kind: WorkbenchArtifact["kind"];
-    title: string;
-    content: string;
-    meta?: Record<string, unknown>;
-  }) => void;
-  onCheckpointCreated?: (update: { checkpoint: WorkspaceCheckpoint; isNew: boolean }) => void;
 }
 
 export async function executeDelegateSubagents(
@@ -155,17 +131,13 @@ export async function executeDelegateSubagents(
     permissionMode,
     readOnlyWorkspace,
     workspaceRoot,
-    boundWorkspaceRoot,
     connection,
     apiKey,
     modelId,
     reasoningEffort,
     localPolicy,
-    collector,
-    approvedCategories,
     signal,
     db,
-    jobManager,
     args,
   } = params;
 
@@ -193,11 +165,14 @@ export async function executeDelegateSubagents(
 
   const modelLabel = connection.models.find((m) => m.id === modelId)?.label ?? modelId;
 
+  const restrictBySetting = db.getSettings().subagentAccess === "read_only";
   const taskSpecs = rawTasks.map((item, idx) => {
     const rec = item && typeof item === "object" ? (item as Record<string, unknown>) : {};
     const role = normalizeRole(rec.role);
     const meta = ROLE_META[role];
-    const forcedReadOnly = Boolean(readOnlyWorkspace || meta.alwaysReadOnly || rec.readOnly);
+    const readOnlyReason = readOnlyWorkspace || parentPhase === "plan" ? "phase" :
+      restrictBySetting ? "settings" : rec.readOnly === true || rec.readOnly === "true" ? "task" : undefined;
+    const forcedReadOnly = Boolean(readOnlyReason);
     const title =
       typeof rec.title === "string" && rec.title.trim()
         ? rec.title.trim().slice(0, 80)
@@ -215,6 +190,9 @@ export async function executeDelegateSubagents(
       task: prompt,
       modelLabel,
       readOnly: forcedReadOnly,
+      readOnlyReason,
+      permissionMode,
+      toolResults: [],
       status: "queued",
       toolCallCount: 0,
       toolSummaries: [],
@@ -222,16 +200,29 @@ export async function executeDelegateSubagents(
       wave: waveNumber,
       startedAt: Date.now(),
     };
-    return { record, role, meta, forcedReadOnly, title, prompt };
+    return { record, meta, forcedReadOnly, title, prompt, controller: new AbortController(), retryable: false };
   });
 
   const emitRecord = (rec: SubagentRunRecord) => {
-    params.onSubagentUpdated?.({ ...rec, toolSummaries: [...rec.toolSummaries] });
+    params.onSubagentUpdated?.({ ...rec, toolSummaries: [...rec.toolSummaries], toolResults: rec.toolResults?.map(item => ({ ...item })) });
   };
 
+  const stop = (spec: (typeof taskSpecs)[number]) => {
+    spec.controller.abort();
+    if (spec.record.status === "queued") {
+      spec.record.status = "stopped";
+      spec.record.outputSummary = "排队时已取消。";
+      spec.record.completedAt = Date.now();
+      emitRecord(spec.record);
+    }
+  };
+  const stopAll = () => taskSpecs.forEach(stop);
   for (const spec of taskSpecs) {
+    params.childStops.set(sessionId + ":" + spec.record.id, () => stop(spec));
     emitRecord(spec.record);
   }
+  signal.addEventListener("abort", stopAll, { once: true });
+  if (signal.aborted) stopAll();
 
   const sharedBoardList: string[] = sharedContext ? [`[初始共享上下文]\n${sharedContext}`] : [];
   if (params.existingRecords?.length) {
@@ -246,10 +237,11 @@ export async function executeDelegateSubagents(
     spec: (typeof taskSpecs)[number],
     priorSummaries: string[],
   ): Promise<void> => {
+    const signal = spec.controller.signal;
     if (signal.aborted) {
       spec.record.status = "stopped";
       spec.record.completedAt = Date.now();
-      spec.record.outputSummary = "已在父任务取消时中止。";
+      spec.record.outputSummary = "排队时已取消。";
       emitRecord(spec.record);
       return;
     }
@@ -258,38 +250,19 @@ export async function executeDelegateSubagents(
     spec.record.startedAt = Date.now();
     emitRecord(spec.record);
 
-    const allowedTools: ToolSchemaDef[] = spec.forcedReadOnly
-      ? [
-          ...READ_ONLY_WORKSPACE_TOOL_DEFS,
-          CODE_INTELLIGENCE_READONLY_DEF,
-          MATH_SYMPY_SOLVE_TOOL_DEF,
-          SEARCH_QUESTION_BANK_TOOL_DEF,
-          WEB_SEARCH_TOOL_DEF,
-          WEB_FETCH_TOOL_DEF,
-          MATH_DOC_MANAGE_TOOL_DEF,
-          JOB_LIST_TOOL_DEF,
-          JOB_OUTPUT_TOOL_DEF,
-        ]
-      : [
-          ...WORKSPACE_TOOL_DEFS,
-          CODE_INTELLIGENCE_TOOL_DEF,
-          BROWSER_AUTOMATE_TOOL_DEF,
-          MATH_SYMPY_SOLVE_TOOL_DEF,
-          MATH_GENERATE_PLOT_TOOL_DEF,
-          MATH_DOC_MANAGE_TOOL_DEF,
-          OFFICE_DOCUMENT_TOOL_DEF,
-          SHUYANQIAO_OCR_REPAIR_TOOL_DEF,
-          SEARCH_QUESTION_BANK_TOOL_DEF,
-          WEB_SEARCH_TOOL_DEF,
-          WEB_FETCH_TOOL_DEF,
-          JOB_LIST_TOOL_DEF,
-          JOB_OUTPUT_TOOL_DEF,
-        ];
+    const allowedTools = params.tools.filter(t => (spec.forcedReadOnly ? CHILD_READ_TOOLS : CHILD_TOOLS).has(t.name))
+      .map(t => {
+        if (!spec.forcedReadOnly || t.name !== "code_intelligence") return t;
+        return CODE_INTELLIGENCE_READONLY_DEF;
+      });
 
     const sharedText = [...sharedBoardList, ...priorSummaries].filter(Boolean).join("\n\n");
     const priorContext = sharedText ? `\n\n[共享上下文与前序协作信息]\n${sharedText}` : "";
     const systemPrompt = [
+      params.systemPrompt,
       spec.meta.guidance,
+      "当前实际可调用的工具仅有 " + allowedTools.map(t => t.name).join("、") + "。不得通过其他渠道绕过审批或只读约束。",
+      "主会话权限为" + PERMISSION_MODE_LABELS[permissionMode] + "。执行类任务必须以成功的工具调用和复验为依据，阻塞或未做应明确告知。",
       `当前工作区：${workspaceRoot}。${spec.forcedReadOnly ? "严格只读：不得写入/编辑文件或执行变更命令。" : "可在授权后读写工作区文件；如无必要勿执行无关破坏命令。"}`,
       "禁止递归委派子智能体。按需充分调用工具查证、核验并直接返回面向主协调者的清晰发现与核心结论。",
     ].join("\n");
@@ -311,13 +284,17 @@ export async function executeDelegateSubagents(
     const steps: AgentStepRecord[] = [];
     const subLoopGuard = new ToolLoopGuard();
     let finalText = "";
+    let lastFailure = "";
+    let blockedWrite = "";
+    let changedFiles = false;
+    let concluded = false;
     let totalIn = 0;
     let totalOut = 0;
     let totalReason = 0;
     let totalCache = 0;
 
     try {
-      for (let stepIdx = 0; ; stepIdx++) {
+      for (let stepIdx = 0; stepIdx <= 24; stepIdx++) {
         if (signal.aborted) {
           throw new DOMException("Aborted", "AbortError");
         }
@@ -353,7 +330,8 @@ export async function executeDelegateSubagents(
           modelId,
           reasoningEffort: reasoningEffort ?? "low",
           messages: stepMessages,
-          tools: allowedTools,
+          tools: stepIdx === 24 ? undefined : allowedTools,
+          toolChoice: stepIdx === 24 ? "none" : "auto",
           extraSystemPrompt: systemPrompt,
           localPolicy,
           signal,
@@ -371,11 +349,9 @@ export async function executeDelegateSubagents(
           totalCache = stepUsage?.cacheReadTokens || totalCache;
         }
 
-        if (stepText.trim()) {
-          finalText = finalText ? `${finalText}\n\n${stepText.trim()}` : stepText.trim();
-        }
-
         if (calls.length === 0) {
+          finalText = stepText.trim();
+          concluded = Boolean(finalText);
           if (steps.length > 0) {
             steps.push({
               stepIndex: stepIdx,
@@ -387,258 +363,51 @@ export async function executeDelegateSubagents(
           break;
         }
 
+        if (stepIdx === 24) break;
         const toolResults: AgentStepRecord["toolCalls"] = [];
         for (const c of calls) {
           if (signal.aborted) {
             throw new DOMException("Aborted", "AbortError");
           }
-          const parsed = safeJsonParseObj(c.argsJson);
-          spec.record.toolCallCount += 1;
+          // Never broaden the tools of a running child. Apply new user restrictions immediately.
+          spec.record.permissionMode = db.getSessionSummary(sessionId, new Set([sessionId]))?.permissionMode ?? "ask";
+          if (!spec.forcedReadOnly && db.getSettings().subagentAccess === "read_only") {
+            spec.forcedReadOnly = spec.record.readOnly = true;
+            spec.record.readOnlyReason = "settings";
+          }
+          const args = repairAndParseToolArgs(c.argsJson);
+          const parsed = args.value;
+          const id = spec.record.id + "_" + (++spec.record.toolCallCount);
+          const entry: NonNullable<SubagentRunRecord["toolResults"]>[number] = { id, name: c.name, status: "running" };
+          spec.record.toolResults!.push(entry);
           spec.record.toolSummaries.push(summarizeArgsSnippet(c.name, parsed));
           emitRecord(spec.record);
-
           const loopCheck = subLoopGuard.checkBeforeCall(c.name, c.argsJson);
-          if (loopCheck.blocked) {
-            toolResults.push({
-              id: c.id,
-              name: c.name,
-              argsJson: c.argsJson,
-              output: loopCheck.reason ?? "连续重复相同调用已拦截，请调整参数或汇总结论。",
-              isError: true,
-            });
-            continue;
-          }
-
           let outText = "";
-          let isError = false;
-
-          if ((c.name as string) === "delegate_subagents") {
-            outText = "子智能体禁止再次委派子智能体（防止递归风暴），请直接完成职责内工作。";
-            isError = true;
+          let isError = true;
+          if (!args.ok) {
+            outText = "工具参数无法解析，请修正后重试。";
           } else if (spec.forcedReadOnly && isMutatingToolCall(c.name, parsed)) {
-            outText = `当前子智能体（${spec.meta.label}）处于只读约束，禁止执行写入/写盘或命令工具（${c.name}）。`;
-            isError = true;
-          } else if (
-            c.name === "list_files" ||
-            c.name === "search_text" ||
-            c.name === "read_file" ||
-            c.name === "write_file" ||
-            c.name === "edit_file" ||
-            c.name === "run_command"
-          ) {
-            {
-              const desc = describeToolCall(workspaceRoot, c.name, c.argsJson, Boolean(boundWorkspaceRoot));
-              const cmd = c.name === "run_command" ? String(parsed.command ?? "") : undefined;
-              let allowed = true;
-              if (
-                desc.riskLevel !== "read" &&
-                needsUserApproval(permissionMode, desc.riskLevel, cmd, approvedCategories)
-              ) {
-                if (params.requestApproval) {
-                  const resApproval = await params.requestApproval({
-                    toolName: c.name,
-                    toolCallId: c.id,
-                    title: `[子智能体 ${spec.meta.label}] ${desc.title}`,
-                    target: desc.target,
-                    preview: desc.preview,
-                    riskLevel: desc.riskLevel,
-                  });
-                  if (resApproval.decision === "deny" || resApproval.decision === "timeout") {
-                    allowed = false;
-                    outText =
-                      resApproval.decision === "timeout"
-                        ? "人工审核超时，已安全终止子智能体该次操作。"
-                        : "用户拒绝子智能体执行该修改或命令。";
-                    isError = true;
-                  } else if (resApproval.decision === "revise") {
-                    allowed = false;
-                    outText = `[人工审核：修改方案] 用户意见：「${resApproval.feedback || "请调整参数后再执行"}」。`;
-                    isError = true;
-                  } else if (resApproval.decision === "approve_session") {
-                    approvedCategories?.add(desc.riskLevel);
-                  }
-                } else {
-                  allowed = false;
-                  outText = "当前上下文需要人工审批，已拦截子智能体写入/命令操作。";
-                  isError = true;
-                }
-              }
-              if (allowed) {
-                const wsRes = await executeWorkspaceTool({
-                  workspaceRoot,
-                  name: c.name,
-                  parsedArgs: parsed,
-                  collector,
-                  signal,
-                });
-                outText = wsRes.output;
-                isError = Boolean(wsRes.isError);
-                if (wsRes.checkpointUpdate) {
-                  params.onCheckpointCreated?.(wsRes.checkpointUpdate);
-                }
-              }
-            }
-          } else if (c.name === "math_sympy_solve") {
-            const r = await executeMathSympySolve(parsed, signal);
-            outText = r.output;
-            isError = Boolean(r.isError);
-          } else if (c.name === "search_question_bank") {
-            const dirs = [
-              ...db.getSettings().questionBankDirs,
-              ...(boundWorkspaceRoot ? [boundWorkspaceRoot] : []),
-            ];
-            outText = JSON.stringify(
-              searchLocalQuestionBank({
-                query: String(parsed.query ?? ""),
-                dirs,
-                limit: Number(parsed.limit ?? 8) || 8,
-              }),
-              null,
-              2,
-            );
-          } else if (c.name === "web_search") {
-            const r = await executeWebSearch(parsed, signal);
-            outText = r.output;
-            isError = Boolean(r.isError);
-          } else if (c.name === "web_fetch") {
-            const r = await executeWebFetch(parsed, signal);
-            outText = r.output;
-            isError = Boolean(r.isError);
-          } else if (c.name === "math_doc_manage") {
-            const r = await executeMathDocManage({
-              dataDir: db.dataDir,
-              workspaceRoot,
-              args: parsed,
-              signal,
-            });
-            outText = r.output;
-            isError = !r.ok;
-            if (r.ok && r.docBundle && params.onArtifactPublished) {
-              const firstEd = r.docBundle.editions[0];
-              params.onArtifactPublished({
-                kind: "doc-bundle",
-                title: r.bundleTitle || "师生双版讲义",
-                content: r.output,
-                meta: {
-                  filePath: firstEd?.pdfPath || firstEd?.docxPath,
-                  docBundle: r.docBundle,
-                },
-              });
-            }
-          } else if (c.name === "math_generate_plot") {
-            const r = await executeMathGeneratePlot({ workspaceRoot, args: parsed, signal });
-            outText = r.output;
-            isError = !r.ok;
-            if (r.ok && r.svgContent && params.onArtifactPublished) {
-              params.onArtifactPublished({
-                kind: "svg",
-                title: r.title || "数学矢量配图",
-                content: r.svgContent,
-                meta: {
-                  ...(r.pngPath ? { filePath: r.pngPath } : r.svgPath ? { filePath: r.svgPath } : {}),
-                },
-              });
-            }
-          } else if (c.name === "office_document_tool") {
-            const r = await executeOfficeDocumentTool({ workspaceRoot, args: parsed, signal });
-            outText = r.output;
-            isError = !r.ok;
-          } else if (c.name === "shuyanqiao_ocr_repair") {
-            const srv = db.listMcpServers().find((s) => s.builtinId === "vatra-shuyanqiao");
-            const r = await executeShuyanqiaoOcrRepair({
-              workspaceRoot,
-              endpointUrl: srv?.url,
-              args: parsed,
-              signal,
-            });
-            outText = r.output;
-            isError = !r.ok;
-          } else if (c.name === "code_intelligence") {
-            const action = String(parsed.action ?? "outline");
-            const isWrite = action === "multi_edit";
-            let allowed = true;
-            if (isWrite && needsUserApproval(permissionMode, "write", undefined, approvedCategories)) {
-              if (params.requestApproval) {
-                const resApproval = await params.requestApproval({
-                  toolName: c.name,
-                  toolCallId: c.id,
-                  title: `[子智能体 ${spec.meta.label}] 原子批量编辑`,
-                  target: `${Array.isArray(parsed.edits) ? parsed.edits.length : 0} 个文件`,
-                  preview: `原子批量编辑 ${Array.isArray(parsed.edits) ? parsed.edits.length : 0} 个文件`,
-                  riskLevel: "write",
-                });
-                if (resApproval.decision === "approve_session") {
-                  approvedCategories?.add("write");
-                } else if (resApproval.decision !== "approve_once") {
-                  allowed = false;
-                  outText = "人工拒绝或中止子智能体批量代码修改。";
-                  isError = true;
-                }
-              } else {
-                allowed = false;
-                outText = "当前上下文需要人工审批，已拦截子智能体批量修改。";
-                isError = true;
-              }
-            }
-            if (allowed) {
-              const r = await executeCodeIntelligenceTool({ workspaceRoot, args: parsed, collector, signal });
-              outText = r.output;
-              isError = Boolean(r.isError);
-              if (r.checkpointUpdate) params.onCheckpointCreated?.(r.checkpointUpdate);
-            }
-          } else if (c.name === "browser_automate") {
-            const action = String(parsed.action ?? "snapshot");
-            const isMut = action !== "snapshot" && action !== "close";
-            const risk = action === "evaluate" ? "command" : "write";
-            let allowed = true;
-            if (isMut && needsUserApproval(permissionMode, risk, undefined, approvedCategories)) {
-              if (params.requestApproval) {
-                const resApproval = await params.requestApproval({
-                  toolName: c.name,
-                  toolCallId: c.id,
-                  title: `[子智能体 ${spec.meta.label}] 浏览器操控 (${action})`,
-                  target: String(parsed.url ?? parsed.selector ?? action),
-                  preview: `浏览器自动化：${action}`,
-                  riskLevel: risk,
-                });
-                if (resApproval.decision === "approve_session") {
-                  approvedCategories?.add(risk);
-                } else if (resApproval.decision !== "approve_once") {
-                  allowed = false;
-                  outText = "人工拒绝或中止子智能体浏览器操控。";
-                  isError = true;
-                }
-              } else {
-                allowed = false;
-                outText = "当前上下文需要人工审批，已拦截子智能体浏览器操控。";
-                isError = true;
-              }
-            }
-            if (allowed) {
-              const r = await executeBrowserAutomateTool({ sessionId, workspaceRoot, args: parsed, signal });
-              outText = r.output;
-              isError = Boolean(r.isError);
-              if (!r.isError && r.screenshotPath && params.onArtifactPublished) {
-                params.onArtifactPublished({
-                  kind: "image",
-                  title: "子智能体浏览器截图",
-                  content: r.screenshotPath,
-                  meta: { filePath: r.screenshotPath },
-                });
-              }
-            }
-          } else if (c.name === "job_list") {
-            const jobs = jobManager.listJobs(parsed.allSessions ? undefined : sessionId);
-            outText = JSON.stringify(jobs, null, 2);
-          } else if (c.name === "job_output") {
-            const r = jobManager.getJobOutput(String(parsed.jobId ?? ""), Number(parsed.tailChars ?? 4000));
-            outText = r.output;
-            isError = !r.ok;
+            outText = "只读约束生效，不能执行 " + c.name + "，请把具体操作移交主会话的执行阶段。";
+          } else if (!allowedTools.some(t => t.name === c.name) || (spec.forcedReadOnly && !CHILD_READ_TOOLS.has(c.name))) {
+            outText = "当前任务未开放该工具：" + c.name;
+          } else if (loopCheck.blocked) {
+            outText = loopCheck.reason ?? "重复调用已拦截。";
           } else {
-            outText = `子智能体无权调用工具：${c.name}`;
-            isError = true;
+            const result = await params.executeTool(spec.record, { ...c, id }, spec.controller);
+            signal.throwIfAborted();
+            outText = result.output;
+            isError = Boolean(result.isError);
           }
-
+          entry.status = isError ? "error" : "completed";
+          if (isError) entry.detail = outText.slice(0, 220);
+          lastFailure = isError ? outText : "";
+          if (isMutatingToolCall(c.name, parsed)) {
+            const fileAction = canChangeFiles(c.name, parsed);
+            if (!isError && fileAction) changedFiles = true;
+            if (fileAction) blockedWrite = lastFailure;
+          }
+          emitRecord(spec.record);
           outText = subLoopGuard.recordAfterCall(c.name, c.argsJson, isError, outText);
           toolResults.push({
             id: c.id,
@@ -676,13 +445,25 @@ export async function executeDelegateSubagents(
         });
       }
 
-      spec.record.status = "completed";
-      spec.record.outputSummary = finalText || "子智能体已完成分析。";
+      signal.throwIfAborted();
+      lastFailure = blockedWrite || lastFailure;
+      if (!lastFailure && !changedFiles && needsFileChange(spec.title + "\n" + spec.prompt) &&
+          /(?:已(?:经|成功)?(?:写入|修改|移除|删除|清理|保存|创建|完成)|(?:删除|清理|写入|修改)(?:完成|成功))/u.test(finalText)) {
+        lastFailure = "没有与所述文件改动对应的成功操作，请先核对实际状态。";
+      }
+      const failed = !concluded || Boolean(lastFailure) || reportsMissingTools(finalText) ||
+        /(?:未能执行|无法执行|未由我执行)/u.test(finalText);
+      spec.record.status = failed ? "error" : "completed";
+      spec.record.outputSummary = [lastFailure ? "操作未成功：" + lastFailure.slice(0, 320) : "",
+        finalText || "子智能体未返回有效结论，请检查已执行操作后再继续。"].filter(Boolean).join("\n\n");
       spec.record.completedAt = Date.now();
       emitRecord(spec.record);
     } catch (error) {
       const aborted = signal.aborted || (error instanceof Error && error.name === "AbortError");
       spec.record.status = aborted ? "stopped" : "error";
+      spec.retryable = !aborted && !spec.record.toolCallCount;
+      const current = spec.record.toolResults?.at(-1);
+      if (current?.status === "running") current.status = "error";
       spec.record.outputSummary = aborted
         ? "子智能体运行已中断。"
         : error instanceof Error
@@ -694,30 +475,39 @@ export async function executeDelegateSubagents(
   };
 
   const runWithRetry = async (spec: (typeof taskSpecs)[number], priorSummaries: string[]) => {
-    await runSingleSubagent(spec, priorSummaries);
-    if (spec.record.status === "error" && !signal.aborted) {
-      spec.record.retried = true;
+    try {
       await runSingleSubagent(spec, priorSummaries);
+      if (spec.retryable && !spec.controller.signal.aborted) {
+        spec.record.retried = true;
+        await runSingleSubagent(spec, priorSummaries);
+      }
+    } finally {
+      params.childStops.delete(sessionId + ":" + spec.record.id);
     }
   };
 
-  if (effectiveConcurrency === 1) {
-    const collectedPrior: string[] = [];
-    for (const spec of taskSpecs) {
-      await runWithRetry(spec, requestedMode === "sequential" || requestedMode === "collaborative" ? collectedPrior : []);
-      if (spec.record.status === "completed" && spec.record.outputSummary) {
-        collectedPrior.push(`### ${spec.record.roleLabel}（${spec.record.title}）\n${spec.record.outputSummary}`);
+  try {
+    if (effectiveConcurrency === 1) {
+      const collectedPrior: string[] = [];
+      for (const spec of taskSpecs) {
+        await runWithRetry(spec, requestedMode === "sequential" || requestedMode === "collaborative" ? collectedPrior : []);
+        if (spec.record.status === "completed" && spec.record.outputSummary) {
+          collectedPrior.push(`### ${spec.record.roleLabel}（${spec.record.title}）\n${spec.record.outputSummary}`);
+        }
       }
+    } else {
+      let cursor = 0;
+      const workers = Array.from({ length: effectiveConcurrency }, async () => {
+        while (cursor < taskSpecs.length) {
+          const idx = cursor++;
+          await runWithRetry(taskSpecs[idx]!, []);
+        }
+      });
+      await Promise.all(workers);
     }
-  } else {
-    let cursor = 0;
-    const workers = Array.from({ length: effectiveConcurrency }, async () => {
-      while (cursor < taskSpecs.length) {
-        const idx = cursor++;
-        await runWithRetry(taskSpecs[idx]!, []);
-      }
-    });
-    await Promise.all(workers);
+  } finally {
+    signal.removeEventListener("abort", stopAll);
+    for (const spec of taskSpecs) params.childStops.delete(sessionId + ":" + spec.record.id);
   }
 
   const finalRecords = taskSpecs.map((s) => s.record);

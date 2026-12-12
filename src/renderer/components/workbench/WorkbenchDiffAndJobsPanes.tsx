@@ -25,6 +25,7 @@ const PLAN_APPROVAL_LABELS: Record<string, string> = {
   draft: "草稿方案",
   awaiting_approval: "待确认执行",
   approved: "正在执行",
+  incomplete: "未确认完成，请先核对执行记录",
   completed: "已落地完成",
 };
 

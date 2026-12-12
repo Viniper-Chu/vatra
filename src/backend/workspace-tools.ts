@@ -622,14 +622,16 @@ export async function executeWorkspaceTool(args: {
         return { output: `目录不存在：${displayRoot}`, isError: true };
       }
       const items: string[] = [];
+      let skipped = 0;
+      let truncated = false;
       const walk = (dir: string, depth: number) => {
         if (items.length >= 200 || depth > maxDepth) return;
         const entries = readdirSync(dir, { withFileTypes: true }).sort((a, b) =>
           a.name.localeCompare(b.name),
         );
         for (const ent of entries) {
-          if (items.length >= 200) break;
-          if (IGNORED_DIRS.has(ent.name) || ent.name === ".DS_Store") continue;
+          if (items.length >= 200) { truncated = true; break; }
+          if (IGNORED_DIRS.has(ent.name) || ent.name === ".DS_Store") { skipped++; continue; }
           const abs = join(dir, ent.name);
           const rel = target.insideWorkspace ? relative(realpathSync(workspaceRoot), abs) : abs;
           items.push(ent.isDirectory() ? `${rel}/` : rel);
@@ -640,7 +642,11 @@ export async function executeWorkspaceTool(args: {
       };
       walk(target.absPath, 1);
       return {
-        output: items.length ? items.join("\n") : "（空目录）",
+        output: [
+          items.length ? items.join("\n") : skipped ? "（无常规条目）" : "（空目录）",
+          skipped ? "（已过滤 " + skipped + " 项缓存或忽略条目，目录并非空目录）" : "",
+          truncated ? "（仅列出前 200 项，不能据此判定其他文件不存在）" : "",
+        ].filter(Boolean).join("\n"),
         meta: { filePath: displayRoot },
       };
     }
@@ -749,6 +755,7 @@ export async function executeWorkspaceTool(args: {
       const target = resolveWorkspaceTarget(workspaceRoot, rawPath);
       const displayPath = target.insideWorkspace ? target.relativePath : target.absPath;
       return await withWorkspaceWriteLock(target.absPath, async () => {
+        signal.throwIfAborted();
         const existedBefore = existsSync(target.absPath);
         let prevContent = "";
         if (existedBefore) {
@@ -798,6 +805,7 @@ export async function executeWorkspaceTool(args: {
       const target = resolveWorkspaceTarget(workspaceRoot, rawPath);
       const displayPath = target.insideWorkspace ? target.relativePath : target.absPath;
       return await withWorkspaceWriteLock(target.absPath, async () => {
+        signal.throwIfAborted();
         if (!existsSync(target.absPath)) {
           return { output: `文件不存在：${displayPath}`, isError: true };
         }

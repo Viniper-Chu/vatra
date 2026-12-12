@@ -629,6 +629,30 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
             {activeTab === "combos" ? (
               <section style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+                <div className="v-grouped-panel">
+                  <div className="v-grouped-row">
+                    <div>
+                      <div style={{ fontWeight: 500 }}>子智能体权限</div>
+                      <div className="v-child-setting-note">
+                        {settings.subagentAccess === "read_only"
+                          ? "新委派的任务仅可查阅。"
+                          : "执行时沿用主会话的工作区和审批规则。规划与问询阶段始终只读。"}
+                      </div>
+                    </div>
+                    <div className="v-segmented" role="group" aria-label="子智能体权限">
+                      {(["inherit", "read_only"] as const).map(mode => (
+                        <button
+                          type="button" key={mode} className="v-segmented-item"
+                          aria-pressed={settings.subagentAccess === mode}
+                          data-active={settings.subagentAccess === mode}
+                          onClick={() => void onUpdateSettings({ subagentAccess: mode })}
+                        >
+                          {mode === "inherit" ? "跟随主会话" : "只读"}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
                 <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
                   <div>
                     <div style={{ fontWeight: 500 }}>规划与执行自定义组合</div>

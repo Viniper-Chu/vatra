@@ -114,6 +114,7 @@ export const RPC_METHODS = [
   "sandbox.resolve",
   "chat.send",
   "chat.stop",
+  "chat.stopSubagent",
   "chat.enqueue",
   "chat.updateQueue",
   "chat.steer",
@@ -581,6 +582,10 @@ export interface VatraRpcMap {
       sessionId: string;
       assistantMessageId: string;
     };
+  };
+  "chat.stopSubagent": {
+    params: { sessionId: string; subagentId: string };
+    result: { stopped: boolean };
   };
   "chat.stop": {
     params: { sessionId: string };

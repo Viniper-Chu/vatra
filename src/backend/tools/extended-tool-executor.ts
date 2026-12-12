@@ -4,14 +4,13 @@ import type {
   ArtifactKind,
   ChatMessage,
   ExecutableToolName,
-  ToolCallRecord,
+  SubagentRunRecord,
   WorkbenchArtifact,
   WorkspaceCheckpoint,
 } from "../../shared/protocol";
 import { executeBrowserAutomateTool } from "../browser-automation";
 import type { TurnCheckpointCollector } from "../checkpoint-store";
 import { executeCodeIntelligenceTool } from "../code-intelligence";
-import { resolveLocalPolicy } from "../local-qwen-probe";
 import { executeMathDocManage } from "../math-doc-engine";
 import { executeMathGeneratePlot } from "../math-plot-engine";
 import { executeMathSympySolve } from "../math-solver";
@@ -24,9 +23,10 @@ import {
 } from "../runtime/quality-loops";
 import { BUILTIN_VATRA_APP_MCP_ID, isSessionMcpToolName } from "../session-mcp-defs";
 import { executeShuyanqiaoOcrRepair } from "../shuyanqiao-bridge";
-import { executeDelegateSubagents } from "../subagent-runner";
+import { executeDelegateSubagents, type DelegateSubagentsParams } from "../subagent-runner";
 import { executeWebFetch, executeWebSearch } from "../web-tools";
 import { isHardBlockedDestructiveCommand } from "../workspace-tools";
+import { desktopOperationIssue } from "./tool-policy";
 import { buildExtendedToolMetadata } from "./tool-metadata";
 import {
   mutatePatternTrace,
@@ -42,6 +42,8 @@ export async function executeExtendedToolCall(
     agentWorkspaceRoot: string;
     boundWorkspaceRoot: string | null;
     readOnlyWorkspace?: boolean;
+    subagent?: SubagentRunRecord;
+    executeChild: DelegateSubagentsParams["executeTool"];
     crossSessionDepth?: number;
     collector?: TurnCheckpointCollector;
     call: { id: string; name: ExecutableToolName; argsJson: string };
@@ -66,6 +68,10 @@ export async function executeExtendedToolCall(
   const parsedArgsRes = repairAndParseToolArgs(call.argsJson);
   const args = parsedArgsRes.value;
   const record = buildExtendedToolMetadata(call.name, args, call.argsJson, call.id);
+  if (opts.subagent) {
+    record.subagentId = opts.subagent.id;
+    record.title = "[" + opts.subagent.title + "] " + record.title;
+  }
   const isExternalMcp = call.name === "mcp_call_tool";
   const isJobMutating = call.name === "job_start" || call.name === "job_kill";
   const isCodeWrite = call.name === "code_intelligence" && String(args.action ?? "outline") === "multi_edit";
@@ -97,7 +103,18 @@ export async function executeExtendedToolCall(
     return { id: call.id, name: call.name, argsJson: call.argsJson, output: record.output, isError: true };
   }
 
-  if (isExternalMcp || isJobMutating || isCodeWrite || isBrowserWriteOrEval) {
+  const isDocumentWrite = record.riskLevel === "write" &&
+    ["math_doc_manage", "math_generate_plot", "office_document_tool", "shuyanqiao_ocr_repair"].includes(call.name);
+  const desktopIssue = isExternalMcp && desktopOperationIssue(args, host.delegation?.userGoal ?? "");
+  if (desktopIssue) {
+    record.status = "error";
+    record.output = desktopIssue;
+    record.isError = true;
+    record.endedAt = Date.now();
+    host.emit({ type: "tool.completed", sessionId, messageId: assistantMessage.id, toolCall: { ...record } });
+    return { id: call.id, name: call.name, argsJson: call.argsJson, output: desktopIssue, isError: true };
+  }
+  if (isExternalMcp || isJobMutating || isCodeWrite || isBrowserWriteOrEval || isDocumentWrite) {
     const jobCmd = call.name === "job_start" ? String(args.command ?? "") : undefined;
     if (jobCmd && isHardBlockedDestructiveCommand(jobCmd)) {
       record.status = "denied";
@@ -112,12 +129,12 @@ export async function executeExtendedToolCall(
       });
       return { id: call.id, name: call.name, argsJson: call.argsJson, output: record.output, isError: true };
     }
-    const approvalCat = isCodeWrite
+    const approvalCat = isCodeWrite || isDocumentWrite
       ? "write"
       : isBrowserWriteOrEval && browserAct !== "evaluate"
         ? "write"
         : "command";
-    const previewText = isJobMutating
+    const previewText = isDocumentWrite ? record.title + "\n" + (args.outputDir || args.outputPath || record.target || agentWorkspaceRoot) : isJobMutating
       ? call.name === "job_start"
         ? `启动后台进程：\n工作目录：${agentWorkspaceRoot}\n命令：${String(args.command ?? "")}`
         : `终止后台进程：${String(args.jobId ?? "")}`
@@ -134,7 +151,7 @@ export async function executeExtendedToolCall(
       commandText: jobCmd,
       approvalCategory: approvalCat,
       previewText,
-      denyMessage: isJobMutating
+      denyMessage: isDocumentWrite ? "用户拒绝生成或修改文档。" : isJobMutating
         ? "用户拒绝执行后台进程管理操作。"
         : isCodeWrite
           ? "用户拒绝批量代码修改。"
@@ -301,25 +318,9 @@ export async function executeExtendedToolCall(
       });
     }
   } else if (call.name === "delegate_subagents") {
-    const target = await host.resolveSessionExecutionTarget(sessionId);
-    const usePlanner = Boolean(readOnlyWorkspace && target.session.dualModelEnabled);
-    const subConn = usePlanner ? target.plannerConnection : target.connection;
-    const subApiKey = usePlanner ? target.plannerApiKey : target.apiKey;
-    const subModelId = usePlanner
-      ? target.session.plannerModelId
-      : target.session.dualModelEnabled
-        ? target.session.executorModelId
-        : target.session.modelId;
-    const subEffort = usePlanner
-      ? target.session.plannerReasoningEffort
-      : target.session.dualModelEnabled
-        ? target.session.executorReasoningEffort
-        : target.session.reasoningEffort;
-    const subApproved = host.sessionApprovedCategories.get(sessionId) ?? new Set<string>();
-    if (!host.sessionApprovedCategories.has(sessionId)) {
-      host.sessionApprovedCategories.set(sessionId, subApproved);
-    }
-
+    const parent = host.delegation;
+    if (!parent || opts.subagent) throw new Error("子任务缺少有效的主会话，无法委派。");
+    const currentMode = host.db.getSessionSummary(sessionId, host.runningSessionIds())?.permissionMode ?? "ask";
     const existingWaves = (assistantMessage.subagentRuns ?? []).reduce(
       (maxW, item) => Math.max(maxW, item.wave ?? 1),
       0,
@@ -328,75 +329,24 @@ export async function executeExtendedToolCall(
       sessionId,
       assistantMessageId: assistantMessage.id,
       parentToolCallId: call.id,
-      parentPhase: usePlanner ? "plan" : target.session.dualModelEnabled ? "execute" : "single",
-      permissionMode: target.session.permissionMode,
+      parentPhase: readOnlyWorkspace ? "plan" : parent.phase,
+      permissionMode: currentMode,
       readOnlyWorkspace,
       workspaceRoot: agentWorkspaceRoot,
-      boundWorkspaceRoot,
-      connection: subConn,
-      apiKey: subApiKey,
-      modelId: subModelId,
-      reasoningEffort: subEffort,
-      localPolicy: resolveLocalPolicy(subConn),
-      collector,
-      approvedCategories: subApproved,
+      connection: parent.connection,
+      apiKey: parent.apiKey,
+      modelId: parent.modelId,
+      reasoningEffort: parent.reasoningEffort,
+      localPolicy: parent.localPolicy,
+      tools: parent.tools ?? [],
+      systemPrompt: parent.extraSystemPrompt,
+      executeTool: opts.executeChild,
+      childStops: host.childStops,
       signal: controller.signal,
       db: host.db,
-      jobManager: host.jobs,
       args,
       waveNumber: existingWaves + 1,
       existingRecords: assistantMessage.subagentRuns ?? [],
-      requestApproval: async (reqOpts) => {
-        const subRec: ToolCallRecord = {
-          id: reqOpts.toolCallId,
-          name: reqOpts.toolName as ExecutableToolName,
-          argsJson: "{}",
-          title: reqOpts.title,
-          target: reqOpts.target,
-          riskLevel: reqOpts.riskLevel,
-          status: "awaiting_approval",
-          startedAt: Date.now(),
-        };
-        assistantMessage.toolCalls.push(subRec);
-        host.emit({
-          type: "tool.started",
-          sessionId,
-          messageId: assistantMessage.id,
-          toolCall: { ...subRec },
-        });
-        maybeFlush(true);
-        const resApproval = await host.waitForUserApproval(
-          sessionId,
-          assistantMessage.id,
-          subRec,
-          reqOpts.preview,
-          controller.signal,
-        );
-        mutatePatternTrace(host, assistantMessage, sessionId, (tr) => {
-          const list = [...(tr.hitlDecisions ?? [])];
-          list.push({
-            id: subRec.id,
-            toolName: subRec.name,
-            title: subRec.title,
-            decision: resApproval.decision,
-            ...(resApproval.feedback ? { feedback: resApproval.feedback } : {}),
-            decidedAt: Date.now(),
-          });
-          tr.hitlDecisions = list;
-        });
-        subRec.status =
-          resApproval.decision === "deny" || resApproval.decision === "timeout" || resApproval.decision === "revise"
-            ? "denied"
-            : "completed";
-        subRec.endedAt = Date.now();
-        host.emit({
-          type: "tool.completed",
-          sessionId,
-          messageId: assistantMessage.id,
-          toolCall: { ...subRec },
-        });
-        return resApproval;
-      },
       onSubagentUpdated: (sub) => {
         const list = assistantMessage.subagentRuns ? [...assistantMessage.subagentRuns] : [];
         const idx = list.findIndex((x) => x.id === sub.id);
@@ -414,15 +364,6 @@ export async function executeExtendedToolCall(
       onMultiAgentUpdated: (collab) => {
         mutatePatternTrace(host, assistantMessage, sessionId, (tr) => {
           tr.multiAgent = collab;
-        });
-      },
-      onArtifactPublished: (art) => pushArtifactToWorkbench(art),
-      onCheckpointCreated: (cp) => {
-        host.emit({
-          type: cp.isNew ? "checkpoint.created" : "checkpoint.updated",
-          sessionId,
-          messageId: assistantMessage.id,
-          checkpoint: cp.checkpoint,
         });
       },
     });
@@ -512,7 +453,7 @@ export async function executeExtendedToolCall(
         args.arguments && typeof args.arguments === "object" && !Array.isArray(args.arguments)
           ? (args.arguments as Record<string, unknown>)
           : {};
-      execRes = await host.executeSessionMcp({
+      execRes = opts.subagent ? { output: "子智能体不得通过 MCP 操控其他会话。", isError: true } : await host.executeSessionMcp({
         callerSessionId: sessionId,
         crossSessionDepth,
         toolName,
