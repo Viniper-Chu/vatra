@@ -26,7 +26,7 @@ export function createMemorySecretStore(initial?: Record<string, string>): Secre
 
 function sanitizeIdentifier(value: string): string {
   const cleaned = value.replace(/[^A-Za-z0-9._-]/gu, "_");
-  if (!cleaned) throw new Error("无效的钥匙串凭据标识。");
+  if (!cleaned || cleaned !== value) throw new Error("无效的钥匙串凭据标识。");
   return cleaned;
 }
 
@@ -51,8 +51,9 @@ export function createMacKeychainStore(serviceName = "app.vatra.credentials"): S
       ]);
       const value = stdout.replace(/\r?\n$/u, "");
       return value || undefined;
-    } catch {
-      return undefined;
+    } catch (error) {
+      if ((error as { code?: number }).code === 44) return undefined;
+      throw new Error("钥匙串访问失败，请检查 macOS 授权。");
     }
   };
   return {
@@ -72,14 +73,13 @@ export function createMacKeychainStore(serviceName = "app.vatra.credentials"): S
       const command = `add-generic-password -U -s ${safeService} -a ${account} -w ${escapeInteractiveArg(trimmed)}\n`;
       await new Promise<void>((resolve, reject) => {
         const child = spawn("/usr/bin/security", ["-i"], { stdio: ["pipe", "pipe", "pipe"] });
-        let stderr = "";
-        child.stderr.on("data", (chunk) => {
-          stderr += String(chunk);
-        });
+        child.stdout.resume();
+        child.stderr.resume();
+        child.stdin.on("error", reject);
         child.on("error", reject);
         child.on("close", (code) => {
           if (code === 0) resolve();
-          else reject(new Error(stderr.trim() || `macOS 钥匙串写入失败（退出码 ${code ?? "unknown"}）。`));
+          else reject(new Error(`macOS 钥匙串写入失败（退出码 ${code ?? "unknown"}）。`));
         });
         child.stdin.end(command);
       });
@@ -95,8 +95,8 @@ export function createMacKeychainStore(serviceName = "app.vatra.credentials"): S
           "-a",
           account,
         ]);
-      } catch {
-        // 条目本不存在时视为已清理
+      } catch (error) {
+        if ((error as { code?: number }).code !== 44) throw new Error("无法清除钥匙串中的密钥。");
       }
     },
   };

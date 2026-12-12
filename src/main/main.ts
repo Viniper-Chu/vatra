@@ -12,6 +12,8 @@ interface BackendConnectionInfo {
 }
 
 let mainWindow: BrowserWindow | null = null;
+let backgroundedOnce = false;
+let quitting = false;
 let backendProc: ChildProcess | null = null;
 let backendInfo: BackendConnectionInfo | null = null;
 let powerSaveBlockerId: number | null = null;
@@ -253,6 +255,15 @@ async function createMainWindow(): Promise<void> {
     }
   });
 
+  mainWindow.on("close", (event) => {
+    if (process.platform !== "darwin" || quitting || !mainWindow) return;
+    if (!backgroundedOnce) {
+      event.preventDefault();
+      backgroundedOnce = true;
+      mainWindow.hide();
+    }
+  });
+
   mainWindow.on("closed", () => {
     for (const subId of [...streamRequests.keys()]) {
       closeBackendStream(subId);
@@ -393,6 +404,7 @@ if (!singleLock) {
   app.on("second-instance", () => {
     if (mainWindow) {
       if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.show();
       mainWindow.focus();
     }
   });
@@ -415,17 +427,20 @@ if (!singleLock) {
     app.on("activate", () => {
       if (BrowserWindow.getAllWindows().length === 0) {
         void createMainWindow();
+      } else if (mainWindow && !mainWindow.isVisible()) {
+        mainWindow.show();
       }
     });
   });
 
   app.on("window-all-closed", () => {
-    if (process.platform !== "darwin") {
+    if (!quitting && (process.platform !== "darwin" || backgroundedOnce)) {
       app.quit();
     }
   });
 
   app.on("before-quit", () => {
+    quitting = true;
     if (powerSaveBlockerId !== null && powerSaveBlocker.isStarted(powerSaveBlockerId)) {
       powerSaveBlocker.stop(powerSaveBlockerId);
       powerSaveBlockerId = null;

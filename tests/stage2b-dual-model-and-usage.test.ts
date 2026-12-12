@@ -304,7 +304,7 @@ test("1. 阶段 2 到阶段 2B SQLite 无损迁移与历史 Token 账本回填",
     const session = migrated.getSessionSummary("s_old", new Set())!;
     assert.equal(session.dualModelEnabled, false);
     assert.equal(session.plannerConnectionId, "c_old");
-    assert.equal(session.executorModelId, "deepseek-chat");
+    assert.equal(session.executorModelId, "deepseek-flash");
 
     const analytics = migrated.queryUsageAnalytics("7d");
     assert.equal(analytics.totals.requests, 1);
@@ -602,4 +602,159 @@ test("4. 自定义规划执行组合、自动化规则、外观字号与技能�
   const boot = await dispatchRpc(ctx, "bootstrap.load", {});
   assert.ok(Array.isArray(boot.modelCombos));
   assert.ok(Array.isArray(boot.automations));
+});
+
+test("3. 混合双模型自定义组合（本机免密钥规划 + 云端密钥执行）严格隔离 API Key", async () => {
+  const localAuthHeaders: string[] = [];
+  const cloudAuthHeaders: string[] = [];
+
+  const isolationServer = http.createServer(async (req, res) => {
+    const url = new URL(req.url || "/", "http://127.0.0.1");
+    const auth = String(req.headers.authorization ?? "");
+    const chunks: Buffer[] = [];
+    for await (const c of req) chunks.push(c as Buffer);
+    const bodyStr = Buffer.concat(chunks).toString("utf8");
+
+    if (url.pathname.startsWith("/local/")) {
+      localAuthHeaders.push(auth);
+      if (auth !== "Bearer local-qwen-only") {
+        res.writeHead(401, { "Content-Type": "application/json" });
+        res.end(
+          JSON.stringify({
+            error: {
+              message: "invalid or missing API key",
+              type: "invalid_request_error",
+              code: "authentication_error",
+            },
+          }),
+        );
+        return;
+      }
+      if (req.method === "GET" && url.pathname.endsWith("/models")) {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ data: [{ id: "qwen4-local-iso" }] }));
+        return;
+      }
+      if (req.method === "POST" && url.pathname.endsWith("/chat/completions")) {
+        res.writeHead(200, { "Content-Type": "text/event-stream" });
+        res.write(
+          `data: ${JSON.stringify({
+            choices: [
+              {
+                delta: {
+                  reasoning_content: "本机只读规划就绪。",
+                  tool_calls: [
+                    {
+                      index: 0,
+                      id: "iso_exit_plan",
+                      type: "function",
+                      function: {
+                        name: "exit_plan_mode",
+                        arguments: JSON.stringify({ plan: "1. 交由云端模型直接解答" }),
+                      },
+                    },
+                  ],
+                },
+              },
+            ],
+            usage: { prompt_tokens: 40, completion_tokens: 16 },
+          })}\n\n`,
+        );
+        res.write("data: [DONE]\n\n");
+        res.end();
+        return;
+      }
+    }
+
+    if (url.pathname.startsWith("/cloud/")) {
+      cloudAuthHeaders.push(auth);
+      if (auth !== "Bearer sk-cloud-exec-only") {
+        res.writeHead(401, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: { message: "invalid cloud api key" } }));
+        return;
+      }
+      if (req.method === "GET" && url.pathname.endsWith("/models")) {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ data: [{ id: "deepseek-flash" }] }));
+        return;
+      }
+      if (req.method === "POST" && url.pathname.endsWith("/chat/completions")) {
+        const parsed = JSON.parse(bodyStr || "{}") as Record<string, unknown>;
+        assert.equal(parsed.model, "deepseek-flash");
+        res.writeHead(200, { "Content-Type": "text/event-stream" });
+        res.write(
+          `data: ${JSON.stringify({
+            choices: [{ delta: { reasoning_content: "云端确认无误。", content: "混合双模密钥隔离完成。" } }],
+            usage: { prompt_tokens: 55, completion_tokens: 14 },
+          })}\n\n`,
+        );
+        res.write("data: [DONE]\n\n");
+        res.end();
+        return;
+      }
+    }
+
+    res.writeHead(404).end();
+  });
+
+  await new Promise<void>((resolve) => isolationServer.listen(0, "127.0.0.1", () => resolve()));
+  const isoPort = (isolationServer.address() as { port: number }).port;
+
+  try {
+    const ctx = { db: backend.db, secrets, runs: backend.runs };
+    const localPlanRes = await dispatchRpc(ctx, "connections.save", {
+      name: "本机无Key规划",
+      presetId: "local-qwen4",
+      protocol: "openai-chat",
+      baseUrl: `http://127.0.0.1:${isoPort}/local/v1`,
+      models: [{ id: "qwen4-local-iso", label: "Qwen4 Local", supportedEfforts: ["off", "low", "high", "xhigh"] }],
+      defaultModelId: "qwen4-local-iso",
+      requiresApiKey: false,
+      enabled: true,
+    });
+    const cloudExecRes = await dispatchRpc(ctx, "connections.save", {
+      name: "云端有Key执行",
+      presetId: "deepseek",
+      protocol: "openai-chat",
+      baseUrl: `http://127.0.0.1:${isoPort}/cloud/v1`,
+      models: [{ id: "deepseek-flash", label: "DeepSeek Flash", supportedEfforts: ["off", "low", "high", "max"] }],
+      defaultModelId: "deepseek-flash",
+      requiresApiKey: true,
+      enabled: true,
+      apiKey: "sk-cloud-exec-only",
+    });
+
+    const comboRes = await dispatchRpc(ctx, "combos.save", {
+      name: "本地规划+云端执行隔离测试",
+      plannerConnectionId: localPlanRes.connection.id,
+      plannerModelId: "qwen4-local-iso",
+      plannerEffort: "xhigh",
+      executorConnectionId: cloudExecRes.connection.id,
+      executorModelId: "deepseek-flash",
+      executorEffort: "max",
+    });
+
+    const sess = await dispatchRpc(ctx, "sessions.create", {
+      comboId: comboRes.combo.id,
+      dualModelEnabled: true,
+      permissionMode: "ask",
+    });
+
+    const events: ChatStreamEvent[] = [];
+    const terminal = await waitRunEnd(sess.summary.id, events, () =>
+      dispatchRpc(ctx, "chat.send", {
+        sessionId: sess.summary.id,
+        content: "请简单测试混合双模协同是否成功",
+      }),
+    );
+
+    assert.equal(terminal.type, "run.completed");
+    assert.ok(localAuthHeaders.length >= 1);
+    assert.ok(localAuthHeaders.every((h) => h === "Bearer local-qwen-only"));
+    assert.ok(cloudAuthHeaders.length >= 1);
+    assert.ok(cloudAuthHeaders.every((h) => h === "Bearer sk-cloud-exec-only"));
+    assert.ok(terminal.type === "run.completed" && terminal.message.content.includes("混合双模密钥隔离完成"));
+  } finally {
+    await new Promise<void>((resolve) => isolationServer.close(() => resolve()));
+  }
 });

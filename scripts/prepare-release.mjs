@@ -46,7 +46,7 @@ const protocolSrc = existsSync(join(rootDir, "src", "shared", "protocol", "domai
   ? readFileSync(join(rootDir, "src", "shared", "protocol", "domain-types.ts"), "utf8")
   : readFileSync(join(rootDir, "src", "shared", "protocol.ts"), "utf8");
 const verMatch = /VATRA_APP_VERSION\s*=\s*"([^"]+)"/u.exec(protocolSrc);
-const expectedVersion = "0.0.5";
+const expectedVersion = "0.0.6";
 
 if (String(pkg.version) !== expectedVersion || !verMatch || verMatch[1] !== expectedVersion) {
   throw new Error(
@@ -111,10 +111,10 @@ runOrThrow("/usr/bin/ditto", ["-c", "-k", "--keepParent", manifest.appPath, zipP
 const releaseNotes = [
   `# Vatra v${expectedVersion}`,
   "",
-  "- **DSH（DeepSeek）式公开限高滚动思考窗与性能修复**：思考过程默认不隐藏，直接展示在 `max-height: 156px` 的滚轮自滚动面板内（超长历史分段 Memo 缓存、智能跟滚不抢滚动条）；并将流式计时器下沉至 `LiveClockTicker` 独立 `1000ms` 叶子组件，消除主流程每 120ms 全树重渲染导致的高 CPU 卡顿。",
-  "- **Antigravity + Claude Code 可收缩前置规划卡与过程结构**：将分步规划卡上移至思考框与执行动作流之间、支持一键折叠为单行进度胶囊（含进度条与当前活动步骤），自动换行显示完整标题并过滤冗余相邻步骤 `前置` 依赖标签。",
-  "- **直观语义色彩与响应式防重叠布局**：新增运行态暖红呼吸抬头（`.v-live-run-header`）、纵向语义圆点（`.v-stream-lead-dot`）、可点击亮蓝指示（`--link-blue`）与绿红代码变更 `+/-` 胶囊（`.v-diff-add` / `.v-diff-del`）；对话区域引入 CSS `@container chat-stage` 容器查询，将轮次导航圆点移至右侧留白并在窄窗口/分栏下自动隐藏，修复悬浮气泡遮挡及顶栏/输入栏按钮挤压问题。",
-  "- **长程执行前缀稳态批压缩与 Qwen4 工具自愈**：新增 `compactContinuationSegmentsBatch` 迟滞水位批压缩，守护 KV 缓存前缀命中并保护原始轨迹零篡改；扩展含列表项长过渡文本、单思考空输出、`in_progress` 未收口续推与 Qwen4 `<function=><parameter=>` 原生 XML 工具兜底及半截 `<tool_call>` 截断自愈。",
+  "- 修复本机规划与云端执行的密钥串用。更换接口时保护已存密钥，新增 DeepSeek 鉴权诊断。",
+  "- 统一流式与完成后的正文字体。思考和过程说明可折叠，执行规划跟随对话，网页查阅可逐次展开来源。",
+  "- 增加备用搜索渠道，区分验证页、解析失败与无结果。优化数学试卷的分阶段执行、题量分值和师生版检查。",
+  "- 设置新增四种输出语言风格，修复窄窗挤压、选字误关闭，移除更新演示。首次关闭窗口转入后台，重新打开后再次关窗退出。",
   "",
   "### 安装说明（Apple Silicon macOS）",
   `下载 \`${zipName}\` 解压后将 \`Vatra.app\` 拖入 \`/Applications\` 即可使用；支持本机 \`Qwen4 35B A3B\`（\`127.0.0.1:18080\`）及 DeepSeek / OpenAI / Anthropic / Gemini / 火山方舟。`,

@@ -58,74 +58,116 @@ function htmlToPlainText(html: string): string {
 const WEB_FETCH_MAX_BYTES = 2 * 1024 * 1024;
 const WEB_FETCH_MAX_REDIRECTS = 4;
 
+
+interface SearchHit { title: string; url: string; snippet: string }
+
+function attribute(tag: string, name: string): string {
+  const match = new RegExp("\\s" + name + "\\s*=\\s*([\"'])(.*?)\\1", "iu").exec(tag);
+  return decodeHtmlEntities(match?.[2] ?? "").trim();
+}
+
+export function parseSearchHits(html: string, limit: number): SearchHit[] {
+  const hits = new Map<string, SearchHit>();
+  const text = (input: string) => htmlToPlainText(input).replace(/\s+/gu, " ").trim();
+  // Bind each snippet to its own result even if a neighbouring item has no snippet.
+  const anchors = [...html.matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a>/giu)]
+    .filter((m) => /\b(?:result__a|result-link)\b/u.test(attribute(" " + m[1], "class")) ||
+      (attribute(" " + m[1], "data-mdurl") && /<h3\b[^>]*\bres-title\b[^>]*>\s*$/iu.test(html.slice(Math.max(0, m.index! - 320), m.index))));
+  for (let i = 0; i < anchors.length && hits.size < limit; i++) {
+    const a = anchors[i]!;
+    const attrs = " " + a[1];
+    const raw = attribute(attrs, "data-mdurl") || attribute(attrs, "href");
+    if (!raw || !/^(?:https?:\/\/|\/\/|\/l\/)/iu.test(raw)) continue;
+    let url: URL;
+    try {
+      url = new URL(raw, "https://duckduckgo.com");
+      if (/(^|\.)duckduckgo\.com$/u.test(url.hostname) && url.pathname === "/l/") {
+        url = new URL(url.searchParams.get("uddg") ?? "");
+      }
+    } catch { continue; }
+    if (isBlockedPrivateUrl(url) || url.username || url.password || url.href.length > 2048) continue;
+    const title = text(a[2]!).slice(0, 220);
+    const tail = html.slice(a.index!, Math.min(anchors[i + 1]?.index ?? html.length, a.index! + 6500));
+    const rawSnippet = /<(a|span|div|td|p)\b[^>]*(?:result__snippet|result-snippet|data-result-summary|res-desc)[^>]*>([\s\S]*?)<\/\1>/iu.exec(tail)?.[2];
+    if (title && !hits.has(url.href)) {
+      hits.set(url.href, { title, url: url.href, snippet: text(rawSnippet ?? "").slice(0, 400) });
+    }
+  }
+  return [...hits.values()];
+}
+
+async function readBoundedResponse(res: Response): Promise<string> {
+  if (Number(res.headers.get("content-length")) > WEB_FETCH_MAX_BYTES) {
+    await res.body?.cancel();
+    throw new Error("页面体积超过 2 MB 上限");
+  }
+  const reader = res.body?.getReader();
+  if (!reader) return "";
+  const chunks: Uint8Array[] = [];
+  let length = 0;
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    length += value.byteLength;
+    if (length > WEB_FETCH_MAX_BYTES) {
+      await reader.cancel();
+      throw new Error("页面响应流超过 2 MB 上限");
+    }
+    chunks.push(value);
+  }
+  return Buffer.concat(chunks).toString("utf8");
+}
+
+function isChallengePage(html: string): boolean {
+  return /anomaly-modal|id=["']challenge-form|<title>[^<]*(?:验证码|安全验证|验证您的身份|Just a moment|Access denied|Robot Check)/iu.test(html);
+}
+
 export async function executeWebSearch(
   args: Record<string, unknown>,
   signal: AbortSignal,
 ): Promise<{ output: string; isError?: boolean }> {
-  const query = String(args.query ?? "").trim();
-  if (!query) {
-    return { output: "搜索关键词 query 不能为空。", isError: true };
-  }
-  const maxResults = Math.min(12, Math.max(1, Number(args.maxResults ?? 6) || 6));
-  const timerCtrl = new AbortController();
-  const onAbort = () => timerCtrl.abort();
-  signal.addEventListener("abort", onAbort, { once: true });
-  const timeout = setTimeout(() => timerCtrl.abort(), 12000);
-
-  try {
-    const url = `https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}`;
-    const res = await fetch(url, {
-      headers: {
-        "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/126.0 Safari/537.36",
-        Accept: "text/html,application/xhtml+xml",
-      },
-      signal: timerCtrl.signal,
-    });
-    if (!res.ok) {
-      return { output: `联网搜索请求失败（HTTP ${res.status}）。`, isError: true };
-    }
-    const html = await res.text();
-    const hits: Array<{ title: string; url: string; snippet: string }> = [];
-    const anchorRe = /<a[^>]*class="[^"]*result__a[^"]*"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/giu;
-    const snippetRe = /<a[^>]*class="[^"]*result__snippet[^"]*"[^>]*>([\s\S]*?)<\/a>|<div[^>]*class="[^"]*result__snippet[^"]*"[^>]*>([\s\S]*?)<\/div>/giu;
-
-    const anchors = [...html.matchAll(anchorRe)];
-    const snippets = [...html.matchAll(snippetRe)];
-
-    for (let i = 0; i < Math.min(maxResults, anchors.length); i++) {
-      let href = decodeHtmlEntities(anchors[i][1] ?? "");
-      try {
-        if (href.startsWith("//")) href = `https:${href}`;
-        const parsed = new URL(href, "https://duckduckgo.com");
-        const uddg = parsed.searchParams.get("uddg");
-        if (uddg) href = uddg;
-      } catch {
-        // keep raw href
+  const query = String(args.query ?? "").trim().replace(/\s+/gu, " ");
+  if (!query) return { output: "搜索关键词 query 不能为空。", isError: true };
+  const limit = Math.min(12, Math.max(1, Math.floor(Number(args.maxResults) || 6)));
+  const reasons: string[] = [];
+  const deadline = AbortSignal.timeout(16000);
+  const attempts = [
+    ["DuckDuckGo", "https://html.duckduckgo.com/html/?q="],
+    ["360 搜索", "https://www.so.com/s?q="],
+  ] as const;
+  for (const [engine, base] of attempts) {
+    if (signal.aborted || deadline.aborted) break;
+    try {
+      const res = await fetch(base + encodeURIComponent(query), {
+        headers: {
+          "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/126.0 Safari/537.36",
+          Accept: "text/html,application/xhtml+xml",
+        },
+        redirect: "error",
+        signal: AbortSignal.any([signal, deadline, AbortSignal.timeout(7800)]),
+      });
+      if (res.status !== 200) {
+        await res.body?.cancel();
+        reasons.push(engine + (res.status === 202 ? " 要求验证" : " HTTP " + res.status));
+        continue;
       }
-      const title = htmlToPlainText(anchors[i][2] ?? "");
-      const rawSnip = snippets[i]?.[1] ?? snippets[i]?.[2] ?? "";
-      const snippet = htmlToPlainText(rawSnip);
-      if (title && href) {
-        hits.push({ title, url: href, snippet });
+      const html = await readBoundedResponse(res);
+      const hits = parseSearchHits(html, limit);
+      if (hits.length) {
+        return { output: hits.map((h, i) => (i + 1) + ". **" + h.title + "**\n   链接：" + h.url +
+          (h.snippet ? "\n   摘要：" + h.snippet : "")).join("\n\n") + "\n\n检索渠道：" + engine };
       }
+      const empty = /no-results__message|No results found for|没有找到相关|未找到相关/iu.test(html);
+      reasons.push(engine + (isChallengePage(html) ? " 要求验证" : empty ? " 无匹配结果" : " 页面未能解析"));
+    } catch (error) {
+      reasons.push(engine + (error instanceof Error && error.name === "TimeoutError" ? " 超时" : " 连接失败"));
     }
-
-    if (hits.length === 0) {
-      return { output: `未检出「${query}」的公开搜索结果（可换用英文关键词或直接指定 URL 调用 web_fetch）。` };
-    }
-    const formatted = hits
-      .map((h, idx) => `${idx + 1}. **${h.title}**\n   链接：${h.url}${h.snippet ? `\n   摘要：${h.snippet}` : ""}`)
-      .join("\n\n");
-    return { output: formatted };
-  } catch (err) {
-    return {
-      output: `联网搜索异常：${err instanceof Error ? err.message : String(err)}`,
-      isError: true,
-    };
-  } finally {
-    clearTimeout(timeout);
-    signal.removeEventListener("abort", onAbort);
   }
+  return {
+    isError: true,
+    output: signal.aborted ? "搜索已取消。" :
+      "搜索未取得可用来源（" + reasons.join("，") + "）。请改用少量核心关键词或读取已知来源，不能据此判定资料不存在。",
+  };
 }
 
 export async function executeWebFetch(
@@ -148,6 +190,7 @@ export async function executeWebFetch(
 
   const maxChars = Math.min(48000, Math.max(1000, Number(args.maxChars ?? 18000) || 18000));
   const timerCtrl = new AbortController();
+  if (signal.aborted) timerCtrl.abort();
   const onAbort = () => timerCtrl.abort();
   signal.addEventListener("abort", onAbort, { once: true });
   const timeout = setTimeout(() => timerCtrl.abort(), 15000);
@@ -187,33 +230,13 @@ export async function executeWebFetch(
     if (!res || !res.ok) {
       return { output: `抓取页面失败（HTTP ${res?.status ?? "unknown"}）：${currentUrl.toString()}`, isError: true };
     }
-    const contentLenHeader = Number(res.headers.get("content-length") ?? "0");
-    if (Number.isFinite(contentLenHeader) && contentLenHeader > WEB_FETCH_MAX_BYTES) {
-      return { output: `页面体积超过 2 MB 上限（${contentLenHeader} 字节），已拒绝抓取。`, isError: true };
-    }
-    const reader = res.body?.getReader();
-    let raw = "";
-    if (reader) {
-      const chunks: Buffer[] = [];
-      let total = 0;
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        if (value) {
-          total += value.byteLength;
-          if (total > WEB_FETCH_MAX_BYTES) {
-            await reader.cancel();
-            return { output: "页面响应流超过 2 MB 上限，已中止读取。", isError: true };
-          }
-          chunks.push(Buffer.from(value));
-        }
-      }
-      raw = Buffer.concat(chunks).toString("utf8");
-    } else {
-      raw = await res.text();
+    const raw = await readBoundedResponse(res);
+    if (res.status === 202 || isChallengePage(raw)) {
+      return { output: "网站要求验证或尚未返回正文，请改用其他公开来源。", isError: true };
     }
     const ct = (res.headers.get("content-type") ?? "").toLowerCase();
     const text = ct.includes("html") ? htmlToPlainText(raw) : raw.trim();
+    if (!text) return { output: "页面正文为空。", isError: true };
     const truncated = text.length > maxChars ? `${text.slice(0, maxChars)}\n\n...(正文已截断，总长 ${text.length} 字符)` : text;
     return {
       output: truncated || "（页面正文为空）",

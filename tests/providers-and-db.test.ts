@@ -159,13 +159,42 @@ test("三大协议、钥匙串隔离、思考分段计时、中断停止与持�
     presetId: "deepseek",
     protocol: "openai-chat",
     baseUrl: `http://127.0.0.1:${mockPort}/openai/v1`,
-    models: [{ id: "deepseek-chat", label: "DeepSeek Chat", supportedEfforts: ["off", "low", "high", "max"] }],
-    defaultModelId: "deepseek-chat",
+    models: [{ id: "deepseek-flash", label: "DeepSeek V4.1 Flash", supportedEfforts: ["off", "low", "high", "max"] }],
+    defaultModelId: "deepseek-flash",
     requiresApiKey: true,
     apiKey: "sk-openai-test",
   });
   assert.equal(openaiSaved.connection.hasApiKey, true);
   assert.equal(JSON.stringify(openaiSaved.connection).includes("sk-openai-test"), false);
+
+  await assert.rejects(
+    () =>
+      dispatchRpc({ db: backend.db, secrets, runs: backend.runs }, "connections.save", {
+        name: "非法 DeepSeek Chat",
+        presetId: "deepseek",
+        protocol: "openai-chat",
+        baseUrl: `http://127.0.0.1:${mockPort}/openai/v1`,
+        models: [{ id: "deepseek-chat", label: "DeepSeek Chat", supportedEfforts: ["off", "high"] }],
+        defaultModelId: "deepseek-chat",
+        requiresApiKey: true,
+        apiKey: "sk-openai-test",
+      }),
+    /Agent 模式/u,
+  );
+  await assert.rejects(
+    () =>
+      dispatchRpc({ db: backend.db, secrets, runs: backend.runs }, "connections.save", {
+        name: "非法 DeepSeek Reasoner",
+        presetId: "deepseek",
+        protocol: "openai-chat",
+        baseUrl: "https://api.deepseek.com",
+        models: [{ id: "deepseek-reasoner", label: "DeepSeek Reasoner", supportedEfforts: ["high"] }],
+        defaultModelId: "deepseek-reasoner",
+        requiresApiKey: true,
+        apiKey: "sk-openai-test",
+      }),
+    /Agent 模式/u,
+  );
 
   const claudeSaved = await dispatchRpc({ db: backend.db, secrets, runs: backend.runs }, "connections.save", {
     name: "测试 Claude",
@@ -197,7 +226,7 @@ test("三大协议、钥匙串隔离、思考分段计时、中断停止与持�
   // 2. 创建会话并用 OpenAI 协议流式问答（验证首句自动重命名 + 思考分段独立定格 + usage）
   const created = await dispatchRpc({ db: backend.db, secrets, runs: backend.runs }, "sessions.create", {
     connectionId: openaiSaved.connection.id,
-    modelId: "deepseek-chat",
+    modelId: "deepseek-flash",
     reasoningEffort: "high",
   });
   const sid = created.summary.id;
@@ -255,7 +284,7 @@ test("三大协议、钥匙串隔离、思考分段计时、中断停止与持�
   await dispatchRpc({ db: backend.db, secrets, runs: backend.runs }, "sessions.updateModel", {
     sessionId: sid,
     connectionId: openaiSaved.connection.id,
-    modelId: "deepseek-chat",
+    modelId: "deepseek-flash",
     reasoningEffort: "high",
   });
   const stopEvents = await waitForTerminalEvent(sid, async () => {

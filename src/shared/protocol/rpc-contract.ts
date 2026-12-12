@@ -763,7 +763,7 @@ export interface VatraRpcMap {
     result: { deletedId: string; automationRuns: AutomationRunItem[] };
   };
   "app.checkUpdate": {
-    params: { simulateVersion?: string; apiBaseUrl?: string };
+    params: { apiBaseUrl?: string };
     result: AppUpdateCheckResult;
   };
   "app.installUpdate": {

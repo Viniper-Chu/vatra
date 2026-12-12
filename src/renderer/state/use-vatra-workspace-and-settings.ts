@@ -47,7 +47,6 @@ export interface UseVatraWorkspaceAndSettingsParams {
   setUpdateInfo: React.Dispatch<React.SetStateAction<AppUpdateCheckResult | null>>;
   setUpdateChecking: React.Dispatch<React.SetStateAction<boolean>>;
   setUpdateModalOpen: React.Dispatch<React.SetStateAction<boolean>>;
-  setUpdateRehearsal: React.Dispatch<React.SetStateAction<boolean>>;
   initialUpdateCheckedRef: React.MutableRefObject<boolean>;
 }
 
@@ -79,7 +78,6 @@ export function useVatraWorkspaceAndSettings({
   setUpdateInfo,
   setUpdateChecking,
   setUpdateModalOpen,
-  setUpdateRehearsal,
   initialUpdateCheckedRef,
 }: UseVatraWorkspaceAndSettingsParams) {
   const handleToggleSidebar = async () => {
@@ -144,14 +142,11 @@ export function useVatraWorkspaceAndSettings({
   };
 
   const handleCheckUpdate = useCallback(
-    async (opts?: { simulateVersion?: string; openModal?: boolean }) => {
+    async (opts?: { openModal?: boolean }) => {
       setUpdateChecking(true);
       try {
-        const res = await callRpc("app.checkUpdate", {
-          ...(opts?.simulateVersion ? { simulateVersion: opts.simulateVersion } : {}),
-        });
+        const res = await callRpc("app.checkUpdate", {});
         setUpdateInfo(res);
-        setUpdateRehearsal(Boolean(res.simulated));
         if (opts?.openModal) {
           setUpdateModalOpen(true);
         }

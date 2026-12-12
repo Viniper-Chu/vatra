@@ -1,5 +1,10 @@
 import type { DatabaseSync } from "node:sqlite";
-import { VENDOR_PRESETS } from "../../shared/model-presets";
+import {
+  isDisallowedDeepSeekAgentModel,
+  isOfficialDeepSeekUrl,
+  type ModelDescriptor,
+  VENDOR_PRESETS,
+} from "../../shared/model-presets";
 import { safeJsonParse } from "../../shared/path-utils";
 import type { TurnUsage } from "../../shared/protocol";
 import { resolveLocalCuaDriverBinary } from "../macos-env";
@@ -250,6 +255,7 @@ export function migrateSchema(db: DatabaseSync, interruptedOnBoot: Array<{ sessi
   // 幂等补齐增量结构列
   ensureColumn(db, "settings", "theme_mode", "TEXT NOT NULL DEFAULT 'system'");
   ensureColumn(db, "settings", "sidebar_collapsed", "INTEGER NOT NULL DEFAULT 0");
+  ensureColumn(db, "settings", "response_style", "TEXT NOT NULL DEFAULT 'default'");
   ensureColumn(db, "settings", "font_scale", "TEXT NOT NULL DEFAULT 'default'");
   ensureColumn(db, "settings", "sidebar_width", "INTEGER NOT NULL DEFAULT 248");
   ensureColumn(db, "settings", "sidebar_sort_mode", "TEXT NOT NULL DEFAULT 'project'");
@@ -558,6 +564,54 @@ export function ensureDatabaseDefaults(db: DatabaseSync): void {
     );
   }
 
+  // 移除 DeepSeek 官方连接中残存的非 Agent 对话兼容模型（deepseek-chat / deepseek-reasoner）
+  db.exec("SAVEPOINT migrate_agent_models");
+  try {
+    const dsConns = db
+      .prepare(
+        "SELECT id, models_json, default_model_id, base_url, preset_id FROM connections WHERE preset_id = 'deepseek' OR LOWER(base_url) LIKE '%api.deepseek.com%'",
+      )
+      .all() as Array<{ id: string; models_json: string; default_model_id: string; base_url: string; preset_id: string }>;
+    for (const conn of dsConns) {
+      if (conn.preset_id !== "deepseek" && !isOfficialDeepSeekUrl(conn.base_url)) continue;
+      const parsed = safeJsonParse<ModelDescriptor[]>(conn.models_json, []);
+      const parsedModels = Array.isArray(parsed) ? parsed : [];
+      const filteredModels = parsedModels.filter(
+        (m) => m && typeof m.id === "string" && !isDisallowedDeepSeekAgentModel(m.id),
+      );
+      const nextModels =
+        filteredModels.length > 0 ? filteredModels : VENDOR_PRESETS.deepseek.defaultModels;
+      const nextDefaultModelId = !nextModels.some(model => model.id === conn.default_model_id)
+        ? (nextModels[0]?.id ?? VENDOR_PRESETS.deepseek.defaultModelId)
+        : conn.default_model_id;
+      const modelsChanged =
+        filteredModels.length !== parsedModels.length ||
+        filteredModels.length === 0 ||
+        nextDefaultModelId !== conn.default_model_id;
+      if (modelsChanged) {
+        db.prepare("UPDATE connections SET models_json = ?, default_model_id = ?, updated_at = ? WHERE id = ?").run(
+          JSON.stringify(nextModels),
+          nextDefaultModelId,
+          Date.now(),
+          conn.id,
+        );
+      }
+      const refs = [
+        ["sessions", ""], ["sessions", "planner_"], ["sessions", "executor_"],
+        ["model_combos", "planner_"], ["model_combos", "executor_"],
+        ["settings", "default_planner_"], ["settings", "default_executor_"],
+      ] as const;
+      for (const [table, prefix] of refs) {
+        db.prepare(`UPDATE ${table} SET ${prefix}model_id = ? WHERE ${prefix}connection_id = ?
+          AND LOWER(TRIM(${prefix}model_id)) IN ('deepseek-chat', 'deepseek-reasoner')`).run(nextDefaultModelId, conn.id);
+      }
+    }
+    db.exec("RELEASE migrate_agent_models");
+  } catch (error) {
+    db.exec("ROLLBACK TO migrate_agent_models; RELEASE migrate_agent_models");
+    throw error;
+  }
+
   const nowMcp = Date.now();
   const mathSolverRow = db
     .prepare("SELECT id, tool_names_json FROM mcp_servers WHERE id = 'builtin-math-solver'")
@@ -726,4 +780,3 @@ export function ensureDatabaseDefaults(db: DatabaseSync): void {
       );
   }
 }
-

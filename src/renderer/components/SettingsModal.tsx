@@ -1,9 +1,10 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   REASONING_EFFORT_LABELS,
   type ReasoningEffort,
 } from "../../shared/model-presets";
 import {
+  RESPONSE_STYLES,
   PERMISSION_MODES,
   PERMISSION_MODE_DESCRIPTIONS,
   PERMISSION_MODE_LABELS,
@@ -59,7 +60,7 @@ interface SettingsModalProps {
   onUpdateSettings: (patch: Partial<AppSettings>) => Promise<void>;
   onSaveCombo: (input: ModelComboSaveInput) => Promise<ModelCombo>;
   onDeleteCombo: (id: string) => Promise<void>;
-  onSaveConnection: (input: ConnectionSaveInput) => Promise<void>;
+  onSaveConnection: (input: ConnectionSaveInput) => Promise<ConnectionConfig>;
   onDeleteConnection: (id: string) => Promise<void>;
   onTestConnection: (params: { id?: string; draft?: ConnectionSaveInput }) => Promise<ConnectionTestResult>;
   onQueryUsage: (range: UsageRangeKey) => Promise<UsageAnalyticsSummary>;
@@ -97,8 +98,7 @@ interface SettingsModalProps {
   }>;
   updateInfo?: AppUpdateCheckResult | null;
   updateChecking?: boolean;
-  onCheckUpdate?: (opts?: { simulateVersion?: string; openModal?: boolean }) => Promise<void>;
-  onPreviewUpdateAnimation?: () => Promise<void>;
+  onCheckUpdate?: (opts?: { openModal?: boolean }) => Promise<void>;
 }
 
 const THEME_OPTIONS: Array<{ id: ThemeMode; label: string; desc: string }> = [
@@ -212,7 +212,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   updateInfo = null,
   updateChecking = false,
   onCheckUpdate,
-  onPreviewUpdateAnimation,
 }) => {
   const [activeTab, setActiveTab] = useState<SettingsTab>(initialTab);
   const [repoDraft, setRepoDraft] = useState(settings.updateRepo || "Viniper-Chu/vatra");
@@ -323,10 +322,22 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     else startNewCombo();
   };
 
+  const backdropPointer = useRef<number | null>(null);
   if (!open) return null;
 
   return (
-    <div className="v-modal-backdrop" onClick={onClose}>
+    <div
+      className="v-modal-backdrop"
+      onPointerDownCapture={(e) => {
+        backdropPointer.current = e.button === 0 && e.target === e.currentTarget ? e.pointerId : null;
+      }}
+      onPointerCancel={() => { backdropPointer.current = null; }}
+      onPointerUp={(e) => {
+        const clickedOutside = backdropPointer.current === e.pointerId && e.target === e.currentTarget;
+        backdropPointer.current = null;
+        if (clickedOutside) onClose();
+      }}
+    >
       <div className="v-modal v-modal-settings" onClick={(e) => e.stopPropagation()}>
         <div className="v-modal-head">
           <span style={{ fontWeight: 600, fontSize: 15, letterSpacing: "-0.015em" }}>设置</span>
@@ -377,16 +388,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         </div>
                       </div>
                       <div style={{ display: "flex", alignItems: "center", gap: 6, flexShrink: 0 }}>
-                        {onPreviewUpdateAnimation ? (
-                          <button
-                            type="button"
-                            className="v-ghost-btn"
-                            style={{ padding: "5px 9px", fontSize: 12 }}
-                            onClick={() => void onPreviewUpdateAnimation()}
-                          >
-                            预览更新动画
-                          </button>
-                        ) : null}
                         {onCheckUpdate ? (
                           <button
                             type="button"
@@ -399,6 +400,21 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             <span>{updateChecking ? "检查中…" : "检查更新"}</span>
                           </button>
                         ) : null}
+                      </div>
+                    </div>
+                    <div className="v-grouped-row v-response-style">
+                      <span className="v-grouped-label">输出语言风格</span>
+                      <div className="v-segmented" role="group" aria-label="输出语言风格">
+                        {Object.entries(RESPONSE_STYLES).map(([value, label]) => (
+                          <button
+                            type="button"
+                            key={value}
+                            className="v-segmented-item"
+                            aria-pressed={settings.responseStyle === value}
+                            data-active={settings.responseStyle === value}
+                            onClick={() => void onUpdateSettings({ responseStyle: value as AppSettings["responseStyle"] })}
+                          >{label}</button>
+                        ))}
                       </div>
                     </div>
 
@@ -631,7 +647,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </button>
                 </div>
 
-                <div style={{ display: "grid", gridTemplateColumns: "196px 1fr", gap: 14, alignItems: "start" }}>
+                <div className="v-settings-edit-grid" style={{ display: "grid", gridTemplateColumns: "196px minmax(0, 1fr)", gap: 14, alignItems: "start" }}>
                   <div style={{ display: "flex", flexDirection: "column", gap: 3 }}>
                     {modelCombos.map((combo) => {
                       const active = comboSelectedId === combo.id;

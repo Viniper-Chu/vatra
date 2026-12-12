@@ -1,3 +1,4 @@
+import { WebActivity } from "./WebActivity";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   baseFileName,
@@ -315,7 +316,22 @@ const DeepSeekThoughtBox: React.FC<{
 const ProcessNarrationItem: React.FC<{ text: string; workspaceDir?: string | null }> = React.memo(
   ({ text, workspaceDir }) => {
     const html = useMemo(() => renderMarkdownHtml(text, { workspaceDir }), [text, workspaceDir]);
-    return <div className="v-prose v-process-narration" dangerouslySetInnerHTML={{ __html: html }} />;
+    const [collapsed, setCollapsed] = useState(false);
+    return (
+      <div className="v-narration-row">
+        <button
+          type="button"
+          className="v-ghost-btn v-narration-toggle"
+          aria-expanded={!collapsed}
+          aria-label={collapsed ? "展开中途输出" : "收起中途输出"}
+          onClick={() => setCollapsed(!collapsed)}
+        >
+          <ChevronIcon size={12} rotated={!collapsed} />
+          {collapsed && <span>{text.replace(/[#*\x60]/gu, "").trim().slice(0, 56)}</span>}
+        </button>
+        {!collapsed && <div className="v-prose v-process-narration" dangerouslySetInnerHTML={{ __html: html }} />}
+      </div>
+    );
   },
 );
 
@@ -337,7 +353,7 @@ export const InterleavedTurnStream: React.FC<InterleavedTurnStreamProps> = ({
   const isStreaming = message.status === "streaming";
   const thinkingSegments = message.thinkingSegments;
   const activeSeg = isStreaming ? thinkingSegments.find((s) => !s.endedAt) : undefined;
-  const rawReasoning = (message.reasoningRaw ?? "").trim();
+  const rawReasoning = thinkingSegments.length ? "" : (message.reasoningRaw ?? "").trim();
 
   const diffTotals = useMemo(
     () => aggregateDiffStats(message.toolCalls ?? []),
@@ -804,38 +820,36 @@ export const InterleavedTurnStream: React.FC<InterleavedTurnStreamProps> = ({
   const processBlocks = useMemo(() => {
     const out: Array<
       | { kind: "narration"; key: string; text: string }
-      | { kind: "tools"; key: string; items: ToolCallRecord[] }
+      | { kind: "plan"; key: string }
+      | { kind: "tools" | "web"; key: string; items: ToolCallRecord[] }
     > = [];
-    let toolBuf: ToolCallRecord[] = [];
-    let bufKey = "";
-    const flushToolBuf = () => {
-      if (toolBuf.length === 0) return;
-      out.push({ kind: "tools", key: bufKey || `t-${out.length}`, items: toolBuf });
-      toolBuf = [];
-      bufKey = "";
+    const append = (items: ToolCallRecord[]) => {
+      for (const tc of items) {
+        if (HIDDEN_ORCHESTRATION_TOOLS.has(tc.name)) continue;
+        const kind = tc.name === "web_search" || tc.name === "web_fetch" ? "web" : "tools";
+        const last = out.at(-1);
+        if (last?.kind === kind) last.items.push(tc);
+        else out.push({ kind, key: tc.id, items: [tc] });
+      }
     };
-
+    let planPlaced = false;
     for (const st of split.interleavedSteps) {
-      if (st.narration) {
-        flushToolBuf();
-        out.push({ kind: "narration", key: `nar-${st.stepIndex}`, text: st.narration });
-      }
-      const vis = st.toolCalls.filter((tc) => !HIDDEN_ORCHESTRATION_TOOLS.has(tc.name));
-      if (vis.length > 0) {
-        if (!bufKey) bufKey = `s-${st.stepIndex}`;
-        toolBuf.push(...vis);
-      }
+      if (st.narration) out.push({ kind: "narration", key: "nar-" + st.stepIndex, text: st.narration });
+      if (st.planAt !== undefined) {
+        append(st.toolCalls.slice(0, st.planAt));
+        out.push({ kind: "plan", key: "plan" });
+        planPlaced = true;
+        append(st.toolCalls.slice(st.planAt));
+      } else append(st.toolCalls);
     }
-    const trailingVis = split.trailingToolCalls.filter(
-      (tc) => !HIDDEN_ORCHESTRATION_TOOLS.has(tc.name),
-    );
-    if (trailingVis.length > 0) {
-      if (!bufKey) bufKey = isStreaming ? "tail-live" : "tail";
-      toolBuf.push(...trailingVis);
+    append(split.trailingToolCalls);
+    if (!planPlaced && message.taskSteps?.length) {
+      // Inherited steps exist at handoff. A fresh update may arrive just before its tool record.
+      if (message.planHandoffs?.length) out.unshift({ kind: "plan", key: "plan" });
+      else out.push({ kind: "plan", key: "plan" });
     }
-    flushToolBuf();
     return out;
-  }, [split.interleavedSteps, split.trailingToolCalls, isStreaming]);
+  }, [split.interleavedSteps, split.trailingToolCalls, message.taskSteps, message.planHandoffs]);
 
   const renderClaudeToolRollup = (items: ToolCallRecord[], blkKey: string) => {
     const summary = summarizeClaudeActionBatch(items, workspaceDir);
@@ -896,22 +910,22 @@ export const InterleavedTurnStream: React.FC<InterleavedTurnStreamProps> = ({
         onToggle={handleToggleThoughtTelemetry}
       />
 
-      <TaskStepsBlock
-        steps={taskSteps}
-        planRevisions={message.patternTrace?.planRevisions}
-        isStreaming={isStreaming}
-        createdAt={message.createdAt}
-        updatedAt={message.updatedAt}
-        hideElapsed
-      />
-
-      {processBlocks.map((blk) =>
-        blk.kind === "narration" ? (
-          <ProcessNarrationItem key={blk.key} text={blk.text} workspaceDir={workspaceDir} />
-        ) : (
-          renderClaudeToolRollup(blk.items, blk.key)
-        ),
-      )}
+      {processBlocks.map((blk) => {
+        if (blk.kind === "plan") return (
+          <TaskStepsBlock
+            key={blk.key}
+            steps={taskSteps}
+            planRevisions={message.patternTrace?.planRevisions}
+            isStreaming={isStreaming}
+            createdAt={message.createdAt}
+            updatedAt={message.updatedAt}
+            hideElapsed
+          />
+        );
+        if (blk.kind === "web") return <WebActivity key={blk.key} items={blk.items} />;
+        if (blk.kind === "narration") return <ProcessNarrationItem key={blk.key} text={blk.text} workspaceDir={workspaceDir} />;
+        return renderClaudeToolRollup(blk.items, blk.key);
+      })}
 
       <SubagentBoard
         runs={message.subagentRuns ?? []}

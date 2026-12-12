@@ -61,6 +61,7 @@ export const App: React.FC = () => {
   const [settings, setSettings] = useState<AppSettings>({
     themeMode: "system",
     fontScale: "default",
+    responseStyle: "default",
     sidebarCollapsed: false,
     sidebarWidth: 248,
     sidebarSortMode: "project",
@@ -138,7 +139,6 @@ export const App: React.FC = () => {
   const [updateInfo, setUpdateInfo] = useState<AppUpdateCheckResult | null>(null);
   const [updateChecking, setUpdateChecking] = useState(false);
   const [updateModalOpen, setUpdateModalOpen] = useState(false);
-  const [updateRehearsal, setUpdateRehearsal] = useState(false);
   const initialUpdateCheckedRef = useRef(false);
 
   const workspaceMenuRef = useRef<HTMLDivElement>(null);
@@ -742,7 +742,6 @@ export const App: React.FC = () => {
     setUpdateInfo,
     setUpdateChecking,
     setUpdateModalOpen,
-    setUpdateRehearsal,
     initialUpdateCheckedRef,
   });
   const {
@@ -978,7 +977,6 @@ export const App: React.FC = () => {
           onEnableSandbox={handleEnableSandbox}
           onResolveSandbox={handleResolveSandbox}
           onOpenUpdateModal={() => {
-            setUpdateRehearsal(Boolean(updateInfo?.simulated));
             setUpdateModalOpen(true);
           }}
           onToggleWorkbench={() => setWorkbenchOpen((o) => !o)}
@@ -1185,10 +1183,6 @@ export const App: React.FC = () => {
         updateInfo={updateInfo}
         updateChecking={updateChecking}
         onCheckUpdate={handleCheckUpdate}
-        onPreviewUpdateAnimation={async () => {
-          setSettingsOpen(false);
-          await handleCheckUpdate({ simulateVersion: "0.0.2", openModal: true });
-        }}
       />
 
       <ProjectSettingsModal
@@ -1202,10 +1196,8 @@ export const App: React.FC = () => {
         open={updateModalOpen}
         updateInfo={updateInfo}
         checking={updateChecking}
-        rehearsalMode={updateRehearsal}
         onClose={() => setUpdateModalOpen(false)}
         onCheckAgain={() => handleCheckUpdate({ openModal: true })}
-        onPreviewAnimation={() => handleCheckUpdate({ simulateVersion: "0.0.2", openModal: true })}
         onExecuteInstall={handleInstallUpdate}
       />
 

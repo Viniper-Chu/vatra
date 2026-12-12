@@ -1,8 +1,8 @@
+import { EXAM_GUIDANCE, ExamCheckpoint, ExamWorkflow, isExamTurn } from "./exam-workflow";
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { repairAndParseToolArgs } from "../../shared/path-utils";
 import type {
-  AgentPhase,
   AgentToolName,
   ChatMessage,
   ChatStreamEvent,
@@ -17,7 +17,6 @@ import { TurnCheckpointCollector } from "../checkpoint-store";
 import type { VatraDatabase } from "../db";
 import type { ResolvedLocalPolicy } from "../local-qwen-probe";
 import { getProtocolAdapter } from "../providers";
-import type { ToolSchemaDef } from "../providers/types";
 import { buildAgentRuntimeContext } from "../tools/runtime-context";
 import type { ToolRuntimeHost } from "../tools/tool-runtime-host";
 import { ensureDefaultAgentWorkspace, extractReferencedFiles } from "../workspace-tools";
@@ -116,6 +115,7 @@ args: {
     .reverse()
     .find((m) => m.patternTrace?.route?.kind && m.patternTrace.route.kind !== "clarify_fallback")
     ?.patternTrace?.route?.kind;
+  const exam = isExamTurn(historyForProvider) ? new ExamWorkflow() : undefined;
   const routeResult = classifyTurnIntent({
     userText: lastRawUserMsg?.content ?? "",
     attachments: lastRawUserMsg?.attachments,
@@ -411,18 +411,7 @@ args: {
   let cumCacheRead = 0;
   let lastUsageSnapshot: TurnUsage | undefined;
 
-  const streamOneStep = async (opts: {
-    phase: AgentPhase;
-    stepConnection: ConnectionConfig;
-    stepApiKey?: string;
-    stepModelId: string;
-    stepEffort: ChatMessage["reasoningEffort"];
-    stepLocalPolicy?: ResolvedLocalPolicy;
-    stepMessages: ChatMessage[];
-    stepTools?: ToolSchemaDef[];
-    stepToolChoice?: "auto" | "none";
-    stepSystemPrompt?: string;
-  }) => {
+  const streamOneStep: TurnModeRuntimeContext["streamOneStep"] = async (opts) => {
     let {
       phase,
       stepConnection,
@@ -449,6 +438,7 @@ args: {
     const adapter = getProtocolAdapter(stepConnection.protocol);
     const modelLabel = resolveModelLabel(stepConnection, stepModelId);
     let stepReasoning = "";
+    let estimatedReasoning = 0;
     let stepText = "";
     let stepUsage: TurnUsage | undefined;
     let stepFinishReason: string | null = null;
@@ -532,17 +522,21 @@ args: {
       }
     };
 
+    const stage = exam?.next(assistantMessage, stepEffort ?? "low");
+    const started = Date.now();
+    let overrun = false;
+    const streamController = new AbortController();
     const stream = adapter.stream({
       connection: stepConnection,
       apiKey: stepApiKey,
       modelId: stepModelId,
-      reasoningEffort: stepEffort ?? "low",
+      reasoningEffort: stage?.effort ?? stepEffort ?? "low",
       messages: stepMessages,
       tools: stepTools,
       toolChoice: stepToolChoice,
-      extraSystemPrompt: stepSystemPrompt,
+      extraSystemPrompt: stage ? [stepSystemPrompt, EXAM_GUIDANCE, stage.hint].filter(Boolean).join("\n\n") : stepSystemPrompt,
       localPolicy: stepLocalPolicy,
-      signal: controller.signal,
+      signal: AbortSignal.any([controller.signal, streamController.signal]),
     });
 
     for await (const ev of stream) {
@@ -551,6 +545,7 @@ args: {
       }
       if (ev.type === "reasoning-delta") {
         if (!currentSegment) {
+          estimatedReasoning = 0;
           const startedAt = Date.now();
           currentSegment = {
             index: assistantMessage.thinkingSegments.length,
@@ -576,7 +571,9 @@ args: {
         currentSegment.text += ev.text;
         assistantMessage.reasoningRaw = (assistantMessage.reasoningRaw ?? "") + ev.text;
         const elapsedMs = Date.now() - currentSegment.startedAt;
-        const estimated = estimateTokens(currentSegment.text);
+        // Incremental accounting avoids rescanning a growing segment on every token.
+        for (let i = 0; i < ev.text.length; i++) estimatedReasoning += ev.text.charCodeAt(i) < 128 ? 1 / 3.8 : 0.72;
+        const estimated = Math.max(1, Math.round(estimatedReasoning));
         currentSegment.durationMs = elapsedMs;
         currentSegment.tokens = estimated;
         host.emit({
@@ -589,6 +586,12 @@ args: {
           estimatedTokens: estimated,
         });
         maybeFlush();
+        if (stage && !stepText.trim() && !incomingToolCalls.length &&
+            (estimated >= stage.reasoningLimit || Date.now() - started > 240_000)) {
+          overrun = true;
+          streamController.abort();
+          break;
+        }
       } else if (ev.type === "text-delta") {
         closeThinkingSegment();
         stepText += ev.text;
@@ -725,8 +728,8 @@ args: {
     }
 
     if (stepUsage || stepText || stepReasoning || incomingToolCalls.length > 0) {
-      const estOut = stepUsage?.outputTokens || estimateTokens(stepText);
       const estReason = stepUsage?.reasoningTokens || estimateTokens(stepReasoning);
+      const estOut = stepUsage?.outputTokens || estimateTokens(stepText) + estReason;
       const stepIn = stepUsage?.inputTokens ?? 0;
       const stepCache = stepUsage?.cacheReadTokens ?? 0;
       host.db.recordUsageEvent({
@@ -769,6 +772,15 @@ args: {
       });
     }
 
+    exam?.record(Date.now() - started, stepUsage?.reasoningTokens || estimateTokens(stepReasoning), overrun);
+    if (overrun) {
+      // Only retry a reasoning-only response. No user text or tool side effect is replayed.
+      return streamOneStep({
+        ...opts,
+        stepEffort: "off",
+        stepSystemPrompt: [opts.stepSystemPrompt, "上一轮只有推理，没有发出动作。请直接执行下一项具体操作或说明未完成的核验。"].filter(Boolean).join("\n"),
+      });
+    }
     return { stepReasoning, stepText, incomingToolCalls, stepUsage, finishReason: stepFinishReason };
   };
 
@@ -1039,7 +1051,15 @@ args: {
     });
   } catch (error) {
     closeThinkingSegment();
-    const aborted = controller.signal.aborted || (error instanceof Error && error.name === "AbortError");
+    if (error instanceof ExamCheckpoint) {
+      assistantMessage.content += "\n\n" + error.message;
+      assistantMessage.agentSteps?.push({
+        stepIndex: assistantMessage.agentSteps.length,
+        content: error.message,
+        toolCalls: [],
+      });
+    }
+    const aborted = error instanceof ExamCheckpoint || controller.signal.aborted || (error instanceof Error && error.name === "AbortError");
     const now = Date.now();
     for (const tc of assistantMessage.toolCalls ?? []) {
       if (tc.status === "running" || tc.status === "awaiting_approval") {

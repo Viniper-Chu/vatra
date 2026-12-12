@@ -525,7 +525,7 @@ deps: { db: VatraDatabase; secrets: SecretStore; activeRuns: Map<string, ActiveR
     throw new Error("当前对话尚无历史消息，无需压缩。");
   }
   const conn = deps.db.getConnection(detail.summary.connectionId);
-  const apiKey = conn ? (await deps.secrets.get(conn.id)) ?? undefined : undefined;
+  const apiKey = conn?.requiresApiKey ? (await deps.secrets.get(conn.id)) ?? undefined : undefined;
   const modelLimit = conn?.models.find((m) => m.id === detail.summary.modelId)?.contextTokens ?? 65536;
   const tailCapTokens = Math.floor(modelLimit * 0.45);
   let keepTail = visible.length > 4 ? 4 : Math.max(0, visible.length - 1);

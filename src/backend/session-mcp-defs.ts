@@ -79,7 +79,7 @@ export const CONFIGURE_SESSION_TOOL_DEF: ToolSchemaDef = {
       sessionId: { type: "string", description: "目标会话 ID（传 'self' 或留空表示当前会话）" },
       title: { type: "string", description: "新会话标题（可选）" },
       connectionId: { type: "string", description: "模型连接 ID 或名称关键词（如 conn-deepseek / conn-local-qwen4）" },
-      modelId: { type: "string", description: "目标模型 ID（如 qwen4-35b-a3b / deepseek-flash / deepseek-v4-pro / deepseek-reasoner）" },
+      modelId: { type: "string", description: "目标模型 ID（如 qwen4-35b-a3b / deepseek-flash / deepseek-v4-pro）" },
       reasoningEffort: {
         type: "string",
         enum: [...REASONING_EFFORTS],

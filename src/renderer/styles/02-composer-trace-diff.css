@@ -589,7 +589,7 @@ html[data-resolved-theme="dark"] .v-level-slider::-webkit-slider-runnable-track 
   color: var(--text-secondary);
 }
 .v-perm-trigger[data-danger="true"] {
-  background: var(--danger-soft);
+  background: transparent;
   color: var(--danger);
   font-weight: 500;
 }
@@ -597,7 +597,6 @@ html[data-resolved-theme="dark"] .v-level-slider::-webkit-slider-runnable-track 
   color: var(--danger);
 }
 .v-segmented-item[data-danger="true"][data-active="true"] {
-  background: var(--danger-soft);
   color: var(--danger);
 }
 .v-danger-modal {

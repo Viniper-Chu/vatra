@@ -434,6 +434,11 @@ test("3. DeepSeek HTTP 400 自动降级重试、火山方舟 Ark 预设与语音
   forceDeepSeek400Once = true;
 
   const dsPreset = VENDOR_PRESETS.deepseek;
+  assert.equal(
+    dsPreset.defaultModels.some((m) => m.id === "deepseek-chat" || m.id === "deepseek-reasoner"),
+    false,
+    "DeepSeek Agent 预设不应包含 deepseek-chat / deepseek-reasoner 对话兼容模型",
+  );
   const deepConn = {
     id: "conn-ds-fallback",
     name: "DeepSeek Test",
@@ -475,7 +480,11 @@ test("3. DeepSeek HTTP 400 自动降级重试、火山方舟 Ark 预设与语音
     if (ev.type === "text-delta") textOut += ev.text;
   }
   assert.equal(recordedReqs.length, 2, "遇到 HTTP 400 应自动退回并重发 1 次");
-  assert.equal(recordedReqs[1]?.model, "deepseek-reasoner");
+  assert.equal(
+    recordedReqs[1]?.model,
+    "deepseek-flash",
+    "HTTP 400 重试只能移除不兼容思考字段，绝不能退回 deepseek-chat / deepseek-reasoner",
+  );
   assert.ok(textOut.includes("MOCK-FINAL"));
 
   // Voice-in-send composer primary button state transitions

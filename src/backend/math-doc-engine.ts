@@ -1,4 +1,6 @@
-import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { validateExamSections, type MathHandoutSectionInput, type MathHandoutQuestionInput } from "./exam-validation";
+import { resolveWorkspaceTarget, isCredentialSecretPath } from "./workspace-tools";
+import { copyFileSync, mkdtempSync, readdirSync, renameSync, rmSync, statSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, extname, join, resolve } from "node:path";
 import type { DocBundleEdition, DocBundleMeta } from "../shared/protocol";
 import { auditStudentEditionLeak, normalizeMathTypography, type TypographyMode } from "./math-typography";
@@ -23,12 +25,17 @@ export const MATH_DOC_MANAGE_TOOL_DEF: ToolSchemaDef = {
         description: "lint_typography 时的规整模式（默认 text）",
       },
       text: { type: "string", description: "待检查或规整的 Markdown/LaTeX 文本" },
-      filePath: { type: "string", description: "可选文件输入路径（支持 lint_typography / docx_surgical_edit）" },
+      filePath: { type: "string", description: "可选文件输入路径（compile_dual_handout 可直接读取工作区 JSON 中的 sections 与卷面配置，免重复输出整卷。另支持 lint_typography / docx_surgical_edit）" },
       applyFix: { type: "boolean", description: "lint_typography 传入 filePath 时是否将规整结果写回文件" },
       outputDir: { type: "string", description: "双版讲义输出子目录（相对工作区，默认 handouts）" },
       slug: { type: "string", description: "双版讲义文件名前缀（默认 math-handout）" },
       title: { type: "string", description: "讲义或试卷主标题" },
       subtitle: { type: "string", description: "副标题或考纲说明" },
+      examProfile: {
+        type: "string",
+        enum: ["custom", "new_curriculum_2024"],
+        description: "新课标全国卷数学完整模拟卷选 new_curriculum_2024（自动检查 8+3+3+5、150 分），其他题量选 custom。",
+      },
       examInfo: {
         type: "array",
         items: { type: "string" },
@@ -96,24 +103,6 @@ export const MATH_DOC_MANAGE_TOOL_DEF: ToolSchemaDef = {
   },
 };
 
-export interface MathHandoutQuestionInput {
-  type: "single_choice" | "multi_choice" | "fill" | "solution";
-  score?: number;
-  stem: string;
-  options?: string[];
-  answer: string;
-  analysis: string;
-  stepScores?: string[];
-  figurePath?: string;
-  teacherFigurePath?: string;
-  answerLines?: number;
-}
-
-export interface MathHandoutSectionInput {
-  title: string;
-  questions: MathHandoutQuestionInput[];
-}
-
 export interface MathHandoutCompileResult {
   ok: boolean;
   output: string;
@@ -142,6 +131,7 @@ function measureFillBlankMm(answer: string): number {
  */
 export function markdownMathToLatex(raw: string, answerForBlank = ""): string {
   const blankMm = measureFillBlankMm(answerForBlank);
+  raw = raw.replace(/[①-⑳]/gu, c => "（" + (c.charCodeAt(0) - 0x245f) + "）");
   const parts: string[] = [];
   const tokenRe = /(\$\$[\s\S]*?\$\$|\\\[[\s\S]*?\\\]|\\\([\s\S]*?\\\)|(?<!\\)\$(?!\$)(?:\\.|[^$\\\n])+?(?<!\\)\$)/gu;
   let cursor = 0;
@@ -183,7 +173,7 @@ function renderProseChunkToLatex(chunk: string, blankMm: number): string {
   return segments
     .join("")
     .replace(/\r?\n\r?\n+/gu, "\n\n")
-    .replace(/\r?\n/gu, "\\\\\n");
+    .replace(/\r?\n/gu, "\\\\{}\n");
 }
 
 function renderPlainWithBlanks(text: string, blankMm: number): string {
@@ -223,6 +213,7 @@ function buildTexPreamble(opts: { title: string; isTeacher: boolean; totalStuden
     "\\IfFontExistsTF{Source Han Serif SC}{\\setCJKmainfont{Source Han Serif SC}}{\\IfFontExistsTF{SourceHanSerifSC-Regular.otf}{\\setCJKmainfont{SourceHanSerifSC-Regular.otf}[BoldFont=SourceHanSerifSC-Bold.otf]}{\\IfFontExistsTF{Songti SC}{\\setCJKmainfont{Songti SC}}{}}}",
     "\\definecolor{teacherred}{HTML}{B91C1C}",
     "\\definecolor{cardborder}{HTML}{CBD5E1}",
+    "\\setlength{\\headheight}{15pt}",
     "\\setlength{\\parindent}{0pt}",
     "\\setlength{\\parskip}{4pt}",
     "\\linespread{1.34}\\selectfont",
@@ -245,10 +236,10 @@ function buildOptionsTex(options: string[] | undefined): string {
   });
   const maxLen = Math.max(...options.map((o) => o.replace(/[\$\\{}]/gu, "").length));
   if (options.length === 4 && maxLen <= 12) {
-    return `\n\n\\noindent\\begin{tabular}{@{}*{4}{p{0.235\\textwidth}}@{}}\n${items.join(" & ")}\n\\end{tabular}`;
+    return `\n\n\\noindent\\begin{tabular}{@{}*{4}{p{\\dimexpr(\\linewidth-6\\tabcolsep)/4-0.1pt\\relax}}@{}}\n${items.join(" & ")}\n\\end{tabular}`;
   }
   if (options.length === 4 && maxLen <= 28) {
-    return `\n\n\\noindent\\begin{tabular}{@{}*{2}{p{0.48\\textwidth}}@{}}\n${items[0]} & ${items[1]} \\\\\n${items[2]} & ${items[3]}\n\\end{tabular}`;
+    return `\n\n\\noindent\\begin{tabular}{@{}*{2}{p{\\dimexpr(\\linewidth-2\\tabcolsep)/2-0.1pt\\relax}}@{}}\n${items[0]} & ${items[1]} \\\\\n${items[2]} & ${items[3]}\n\\end{tabular}`;
   }
   return `\n\n${items.join("\\\\\n")}`;
 }
@@ -330,13 +321,13 @@ function buildHandoutTexBody(opts: {
   // 知识卡片（师生同留）
   for (const card of opts.knowledgeCards) {
     lines.push(
-      `\n\\noindent\\begin{samepage}\n\\fcolorbox{cardborder}{white}{\\parbox{\\dimexpr\\textwidth-2\\fboxsep-2\\fboxrule\\relax}{\\textbf{${escapeLatexProse(card.title)}}\\\\[3pt]${markdownMathToLatex(card.content)}}}\n\\end{samepage}\\vspace{6pt}`,
+      `\n\\begin{samepage}\\noindent\\fcolorbox{cardborder}{white}{\\parbox{\\dimexpr\\textwidth-2\\fboxsep-2\\fboxrule\\relax}{\\textbf{${escapeLatexProse(card.title)}}\\\\[3pt]${markdownMathToLatex(card.content)}}}\\par\\end{samepage}\\vspace{6pt}`,
     );
   }
 
   let qIndex = 0;
   for (const sec of opts.sections) {
-    lines.push(`\n\\vspace{6pt}\n\\noindent\\textbf{${escapeLatexProse(sec.title)}}\\par\\nopagebreak\\vspace{3pt}`);
+    let firstInSection = true;
     for (const q of sec.questions) {
       qIndex++;
       const scorePrefix = typeof q.score === "number" && q.score > 0 ? `（${q.score}分）` : "";
@@ -344,8 +335,12 @@ function buildHandoutTexBody(opts: {
       const stemTex = markdownMathToLatex(q.stem, q.answer);
       const optsTex = buildOptionsTex(q.options);
 
-      // samepage 包裹题干 + 选项 + 题图，保障不跨页拆散
-      lines.push(`\n\\begin{samepage}`);
+      // Keep the page marker in the same physical box as the question and its choices.
+      lines.push("\\par\\penalty0\\noindent\\begin{minipage}{\\linewidth}");
+      if (firstInSection) {
+        lines.push("\\textbf{" + escapeLatexProse(sec.title) + "}\\par\\vspace{3pt}");
+        firstInSection = false;
+      }
       lines.push(`\\write\\vatrapgfile{Q:${qIndex}:\\thepage}`);
       lines.push(`\\noindent ${qHead}${stemTex}${optsTex}`);
 
@@ -355,17 +350,17 @@ function buildHandoutTexBody(opts: {
           `\n\\begin{center}\\includegraphics[width=0.42\\textwidth,keepaspectratio]{${figKey}}\\end{center}`,
         );
       }
-      lines.push(`\\end{samepage}`);
+      lines.push("\\end{minipage}\\par\\nopagebreak[4]");
 
       if (!opts.isTeacher && q.type === "solution") {
         const reserveLines = Math.max(3, Math.min(12, q.answerLines ?? 5));
-        lines.push(`\\vspace{${reserveLines * 14}pt}`);
+        lines.push(`\\vspace*{${reserveLines * 14}pt}`);
       }
 
       if (opts.isTeacher) {
         lines.push(`\\par\\nopagebreak\\vspace{3pt}`);
         lines.push(
-          `\\noindent\\textcolor{teacherred}{\\textbf{【答案】}${markdownMathToLatex(q.answer)}}`,
+          `\\noindent{\\color{teacherred}\\textbf{【答案】}${markdownMathToLatex(q.answer)}}`,
         );
         lines.push(`\\par\\nopagebreak\\vspace{2pt}`);
         const stepSuffix =
@@ -373,7 +368,7 @@ function buildHandoutTexBody(opts: {
             ? q.stepScores.map((s) => `\\hfill\\dotfill\\hspace{0.5em}${escapeLatexProse(s)}`).join("\\\\\n")
             : "";
         lines.push(
-          `\\noindent\\textcolor{teacherred}{\\textbf{【解析】}${markdownMathToLatex(q.analysis)}${stepSuffix}}`,
+          `\\noindent{\\color{teacherred}\\textbf{【解析】}${markdownMathToLatex(q.analysis)}${stepSuffix}}`,
         );
         const tFigKey = q.teacherFigurePath ? opts.figureMap.get(`tfig_${qIndex}`) : undefined;
         if (tFigKey) {
@@ -381,7 +376,7 @@ function buildHandoutTexBody(opts: {
             `\n\\begin{center}\\includegraphics[width=0.38\\textwidth,keepaspectratio]{${tFigKey}}\\end{center}`,
           );
         }
-        lines.push(`\\vspace{6pt}`);
+        lines.push("\\ifhmode\\vadjust{\\write\\vatrapgfile{E:" + qIndex + ":\\thepage}}\\else\\write\\vatrapgfile{E:" + qIndex + ":\\thepage}\\fi\\par\\vspace{6pt}");
       } else {
         lines.push(`\\vspace{4pt}`);
       }
@@ -397,12 +392,15 @@ function parsePageMapFile(pgmapPath: string): Map<number, number[]> {
   if (!existsSync(pgmapPath)) return map;
   const raw = readFileSync(pgmapPath, "utf8");
   for (const line of raw.split(/\r?\n/u)) {
-    const m = /^Q:(\d+):(\d+)\s*$/u.exec(line.trim());
+    const m = /^[QE]:(\d+):(\d+)\s*$/u.exec(line.trim());
     if (!m) continue;
     const q = Number(m[1]);
     const p = Number(m[2]);
     if (!map.has(q)) map.set(q, []);
-    map.get(q)!.push(p);
+    const pages = map.get(q)!;
+    if (line.startsWith("E:") && pages.length) {
+      for (let page = pages[0] + 1; page <= p; page++) pages.push(page);
+    } else pages.push(p);
   }
   return map;
 }
@@ -456,6 +454,8 @@ async function inspectAndRenderPdf(
   pdfPath: string,
   footerByPage: Map<number, string>,
   auditLeak: boolean,
+  preview = true,
+  expectedQuestions?: number,
 ): Promise<{
   pageCount: number;
   leaks: string[];
@@ -465,6 +465,7 @@ async function inspectAndRenderPdf(
     ok: boolean;
     pageCount: number;
     extractedText: string;
+    pageTexts: string[];
     previews: Array<{ page: number; dataUrl: string }>;
   }>(
     `
@@ -475,7 +476,7 @@ payload = json.load(sys.stdin)
 doc = pymupdf.open(payload["pdf"])
 texts = []
 previews = []
-max_preview = min(len(doc), 8)
+max_preview = min(len(doc), 8) if payload["preview"] else 0
 for idx, page in enumerate(doc):
     texts.append(page.get_text("text"))
     if idx < max_preview:
@@ -487,11 +488,12 @@ doc.close()
 print(json.dumps({
     "ok": True,
     "pageCount": count,
+    "pageTexts": texts,
     "extractedText": "\\n".join(texts),
     "previews": previews
 }))
     `,
-    { pdf: pdfPath },
+    { pdf: pdfPath, preview },
     20000,
   );
 
@@ -500,6 +502,21 @@ print(json.dumps({
   }
 
   const leakAudit = auditLeak ? auditStudentEditionLeak(py.data.extractedText) : { ok: true, leaks: [] };
+  const texts = py.data.pageTexts.map(t => t.replace(/\s+/gu, ""));
+  if (footerByPage.size) {
+    for (const [page, label] of footerByPage) {
+      const text = texts[page - 1]?.replace(/(?:--|[–—])/gu, "-");
+      if (!text?.includes("对应学生版第" + label.replace("--", "-") + "页")) {
+        leakAudit.leaks.push("第 " + page + " 页页脚未匹配");
+      }
+    }
+  }
+  if (expectedQuestions !== undefined && !auditLeak) {
+    const full = texts.join("");
+    if ([...full.matchAll(/【答案】(?:(?!【答案】|【解析】).)+【解析】/gu)].length !== expectedQuestions) {
+      leakAudit.leaks.push("教师版答案或解析缺失");
+    }
+  }
   const previews = py.data.previews.map((p) => {
     const mapped = footerByPage.get(p.page);
     return {
@@ -641,12 +658,83 @@ export async function compileDualHandout(params: {
   args: Record<string, unknown>;
   signal?: AbortSignal;
 }): Promise<MathHandoutCompileResult> {
-  const { workspaceRoot, args, signal } = params;
+  const { workspaceRoot, signal } = params;
+  let args = params.args;
+  if (args.filePath && !args.sections) {
+    const target = resolveWorkspaceTarget(workspaceRoot, String(args.filePath));
+    if (!target.insideWorkspace || isCredentialSecretPath(target.absPath) || !/\.json$/iu.test(target.absPath)) {
+      return { ok: false, output: "请提供工作区内的试卷 JSON 文件。" };
+    }
+    try {
+      if (statSync(target.absPath).size > 8 * 1024 * 1024) throw new Error("文件过大");
+      const input = JSON.parse(readFileSync(target.absPath, "utf8"));
+      args = { ...input, ...args };
+    } catch {
+      return { ok: false, output: "无法读取试卷，请检查 JSON 格式及大小（上限 8 MB）。" };
+    }
+  }
   const slugRaw = String(args.slug ?? "math-handout").trim().replace(/[^a-zA-Z0-9\u4e00-\u9fff_-]+/gu, "-");
   const slug = slugRaw || "math-handout";
   const outputRel = String(args.outputDir ?? "handouts").trim() || "handouts";
-  const outDir = resolve(workspaceRoot, outputRel);
-  mkdirSync(outDir, { recursive: true });
+  const target = resolveWorkspaceTarget(workspaceRoot, outputRel);
+  if (!target.insideWorkspace) return { ok: false, output: "双版输出目录应在工作区内。" };
+  const destination = target.absPath;
+  const sections = Array.isArray(args.sections) ? args.sections as MathHandoutSectionInput[] : [];
+  if (!sections.length) return { ok: false, output: "缺少 sections 题目分区数据。" };
+  const standard = args.examProfile === "new_curriculum_2024" ||
+    (args.examProfile !== "custom" && /新(?:课标|高考).*数学.*(?:模拟|试)卷/u.test(String(args.title ?? "")));
+  const issues = validateExamSections(sections, standard);
+  for (const q of sections.flatMap(s => s?.questions ?? [])) {
+    for (const path of [q?.figurePath, q?.teacherFigurePath]) {
+      if (path && !resolveWorkspaceTarget(workspaceRoot, path).insideWorkspace) issues.push("引用的配图应在工作区内。");
+    }
+  }
+  if (issues.length) return { ok: false, output: "编译前检查未通过：" + issues.join(" ") };
+  mkdirSync(destination, { recursive: true });
+  const stage = mkdtempSync(join(destination, ".vatra-build-"));
+  const prior = join(stage, "prior");
+  const moved: string[] = [];
+  const saved: string[] = [];
+  let keepStage = false;
+  try {
+    const result = await renderHandout(workspaceRoot, args, signal, stage, slug);
+    if (!result.ok || !result.docBundle) return result;
+    signal?.throwIfAborted();
+    mkdirSync(prior);
+    for (const name of readdirSync(stage).filter(n => /\.(?:tex|pdf|pgmap|docx|png|jpg|jpeg)$/iu.test(n))) {
+      const dest = join(destination, name);
+      if (existsSync(dest)) {
+        if (!statSync(dest).isFile()) throw new Error("目标位置已有同名目录。");
+        renameSync(dest, join(prior, name));
+        saved.push(name);
+      }
+      renameSync(join(stage, name), dest);
+      moved.push(name);
+    }
+    for (const edition of result.docBundle.editions) {
+      if (edition.pdfPath) edition.pdfPath = join(destination, basename(edition.pdfPath));
+      if (edition.docxPath) edition.docxPath = join(destination, basename(edition.docxPath));
+    }
+    result.output = result.output.replaceAll(stage, destination);
+    if (standard) result.output += "\n已核对题型、选项、题量与分值，共 19 题、150 分。数学正确性及图形需独立核验。";
+    return result;
+  } catch (error) {
+    try {
+      for (const name of moved.reverse()) renameSync(join(destination, name), join(stage, name));
+      for (const name of saved) renameSync(join(prior, name), join(destination, name));
+    } catch {
+      keepStage = true;
+      throw new Error("双版回滚未完成，恢复目录为 " + stage);
+    }
+    throw error;
+  } finally {
+    if (!keepStage) rmSync(stage, { recursive: true, force: true });
+  }
+}
+
+async function renderHandout(
+  workspaceRoot: string, args: Record<string, unknown>, signal: AbortSignal | undefined, outDir: string, slug: string,
+): Promise<MathHandoutCompileResult> {
 
   const title = String(args.title ?? "高中数学专题讲义").trim();
   const subtitle = typeof args.subtitle === "string" ? args.subtitle.trim() : undefined;
@@ -687,11 +775,6 @@ export async function compileDualHandout(params: {
       addCounts(stemNorm.counts);
       stemNorm.warnings.forEach((w) => warnings.add(w));
 
-      const leakCheck = auditStudentEditionLeak(stemNorm.text);
-      if (!leakCheck.ok) {
-        warnings.add(`题干疑似混入教师解答字样（${leakCheck.leaks.join("、")}），已触发隔离提示。`);
-      }
-
       const normOpts = (q.options ?? []).map((o) => {
         const res = normalizeMathTypography(String(o), "text");
         addCounts(res.counts);
@@ -722,6 +805,13 @@ export async function compileDualHandout(params: {
     return { title: secTitle.text, questions };
   });
 
+  for (const sec of sections) {
+    for (const q of sec.questions) {
+      const leak = auditStudentEditionLeak([q.stem, ...(q.options ?? [])].join("\n"));
+      if (!leak.ok) return { ok: false, output: "学生题面混入答案或解析：" + leak.leaks.join("、") };
+    }
+  }
+
   // 2. 预处理 SVG/图片资源（转高分 PNG 保证 XeLaTeX 稳定内嵌）
   const figureMap = new Map<string, string>();
   let figQIdx = 0;
@@ -731,17 +821,19 @@ export async function compileDualHandout(params: {
       if (q.figurePath) {
         const abs = resolve(workspaceRoot, q.figurePath);
         const ready = await rasterizeSvgIfNeeded(abs, outDir, `${slug}-fig-${figQIdx}`);
-        if (ready) figureMap.set(`fig_${figQIdx}`, basename(ready));
+        if (!ready) return { ok: false, output: "第 " + figQIdx + " 题配图不存在或无法转换。" };
+        figureMap.set(`fig_${figQIdx}`, basename(ready));
       }
       if (q.teacherFigurePath) {
         const abs = resolve(workspaceRoot, q.teacherFigurePath);
         const ready = await rasterizeSvgIfNeeded(abs, outDir, `${slug}-tfig-${figQIdx}`);
-        if (ready) figureMap.set(`tfig_${figQIdx}`, basename(ready));
+        if (!ready) return { ok: false, output: "第 " + figQIdx + " 题解析配图不存在或无法转换。" };
+        figureMap.set(`tfig_${figQIdx}`, basename(ready));
       }
     }
   }
 
-  // 3. 编译学生版 XeLaTeX（2 遍保证分页与 .pgmap 页码稳定）
+  // No cross-references. Page markers are emitted by TeX at shipout.
   const studentBase = `${slug}-学生版`;
   const studentTexPath = join(outDir, `${studentBase}.tex`);
   const studentPdfPath = join(outDir, `${studentBase}.pdf`);
@@ -759,7 +851,7 @@ export async function compileDualHandout(params: {
   ].join("\n");
   writeFileSync(studentTexPath, studentTex, "utf8");
 
-  for (let pass = 0; pass < 2; pass++) {
+  {
     const texRes = await runXelatex(studentTexPath, outDir, 30000, signal);
     if (!texRes.ok) {
       return { ok: false, output: `学生版 XeLaTeX 编译失败：${texRes.error}`, error: texRes.error };
@@ -803,7 +895,10 @@ export async function compileDualHandout(params: {
   }
 
   const teacherQMap = parsePageMapFile(join(outDir, `${teacherBase}.pgmap`));
-  const tProbeCount = await inspectAndRenderPdf(teacherPdfPath, new Map(), false);
+  const tProbeCount = await inspectAndRenderPdf(teacherPdfPath, new Map(), false, false);
+  if (!tProbeCount.pageCount || studentQMap.size !== figQIdx || teacherQMap.size !== figQIdx) {
+    return { ok: false, output: "师生题号页码记录不完整，请检查题干和排版。" };
+  }
   const { macroTex, perPageMapping } = buildTeacherStudentPageMacro(
     studentQMap,
     teacherQMap,
@@ -815,13 +910,23 @@ export async function compileDualHandout(params: {
     [buildTexPreamble({ title, isTeacher: true }), macroTex, bodyTeacher].join("\n"),
     "utf8",
   );
-  for (let pass = 0; pass < 2; pass++) {
+  {
     const tPass = await runXelatex(teacherTexPath, outDir, 30000, signal);
     if (!tPass.ok) {
       return { ok: false, output: `教师版页码反填编译失败：${tPass.error}`, error: tPass.error };
     }
   }
-  const teacherCheck = await inspectAndRenderPdf(teacherPdfPath, perPageMapping, false);
+  const teacherCheck = await inspectAndRenderPdf(teacherPdfPath, perPageMapping, false, true, figQIdx);
+
+  if (teacherCheck.pageCount !== tProbeCount.pageCount || teacherCheck.leaks.length ||
+      JSON.stringify([...teacherQMap]) !== JSON.stringify([...parsePageMapFile(join(outDir, teacherBase + ".pgmap"))])) {
+    return { ok: false, output: "教师版分页或回读检查失败。" + teacherCheck.leaks.join("、") };
+  }
+  for (const base of [studentBase, teacherBase]) {
+    const log = readFileSync(join(outDir, base + ".log"), "utf8");
+    const findings = log.match(/^(?:Missing character:|Overfull \\[hv]box).*$/gmu);
+    if (findings?.length) return { ok: false, output: base + " 发现缺字或超出版心：" + findings.slice(0, 5).join("\n") };
+  }
 
   // 6. 同步生成学生/教师配对 DOCX
   const studentDocxPath = join(outDir, `${studentBase}.docx`);
@@ -869,11 +974,13 @@ export async function compileDualHandout(params: {
     .join("；");
 
   const summary = [
-    `已编译师生双版讲义「${title}」（学生版 ${studentCheck.pageCount} 页零答案泄露；教师版 ${teacherCheck.pageCount} 页已反填真实页码）：`,
+    `已编译师生双版讲义「${title}」（学生版 ${studentCheck.pageCount} 页，未检测到答案标记；教师版 ${teacherCheck.pageCount} 页已反填真实页码）：`,
     `- 学生版 PDF：[${basename(studentPdfPath)}](${studentPdfPath})`,
     `- 教师版 PDF：[${basename(teacherPdfPath)}](${teacherPdfPath})`,
     ...(existsSync(studentDocxPath) ? [`- 学生版 DOCX：[${basename(studentDocxPath)}](${studentDocxPath})`] : []),
     ...(existsSync(teacherDocxPath) ? [`- 教师版 DOCX：[${basename(teacherDocxPath)}](${teacherDocxPath})`] : []),
+    ...[...warnings].map(w => "提示：" + w),
+    "- DOCX 为文字副本，公式、图形和版式请以 PDF 为准。",
     `- 真实页码映射：${footerSummary}`,
   ].join("\n");
 

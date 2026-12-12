@@ -50,6 +50,45 @@ export function modelSupportsVision(modelId: string, modelMeta?: ModelDescriptor
   );
 }
 
+export const DISALLOWED_DEEPSEEK_AGENT_MODELS = new Set(["deepseek-chat", "deepseek-reasoner"]);
+
+export const DEEPSEEK_DISALLOWED_MODEL_ERROR =
+  "Vatra 为 Agent 模式，不支持加入 deepseek-chat / deepseek-reasoner 对话兼容模型，请改用 deepseek-flash 或 deepseek-v4-pro。";
+
+export function isDeepSeekOfficialTarget(presetId?: string, baseUrl?: string): boolean {
+  return presetId === "deepseek" || isOfficialDeepSeekUrl(baseUrl);
+}
+
+export function isOfficialDeepSeekUrl(url?: string): boolean {
+  try {
+    return new URL(url ?? "").hostname === "api.deepseek.com";
+  } catch {
+    return false;
+  }
+}
+
+export function connectionKeyIssue(url: string, key?: string): string | undefined {
+  if (!isOfficialDeepSeekUrl(url)) return;
+  if (!url.trim().toLowerCase().startsWith("https://")) return "DeepSeek 官方接口需要 HTTPS。";
+  if (/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/iu.test(key?.trim() ?? "")) {
+    return "当前值是 UUID。请在「设置 → 模型连接」填写 DeepSeek 官方 API Key（通常以 sk- 开头）。使用第三方平台时请新建对应平台的连接。";
+  }
+}
+
+export function isDisallowedDeepSeekAgentModel(modelId: string): boolean {
+  return DISALLOWED_DEEPSEEK_AGENT_MODELS.has(modelId.trim().toLowerCase());
+}
+
+export function assertAllowedConnectionModels(
+  presetId: string | undefined,
+  baseUrl: string | undefined,
+  modelIds: string[],
+): void {
+  if (isDeepSeekOfficialTarget(presetId, baseUrl) && modelIds.some((id) => isDisallowedDeepSeekAgentModel(id))) {
+    throw new Error(DEEPSEEK_DISALLOWED_MODEL_ERROR);
+  }
+}
+
 export interface VendorPreset {
   id: VendorPresetId;
   displayName: string;
@@ -111,20 +150,6 @@ export const VENDOR_PRESETS: Record<VendorPresetId, VendorPreset> = {
         contextTokens: 1048576,
         maxOutputTokens: 393216,
         supportsVision: false,
-      },
-      {
-        id: "deepseek-chat",
-        label: "DeepSeek Chat (兼容)",
-        supportedEfforts: ["off", "low", "high", "max"],
-        contextTokens: 131072,
-        maxOutputTokens: 8192,
-      },
-      {
-        id: "deepseek-reasoner",
-        label: "DeepSeek Reasoner (兼容)",
-        supportedEfforts: ["low", "high", "max"],
-        contextTokens: 131072,
-        maxOutputTokens: 32768,
       },
     ],
   },

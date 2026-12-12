@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { REASONING_EFFORTS, VENDOR_PRESETS, type ReasoningEffort } from "../shared/model-presets";
+import { assertAllowedConnectionModels, REASONING_EFFORTS, VENDOR_PRESETS, type ReasoningEffort } from "../shared/model-presets";
 import {
   VATRA_APP_VERSION,
   type ChatMessage,
@@ -145,6 +145,7 @@ function resolveModelSelectionForSession(
 
   let chosenModel = models.find((m) => m.id === conn.defaultModelId) ?? models[0];
   if (opts.modelId?.trim()) {
+    assertAllowedConnectionModels(conn.presetId, conn.baseUrl, [opts.modelId.trim()]);
     const mq = opts.modelId.trim().toLowerCase();
     const matched =
       models.find((m) => m.id.toLowerCase() === mq) ??

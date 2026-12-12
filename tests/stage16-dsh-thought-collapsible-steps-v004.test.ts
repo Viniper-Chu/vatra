@@ -374,13 +374,13 @@ test("3. Qwen4 原生 <function=><parameter=> 兜底解析 + 单思考空正文�
   assert.ok(assistant.content.includes("截断恢复已完成"));
 });
 
-test("4. v0.0.5 版本一致性、DSH 限高滚窗、可收缩规划卡与容器防重叠 CSS 契约", () => {
+test("4. v0.0.6 版本一致性、DSH 限高滚窗、可收缩规划卡与容器防重叠 CSS 契约", () => {
   const pkg = JSON.parse(readFileSync(join(process.cwd(), "package.json"), "utf8")) as { version: string };
-  assert.equal(pkg.version, "0.0.5");
-  assert.equal(VATRA_APP_VERSION, "0.0.5");
+  assert.equal(pkg.version, "0.0.6");
+  assert.equal(VATRA_APP_VERSION, "0.0.6");
 
   const prepareScript = readFileSync(join(process.cwd(), "scripts", "prepare-release.mjs"), "utf8");
-  assert.ok(prepareScript.includes('expectedVersion = "0.0.5"'));
+  assert.ok(prepareScript.includes('expectedVersion = "0.0.6"'));
 
   const tokensCss = readFileSync(join(process.cwd(), "src", "renderer", "styles", "01-tokens-layout-chat.css"), "utf8");
   const composerCss = readFileSync(join(process.cwd(), "src", "renderer", "styles", "02-composer-trace-diff.css"), "utf8");
@@ -408,7 +408,7 @@ test("4. v0.0.5 版本一致性、DSH 限高滚窗、可收缩规划卡与容器
       streamCss.includes(".v-diff-del"),
   );
   assert.ok(streamTsx.includes("DeepSeekThoughtBox") && streamTsx.includes("LiveClockTicker"));
-  assert.ok(streamTsx.indexOf("<TaskStepsBlock") < streamTsx.indexOf("processBlocks.map"), "规划卡应上移到执行动作流之前");
+  assert.ok(streamTsx.indexOf("<TaskStepsBlock") > streamTsx.indexOf("processBlocks.map"), "规划卡应在实际调用处显示");
   assert.equal(timelineTsx.includes('className="v-steps-claude-row"'), true);
   assert.equal(timelineTsx.includes("data-tip={step.note"), false, "步骤行不应绑定会遮挡上方文本的悬浮黑框");
 });

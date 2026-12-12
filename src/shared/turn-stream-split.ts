@@ -21,6 +21,7 @@ export interface StreamSplitResult {
   interleavedSteps: Array<{
     stepIndex: number;
     narration?: string;
+    planAt?: number;
     toolCalls: ToolCallRecord[];
   }>;
   trailingToolCalls: ToolCallRecord[];
@@ -208,6 +209,7 @@ export function splitMessageForInterleaving(message: ChatMessage): StreamSplitRe
   const intermediateSteps = rawSteps.slice(0, lastToolStepIdx + 1);
   let consumed = 0;
   const coveredToolIds = new Set<string>();
+  let placedPlan = false;
   const interleavedSteps = intermediateSteps.map((st) => {
     const rawNar = stripStreamingToolCallMarkup(st.content ?? "");
     if (rawNar) {
@@ -216,11 +218,14 @@ export function splitMessageForInterleaving(message: ChatMessage): StreamSplitRe
         consumed = nextPos;
       }
     }
+    const planIndex = placedPlan ? -1 : st.toolCalls.findIndex(c => c.name === "update_steps" && !c.isError);
+    if (planIndex >= 0) placedPlan = true;
     const mappedTools = st.toolCalls
       .filter((stc) => !HIDDEN_ORCHESTRATION_TOOLS.has(stc.name))
       .map((stc) => mapToolRecordFromStep(stc, toolById, message, coveredToolIds));
     return {
       stepIndex: st.stepIndex,
+      ...(planIndex >= 0 ? { planAt: st.toolCalls.slice(0, planIndex).filter(c => !HIDDEN_ORCHESTRATION_TOOLS.has(c.name)).length } : {}),
       ...(rawNar ? { narration: rawNar } : {}),
       toolCalls: mappedTools,
     };

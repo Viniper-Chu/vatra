@@ -5,7 +5,7 @@ import type {
   VendorPresetId,
 } from "../model-presets";
 
-export const VATRA_APP_VERSION = "0.0.5";
+export const VATRA_APP_VERSION = "0.0.6";
 
 export type ThemeMode = "light" | "dark" | "system";
 export type ChatFontScale = "compact" | "default" | "comfortable";
@@ -383,7 +383,20 @@ export interface SandboxStatusDetail {
   changedFiles: SandboxChangedFile[];
 }
 
+export const RESPONSE_STYLES = {
+  default: "默认",
+  pragmatic: "务实",
+  friendly: "友好",
+  concise: "精简",
+} as const;
+export type ResponseStyle = keyof typeof RESPONSE_STYLES;
+
+export function normalizeResponseStyle(value: unknown): ResponseStyle {
+  return typeof value === "string" && Object.hasOwn(RESPONSE_STYLES, value) ? value as ResponseStyle : "default";
+}
+
 export interface AppSettings {
+  responseStyle: ResponseStyle;
   themeMode: ThemeMode;
   fontScale: ChatFontScale;
   sidebarCollapsed: boolean;
@@ -919,7 +932,6 @@ export interface AppUpdateCheckResult {
   releaseNotes?: string;
   releaseUrl?: string;
   downloadUrl?: string;
-  simulated?: boolean;
   checkedAt: number;
   statusText: string;
 }

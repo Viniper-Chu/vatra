@@ -1,5 +1,4 @@
 import React from "react";
-import type { ReasoningEffort } from "../../../shared/model-presets";
 import type {
   ChatAttachment,
   CustomSlashCommandItem,
@@ -93,17 +92,6 @@ export const WORKFLOW_BANNER_META: Record<Exclude<WorkflowMode, "default">, { la
   goal: { label: "目标模式", hint: "设定标准并自动复核直至全部达标" },
   grill: { label: "问询模式", hint: "先通过结构化提问澄清边界与偏好" },
 };
-
-export const EFFORT_HINTS: Record<ReasoningEffort, string> = {
-  off: "直接回答",
-  minimal: "极简推演",
-  low: "轻量思考",
-  medium: "均衡推理",
-  high: "深度推演",
-  xhigh: "严密推导",
-  max: "最大算力",
-};
-
 
 export const SlashCommandPopover: React.FC<{
   filteredSlashCommands: SlashCommandItem[];

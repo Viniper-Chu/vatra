@@ -441,6 +441,7 @@ export function useVatraDomainActions({
     if (res.modelStatus) {
       setModelStatuses((prev) => ({ ...prev, [res.connection.id]: res.modelStatus! }));
     }
+    return res.connection;
   };
 
   const handleDeleteConnection = async (id: string) => {

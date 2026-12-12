@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { resolveLatestDescendantLeafId } from "../shared/branch-tree";
-import { VENDOR_PRESETS, type ReasoningEffort } from "../shared/model-presets";
+import { connectionKeyIssue, assertAllowedConnectionModels, VENDOR_PRESETS, type ReasoningEffort } from "../shared/model-presets";
 import type {
   ConnectionConfig,
   LocalModelStatus,
@@ -14,6 +14,7 @@ import { previewCheckpoint, restoreCheckpoint } from "./checkpoint-store";
 import type { VatraDatabase } from "./db";
 import { readWorkspaceRuleFile, saveWorkspaceRuleOrSkill, scanDiscoveredSkills } from "./extensions-store";
 import { commitGitChanges, inspectGitFileDiff, inspectGitStatus } from "./git-ops";
+import { sameKeyTarget, saveConnectionWithKey } from "./connection-credentials";
 import type { SecretStore } from "./keychain";
 import { probeConnectionStatus, resolveLocalPolicy } from "./local-qwen-probe";
 import { isLoopbackUrl } from "./net-policy";
@@ -403,30 +404,15 @@ export async function dispatchRpc<M extends RpcMethod>(
       if (!p.name?.trim() || !p.baseUrl?.trim() || !Array.isArray(p.models) || p.models.length === 0) {
         throw new Error("请完整填写连接名称、接口地址与至少一个可用模型。");
       }
+      assertAllowedConnectionModels(
+        p.presetId,
+        p.baseUrl,
+        [...p.models.map((m) => m.id), p.defaultModelId ?? ""].filter(Boolean),
+      );
       const id = p.id?.trim() || `conn-${randomUUID().slice(0, 8)}`;
       const existing = ctx.db.getConnection(id);
       const isLocal = !p.requiresApiKey && isLoopbackUrl(p.baseUrl);
-      let hasApiKey = existing?.hasApiKey ?? false;
-
-      if (p.clearApiKey) {
-        await ctx.secrets.delete(id);
-        hasApiKey = false;
-      } else if (typeof p.apiKey === "string" && p.apiKey.trim()) {
-        await ctx.secrets.set(id, p.apiKey.trim());
-        hasApiKey = true;
-      }
-
-      const saved = ctx.db.upsertConnection(
-        {
-          ...p,
-          name: p.name.trim(),
-          baseUrl: p.baseUrl.trim(),
-          defaultModelId: p.defaultModelId || p.models[0].id,
-        },
-        id,
-        isLocal,
-        hasApiKey,
-      );
+      const saved = await saveConnectionWithKey(ctx.db, ctx.secrets, id, existing, p, isLocal);
       const modelStatus = await probeConnectionStatus(saved);
       return {
         connection: mergeLocalPolicyIntoConnection(saved, modelStatus),
@@ -454,9 +440,18 @@ export async function dispatchRpc<M extends RpcMethod>(
       let apiKey: string | undefined;
 
       if (p.draft) {
+        assertAllowedConnectionModels(
+          p.draft.presetId,
+          p.draft.baseUrl,
+          [...(p.draft.models ?? []).map((m) => m.id), p.draft.defaultModelId ?? ""].filter(Boolean),
+        );
         const isLocal = !p.draft.requiresApiKey && isLoopbackUrl(p.draft.baseUrl);
         const existingId = p.draft.id ?? p.id;
-        apiKey = p.draft.apiKey?.trim() || (existingId ? await ctx.secrets.get(existingId) : undefined);
+        const saved = existingId ? ctx.db.getConnection(existingId) : undefined;
+        if (p.draft.requiresApiKey && !p.draft.clearApiKey) {
+          apiKey = p.draft.apiKey?.trim() ||
+            (saved && sameKeyTarget(saved, p.draft) ? await ctx.secrets.get(saved.id) : undefined);
+        }
         conn = {
           id: existingId || "draft-test",
           name: p.draft.name || "测试连接",
@@ -480,6 +475,9 @@ export async function dispatchRpc<M extends RpcMethod>(
         throw new Error("缺少连接测试参数。");
       }
 
+      const issue = connectionKeyIssue(conn.baseUrl, apiKey) ||
+        (conn.requiresApiKey && !apiKey ? "请为此接口填写 API Key 后再测试。" : undefined);
+      if (issue) return { ok: false, latencyMs: 0, message: issue } as VatraRpcMap[M]["result"];
       const adapter = getProtocolAdapter(conn.protocol);
       const result = await adapter.testConnection(conn, apiKey);
       if (conn.isLocal) {
@@ -1193,7 +1191,6 @@ export async function dispatchRpc<M extends RpcMethod>(
       const repo = ctx.db.getSettings().updateRepo;
       return (await checkAppUpdate({
         repo,
-        simulateVersion: p.simulateVersion,
         apiBaseUrl: p.apiBaseUrl,
       })) as VatraRpcMap[M]["result"];
     }

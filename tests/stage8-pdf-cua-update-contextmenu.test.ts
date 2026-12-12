@@ -255,14 +255,14 @@ test("4. GitHub Release 更新检测、干跑安装演练与会话 Markdown 导�
     res.writeHead(200, { "Content-Type": "application/json" });
     res.end(
       JSON.stringify({
-        tag_name: "v0.0.6",
-        name: "Vatra v0.0.6",
+        tag_name: "v9.9.9",
+        name: "Vatra v9.9.9",
         body: "测试更新说明：优化右键菜单与更新动画。",
-        html_url: "https://github.com/Viniper-Chu/vatra/releases/tag/v0.0.6",
+        html_url: "https://github.com/Viniper-Chu/vatra/releases/tag/v9.9.9",
         assets: [
           {
-            name: "Vatra-0.0.6-mac-arm64.zip",
-            browser_download_url: "https://example.com/Vatra-0.0.6-mac-arm64.zip",
+            name: "Vatra-9.9.9-mac-arm64.zip",
+            browser_download_url: "https://example.com/Vatra-9.9.9-mac-arm64.zip",
           },
         ],
       }),
@@ -277,27 +277,22 @@ test("4. GitHub Release 更新检测、干跑安装演练与会话 Markdown 导�
     const upAvailable = await dispatchRpc(ctx, "app.checkUpdate", { apiBaseUrl });
     assert.equal(upAvailable.hasUpdate, true);
     assert.equal(upAvailable.currentVersion, VATRA_APP_VERSION);
-    assert.equal(upAvailable.latestVersion, "0.0.6");
-    assert.equal(upAvailable.downloadUrl, "https://example.com/Vatra-0.0.6-mac-arm64.zip");
+    assert.equal(upAvailable.latestVersion, "9.9.9");
+    assert.equal(upAvailable.downloadUrl, "https://example.com/Vatra-9.9.9-mac-arm64.zip");
 
     returnNotFound = true;
     const noRel = await dispatchRpc(ctx, "app.checkUpdate", { apiBaseUrl });
     assert.equal(noRel.hasUpdate, false);
     assert.ok(noRel.statusText.includes(VATRA_APP_VERSION));
 
-    const sim = await dispatchRpc(ctx, "app.checkUpdate", { simulateVersion: "0.0.6" });
-    assert.equal(sim.hasUpdate, true);
-    assert.equal(sim.simulated, true);
-    assert.equal(sim.latestVersion, "0.0.6");
-
     const dryInstall = await dispatchRpc(ctx, "app.installUpdate", {
-      downloadUrl: sim.downloadUrl!,
-      targetVersion: "0.0.6",
+      downloadUrl: upAvailable.downloadUrl!,
+      targetVersion: "9.9.9",
       dryRun: true,
     });
     assert.equal(dryInstall.ok, true);
     assert.equal(dryInstall.dryRun, true);
-    assert.equal(dryInstall.targetVersion, "0.0.6");
+    assert.equal(dryInstall.targetVersion, "9.9.9");
   } finally {
     await new Promise<void>((resolveClose) => mockGhServer.close(() => resolveClose()));
   }

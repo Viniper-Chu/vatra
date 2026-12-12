@@ -876,10 +876,6 @@ body[data-col-resizing="true"] * {
   font-weight: 500;
   color: var(--text-secondary);
 }
-.v-model-effort-hint {
-  font-size: 11px;
-  color: var(--text-muted);
-}
 .v-segmented.v-model-effort-seg {
   display: grid;
   grid-auto-flow: column;
@@ -1328,3 +1324,68 @@ body[data-col-resizing="true"] * {
   }
 }
 
+
+.v-settings-pane { container: settings-content / inline-size; }
+.v-settings-pane > * { flex-shrink: 0; }
+.v-settings-edit-grid > *, .v-settings-pane .v-grouped-row > div { min-width: 0; }
+.v-settings-nav { overflow-y: auto; }
+.v-settings-pane .v-segmented { max-width: 100%; flex-wrap: wrap; }
+.v-settings-pane .v-grouped-row { flex-wrap: wrap; gap: 8px 12px; }
+.v-settings-pane .v-grouped-row > div:first-child { flex: 1 1 150px; }
+.v-settings-pane .v-row-input { min-width: min(120px, 100%); }
+.v-settings-pane button, .v-topbar .v-icon-btn, .v-composer-bar svg { flex-shrink: 0; white-space: nowrap; }
+.v-settings-pane .v-orchestration-controls { max-width: 100%; flex-wrap: wrap; }
+.v-settings-pane select { max-width: 100%; text-overflow: ellipsis; }
+@container settings-content (max-width: 555px) {
+  .v-settings-edit-grid { grid-template-columns: minmax(0, 1fr) !important; }
+  .v-settings-edit-grid > :first-child { max-height: 142px; overflow-y: auto; }
+  .v-settings-pane .v-grouped-row { padding-inline: 10px; }
+  .v-settings-pane .v-segmented-item { padding-inline: 8px; }
+}
+.v-composer-dock { container: composer / inline-size; }
+.v-composer-bar { flex-wrap: wrap; }
+.v-composer-left { flex: 1 1 310px; }
+.v-composer-left > div:has(.v-model-trigger) { min-width: 0; max-width: 100%; }
+.v-composer-right { margin-left: auto; }
+.v-composer-bar .v-ghost-btn { white-space: nowrap; }
+.v-composer-bar .v-popover-item[data-danger="true"]:hover:not(:disabled) { background: var(--bg-hover); }
+.v-composer-bar .v-popover { max-height: min(440px, 60vh) !important; max-width: calc(100cqi - 18px); overflow-y: auto; }
+.v-composer-ambient-strip { flex-wrap: wrap; gap: 4px 10px; }
+@container composer (max-width: 510px) {
+  .v-composer-bar { gap: 4px; }
+  .v-composer-left { gap: 3px; }
+  .v-model-trigger { max-width: min(160px, 46cqi); padding-inline: 5px; }
+  .v-composer-left > div:has(.v-perm-trigger) .v-popover { left: auto !important; right: 0; }
+  .v-composer-left > div:has(.v-model-trigger) .v-popover { left: -31px !important; }
+}
+@container composer (max-width: 330px) {
+  .v-composer-left > div:has(.v-perm-trigger) .v-popover { left: 0 !important; right: auto; }
+  .v-composer-left > div:has(.v-perm-trigger) { flex-basis: 100%; }
+}
+.v-stage-sheet { container: stage / inline-size; }
+.v-stage-sheet .v-workbench { max-width: min(620px, calc(100cqi - 420px)); }
+.v-settings-pane .v-theme-card { min-width: 0; white-space: normal; }
+.v-theme-card-meta { max-width: 100%; overflow-wrap: anywhere; }
+.v-composer-bar .v-perm-trigger[data-danger="true"]:is(:hover, :active, [data-active]) { color: var(--danger); background: transparent; }
+.v-composer-bar .v-perm-trigger[data-danger="true"]:hover { background: var(--bg-hover); }
+.v-settings-pane .v-segmented-item[data-danger="true"] { color: var(--danger); }
+.v-composer-bar .v-model-effort-tag { flex-shrink: 0; }
+.v-composer-bar .v-model-trigger { white-space: nowrap; }
+.v-composer-bar .v-popover button { white-space: normal; }
+@container stage (max-width: 759px) {
+  .v-stage-sheet .v-workbench {
+    position: absolute;
+    inset: 0 0 0 auto;
+    max-width: 100%;
+    min-width: min(340px, 100%);
+    z-index: 50;
+    box-shadow: var(--shadow-popover);
+  }
+  .v-workbench-tabs.v-segmented { min-width: 0; }
+}
+@container stage (max-width: 425px) {
+  .v-composer-dock { padding-inline: 12px; }
+  .v-topbar { padding-right: 10px; }
+  .v-topbar .v-workspace-pill { max-width: 95px; }
+  .v-dsh-thought-head, .v-process-toggle, .v-web-head { flex-wrap: wrap; }
+}

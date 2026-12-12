@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   VATRA_APP_VERSION,
   type AppUpdateCheckResult,
@@ -32,16 +32,14 @@ export const CodexUpdatePill: React.FC<{
   );
 };
 
-type UpdatePhase = "idle" | "downloading" | "verifying" | "ready" | "error";
+type UpdatePhase = "idle" | "verifying" | "ready" | "error";
 
 export const UpdateModalAndAnimation: React.FC<{
   open: boolean;
   updateInfo: AppUpdateCheckResult | null;
   checking: boolean;
-  rehearsalMode?: boolean;
   onClose: () => void;
   onCheckAgain: () => Promise<void>;
-  onPreviewAnimation: () => Promise<void>;
   onExecuteInstall: (opts: {
     downloadUrl: string;
     targetVersion: string;
@@ -51,91 +49,44 @@ export const UpdateModalAndAnimation: React.FC<{
   open,
   updateInfo,
   checking,
-  rehearsalMode = false,
   onClose,
   onCheckAgain,
-  onPreviewAnimation,
   onExecuteInstall,
 }) => {
   const [phase, setPhase] = useState<UpdatePhase>("idle");
-  const [progress, setProgress] = useState(0);
   const [installResult, setInstallResult] = useState<AppUpdateInstallResult | null>(null);
   const [errorText, setErrorText] = useState<string | null>(null);
-  const timerRef = useRef<number | null>(null);
-
   useEffect(() => {
     if (!open) {
       setPhase("idle");
-      setProgress(0);
       setInstallResult(null);
       setErrorText(null);
-      if (timerRef.current) {
-        window.clearInterval(timerRef.current);
-        timerRef.current = null;
-      }
     }
   }, [open]);
 
   if (!open) return null;
 
   const hasUpdate = Boolean(updateInfo?.hasUpdate);
-  const targetVersion = updateInfo?.latestVersion || "0.0.2";
-  const isDryRun =
-    rehearsalMode ||
-    Boolean(updateInfo?.simulated) ||
-    !updateInfo?.downloadUrl ||
-    updateInfo.downloadUrl.startsWith("simulated://");
-
-  const startUpdateFlow = async (forceDryRun: boolean) => {
-    if (phase === "downloading" || phase === "verifying") return;
+  const targetVersion = updateInfo?.latestVersion ?? VATRA_APP_VERSION;
+  const startUpdateFlow = async () => {
+    if (!updateInfo?.downloadUrl || phase === "verifying") return;
     setErrorText(null);
     setInstallResult(null);
-    setPhase("downloading");
-    setProgress(4);
-
-    if (timerRef.current) window.clearInterval(timerRef.current);
-    const startAt = performance.now();
-    const downloadMs = 1150;
-
-    await new Promise<void>((resolve) => {
-      timerRef.current = window.setInterval(() => {
-        const elapsed = performance.now() - startAt;
-        const pct = Math.min(100, Math.round(4 + (elapsed / downloadMs) * 96));
-        setProgress(pct);
-        if (elapsed >= downloadMs) {
-          if (timerRef.current) {
-            window.clearInterval(timerRef.current);
-            timerRef.current = null;
-          }
-          resolve();
-        }
-      }, 28);
-    });
-
     setPhase("verifying");
-    const minVerifyDelay = new Promise((r) => window.setTimeout(r, 950));
     try {
-      const [res] = await Promise.all([
-        onExecuteInstall({
-          downloadUrl: updateInfo?.downloadUrl || `simulated://vatra-${targetVersion}-mac-arm64.zip`,
-          targetVersion,
-          dryRun: forceDryRun,
-        }),
-        minVerifyDelay,
-      ]);
+      const res = await onExecuteInstall({
+        downloadUrl: updateInfo.downloadUrl,
+        targetVersion,
+        dryRun: false,
+      });
       setInstallResult(res);
       setPhase(res.ok ? "ready" : "error");
       if (!res.ok) setErrorText(res.message);
     } catch (err) {
-      await minVerifyDelay;
       setPhase("error");
       setErrorText(err instanceof Error ? err.message : String(err));
     }
   };
-
-  const ringRadius = 32;
-  const ringCirc = 2 * Math.PI * ringRadius;
-  const ringOffset = ringCirc - (progress / 100) * ringCirc;
 
   return (
     <div
@@ -144,7 +95,7 @@ export const UpdateModalAndAnimation: React.FC<{
       aria-modal="true"
       aria-label="Vatra 软件更新"
       onClick={() => {
-        if (phase !== "downloading" && phase !== "verifying") onClose();
+        if (phase !== "verifying") onClose();
       }}
     >
       <div className="v-modal v-update-modal" onClick={(e) => e.stopPropagation()}>
@@ -153,7 +104,7 @@ export const UpdateModalAndAnimation: React.FC<{
             <ArrowUpCircleIcon size={15} />
             <span style={{ fontWeight: 600, fontSize: 14.5 }}>软件更新</span>
           </div>
-          {phase !== "downloading" && phase !== "verifying" ? (
+          {phase !== "verifying" ? (
             <button
               type="button"
               className="v-ghost-btn v-icon-btn"
@@ -206,18 +157,6 @@ export const UpdateModalAndAnimation: React.FC<{
               </button>
 
               <div style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
-                {!hasUpdate ? (
-                  <button
-                    type="button"
-                    className="v-ghost-btn"
-                    onClick={async () => {
-                      await onPreviewAnimation();
-                      void startUpdateFlow(true);
-                    }}
-                  >
-                    <span>预览更新动画</span>
-                  </button>
-                ) : null}
                 <button type="button" className="v-ghost-btn" onClick={onClose}>
                   稍后
                 </button>
@@ -225,9 +164,10 @@ export const UpdateModalAndAnimation: React.FC<{
                   <button
                     type="button"
                     className="v-primary-btn"
-                    onClick={() => void startUpdateFlow(isDryRun)}
+                    disabled={!updateInfo?.downloadUrl || checking}
+                    onClick={() => void startUpdateFlow()}
                   >
-                    {isDryRun ? "演示更新动画" : "立即更新"}
+                    立即更新
                   </button>
                 ) : null}
               </div>
@@ -236,35 +176,7 @@ export const UpdateModalAndAnimation: React.FC<{
         ) : (
           <div className="v-update-overlay">
             <div className="v-update-stage-card" data-phase={phase}>
-              {phase === "downloading" ? (
-                <>
-                  <div className="v-update-ring-wrap">
-                    <svg className="v-update-ring" width="84" height="84" viewBox="0 0 84 84">
-                      <circle
-                        className="v-update-ring-track"
-                        cx="42"
-                        cy="42"
-                        r={ringRadius}
-                        strokeWidth="4.5"
-                        fill="none"
-                      />
-                      <circle
-                        className="v-update-ring-fill"
-                        cx="42"
-                        cy="42"
-                        r={ringRadius}
-                        strokeWidth="4.5"
-                        fill="none"
-                        strokeDasharray={ringCirc}
-                        strokeDashoffset={ringOffset}
-                      />
-                    </svg>
-                    <span className="v-update-ring-pct v-tabular">{progress}%</span>
-                  </div>
-                  <div className="v-update-stage-title">正在下载更新包 v{targetVersion}</div>
-                  <div className="v-update-stage-sub">从 {updateInfo?.repo || "GitHub Releases"} 获取 Apple Silicon 签名归档</div>
-                </>
-              ) : phase === "verifying" ? (
+              {phase === "verifying" ? (
                 <>
                   <div className="v-update-brand-core" data-updating="true">
                     <VatraMark size={44} animated />
@@ -272,8 +184,8 @@ export const UpdateModalAndAnimation: React.FC<{
                   <div className="v-update-infinity-bar">
                     <AsymmetricInfinityMark size={20} active />
                   </div>
-                  <div className="v-update-stage-title v-shimmer-text">正在校验签名与替换应用包</div>
-                  <div className="v-update-stage-sub">正在核验 Apple Silicon Hardened Runtime 签名与束一致性</div>
+                  <div className="v-update-stage-title v-shimmer-text">正在下载并校验更新</div>
+                  <div className="v-update-stage-sub">校验通过后将安装新版本，请稍候</div>
                 </>
               ) : (
                 <>
@@ -281,7 +193,7 @@ export const UpdateModalAndAnimation: React.FC<{
                     <StepDoneCircleIcon size={40} />
                   </div>
                   <div className="v-update-stage-title">
-                    {installResult?.dryRun ? "更新动画演练完成" : `已就绪 Vatra v${targetVersion}`}
+                    {`已就绪 Vatra v${targetVersion}`}
                   </div>
                   <div className="v-update-stage-sub">
                     {installResult?.message || "更新已校验完成"}

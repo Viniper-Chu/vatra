@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import {
+  assertAllowedConnectionModels,
   PROTOCOL_LABELS,
   REASONING_EFFORTS,
   REASONING_EFFORT_LABELS,
@@ -20,7 +21,7 @@ import { PlusIcon } from "../Icons";
 export interface ConnectionEditorPaneProps {
   open: boolean;
   connections: ConnectionConfig[];
-  onSaveConnection: (input: ConnectionSaveInput) => Promise<void>;
+  onSaveConnection: (input: ConnectionSaveInput) => Promise<ConnectionConfig>;
   onDeleteConnection: (id: string) => Promise<void>;
   onTestConnection: (params: { id?: string; draft?: ConnectionSaveInput }) => Promise<ConnectionTestResult>;
 }
@@ -138,9 +139,21 @@ export const ConnectionEditorPane: React.FC<ConnectionEditorPaneProps> = ({
   const handleSave = async (overrideEnabled?: boolean) => {
     setSaving(true);
     setErrorText(null);
+    const wasNew = selectedId === "new";
     try {
-      await onSaveConnection(buildDraft(overrideEnabled));
-      setApiKeyInput("");
+      const draft = buildDraft(overrideEnabled);
+      assertAllowedConnectionModels(
+        draft.presetId,
+        draft.baseUrl,
+        [...draft.models.map((m) => m.id), draft.defaultModelId],
+      );
+      const saved = await onSaveConnection(draft);
+      if (wasNew || selectedId !== saved.id) {
+        loadFromConnection(saved);
+      } else {
+        setApiKeyInput("");
+        setModelsText(saved.models.map((m) => m.id).join(", "));
+      }
       setTestResult({ ok: true, latencyMs: 0, message: "连接配置已保存" });
     } catch (err) {
       setErrorText(err instanceof Error ? err.message : String(err));
@@ -154,7 +167,8 @@ export const ConnectionEditorPane: React.FC<ConnectionEditorPaneProps> = ({
     setSaving(true);
     setErrorText(null);
     try {
-      await onSaveConnection({ ...buildDraft(), clearApiKey: true });
+      const saved = await onSaveConnection({ ...buildDraft(), apiKey: undefined, clearApiKey: true });
+      loadFromConnection(saved);
       setTestResult({ ok: true, latencyMs: 0, message: "已从 macOS 钥匙串清除密钥" });
     } catch (err) {
       setErrorText(err instanceof Error ? err.message : String(err));
@@ -168,8 +182,14 @@ export const ConnectionEditorPane: React.FC<ConnectionEditorPaneProps> = ({
     setErrorText(null);
     setTestResult(null);
     try {
-      const res = await onTestConnection({ id: existing?.id, draft: buildDraft() });
-      setTestResult(res);
+      const draft = buildDraft();
+      assertAllowedConnectionModels(
+        draft.presetId,
+        draft.baseUrl,
+        [...draft.models.map((m) => m.id), draft.defaultModelId],
+      );
+      const res = await onTestConnection({ id: existing?.id, draft });
+      setTestResult(res.ok && draft.apiKey ? { ...res, message: res.message + "。请点击保存以使用新密钥。" } : res);
     } catch (err) {
       setTestResult({ ok: false, latencyMs: 0, message: err instanceof Error ? err.message : String(err) });
     } finally {
@@ -210,7 +230,7 @@ export const ConnectionEditorPane: React.FC<ConnectionEditorPaneProps> = ({
         </button>
       </div>
 
-      <div style={{ display: "grid", gridTemplateColumns: "156px 1fr", gap: 14, alignItems: "start" }}>
+      <div className="v-settings-edit-grid" style={{ display: "grid", gridTemplateColumns: "156px minmax(0, 1fr)", gap: 14, alignItems: "start" }}>
         <div style={{ display: "flex", flexDirection: "column", gap: 3 }}>
           {connections.map((c) => (
             <button
@@ -328,6 +348,8 @@ export const ConnectionEditorPane: React.FC<ConnectionEditorPaneProps> = ({
                 <span className="v-grouped-label">API Key</span>
                 <input
                   type="password"
+                  autoComplete="off"
+                  spellCheck={false}
                   className="v-row-input"
                   value={apiKeyInput}
                   placeholder={existing?.hasApiKey ? "已存钥匙串（留空不变）" : "请输入 API Key（官方多为 sk- 开头）"}

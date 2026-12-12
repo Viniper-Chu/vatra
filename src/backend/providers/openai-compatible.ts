@@ -173,7 +173,7 @@ function applyReasoningParams(
   const isDeepSeek = connection.presetId === "deepseek" || connection.baseUrl.includes("api.deepseek.com");
   if (isDeepSeek) {
     if (effort === "off") {
-      if (modelId.includes("v4") || modelId.includes("flash") || modelId.includes("reasoner")) {
+      if (modelId.includes("v4") || modelId.includes("flash")) {
         body.thinking = { type: "disabled" };
       }
       return;
@@ -301,7 +301,7 @@ export const openAICompatibleAdapter: ProtocolAdapter = {
     applyReasoningParams(body, connection, modelId, reasoningEffort, localPolicy);
 
     const headers: Record<string, string> = { "Content-Type": "application/json" };
-    if (apiKey) {
+    if (apiKey && (connection.requiresApiKey || !isLocal)) {
       headers.Authorization = `Bearer ${apiKey}`;
     } else if (isLocal) {
       headers.Authorization = `Bearer ${localPolicy?.authPlaceholder ?? "local-qwen-only"}`;
@@ -345,11 +345,6 @@ export const openAICompatibleAdapter: ProtocolAdapter = {
         let retryNeeded = false;
         if (/thinking|reasoning_effort/iu.test(errText)) {
           delete fallbackBody.thinking;
-          delete fallbackBody.reasoning_effort;
-          retryNeeded = true;
-        }
-        if (isDeepSeek && modelId === "deepseek-flash" && /model|not\s*exist/iu.test(errText)) {
-          fallbackBody.model = reasoningEffort === "off" ? "deepseek-chat" : "deepseek-reasoner";
           delete fallbackBody.reasoning_effort;
           retryNeeded = true;
         }
@@ -459,7 +454,7 @@ export const openAICompatibleAdapter: ProtocolAdapter = {
     const timer = setTimeout(() => controller.abort(), 5000);
     const headers: Record<string, string> = {};
     const isLocal = !connection.requiresApiKey && (connection.isLocal || isLoopbackUrl(connection.baseUrl));
-    if (apiKey) {
+    if (apiKey && !isLocal) {
       headers.Authorization = `Bearer ${apiKey}`;
     } else if (isLocal) {
       const policy = resolveLocalPolicy(connection);

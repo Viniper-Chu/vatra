@@ -1,3 +1,4 @@
+import { connectionKeyIssue } from "../shared/model-presets";
 import { randomUUID } from "node:crypto";
 import { collectAncestorChain, resolveBranchView } from "../shared/branch-tree";
 import { closeAllBrowserSessions } from "./browser-automation";
@@ -298,6 +299,8 @@ export class RunManager {
     if (connection.requiresApiKey && !apiKey) {
       throw new Error(`「${connection.name}」（${roleLabel}）尚未配置 API Key，请先在设置中填写。`);
     }
+    const issue = connectionKeyIssue(connection.baseUrl, apiKey);
+    if (issue) throw new Error(`「${connection.name}」（${roleLabel}）${issue}`);
     return { connection, apiKey };
   }
 
@@ -418,10 +421,10 @@ export class RunManager {
       reasoningEffort: session.dualModelEnabled ? session.executorReasoningEffort : session.reasoningEffort,
       localPolicy,
       plannerConnection: plannerConn,
-      plannerApiKey: plannerApiKey ?? apiKey,
+      plannerApiKey: plannerConnection !== undefined ? plannerApiKey : apiKey,
       plannerLocalPolicy,
       executorConnection: executorConn,
-      executorApiKey: executorApiKey ?? apiKey,
+      executorApiKey: executorConnection !== undefined ? executorApiKey : apiKey,
       executorLocalPolicy,
       workflowMode: workflowMode ?? assistantMessage.workflowMode ?? session.workflowMode ?? "default",
       approvedPlanArtifact,

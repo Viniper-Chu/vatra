@@ -22,7 +22,6 @@ import {
   type WorkspaceFileItem,
 } from "../../shared/protocol";
 import {
-  EFFORT_HINTS,
   SLASH_COMMANDS,
   SLASH_WORKFLOWS,
   WORKFLOW_BANNER_META,
@@ -1012,7 +1011,6 @@ export const Composer: React.FC<ComposerProps> = ({
                         <AsymmetricInfinityMark size={13} active={activeEffortValue !== "off"} />
                         <span>{activeCombo ? "规划思考强度" : "思考强度"}</span>
                       </span>
-                      <span className="v-model-effort-hint">{EFFORT_HINTS[activeEffortValue]}</span>
                     </div>
                     <div
                       className="v-segmented v-model-effort-seg"
@@ -1027,7 +1025,7 @@ export const Composer: React.FC<ComposerProps> = ({
                             type="button"
                             className="v-segmented-item"
                             data-active={active ? "true" : "false"}
-                            title={`思考强度：${REASONING_EFFORT_LABELS[effort]}（${EFFORT_HINTS[effort]}）`}
+                            title={`思考强度：${REASONING_EFFORT_LABELS[effort]}`}
                             onClick={() => {
                               const patch: Partial<DraftModelConfig> = { reasoningEffort: effort };
                               if (modelConfig.dualModelEnabled) {

@@ -26,30 +26,11 @@ export function compareSemver(a: string, b: string): number {
 
 export async function checkAppUpdate(opts: {
   repo: string;
-  simulateVersion?: string;
   apiBaseUrl?: string;
 }): Promise<AppUpdateCheckResult> {
   const currentVersion = VATRA_APP_VERSION;
   const repo = (opts.repo || "Viniper-Chu/vatra").trim() || "Viniper-Chu/vatra";
   const checkedAt = Date.now();
-
-  if (opts.simulateVersion?.trim()) {
-    const target = opts.simulateVersion.trim().replace(/^v/iu, "");
-    const hasUpdate = compareSemver(target, currentVersion) > 0;
-    return {
-      hasUpdate,
-      currentVersion,
-      latestVersion: target,
-      repo,
-      releaseName: `Vatra v${target}`,
-      releaseNotes: "包含通用 PDF/PPTX 生成、cua-driver 桌面操控常驻 MCP、全软件右键菜单与稳定性升级。",
-      releaseUrl: `https://github.com/${repo}/releases/tag/v${target}`,
-      downloadUrl: `simulated://vatra-${target}-mac-arm64.zip`,
-      simulated: true,
-      checkedAt,
-      statusText: hasUpdate ? `发现新版本 v${target}（演练模式）` : `当前已是最新版本 v${currentVersion}`,
-    };
-  }
 
   if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u.test(repo)) {
     return {
@@ -147,13 +128,13 @@ export async function installAppUpdate(opts: {
   dryRun?: boolean;
 }): Promise<AppUpdateInstallResult> {
   const targetVersion = opts.targetVersion.trim().replace(/^v/iu, "") || VATRA_APP_VERSION;
-  if (opts.dryRun || opts.downloadUrl.startsWith("simulated://")) {
+  if (opts.dryRun) {
     return {
       ok: true,
       targetVersion,
       dryRun: true,
       restartRequired: false,
-      message: `已完成 v${targetVersion} 更新包拉取、签名核验与替换演练（未改动本机已安装应用）。`,
+      message: `已完成 v${targetVersion} 更新参数演练（未下载或安装）。`,
     };
   }
 
