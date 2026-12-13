@@ -46,7 +46,7 @@ const protocolSrc = existsSync(join(rootDir, "src", "shared", "protocol", "domai
   ? readFileSync(join(rootDir, "src", "shared", "protocol", "domain-types.ts"), "utf8")
   : readFileSync(join(rootDir, "src", "shared", "protocol.ts"), "utf8");
 const verMatch = /VATRA_APP_VERSION\s*=\s*"([^"]+)"/u.exec(protocolSrc);
-const expectedVersion = "0.0.6";
+const expectedVersion = "0.0.7";
 
 if (String(pkg.version) !== expectedVersion || !verMatch || verMatch[1] !== expectedVersion) {
   throw new Error(
@@ -111,13 +111,13 @@ runOrThrow("/usr/bin/ditto", ["-c", "-k", "--keepParent", manifest.appPath, zipP
 const releaseNotes = [
   `# Vatra v${expectedVersion}`,
   "",
-  "- 修复本机规划与云端执行的密钥串用。更换接口时保护已存密钥，新增 DeepSeek 鉴权诊断。",
-  "- 统一流式与完成后的正文字体。思考和过程说明可折叠，执行规划跟随对话，网页查阅可逐次展开来源。",
-  "- 增加备用搜索渠道，区分验证页、解析失败与无结果。优化数学试卷的分阶段执行、题量分值和师生版检查。",
-  "- 设置新增四种输出语言风格，修复窄窗挤压、选字误关闭，移除更新演示。首次关闭窗口转入后台，重新打开后再次关窗退出。",
+  "- 子智能体在执行阶段默认跟随主会话的模型、工作区和审批规则，调研员、验算员和审校员也能按授权写入文件、运行命令。规划和问询阶段保持只读。",
+  "- 在「设置 → 规划与执行」可切换子智能体权限。展开对话中的子任务即可查看工具记录、执行结果，或单独停止该任务。",
+  "- 并发任务的审批请求依次显示。切换权限、工作区或沙盒后清除旧授权。",
+  "- 修复批准计划后仍误以为缺少执行工具的问题。改进文件操作的完成判定，减少误报和不必要的终端窗口操作。",
   "",
-  "### 安装说明（Apple Silicon macOS）",
-  `下载 \`${zipName}\` 解压后将 \`Vatra.app\` 拖入 \`/Applications\` 即可使用；支持本机 \`Qwen4 35B A3B\`（\`127.0.0.1:18080\`）及 DeepSeek / OpenAI / Anthropic / Gemini / 火山方舟。`,
+  "### 安装说明（Apple Silicon Mac）",
+  `下载 \`${zipName}\`，解压后将 \`Vatra.app\` 拖入「应用程序」文件夹。应用使用本机临时签名，未经 Apple 公证。`,
   "",
 ].join("\n");
 
