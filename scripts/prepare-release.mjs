@@ -46,7 +46,7 @@ const protocolSrc = existsSync(join(rootDir, "src", "shared", "protocol", "domai
   ? readFileSync(join(rootDir, "src", "shared", "protocol", "domain-types.ts"), "utf8")
   : readFileSync(join(rootDir, "src", "shared", "protocol.ts"), "utf8");
 const verMatch = /VATRA_APP_VERSION\s*=\s*"([^"]+)"/u.exec(protocolSrc);
-const expectedVersion = "0.0.7";
+const expectedVersion = "0.0.8";
 
 if (String(pkg.version) !== expectedVersion || !verMatch || verMatch[1] !== expectedVersion) {
   throw new Error(
@@ -111,10 +111,16 @@ runOrThrow("/usr/bin/ditto", ["-c", "-k", "--keepParent", manifest.appPath, zipP
 const releaseNotes = [
   `# Vatra v${expectedVersion}`,
   "",
-  "- 子智能体在执行阶段默认跟随主会话的模型、工作区和审批规则，调研员、验算员和审校员也能按授权写入文件、运行命令。规划和问询阶段保持只读。",
-  "- 在「设置 → 规划与执行」可切换子智能体权限。展开对话中的子任务即可查看工具记录、执行结果，或单独停止该任务。",
-  "- 并发任务的审批请求依次显示。切换权限、工作区或沙盒后清除旧授权。",
-  "- 修复批准计划后仍误以为缺少执行工具的问题。改进文件操作的完成判定，减少误报和不必要的终端窗口操作。",
+  "### 核心前端与交互重构（对齐 Claude Desktop 静谧体验）",
+  "- **对话过程流与时间线（ADR-009 / v0.0.8）**：实时运行抬头升级为 Claude 珊瑚红五点脉冲徽章；过程明细收敛为圆角横向发丝线卡片，思考过程按执行时序穿插呈现并在完成后折叠为「思考了 N 秒」单行摘要；用户气泡元信息与复制/编辑操作统一收口至 `.v-msg-user-meta`。",
+  "- **双级级联模型选择与权限气泡**：模型选单拆出独立浮层组件，支持「思考强度 / 更多模型」自适应左右或窄屏内联展开，配合悬停过渡区与清晰角标；「权限模式」采用宽松两行说明排版（「完全访问」仅保留红字提示）。",
+  "- **左侧栏与右侧工作台增强**：左侧主导航新增「搜索（⌘K）」命令面板入口；右侧工作台「计划」标签升级为「进度」，置顶「进度」步骤轨道卡与「本次会话中已使用」工作区/工件/快照速览。",
+  "- **全新设置中心与二级页收敛**：设置左栏加入「搜索设置…」实时筛选与双组导航分隔；「通用 / 外观 / 记忆」统一为无框横向分割行；外观页新增**三图标主题切换器**、**回复字体**（默认 / 衬线）、**对话记录宽度**（标准 / 宽屏）、**字号与缩放**与**辅助功能动效**开关，并持久化至 SQLite；「自动化」与「能力扩展中心」头部及次级按钮统一样式密度。",
+  "",
+  "### 模型联动韧性与流式稳定性（ADR-009）",
+  "- **推理签名完整回放**：支持 Anthropic `thinking` / `redacted_thinking` 签名与 Gemini 3 `thoughtSignature` 在同协议+同模型工具循环中原样回传，并分配跨步唯一 Gemini 工具调用 ID。",
+  "- **流内错误识别与断流重试**：显式捕获厂商 200 SSE 响应体中的过载/限流错误帧；本步零产出断流支持 1.5s / 4s 退避重试（主回合与子智能体一致）；Anthropic 滚动缓存断点（≤ 4 个）及 400 参数自动降级链。",
+  "- **工具调用即时播报与静态基座提示词**：支持 `tool.preparing` 提前播报正在写入文件；系统提示词保持分节静态结构，更好配合本地/云端 KV 前缀缓存。",
   "",
   "### 安装说明（Apple Silicon Mac）",
   `下载 \`${zipName}\`，解压后将 \`Vatra.app\` 拖入「应用程序」文件夹。应用使用本机临时签名，未经 Apple 公证。`,

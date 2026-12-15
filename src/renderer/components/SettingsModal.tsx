@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   REASONING_EFFORT_LABELS,
   type ReasoningEffort,
@@ -12,6 +12,7 @@ import {
   type AppSettings,
   type AppUpdateCheckResult,
   type ChatFontScale,
+  type ChatWidthMode,
   type ConnectionConfig,
   type ConnectionSaveInput,
   type ConnectionTestResult,
@@ -22,7 +23,9 @@ import {
   type MemoryScope,
   type ModelCombo,
   type ModelComboSaveInput,
+  type MotionPreference,
   type PermissionMode,
+  type ReplyFontFamily,
   type SettingsTab,
   type ThemeMode,
   type UsageAnalyticsSummary,
@@ -39,10 +42,14 @@ import {
   CloseIcon,
   LinkPlugIcon,
   MemoryBrainIcon,
+  MonitorSystemIcon,
+  MoonDarkIcon,
   PaletteAppearanceIcon,
   PlusIcon,
+  SearchGlassIcon,
   SlidersIcon,
   SplitModelIcon,
+  SunLightIcon,
   VatraMark,
 } from "./Icons";
 
@@ -101,10 +108,26 @@ interface SettingsModalProps {
   onCheckUpdate?: (opts?: { openModal?: boolean }) => Promise<void>;
 }
 
-const THEME_OPTIONS: Array<{ id: ThemeMode; label: string; desc: string }> = [
-  { id: "light", label: "浅色", desc: "温润纸白画布，适于白天阅读推导" },
-  { id: "dark", label: "深色", desc: "柔和深灰视窗，夜间专注低眩光" },
-  { id: "system", label: "跟随系统", desc: "随 macOS 外观设定自动切换" },
+const THEME_OPTIONS: Array<{ id: ThemeMode; label: string }> = [
+  { id: "system", label: "跟随系统" },
+  { id: "light", label: "浅色" },
+  { id: "dark", label: "深色" },
+];
+
+const REPLY_FONT_OPTIONS: Array<{ id: ReplyFontFamily; label: string }> = [
+  { id: "sans", label: "默认" },
+  { id: "serif", label: "衬线" },
+];
+
+const CHAT_WIDTH_OPTIONS: Array<{ id: ChatWidthMode; label: string }> = [
+  { id: "narrow", label: "标准" },
+  { id: "wide", label: "宽屏" },
+];
+
+const MOTION_OPTIONS: Array<{ id: MotionPreference; label: string }> = [
+  { id: "system", label: "跟随系统" },
+  { id: "on", label: "开启" },
+  { id: "off", label: "减弱" },
 ];
 
 const FONT_SCALE_OPTIONS: Array<{ id: ChatFontScale; label: string }> = [
@@ -113,13 +136,19 @@ const FONT_SCALE_OPTIONS: Array<{ id: ChatFontScale; label: string }> = [
   { id: "comfortable", label: "舒展" },
 ];
 
-const NAV_TABS: Array<{ id: SettingsTab; label: string; icon: React.ReactNode }> = [
-  { id: "general", label: "通用", icon: <SlidersIcon size={14} /> },
-  { id: "appearance", label: "外观", icon: <PaletteAppearanceIcon size={14} /> },
-  { id: "memory", label: "记忆", icon: <MemoryBrainIcon size={14} /> },
-  { id: "combos", label: "规划与执行", icon: <SplitModelIcon size={14} /> },
-  { id: "connections", label: "模型连接", icon: <LinkPlugIcon size={14} /> },
-  { id: "usage", label: "用量与 Token", icon: <ChartBarIcon size={14} /> },
+const NAV_TABS: Array<{
+  id: SettingsTab;
+  label: string;
+  group: "core" | "workspace";
+  keywords: string;
+  icon: React.ReactNode;
+}> = [
+  { id: "general", label: "通用", group: "core", keywords: "回答 风格 语气 权限 默认模式 更新 版本 检查", icon: <SlidersIcon size={14} /> },
+  { id: "appearance", label: "外观", group: "core", keywords: "主题 浅色 深色 跟随系统 回复字体 衬线 对话记录宽度 宽屏 窄版 缩放 字号 辅助功能 动效 动画", icon: <PaletteAppearanceIcon size={14} /> },
+  { id: "memory", label: "记忆", group: "core", keywords: "记忆 memory agent 规则 长期 上下文 档案", icon: <MemoryBrainIcon size={14} /> },
+  { id: "combos", label: "规划与执行", group: "workspace", keywords: "双模 组合 子智能体 权限 规划 执行", icon: <SplitModelIcon size={14} /> },
+  { id: "connections", label: "模型连接", group: "workspace", keywords: "api key 模型 供应商 deepseek openai claude gemini ollama 自定义 连接", icon: <LinkPlugIcon size={14} /> },
+  { id: "usage", label: "用量与 Token", group: "workspace", keywords: "用量 统计 token 费用 遥测 缓存", icon: <ChartBarIcon size={14} /> },
 ];
 
 const OrchestrationModelRow: React.FC<{
@@ -214,7 +243,24 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onCheckUpdate,
 }) => {
   const [activeTab, setActiveTab] = useState<SettingsTab>(initialTab);
+  const [settingsQuery, setSettingsQuery] = useState("");
   const [repoDraft, setRepoDraft] = useState(settings.updateRepo || "Viniper-Chu/vatra");
+
+  const filteredNavTabs = useMemo(() => {
+    const q = settingsQuery.trim().toLowerCase();
+    if (!q) return NAV_TABS;
+    return NAV_TABS.filter(
+      (t) => t.label.toLowerCase().includes(q) || t.keywords.toLowerCase().includes(q),
+    );
+  }, [settingsQuery]);
+  const coreNavTabs = filteredNavTabs.filter((t) => t.group === "core");
+  const workspaceNavTabs = filteredNavTabs.filter((t) => t.group === "workspace");
+
+  useEffect(() => {
+    if (settingsQuery.trim() && filteredNavTabs.length > 0 && !filteredNavTabs.some((t) => t.id === activeTab)) {
+      setActiveTab(filteredNavTabs[0].id);
+    }
+  }, [activeTab, filteredNavTabs, settingsQuery]);
 
   useEffect(() => {
     setRepoDraft(settings.updateRepo || "Viniper-Chu/vatra");
@@ -274,6 +320,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   useEffect(() => {
     if (!open) return;
     setActiveTab(initialTab);
+    setSettingsQuery("");
     if (comboSelectedId !== "new") {
       const matchedCombo = modelCombos.find((c) => c.id === comboSelectedId) ?? modelCombos[0];
       if (matchedCombo) loadCombo(matchedCombo);
@@ -338,22 +385,36 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         if (clickedOutside) onClose();
       }}
     >
-      <div className="v-modal v-modal-settings" onClick={(e) => e.stopPropagation()}>
-        <div className="v-modal-head">
-          <span style={{ fontWeight: 600, fontSize: 15, letterSpacing: "-0.015em" }}>设置</span>
-          <button
-            type="button"
-            className="v-ghost-btn v-icon-btn"
-            aria-label="关闭设置"
-            onClick={onClose}
-          >
-            <CloseIcon size={16} />
-          </button>
-        </div>
+      <div className="v-modal v-modal-settings" role="dialog" aria-label="设置" onClick={(e) => e.stopPropagation()}>
+        <button type="button" className="v-ghost-btn v-icon-btn v-settings-close" aria-label="关闭设置" onClick={onClose}>
+          <CloseIcon size={16} />
+        </button>
 
         <div className="v-settings-shell">
           <nav className="v-settings-nav" aria-label="设置分类">
-            {NAV_TABS.map((tab) => (
+            <div className="v-settings-nav-title">设置</div>
+            <div className="v-settings-search">
+              <SearchGlassIcon size={13} />
+              <input
+                type="text"
+                className="v-settings-search-input"
+                value={settingsQuery}
+                placeholder="搜索设置…"
+                aria-label="搜索设置"
+                onChange={(e) => setSettingsQuery(e.target.value)}
+              />
+              {settingsQuery ? (
+                <button
+                  type="button"
+                  className="v-settings-search-clear"
+                  aria-label="清空搜索"
+                  onClick={() => setSettingsQuery("")}
+                >
+                  <CloseIcon size={11} />
+                </button>
+              ) : null}
+            </div>
+            {coreNavTabs.map((tab) => (
               <button
                 key={tab.id}
                 type="button"
@@ -365,45 +426,40 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <span>{tab.label}</span>
               </button>
             ))}
+            {coreNavTabs.length > 0 && workspaceNavTabs.length > 0 ? (
+              <div className="v-settings-nav-sep" role="separator" />
+            ) : null}
+            {workspaceNavTabs.map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                className="v-ghost-btn v-settings-nav-btn"
+                data-active={activeTab === tab.id ? "true" : "false"}
+                onClick={() => setActiveTab(tab.id)}
+              >
+                {tab.icon}
+                <span>{tab.label}</span>
+              </button>
+            ))}
+            {filteredNavTabs.length === 0 ? (
+              <div className="v-settings-search-empty">未找到匹配的设置分类</div>
+            ) : null}
           </nav>
 
-          <div className="v-settings-pane v-scroll">
+          <div className="v-settings-pane v-scroll" data-tab={activeTab}>
+            <header className="v-settings-page-head">
+              <h2>{NAV_TABS.find((t) => t.id === activeTab)?.label}</h2>
+            </header>
             {activeTab === "general" ? (
               <>
-                <section style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+                <section className="v-settings-section">
+                  <h3 className="v-settings-section-title">回答</h3>
                   <div className="v-grouped-panel">
-                    <div className="v-grouped-row">
-                      <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
-                        <span style={{ color: "var(--accent)", display: "inline-flex", flexShrink: 0 }}>
-                          <VatraMark size={24} animated={Boolean(updateInfo?.hasUpdate)} />
-                        </span>
-                        <div style={{ minWidth: 0 }}>
-                          <div style={{ display: "flex", alignItems: "center", gap: 7, flexWrap: "wrap" }}>
-                            <span style={{ fontWeight: 600 }}>Vatra Desktop</span>
-                            <span className="v-update-ver-pill v-tabular">v{VATRA_APP_VERSION}</span>
-                          </div>
-                          <div style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 2 }}>
-                            {updateInfo?.statusText || `当前版本 v${VATRA_APP_VERSION}，支持 GitHub Releases 检查更新`}
-                          </div>
-                        </div>
-                      </div>
-                      <div style={{ display: "flex", alignItems: "center", gap: 6, flexShrink: 0 }}>
-                        {onCheckUpdate ? (
-                          <button
-                            type="button"
-                            className="v-primary-btn"
-                            style={{ padding: "5px 11px", fontSize: 12, display: "inline-flex", alignItems: "center", gap: 5 }}
-                            disabled={updateChecking}
-                            onClick={() => void onCheckUpdate({ openModal: true })}
-                          >
-                            <ArrowUpCircleIcon size={13} />
-                            <span>{updateChecking ? "检查中…" : "检查更新"}</span>
-                          </button>
-                        ) : null}
-                      </div>
-                    </div>
                     <div className="v-grouped-row v-response-style">
-                      <span className="v-grouped-label">输出语言风格</span>
+                      <div>
+                        <div className="v-row-title">回答风格</div>
+                        <div className="v-row-desc">影响模型最终答复的语气与详略，不改变工具调用与推理</div>
+                      </div>
                       <div className="v-segmented" role="group" aria-label="输出语言风格">
                         {Object.entries(RESPONSE_STYLES).map(([value, label]) => (
                           <button
@@ -417,44 +473,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         ))}
                       </div>
                     </div>
-
-                    <div className="v-grouped-row">
-                      <div>
-                        <div style={{ fontWeight: 500, fontSize: 13 }}>GitHub 发布仓库</div>
-                        <div style={{ fontSize: 12, color: "var(--text-muted)" }}>
-                          用于检查 Release 新版本与下载 Apple Silicon 签名包（owner/repo）
-                        </div>
-                      </div>
-                      <input
-                        className="v-input"
-                        style={{ width: 200, fontSize: 12.5 }}
-                        aria-label="GitHub 发布仓库"
-                        placeholder="Viniper-Chu/vatra"
-                        value={repoDraft}
-                        onChange={(e) => setRepoDraft(e.target.value)}
-                        onBlur={() => {
-                          const clean = repoDraft.trim() || "Viniper-Chu/vatra";
-                          if (clean !== settings.updateRepo) {
-                            void onUpdateSettings({ updateRepo: clean });
-                          }
-                        }}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter") {
-                            const clean = repoDraft.trim() || "Viniper-Chu/vatra";
-                            if (clean !== settings.updateRepo) {
-                              void onUpdateSettings({ updateRepo: clean });
-                            }
-                          }
-                        }}
-                      />
-                    </div>
                   </div>
                 </section>
 
-                <div style={{ borderTop: "1px solid var(--border-hairline)" }} />
-
-                <section style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
+                <section className="v-settings-section">
+                  <h3 className="v-settings-section-title">权限</h3>
+                  <div className="v-grouped-panel">
+                    <div className="v-grouped-row">
                     <div>
                       <div style={{ fontWeight: 500 }}>新对话默认模式</div>
                       <div
@@ -486,12 +511,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         </button>
                       ))}
                     </div>
+                    </div>
                   </div>
                 </section>
 
-                <div style={{ borderTop: "1px solid var(--border-hairline)" }} />
-
-                <section style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+                <section className="v-settings-section">
+                  <h3 className="v-settings-section-title">规划与执行</h3>
                   <div className="v-grouped-panel">
                     <div className="v-grouped-row">
                       <div>
@@ -544,75 +569,200 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     </div>
                   </div>
                 </section>
+
+                <section className="v-settings-section">
+                  <h3 className="v-settings-section-title">关于与更新</h3>
+                  <div className="v-grouped-panel">
+                    <div className="v-grouped-row">
+                      <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
+                        <span style={{ color: "var(--accent)", display: "inline-flex", flexShrink: 0 }}>
+                          <VatraMark size={24} animated={Boolean(updateInfo?.hasUpdate)} />
+                        </span>
+                        <div style={{ minWidth: 0 }}>
+                          <div style={{ display: "flex", alignItems: "center", gap: 7, flexWrap: "wrap" }}>
+                            <span style={{ fontWeight: 600 }}>Vatra Desktop</span>
+                            <span className="v-update-ver-pill v-tabular">v{VATRA_APP_VERSION}</span>
+                          </div>
+                          <div style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 2 }}>
+                            {updateInfo?.statusText || `当前版本 v${VATRA_APP_VERSION}，支持 GitHub Releases 检查更新`}
+                          </div>
+                        </div>
+                      </div>
+                      <div style={{ display: "flex", alignItems: "center", gap: 6, flexShrink: 0 }}>
+                        {onCheckUpdate ? (
+                          <button
+                            type="button"
+                            className="v-primary-btn"
+                            style={{ padding: "5px 11px", fontSize: 12, display: "inline-flex", alignItems: "center", gap: 5 }}
+                            disabled={updateChecking}
+                            onClick={() => void onCheckUpdate({ openModal: true })}
+                          >
+                            <ArrowUpCircleIcon size={13} />
+                            <span>{updateChecking ? "检查中…" : "检查更新"}</span>
+                          </button>
+                        ) : null}
+                      </div>
+                    </div>
+                    <div className="v-grouped-row">
+                      <div>
+                        <div style={{ fontWeight: 500, fontSize: 13 }}>GitHub 发布仓库</div>
+                        <div style={{ fontSize: 12, color: "var(--text-muted)" }}>
+                          用于检查 Release 新版本与下载 Apple Silicon 签名包（owner/repo）
+                        </div>
+                      </div>
+                      <input
+                        className="v-input"
+                        style={{ width: 200, fontSize: 12.5 }}
+                        aria-label="GitHub 发布仓库"
+                        placeholder="Viniper-Chu/vatra"
+                        value={repoDraft}
+                        onChange={(e) => setRepoDraft(e.target.value)}
+                        onBlur={() => {
+                          const clean = repoDraft.trim() || "Viniper-Chu/vatra";
+                          if (clean !== settings.updateRepo) {
+                            void onUpdateSettings({ updateRepo: clean });
+                          }
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") {
+                            const clean = repoDraft.trim() || "Viniper-Chu/vatra";
+                            if (clean !== settings.updateRepo) {
+                              void onUpdateSettings({ updateRepo: clean });
+                            }
+                          }
+                        }}
+                      />
+                    </div>
+                  </div>
+                </section>
               </>
             ) : null}
 
             {activeTab === "appearance" ? (
-              <section style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-                <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-                  <div>
-                    <div style={{ fontWeight: 500 }}>主题外观</div>
-                    <div style={{ fontSize: 12.5, color: "var(--text-muted)" }}>
-                      选择贴合当前光线环境的工作台色彩与明暗对比
+              <>
+                <section className="v-settings-section">
+                  <h3 className="v-settings-section-title">常规</h3>
+                  <div className="v-grouped-panel">
+                    <div className="v-grouped-row">
+                      <div>
+                        <div className="v-row-title">主题</div>
+                        <div className="v-row-desc">选择浅色、深色，或跟随系统自动切换</div>
+                      </div>
+                      <div className="v-theme-icon-pill" role="radiogroup" aria-label="主题">
+                        {THEME_OPTIONS.map((opt) => {
+                          const active = settings.themeMode === opt.id;
+                          return (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              role="radio"
+                              aria-checked={active}
+                              aria-label={opt.label}
+                              title={opt.label}
+                              className="v-theme-icon-btn"
+                              data-active={active ? "true" : "false"}
+                              onClick={() => void onUpdateTheme(opt.id)}
+                            >
+                              {opt.id === "system" ? (
+                                <MonitorSystemIcon size={15} />
+                              ) : opt.id === "light" ? (
+                                <SunLightIcon size={15} />
+                              ) : (
+                                <MoonDarkIcon size={15} />
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <div className="v-grouped-row">
+                      <div>
+                        <div className="v-row-title">回复字体</div>
+                        <div className="v-row-desc">调整 AI 回复正文的阅读排版字体</div>
+                      </div>
+                      <div className="v-segmented" role="group" aria-label="回复字体">
+                        {REPLY_FONT_OPTIONS.map((opt) => (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            className="v-segmented-item"
+                            data-active={(settings.replyFontFamily ?? "sans") === opt.id ? "true" : "false"}
+                            onClick={() => void onUpdateSettings({ replyFontFamily: opt.id })}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="v-grouped-row">
+                      <div>
+                        <div className="v-row-title">对话记录宽度</div>
+                        <div className="v-row-desc">在居中专注阅读与宽屏代码视图间切换</div>
+                      </div>
+                      <div className="v-segmented" role="group" aria-label="对话记录宽度">
+                        {CHAT_WIDTH_OPTIONS.map((opt) => (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            className="v-segmented-item"
+                            data-active={(settings.chatWidthMode ?? "narrow") === opt.id ? "true" : "false"}
+                            onClick={() => void onUpdateSettings({ chatWidthMode: opt.id })}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="v-grouped-row">
+                      <div>
+                        <div className="v-row-title">字号与缩放</div>
+                        <div className="v-row-desc">调整界面文字与数学公式的整体显示比例</div>
+                      </div>
+                      <div className="v-segmented" role="group" aria-label="字号与缩放">
+                        {FONT_SCALE_OPTIONS.map((opt) => (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            className="v-segmented-item"
+                            data-active={settings.fontScale === opt.id ? "true" : "false"}
+                            onClick={() => void onUpdateSettings({ fontScale: opt.id })}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
                     </div>
                   </div>
-                  <div className="v-theme-cards" role="radiogroup" aria-label="主题外观">
-                    {THEME_OPTIONS.map((opt) => {
-                      const active = settings.themeMode === opt.id;
-                      return (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          role="radio"
-                          aria-checked={active}
-                          className="v-theme-card"
-                          data-theme-preview={opt.id}
-                          data-active={active ? "true" : "false"}
-                          onClick={() => void onUpdateTheme(opt.id)}
-                        >
-                          <div className="v-theme-preview-box" aria-hidden="true">
-                            <span className="v-theme-preview-sidebar" />
-                            <span className="v-theme-preview-stage">
-                              <span className="v-theme-preview-line is-short" />
-                              <span className="v-theme-preview-line is-accent" />
-                            </span>
-                          </div>
-                          <div className="v-theme-card-meta">
-                            <span style={{ fontWeight: active ? 600 : 500, fontSize: 13 }}>{opt.label}</span>
-                            <span style={{ fontSize: 11.5, color: "var(--text-muted)", textAlign: "left" }}>
-                              {opt.desc}
-                            </span>
-                          </div>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
+                </section>
 
-                <div style={{ borderTop: "1px solid var(--border-hairline)" }} />
-
-                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
-                  <div>
-                    <div style={{ fontWeight: 500 }}>对话阅读字号与密度</div>
-                    <div style={{ fontSize: 12.5, color: "var(--text-muted)" }}>
-                      统一调节消息正文、数学公式周围文字与思考轨迹字号
+                <section className="v-settings-section">
+                  <h3 className="v-settings-section-title">辅助功能</h3>
+                  <div className="v-grouped-panel">
+                    <div className="v-grouped-row">
+                      <div>
+                        <div className="v-row-title">动效</div>
+                        <div className="v-row-desc">控制界面过渡动画与实时运行脉冲效果</div>
+                      </div>
+                      <div className="v-segmented" role="group" aria-label="动效">
+                        {MOTION_OPTIONS.map((opt) => (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            className="v-segmented-item"
+                            data-active={(settings.reduceMotion ?? "system") === opt.id ? "true" : "false"}
+                            onClick={() => void onUpdateSettings({ reduceMotion: opt.id })}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
                     </div>
                   </div>
-                  <div className="v-segmented" role="group" aria-label="对话字号">
-                    {FONT_SCALE_OPTIONS.map((opt) => (
-                      <button
-                        key={opt.id}
-                        type="button"
-                        className="v-segmented-item"
-                        data-active={settings.fontScale === opt.id ? "true" : "false"}
-                        onClick={() => void onUpdateSettings({ fontScale: opt.id })}
-                      >
-                        {opt.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              </section>
+                </section>
+              </>
             ) : null}
 
             {activeTab === "memory" ? (

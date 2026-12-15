@@ -40,6 +40,8 @@ export function compactInFlightSteps(
         st.reasoning = "";
         compactedReasoning += 1;
       }
+      // 厂商只强制要求最后一步回放思考签名；早期步骤一并释放以控制上下文体积
+      if (st?.replay) delete st.replay;
     }
   }
 
@@ -142,7 +144,7 @@ export function compactContinuationSegmentsBatch(
         kind: "agent_step",
         step: {
           ...orig,
-          ...(stripReasoning ? { reasoning: "" } : {}),
+          ...(stripReasoning ? { reasoning: "", replay: undefined } : {}),
           toolCalls: nextCalls,
         },
       };
@@ -194,11 +196,12 @@ export function microcompactStaleToolOutputs(
           output: `${head}\n...[历史工具输出已微压缩，原长 ${tc.output.length} 字符；如需最新全文可重新按行读取]...\n${tail}`,
         };
       });
-      if (!stepChanged && !step.reasoning) return step;
+      if (!stepChanged && !step.reasoning && !step.replay) return step;
       msgChanged = true;
       return {
         ...step,
         ...(step.reasoning ? { reasoning: undefined } : {}),
+        ...(step.replay ? { replay: undefined } : {}),
         toolCalls: nextCalls,
       };
     });

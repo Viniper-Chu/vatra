@@ -5,10 +5,13 @@ import type {
   VendorPresetId,
 } from "../model-presets";
 
-export const VATRA_APP_VERSION = "0.0.7";
+export const VATRA_APP_VERSION = "0.0.8";
 
 export type ThemeMode = "light" | "dark" | "system";
 export type ChatFontScale = "compact" | "default" | "comfortable";
+export type ReplyFontFamily = "sans" | "serif";
+export type ChatWidthMode = "narrow" | "wide";
+export type MotionPreference = "system" | "on" | "off";
 export type SidebarSortMode = "project" | "time" | "manual";
 export type ProjectIconKind = "folder" | "math" | "code" | "book";
 export type WorkflowMode = "default" | "plan" | "goal" | "grill";
@@ -307,9 +310,29 @@ export interface ToolCallRecord {
   endedAt?: number;
 }
 
+/**
+ * 厂商侧必须原样回放的推理凭据（不可见、不可编辑）。
+ * - Anthropic：开启 extended / adaptive thinking 且发生工具调用时，下一次请求必须把同一步的 thinking / redacted_thinking 块连同签名原样带回，否则 400。
+ * - Gemini：思考模型的 functionCall part 携带 thoughtSignature，回传缺失会导致 400 或推理链断裂。
+ * 仅在「同一协议 + 同一模型」下回放；换模型后签名失效，自动丢弃。
+ */
+export type ProviderReplayBlock =
+  | { type: "thinking"; thinking: string; signature: string }
+  | { type: "redacted_thinking"; data: string };
+
+export interface ProviderReplayState {
+  protocol: "anthropic" | "gemini";
+  modelId: string;
+  thinkingBlocks?: ProviderReplayBlock[];
+  /** Gemini：工具调用 id → thoughtSignature；键 "" 表示首个文本 part 的签名 */
+  signatures?: Record<string, string>;
+}
+
 export interface AgentStepRecord {
   stepIndex: number;
   reasoning?: string;
+  /** 厂商推理签名回放状态（见 ProviderReplayState） */
+  replay?: ProviderReplayState;
   content?: string;
   toolCalls: Array<{
     id: string;
@@ -396,11 +419,26 @@ export function normalizeResponseStyle(value: unknown): ResponseStyle {
   return typeof value === "string" && Object.hasOwn(RESPONSE_STYLES, value) ? value as ResponseStyle : "default";
 }
 
+export function normalizeReplyFontFamily(value: unknown): ReplyFontFamily {
+  return value === "serif" ? "serif" : "sans";
+}
+
+export function normalizeChatWidthMode(value: unknown): ChatWidthMode {
+  return value === "wide" ? "wide" : "narrow";
+}
+
+export function normalizeMotionPreference(value: unknown): MotionPreference {
+  return value === "on" || value === "off" ? value : "system";
+}
+
 export interface AppSettings {
   responseStyle: ResponseStyle;
   subagentAccess: "inherit" | "read_only";
   themeMode: ThemeMode;
   fontScale: ChatFontScale;
+  replyFontFamily: ReplyFontFamily;
+  chatWidthMode: ChatWidthMode;
+  reduceMotion: MotionPreference;
   sidebarCollapsed: boolean;
   sidebarWidth: number;
   sidebarSortMode: SidebarSortMode;
@@ -417,6 +455,31 @@ export interface AppSettings {
   questionBankDirs: string[];
   updateRepo: string;
 }
+
+export const DEFAULT_APP_SETTINGS: AppSettings = {
+  themeMode: "system",
+  fontScale: "default",
+  replyFontFamily: "sans",
+  chatWidthMode: "narrow",
+  reduceMotion: "system",
+  responseStyle: "default",
+  subagentAccess: "inherit",
+  sidebarCollapsed: false,
+  sidebarWidth: 248,
+  sidebarSortMode: "project",
+  newSessionDraft: "",
+  defaultPermissionMode: "ask",
+  defaultDualModelEnabled: false,
+  defaultComboId: null,
+  defaultPlannerConnectionId: "conn-deepseek",
+  defaultPlannerModelId: "deepseek-flash",
+  defaultPlannerEffort: "high",
+  defaultExecutorConnectionId: "conn-deepseek",
+  defaultExecutorModelId: "deepseek-flash",
+  defaultExecutorEffort: "low",
+  questionBankDirs: [],
+  updateRepo: "Viniper-Chu/vatra",
+};
 
 export interface ModelCombo {
   id: string;
@@ -841,6 +904,8 @@ export interface ChatMessage {
   reasoningEffort?: ReasoningEffort;
   status: "streaming" | "completed" | "stopped" | "interrupted" | "error";
   steered?: boolean;
+  /** 仅前端流式瞬态：模型正在生成参数、尚未开始执行的工具调用（不落库） */
+  preparingTool?: { callId: string; toolName: string; startedAt: number };
   feedback?: "up" | "down" | null;
   errorText?: string;
   createdAt: number;

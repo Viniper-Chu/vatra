@@ -130,7 +130,7 @@ async function runLinearReActLoop(
       });
     }
 
-    const { stepReasoning, stepText, incomingToolCalls, stepUsage, finishReason } = await streamOneStep({
+    const { stepReasoning, stepText, incomingToolCalls, stepUsage, finishReason, stepRecordMeta } = await streamOneStep({
       phase: opts.phase,
       stepConnection: connection,
       stepApiKey: apiKey,
@@ -260,7 +260,7 @@ async function runLinearReActLoop(
       if (stepsSoFar.length > 0) {
         stepsSoFar.push({
           stepIndex: stepIdx,
-          ...(stepReasoning ? { reasoning: stepReasoning } : {}),
+          ...stepRecordMeta,
           content: stepText,
           toolCalls: [],
         });
@@ -296,7 +296,7 @@ async function runLinearReActLoop(
 
     const nextAgentStep: AgentStepRecord = {
       stepIndex: stepIdx,
-      ...(stepReasoning ? { reasoning: stepReasoning } : {}),
+      ...stepRecordMeta,
       content: stepText,
       toolCalls: stepToolResults,
     };
@@ -433,7 +433,7 @@ export async function executeWorkflowOrSingleTurn(
       }
       const stepMessages = buildLinearContinuationMessages(planHistory, assistantMessage, planSegments);
 
-      const { stepReasoning, stepText, incomingToolCalls, stepUsage, finishReason } = await streamOneStep({
+      const { stepText, incomingToolCalls, stepUsage, finishReason, stepRecordMeta } = await streamOneStep({
         phase: session.dualModelEnabled ? "plan" : "single",
         stepConnection: useConn,
         stepApiKey: useKey,
@@ -476,7 +476,7 @@ export async function executeWorkflowOrSingleTurn(
         if (stepsSoFar.length > 0) {
           stepsSoFar.push({
             stepIndex: stepIdx,
-            ...(stepReasoning ? { reasoning: stepReasoning } : {}),
+            ...stepRecordMeta,
             content: stepText,
             toolCalls: [],
           });
@@ -525,7 +525,7 @@ export async function executeWorkflowOrSingleTurn(
 
       const nextPlanStep: AgentStepRecord = {
         stepIndex: stepIdx,
-        ...(stepReasoning ? { reasoning: stepReasoning } : {}),
+        ...stepRecordMeta,
         content: stepText,
         toolCalls: stepToolResults,
       };
@@ -641,7 +641,7 @@ export async function executeWorkflowOrSingleTurn(
         ctx.emit({ type: "text.delta", sessionId, messageId: assistantMessage.id, delta: "\n\n" });
       }
 
-      const { stepReasoning, stepText, incomingToolCalls, stepUsage, finishReason } = await streamOneStep({
+      const { stepText, incomingToolCalls, stepUsage, finishReason, stepRecordMeta } = await streamOneStep({
         phase: session.dualModelEnabled ? "plan" : "single",
         stepConnection: useConn,
         stepApiKey: useKey,
@@ -680,7 +680,7 @@ export async function executeWorkflowOrSingleTurn(
         if (stepsSoFar.length > 0) {
           stepsSoFar.push({
             stepIndex: stepIdx,
-            ...(stepReasoning ? { reasoning: stepReasoning } : {}),
+            ...stepRecordMeta,
             content: stepText,
             toolCalls: [],
           });
@@ -714,7 +714,7 @@ export async function executeWorkflowOrSingleTurn(
       }
       const nextGrillStep: AgentStepRecord = {
         stepIndex: stepIdx,
-        ...(stepReasoning ? { reasoning: stepReasoning } : {}),
+        ...stepRecordMeta,
         content: stepText,
         toolCalls: stepToolResults,
       };
@@ -825,7 +825,7 @@ export async function executeWorkflowOrSingleTurn(
           ctx.emit({ type: "text.delta", sessionId, messageId: assistantMessage.id, delta: "\n\n" });
         }
 
-        const { stepReasoning, stepText, incomingToolCalls, stepUsage, finishReason } = await streamOneStep({
+        const { stepText, incomingToolCalls, stepUsage, finishReason, stepRecordMeta } = await streamOneStep({
           phase: session.dualModelEnabled ? "execute" : "single",
           stepConnection: goalUseConn,
           stepApiKey: goalUseKey,
@@ -866,7 +866,7 @@ export async function executeWorkflowOrSingleTurn(
           }
           const closingGoalStep: AgentStepRecord = {
             stepIndex: stepsSoFar.length,
-            ...(stepReasoning ? { reasoning: stepReasoning } : {}),
+            ...stepRecordMeta,
             content: stepText,
             toolCalls: [],
           };
@@ -907,7 +907,7 @@ export async function executeWorkflowOrSingleTurn(
         );
         const nextGoalStep: AgentStepRecord = {
           stepIndex: stepsSoFar.length,
-          ...(stepReasoning ? { reasoning: stepReasoning } : {}),
+          ...stepRecordMeta,
           content: stepText,
           toolCalls: stepToolResults,
         };

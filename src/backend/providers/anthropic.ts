@@ -4,16 +4,21 @@ import type {
   ChatMessage,
   ConnectionConfig,
   ConnectionTestResult,
+  ProviderReplayBlock,
   TurnUsage,
 } from "../../shared/protocol";
 import { fetchWithTransientRetry } from "./fetch-retry";
 import { readSseFrames } from "./sse-reader";
 import {
+  describeInlineStreamError,
+  EMPTY_TURN_USAGE,
   extractMultimodalPayload,
   formatDeepSeekAuthDiagnostic,
+  ProviderStreamError,
   readHttpErrorText,
   resolveModelSupportsVision,
   trimBaseUrl,
+  usableReplay,
   VATRA_BASE_SYSTEM_PROMPT,
   type ProtocolAdapter,
   type ProviderDeltaEvent,
@@ -26,7 +31,17 @@ type AnthropicContentBlock =
   | { type: "text"; text: string; cache_control?: CacheControlMarker }
   | { type: "image"; source: { type: "base64"; media_type: string; data: string }; cache_control?: CacheControlMarker }
   | { type: "tool_use"; id: string; name: string; input: Record<string, unknown>; cache_control?: CacheControlMarker }
-  | { type: "tool_result"; tool_use_id: string; content: string; is_error?: boolean; cache_control?: CacheControlMarker };
+  | { type: "tool_result"; tool_use_id: string; content: string; is_error?: boolean; cache_control?: CacheControlMarker }
+  | ProviderReplayBlock;
+
+type AnthropicMessage = { role: "user" | "assistant"; content: AnthropicContentBlock[] };
+
+interface AnthropicUsage {
+  input_tokens?: number;
+  output_tokens?: number;
+  cache_read_input_tokens?: number;
+  cache_creation_input_tokens?: number;
+}
 
 interface AnthropicEvent {
   type?: string;
@@ -36,42 +51,43 @@ interface AnthropicEvent {
     id?: string;
     name?: string;
     input?: Record<string, unknown>;
+    thinking?: string;
+    signature?: string;
+    data?: string;
   };
-  message?: {
-    usage?: {
-      input_tokens?: number;
-      output_tokens?: number;
-      cache_read_input_tokens?: number;
-      cache_creation_input_tokens?: number;
-    };
-  };
+  message?: { usage?: AnthropicUsage };
   delta?: {
     type?: string;
     text?: string;
     thinking?: string;
+    signature?: string;
     partial_json?: string;
     stop_reason?: string | null;
   };
-  usage?: {
-    input_tokens?: number;
-    output_tokens?: number;
-    cache_read_input_tokens?: number;
-    cache_creation_input_tokens?: number;
-  };
+  usage?: AnthropicUsage;
+  error?: { type?: string; message?: string };
 }
 
-function toAnthropicMessages(
+const isThinkingBlock = (b: AnthropicContentBlock): b is ProviderReplayBlock =>
+  b.type === "thinking" || b.type === "redacted_thinking";
+
+export function toAnthropicMessages(
   history: ChatMessage[],
   includeTools: boolean,
   supportsVision: boolean,
-): Array<{ role: "user" | "assistant"; content: string | AnthropicContentBlock[] }> {
-  const out: Array<{ role: "user" | "assistant"; content: AnthropicContentBlock[] }> = [];
+  modelId = "",
+): AnthropicMessage[] {
+  const out: AnthropicMessage[] = [];
 
   const pushBlocks = (role: "user" | "assistant", blocks: AnthropicContentBlock[]) => {
     if (blocks.length === 0) return;
     const last = out[out.length - 1];
     if (last && last.role === role) {
-      last.content.push(...blocks);
+      // 思考块必须位于 assistant 消息开头，合并时把它们提到最前
+      const thinking = blocks.filter(isThinkingBlock);
+      const rest = blocks.filter((b) => !isThinkingBlock(b));
+      last.content.unshift(...thinking);
+      last.content.push(...rest);
     } else {
       out.push({ role, content: [...blocks] });
     }
@@ -84,11 +100,7 @@ function toAnthropicMessages(
       for (const img of payload.images) {
         userBlocks.push({
           type: "image",
-          source: {
-            type: "base64",
-            media_type: img.mimeType,
-            data: img.base64Data,
-          },
+          source: { type: "base64", media_type: img.mimeType, data: img.base64Data },
         });
       }
       if (payload.text.trim()) {
@@ -101,6 +113,10 @@ function toAnthropicMessages(
     if (includeTools && msg.agentSteps && msg.agentSteps.length > 0) {
       for (const step of msg.agentSteps) {
         const assistantBlocks: AnthropicContentBlock[] = [];
+        const replay = usableReplay(step.replay, "anthropic", modelId);
+        if (replay?.thinkingBlocks?.length && step.toolCalls.length > 0) {
+          assistantBlocks.push(...replay.thinkingBlocks);
+        }
         if (step.content?.trim()) {
           assistantBlocks.push({ type: "text", text: step.content });
         }
@@ -112,12 +128,13 @@ function toAnthropicMessages(
             input: safeJsonParseObj(tc.argsJson),
           });
         }
+        if (!assistantBlocks.some((b) => !isThinkingBlock(b))) continue;
         pushBlocks("assistant", assistantBlocks);
 
         const toolResultBlocks: AnthropicContentBlock[] = step.toolCalls.map((tc) => ({
           type: "tool_result",
           tool_use_id: tc.id,
-          content: tc.output,
+          content: tc.output?.length ? tc.output : "（无输出）",
           ...(tc.isError ? { is_error: true } : {}),
         }));
         pushBlocks("user", toolResultBlocks);
@@ -134,103 +151,144 @@ function toAnthropicMessages(
   return out;
 }
 
+/**
+ * 滚动缓存断点：system + tools 各 1 个，再给最后两条消息各 1 个（上限 4 个）。
+ * Agent 工具循环中每一步只新增尾部内容，前缀可整段命中缓存。
+ */
+function applyRollingCacheBreakpoints(messages: AnthropicMessage[]): AnthropicMessage[] {
+  const marked = messages.map((m) => ({ ...m, content: [...m.content] }));
+  let placed = 0;
+  for (let i = marked.length - 1; i >= 0 && placed < 2; i--) {
+    const blocks = marked[i]!.content;
+    for (let j = blocks.length - 1; j >= 0; j--) {
+      const b = blocks[j]!;
+      if (isThinkingBlock(b)) continue;
+      blocks[j] = { ...b, cache_control: { type: "ephemeral" } };
+      placed += 1;
+      break;
+    }
+  }
+  return marked;
+}
+
+const THINKING_BUDGET: Record<string, number> = {
+  minimal: 1024,
+  low: 2048,
+  medium: 8000,
+  high: 16000,
+  xhigh: 24000,
+  max: 32000,
+};
+
+type ThinkingMode = "adaptive" | "budget" | "off";
+
+function buildRequestBody(
+  options: ProviderStreamOptions,
+  thinkingMode: ThinkingMode,
+  maxTokensOverride?: number,
+): Record<string, unknown> {
+  const { connection, modelId, reasoningEffort, messages, tools, toolChoice, extraSystemPrompt } = options;
+  const systemText = extraSystemPrompt?.trim()
+    ? `${VATRA_BASE_SYSTEM_PROMPT}\n\n${extraSystemPrompt.trim()}`
+    : VATRA_BASE_SYSTEM_PROMPT;
+  const hasTools = Boolean(tools && tools.length > 0);
+  const supportsVision = resolveModelSupportsVision(connection, modelId);
+  const meta = connection.models.find((m) => m.id === modelId);
+  const thinkingOn = reasoningEffort !== "off" && thinkingMode !== "off";
+  const baseMax = maxTokensOverride ?? meta?.maxOutputTokens ?? (thinkingOn ? 32000 : 16384);
+
+  const body: Record<string, unknown> = {
+    model: modelId,
+    max_tokens: baseMax,
+    stream: true,
+    system: [{ type: "text", text: systemText, cache_control: { type: "ephemeral" } }],
+    messages: applyRollingCacheBreakpoints(toAnthropicMessages(messages, hasTools, supportsVision, modelId)),
+    ...(hasTools
+      ? {
+          tools: tools!.map((t, idx) => ({
+            name: t.name,
+            description: t.description,
+            input_schema: t.inputSchema,
+            ...(idx === tools!.length - 1 ? { cache_control: { type: "ephemeral" } } : {}),
+          })),
+          ...(toolChoice === "none" ? { tool_choice: { type: "none" } } : {}),
+        }
+      : {}),
+  };
+
+  const isDeepSeekAnthropic = connection.baseUrl.includes("api.deepseek.com");
+  if (isDeepSeekAnthropic) {
+    if (!thinkingOn) {
+      body.thinking = { type: "disabled" };
+    } else {
+      const mapped =
+        reasoningEffort === "minimal"
+          ? "low"
+          : reasoningEffort === "medium" || reasoningEffort === "xhigh"
+            ? "high"
+            : reasoningEffort;
+      body.thinking = { type: "enabled" };
+      body.output_config = { effort: mapped };
+    }
+    return body;
+  }
+
+  if (!thinkingOn) return body;
+  if (thinkingMode === "adaptive") {
+    const mapped = reasoningEffort === "minimal" ? "low" : reasoningEffort === "xhigh" ? "max" : reasoningEffort;
+    body.thinking = { type: "adaptive" };
+    body.output_config = { effort: mapped };
+  } else {
+    const budget = THINKING_BUDGET[reasoningEffort] ?? 8000;
+    body.thinking = { type: "enabled", budget_tokens: budget };
+    body.max_tokens = Math.max(baseMax, budget + 4096);
+  }
+  return body;
+}
+
+/** 400 回退链：adaptive → 固定预算 → 关闭思考；仅针对与思考/输出上限相关的参数错误。 */
+const PARAM_FALLBACK_RE = /thinking|adaptive|output_config|effort|budget_tokens|max_tokens|signature/iu;
+
 export const anthropicAdapter: ProtocolAdapter = {
   async *stream(options: ProviderStreamOptions): AsyncIterable<ProviderDeltaEvent> {
-    const {
-      connection,
-      apiKey,
-      modelId,
-      reasoningEffort,
-      messages,
-      tools,
-      toolChoice,
-      extraSystemPrompt,
-      signal,
-    } = options;
+    const { connection, apiKey, modelId, reasoningEffort, signal } = options;
     if (!apiKey) {
       throw new Error("请先在设置中填写 Anthropic (Claude) API Key。");
     }
 
-    const systemText = extraSystemPrompt?.trim()
-      ? `${VATRA_BASE_SYSTEM_PROMPT}\n\n${extraSystemPrompt.trim()}`
-      : VATRA_BASE_SYSTEM_PROMPT;
-    const hasTools = Boolean(tools && tools.length > 0);
-    const supportsVision = resolveModelSupportsVision(connection, modelId);
-
-    const anthMessages = toAnthropicMessages(messages, hasTools, supportsVision);
-    if (anthMessages.length >= 2) {
-      const prevIdx = anthMessages.length - 2;
-      const prevMsg = anthMessages[prevIdx];
-      if (prevMsg && Array.isArray(prevMsg.content) && prevMsg.content.length > 0) {
-        const nextBlocks = [...prevMsg.content];
-        const lastBlockIdx = nextBlocks.length - 1;
-        nextBlocks[lastBlockIdx] = {
-          ...nextBlocks[lastBlockIdx],
-          cache_control: { type: "ephemeral" },
-        };
-        anthMessages[prevIdx] = {
-          ...prevMsg,
-          content: nextBlocks,
-        };
-      }
-    }
-
-    const body: Record<string, unknown> = {
-      model: modelId,
-      max_tokens: 16384,
-      stream: true,
-      system: [{ type: "text", text: systemText, cache_control: { type: "ephemeral" } }],
-      messages: anthMessages,
-      ...(hasTools && tools!.length > 0
-        ? {
-            tools: tools!.map((t, idx) => ({
-              name: t.name,
-              description: t.description,
-              input_schema: t.inputSchema,
-              ...(idx === tools!.length - 1 ? { cache_control: { type: "ephemeral" } } : {}),
-            })),
-            ...(toolChoice === "none" ? { tool_choice: { type: "none" } } : {}),
-          }
-        : {}),
-    };
-
     const isDeepSeekAnthropic = connection.baseUrl.includes("api.deepseek.com");
-    if (isDeepSeekAnthropic) {
-      if (reasoningEffort === "off") {
-        body.thinking = { type: "disabled" };
-      } else {
-        const mapped =
-          reasoningEffort === "minimal"
-            ? "low"
-            : reasoningEffort === "medium" || reasoningEffort === "xhigh"
-              ? "high"
-              : reasoningEffort;
-        body.thinking = { type: "enabled" };
-        body.output_config = { effort: mapped };
-      }
-    } else if (reasoningEffort !== "off") {
-      const mapped = reasoningEffort === "minimal" ? "low" : reasoningEffort === "xhigh" ? "max" : reasoningEffort;
-      body.thinking = { type: "adaptive" };
-      body.output_config = { effort: mapped };
-    }
+    const attempts: Array<{ mode: ThinkingMode; maxTokens?: number }> =
+      reasoningEffort === "off" || isDeepSeekAnthropic
+        ? [{ mode: "off" }, { mode: "off", maxTokens: 8192 }]
+        : [{ mode: "adaptive" }, { mode: "budget" }, { mode: "off" }, { mode: "off", maxTokens: 8192 }];
 
-    const res = await fetchWithTransientRetry(
-      `${trimBaseUrl(connection.baseUrl)}/messages`,
-      {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "x-api-key": apiKey,
-          "anthropic-version": "2023-06-01",
+    let res: Response | undefined;
+    let lastErrText = "";
+    for (const attempt of attempts) {
+      const body = buildRequestBody(options, attempt.mode, attempt.maxTokens);
+      res = await fetchWithTransientRetry(
+        `${trimBaseUrl(connection.baseUrl)}/messages`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "x-api-key": apiKey,
+            "anthropic-version": "2023-06-01",
+          },
+          body: JSON.stringify(body),
         },
-        body: JSON.stringify(body),
-      },
-      { signal, isLocal: false },
-    );
-
-    if (!res.ok) {
-      const dsDiag = formatDeepSeekAuthDiagnostic(res.status, apiKey, connection.baseUrl, connection.presetId);
-      throw new Error(dsDiag ?? (await readHttpErrorText(res)));
+        { signal, isLocal: false },
+      );
+      if (res.ok) break;
+      if (res.status !== 400) {
+        const dsDiag = formatDeepSeekAuthDiagnostic(res.status, apiKey, connection.baseUrl, connection.presetId);
+        throw new Error(dsDiag ?? (await readHttpErrorText(res)));
+      }
+      lastErrText = await readHttpErrorText(res);
+      if (!PARAM_FALLBACK_RE.test(lastErrText)) throw new Error(lastErrText);
+    }
+    if (!res || !res.ok) {
+      throw new Error(lastErrText || "Anthropic 请求失败。");
     }
     if (!res.body) {
       throw new Error("Anthropic 端点未返回流式响应体。");
@@ -241,7 +299,18 @@ export const anthropicAdapter: ProtocolAdapter = {
     let cacheReadTokens = 0;
     let cacheCreationTokens = 0;
     let lastFinishReason: string | null = null;
+    let sawMessageStop = false;
+    let producedAny = false;
     const toolAcc = new Map<number, { id: string; name: string; partialJson: string; initialInput?: Record<string, unknown> }>();
+    const thinkingAcc = new Map<number, ProviderReplayBlock>();
+
+    const absorbUsage = (u?: AnthropicUsage) => {
+      if (!u) return;
+      inputTokens = u.input_tokens ?? inputTokens;
+      cacheReadTokens = u.cache_read_input_tokens ?? cacheReadTokens;
+      cacheCreationTokens = u.cache_creation_input_tokens ?? cacheCreationTokens;
+      outputTokens = u.output_tokens ?? outputTokens;
+    };
 
     for await (const frame of readSseFrames(res.body, signal)) {
       const data = frame.data.trim();
@@ -253,56 +322,72 @@ export const anthropicAdapter: ProtocolAdapter = {
         continue;
       }
       const evType = payload.type ?? frame.event;
-      if (evType === "message_start" && payload.message?.usage) {
-        inputTokens = payload.message.usage.input_tokens ?? inputTokens;
-        cacheReadTokens = payload.message.usage.cache_read_input_tokens ?? cacheReadTokens;
-        cacheCreationTokens = payload.message.usage.cache_creation_input_tokens ?? cacheCreationTokens;
-        outputTokens = payload.message.usage.output_tokens ?? outputTokens;
+      if (evType === "error" || frame.event === "error") {
+        const described = describeInlineStreamError(payload) ?? { message: "Anthropic 流式返回错误。", retryable: true };
+        throw new ProviderStreamError(described.message, described.retryable && !producedAny);
+      }
+      if (evType === "message_start") {
+        absorbUsage(payload.message?.usage);
       } else if (evType === "message_delta") {
         if (payload.delta?.stop_reason) {
-          lastFinishReason =
-            payload.delta.stop_reason === "max_tokens" ? "length" : payload.delta.stop_reason;
+          lastFinishReason = payload.delta.stop_reason === "max_tokens" ? "length" : payload.delta.stop_reason;
         }
-        if (payload.usage) {
-          inputTokens = payload.usage.input_tokens ?? inputTokens;
-          cacheReadTokens = payload.usage.cache_read_input_tokens ?? cacheReadTokens;
-          cacheCreationTokens = payload.usage.cache_creation_input_tokens ?? cacheCreationTokens;
-          outputTokens = payload.usage.output_tokens ?? outputTokens;
-        }
-      } else if (evType === "content_block_start" && payload.content_block?.type === "tool_use") {
-        const idx = payload.index ?? toolAcc.size;
-        toolAcc.set(idx, {
-          id: payload.content_block.id || `toolu_${idx}`,
-          name: payload.content_block.name || "",
-          partialJson: "",
-          initialInput: payload.content_block.input,
-        });
-      } else if (evType === "content_block_delta" && payload.delta) {
-        if (payload.delta.type === "thinking_delta" && payload.delta.thinking) {
-          yield { type: "reasoning-delta", text: payload.delta.thinking };
-        } else if (payload.delta.type === "text_delta" && payload.delta.text) {
-          yield { type: "text-delta", text: payload.delta.text };
-        } else if (payload.delta.type === "input_json_delta" && payload.delta.partial_json) {
-          const idx = payload.index ?? 0;
-          const cur = toolAcc.get(idx);
-          if (cur) {
-            cur.partialJson += payload.delta.partial_json;
+        absorbUsage(payload.usage);
+      } else if (evType === "message_stop") {
+        sawMessageStop = true;
+      } else if (evType === "content_block_start" && payload.content_block) {
+        const idx = payload.index ?? toolAcc.size + thinkingAcc.size;
+        const cb = payload.content_block;
+        if (cb.type === "tool_use") {
+          const id = cb.id || `toolu_${idx}`;
+          toolAcc.set(idx, { id, name: cb.name || "", partialJson: "", initialInput: cb.input });
+          if (cb.name) {
+            producedAny = true;
+            yield { type: "tool-call-start", id, name: cb.name as AgentToolName };
           }
+        } else if (cb.type === "thinking") {
+          thinkingAcc.set(idx, { type: "thinking", thinking: cb.thinking ?? "", signature: cb.signature ?? "" });
+        } else if (cb.type === "redacted_thinking" && cb.data) {
+          thinkingAcc.set(idx, { type: "redacted_thinking", data: cb.data });
+        }
+      } else if (evType === "content_block_delta" && payload.delta) {
+        const idx = payload.index ?? 0;
+        const d = payload.delta;
+        if (d.type === "thinking_delta" && d.thinking) {
+          producedAny = true;
+          const blk = thinkingAcc.get(idx);
+          if (blk?.type === "thinking") blk.thinking += d.thinking;
+          else thinkingAcc.set(idx, { type: "thinking", thinking: d.thinking, signature: "" });
+          yield { type: "reasoning-delta", text: d.thinking };
+        } else if (d.type === "signature_delta" && d.signature) {
+          const blk = thinkingAcc.get(idx);
+          if (blk?.type === "thinking") blk.signature += d.signature;
+        } else if (d.type === "text_delta" && d.text) {
+          producedAny = true;
+          yield { type: "text-delta", text: d.text };
+        } else if (d.type === "input_json_delta" && d.partial_json) {
+          const cur = toolAcc.get(idx);
+          if (cur) cur.partialJson += d.partial_json;
         }
       }
     }
 
+    if (!sawMessageStop && !producedAny && !lastFinishReason) {
+      throw new ProviderStreamError("Anthropic 流意外中断（未收到任何内容）。", true);
+    }
+
+    const thinkingBlocks = [...thinkingAcc.entries()]
+      .sort(([a], [b]) => a - b)
+      .map(([, b]) => b)
+      .filter((b) => (b.type === "thinking" ? Boolean(b.signature) : Boolean(b.data)));
+    if (thinkingBlocks.length > 0) {
+      yield { type: "replay-state", state: { protocol: "anthropic", modelId, thinkingBlocks } };
+    }
+
     for (const [, call] of [...toolAcc.entries()].sort(([a], [b]) => a - b)) {
       if (!call.name) continue;
-      const argsJson =
-        call.partialJson.trim() ||
-        (call.initialInput ? JSON.stringify(call.initialInput) : "{}");
-      yield {
-        type: "tool-call",
-        id: call.id,
-        name: call.name as AgentToolName,
-        argsJson,
-      };
+      const argsJson = call.partialJson.trim() || (call.initialInput ? JSON.stringify(call.initialInput) : "{}");
+      yield { type: "tool-call", id: call.id, name: call.name as AgentToolName, argsJson };
     }
 
     const totalInput = inputTokens + cacheReadTokens + cacheCreationTokens;
@@ -318,19 +403,7 @@ export const anthropicAdapter: ProtocolAdapter = {
       };
       yield { type: "usage", usage: turnUsage, finishReason: lastFinishReason };
     } else if (lastFinishReason) {
-      yield {
-        type: "usage",
-        usage: {
-          inputTokens: 0,
-          outputTokens: 0,
-          reasoningTokens: 0,
-          cacheReadTokens: 0,
-          cacheHitRate: null,
-          promptMs: null,
-          tokensPerSecond: null,
-        },
-        finishReason: lastFinishReason,
-      };
+      yield { type: "usage", usage: { ...EMPTY_TURN_USAGE }, finishReason: lastFinishReason };
     }
   },
 

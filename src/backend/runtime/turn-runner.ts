@@ -8,6 +8,7 @@ import type {
   ChatMessage,
   ChatStreamEvent,
   ConnectionConfig,
+  ProviderReplayState,
   SessionSummary,
   ThinkingSegment,
   TurnUsage,
@@ -18,6 +19,7 @@ import { TurnCheckpointCollector } from "../checkpoint-store";
 import type { VatraDatabase } from "../db";
 import type { ResolvedLocalPolicy } from "../local-qwen-probe";
 import { getProtocolAdapter } from "../providers";
+import { isRetryableStreamError } from "../providers/types";
 import { buildAgentRuntimeContext } from "../tools/runtime-context";
 import type { ToolRuntimeHost } from "../tools/tool-runtime-host";
 import { ensureDefaultAgentWorkspace, extractReferencedFiles } from "../workspace-tools";
@@ -40,6 +42,25 @@ import {
   type TurnModeRuntimeContext,
 } from "./runtime-helpers";
 import { executeRoutedRepairPass, executeWorkflowOrSingleTurn } from "./turn-modes";
+
+/** 零产出前的瞬时故障整步重试次数与退避（毫秒）。 */
+const STREAM_RETRY_LIMIT = 2;
+const STREAM_RETRY_BACKOFF_MS = [1500, 4000];
+
+function sleepAbortable(ms: number, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) return Promise.reject(new DOMException("Aborted", "AbortError"));
+  return new Promise((resolve, reject) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(new DOMException("Aborted", "AbortError"));
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+}
 
 export interface TurnRunnerHost {
 db: VatraDatabase;
@@ -531,85 +552,114 @@ args: {
     const stage = exam?.next(assistantMessage, stepEffort ?? "low");
     const started = Date.now();
     let overrun = false;
+    let stepReplay: ProviderReplayState | undefined;
     const streamController = new AbortController();
-    const stream = adapter.stream({
-      connection: stepConnection,
-      apiKey: stepApiKey,
-      modelId: stepModelId,
-      reasoningEffort: stage?.effort ?? stepEffort ?? "low",
-      messages: stepMessages,
-      tools: stepTools,
-      toolChoice: stepToolChoice,
-      extraSystemPrompt: stage ? [stepSystemPrompt, EXAM_GUIDANCE, stage.hint].filter(Boolean).join("\n\n") : stepSystemPrompt,
-      localPolicy: stepLocalPolicy,
-      signal: AbortSignal.any([controller.signal, streamController.signal]),
-    });
-
-    for await (const ev of stream) {
-      if (controller.signal.aborted) {
-        throw new DOMException("Aborted", "AbortError");
-      }
-      if (ev.type === "reasoning-delta") {
-        if (!currentSegment) {
-          estimatedReasoning = 0;
-          const startedAt = Date.now();
-          currentSegment = {
-            index: assistantMessage.thinkingSegments.length,
-            text: "",
-            phase,
-            modelLabel,
-            startedAt,
-            durationMs: 0,
-            tokens: 0,
-          };
-          assistantMessage.thinkingSegments.push(currentSegment);
-          host.emit({
-            type: "thinking.segment.started",
-            sessionId,
-            messageId: assistantMessage.id,
-            segmentIndex: currentSegment.index,
-            startedAt,
-            phase,
-            modelLabel,
-          });
-        }
-        stepReasoning += ev.text;
-        currentSegment.text += ev.text;
-        assistantMessage.reasoningRaw = (assistantMessage.reasoningRaw ?? "") + ev.text;
-        const elapsedMs = Date.now() - currentSegment.startedAt;
-        // Incremental accounting avoids rescanning a growing segment on every token.
-        for (let i = 0; i < ev.text.length; i++) estimatedReasoning += ev.text.charCodeAt(i) < 128 ? 1 / 3.8 : 0.72;
-        const estimated = Math.max(1, Math.round(estimatedReasoning));
-        currentSegment.durationMs = elapsedMs;
-        currentSegment.tokens = estimated;
-        host.emit({
-          type: "thinking.delta",
-          sessionId,
-          messageId: assistantMessage.id,
-          segmentIndex: currentSegment.index,
-          delta: ev.text,
-          elapsedMs,
-          estimatedTokens: estimated,
+    const streamSignal = AbortSignal.any([controller.signal, streamController.signal]);
+    // 「零产出」判定：只要还没有任何推理/正文/工具调用落到界面上，瞬时故障（过载、限流、断流）就可以整步安全重试。
+    let producedOutput = false;
+    for (let attempt = 0; ; attempt++) {
+      try {
+        const stream = adapter.stream({
+          connection: stepConnection,
+          apiKey: stepApiKey,
+          modelId: stepModelId,
+          reasoningEffort: stage?.effort ?? stepEffort ?? "low",
+          messages: stepMessages,
+          tools: stepTools,
+          toolChoice: stepToolChoice,
+          extraSystemPrompt: stage ? [stepSystemPrompt, EXAM_GUIDANCE, stage.hint].filter(Boolean).join("\n\n") : stepSystemPrompt,
+          localPolicy: stepLocalPolicy,
+          signal: streamSignal,
         });
-        maybeFlush();
-        if (stage && !stepText.trim() && !incomingToolCalls.length &&
-            (estimated >= stage.reasoningLimit || Date.now() - started > 240_000)) {
-          overrun = true;
-          streamController.abort();
-          break;
+
+        for await (const ev of stream) {
+          if (controller.signal.aborted) {
+            throw new DOMException("Aborted", "AbortError");
+          }
+          if (ev.type === "reasoning-delta") {
+            producedOutput = true;
+            if (!currentSegment) {
+              estimatedReasoning = 0;
+              const startedAt = Date.now();
+              currentSegment = {
+                index: assistantMessage.thinkingSegments.length,
+                text: "",
+                phase,
+                modelLabel,
+                startedAt,
+                durationMs: 0,
+                tokens: 0,
+              };
+              assistantMessage.thinkingSegments.push(currentSegment);
+              host.emit({
+                type: "thinking.segment.started",
+                sessionId,
+                messageId: assistantMessage.id,
+                segmentIndex: currentSegment.index,
+                startedAt,
+                phase,
+                modelLabel,
+              });
+            }
+            stepReasoning += ev.text;
+            currentSegment.text += ev.text;
+            assistantMessage.reasoningRaw = (assistantMessage.reasoningRaw ?? "") + ev.text;
+            const elapsedMs = Date.now() - currentSegment.startedAt;
+            // Incremental accounting avoids rescanning a growing segment on every token.
+            for (let i = 0; i < ev.text.length; i++) estimatedReasoning += ev.text.charCodeAt(i) < 128 ? 1 / 3.8 : 0.72;
+            const estimated = Math.max(1, Math.round(estimatedReasoning));
+            currentSegment.durationMs = elapsedMs;
+            currentSegment.tokens = estimated;
+            host.emit({
+              type: "thinking.delta",
+              sessionId,
+              messageId: assistantMessage.id,
+              segmentIndex: currentSegment.index,
+              delta: ev.text,
+              elapsedMs,
+              estimatedTokens: estimated,
+            });
+            maybeFlush();
+            if (stage && !stepText.trim() && !incomingToolCalls.length &&
+                (estimated >= stage.reasoningLimit || Date.now() - started > 240_000)) {
+              overrun = true;
+              streamController.abort();
+              break;
+            }
+          } else if (ev.type === "text-delta") {
+            producedOutput = true;
+            closeThinkingSegment();
+            stepText += ev.text;
+            assistantMessage.content += ev.text;
+            feedXmlTextDelta(ev.text);
+            maybeFlush();
+          } else if (ev.type === "tool-call-start") {
+            producedOutput = true;
+            closeThinkingSegment();
+            host.emit({
+              type: "tool.preparing",
+              sessionId,
+              messageId: assistantMessage.id,
+              callId: ev.id,
+              toolName: ev.name,
+              startedAt: Date.now(),
+            });
+          } else if (ev.type === "tool-call") {
+            producedOutput = true;
+            closeThinkingSegment();
+            incomingToolCalls.push({ id: ev.id, name: ev.name, argsJson: ev.argsJson });
+          } else if (ev.type === "replay-state") {
+            stepReplay = ev.state;
+          } else if (ev.type === "usage") {
+            stepUsage = ev.usage;
+            if (ev.finishReason) stepFinishReason = ev.finishReason;
+          }
         }
-      } else if (ev.type === "text-delta") {
-        closeThinkingSegment();
-        stepText += ev.text;
-        assistantMessage.content += ev.text;
-        feedXmlTextDelta(ev.text);
-        maybeFlush();
-      } else if (ev.type === "tool-call") {
-        closeThinkingSegment();
-        incomingToolCalls.push({ id: ev.id, name: ev.name, argsJson: ev.argsJson });
-      } else if (ev.type === "usage") {
-        stepUsage = ev.usage;
-        if (ev.finishReason) stepFinishReason = ev.finishReason;
+        break;
+      } catch (error) {
+        if (overrun || controller.signal.aborted) throw error;
+        if (producedOutput || attempt >= STREAM_RETRY_LIMIT || !isRetryableStreamError(error)) throw error;
+        await sleepAbortable(STREAM_RETRY_BACKOFF_MS[attempt] ?? 4000, controller.signal);
       }
     }
 
@@ -787,7 +837,11 @@ args: {
         stepSystemPrompt: [opts.stepSystemPrompt, "上一轮只有推理，没有发出动作。请直接执行下一项具体操作或说明未完成的核验。"].filter(Boolean).join("\n"),
       });
     }
-    return { stepReasoning, stepText, incomingToolCalls, stepUsage, finishReason: stepFinishReason };
+    const stepRecordMeta = {
+      ...(stepReasoning ? { reasoning: stepReasoning } : {}),
+      ...(stepReplay && incomingToolCalls.length > 0 ? { replay: stepReplay } : {}),
+    };
+    return { stepReasoning, stepText, incomingToolCalls, stepUsage, finishReason: stepFinishReason, stepRecordMeta };
   };
 
   const finishPlan = (success: boolean) => {

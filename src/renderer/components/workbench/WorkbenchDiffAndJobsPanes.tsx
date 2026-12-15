@@ -1,18 +1,23 @@
 import React, { useMemo, useState } from "react";
+import { folderBaseName } from "../../../shared/path-utils";
 import type {
   BackgroundJobItem,
   CheckpointDetail,
   GitWorkspaceStatus,
   PlanHandoffRecord,
   SandboxStatusDetail,
+  TaskStepItem,
   WorkbenchArtifact,
+  WorkbenchTab,
   WorkspaceCheckpoint,
 } from "../../../shared/protocol";
 import { renderMarkdownHtml } from "../../lib/markdown";
 import {
   AsymmetricInfinityMark,
+  CheckIcon,
   CompassPlanIcon,
   DiffSplitIcon,
+  FolderIcon,
   GitCommitIcon,
   HistoryUndoIcon,
   QuoteAskIcon,
@@ -336,6 +341,12 @@ export interface WorkbenchPlanPaneProps {
   planArtifacts: WorkbenchArtifact[];
   activePlan: WorkbenchArtifact | null;
   planHandoffs: PlanHandoffRecord[];
+  taskSteps?: TaskStepItem[];
+  workspaceDir?: string | null;
+  artifactsCount?: number;
+  checkpointsCount?: number;
+  onJumpTab?: (tab: WorkbenchTab) => void;
+  onRevealWorkspace?: () => void;
   onSelectArtifact: (id: string | null) => void;
   onApprovePlan: (artifactId: string, note?: string) => Promise<void>;
   onQuotePlanToComposer: (text: string) => void;
@@ -346,6 +357,12 @@ export const WorkbenchPlanPane: React.FC<WorkbenchPlanPaneProps> = ({
   planArtifacts,
   activePlan,
   planHandoffs,
+  taskSteps = [],
+  workspaceDir = null,
+  artifactsCount = 0,
+  checkpointsCount = 0,
+  onJumpTab,
+  onRevealWorkspace,
   onSelectArtifact,
   onApprovePlan,
   onQuotePlanToComposer,
@@ -358,18 +375,102 @@ export const WorkbenchPlanPane: React.FC<WorkbenchPlanPaneProps> = ({
     [activePlan],
   );
 
+  const doneStepCount = taskSteps.filter((s) => s.status === "done" || s.status === "skipped").length;
+  const hasSessionTelemetry =
+    taskSteps.length > 0 || Boolean(workspaceDir) || artifactsCount > 0 || checkpointsCount > 0;
+  const hasAnything = hasSessionTelemetry || planArtifacts.length > 0 || planHandoffs.length > 0;
+
   return (
 <div className="v-workbench-sec">
-  {planArtifacts.length === 0 && planHandoffs.length === 0 ? (
+  {!hasAnything ? (
     <div className="v-workbench-empty">
       <CompassPlanIcon size={20} />
-      <div className="v-workbench-empty-title">暂无执行计划单</div>
+      <div className="v-workbench-empty-title">暂无执行进度与计划</div>
       <div className="v-workbench-empty-sub">
-        开启「规划模式」（左下角 + 菜单或 /plan）后，方案将固定在此处供你审阅并一键批准执行。
+        发起多步任务或开启「规划模式」（左下角 + 菜单或 /plan）后，步骤进度、工作区与方案将固定在此处。
       </div>
     </div>
   ) : (
     <>
+      {taskSteps.length > 0 || workspaceDir ? (
+        <div className="v-wb-claude-card">
+          <div className="v-wb-claude-card-head">
+            <span>进度</span>
+            {taskSteps.length > 0 ? (
+              <span className="v-wb-claude-count v-tabular">
+                {doneStepCount}/{taskSteps.length}
+              </span>
+            ) : null}
+          </div>
+          {taskSteps.length > 0 ? (
+            <div className="v-wb-progress-list">
+              {taskSteps.map((step, idx) => (
+                <div key={`${idx}-${step.title}`} className="v-wb-progress-item" data-status={step.status}>
+                  <span className="v-wb-step-dot" data-status={step.status} aria-hidden="true">
+                    {step.status === "done" ? <CheckIcon size={10} /> : null}
+                  </span>
+                  <div className="v-wb-progress-text">
+                    <div className="v-wb-progress-title">{step.title}</div>
+                    {step.note ? <div className="v-wb-progress-note">{step.note}</div> : null}
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="v-wb-progress-empty">当前回合暂无拆分的执行步骤</div>
+          )}
+        </div>
+      ) : null}
+
+      {workspaceDir || artifactsCount > 0 || checkpointsCount > 0 ? (
+        <div className="v-wb-claude-card">
+          <div className="v-wb-claude-card-head">
+            <span>本次会话中已使用</span>
+          </div>
+          <div className="v-wb-used-list">
+            {workspaceDir ? (
+              <button
+                type="button"
+                className="v-wb-used-row"
+                title={workspaceDir}
+                onClick={() => onRevealWorkspace?.()}
+              >
+                <span className="v-wb-used-left">
+                  <FolderIcon size={13} />
+                  <span>本地工作区</span>
+                </span>
+                <span className="v-wb-used-right">.../{folderBaseName(workspaceDir)}</span>
+              </button>
+            ) : null}
+            {artifactsCount > 0 ? (
+              <button
+                type="button"
+                className="v-wb-used-row"
+                onClick={() => onJumpTab?.("preview")}
+              >
+                <span className="v-wb-used-left">
+                  <CompassPlanIcon size={13} />
+                  <span>会话产出工件</span>
+                </span>
+                <span className="v-wb-used-right v-tabular">{artifactsCount} 份</span>
+              </button>
+            ) : null}
+            {checkpointsCount > 0 ? (
+              <button
+                type="button"
+                className="v-wb-used-row"
+                onClick={() => onJumpTab?.("diff")}
+              >
+                <span className="v-wb-used-left">
+                  <DiffSplitIcon size={13} />
+                  <span>文件变更快照</span>
+                </span>
+                <span className="v-wb-used-right v-tabular">{checkpointsCount} 次</span>
+              </button>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
       {planArtifacts.length > 1 ? (
         <div className="v-workbench-chip-row v-scroll">
           {planArtifacts.map((art) => (

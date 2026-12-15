@@ -1,11 +1,4 @@
-/* 左侧运行无穷标、上下文压缩摘要条、Claude 记忆列表、Codex 全局悬浮气泡 */
-.v-session-infinity {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  color: var(--accent);
-}
+/* 上下文压缩摘要条、Claude 记忆列表、Codex 全局悬浮气泡 */
 .v-compact-summary-bar {
   margin-bottom: 6px;
   padding: 6px 10px;
@@ -914,4 +907,272 @@ html[data-resolved-theme="dark"] .v-update-brand-core {
 @media (prefers-contrast: more) {
   .v-child-group { border-color: var(--text-secondary); }
   .v-child-access, .v-child-state, .v-child-meta { color: var(--text-primary); }
+}
+
+/* Claude 式触发器与双层级联模型/思考/权限浮层（图 2、图 3、图 4） */
+.v-model-trigger-effort {
+  font-size: 12px;
+  color: var(--text-muted);
+  font-weight: 450;
+  flex-shrink: 0;
+}
+.v-composer-bar .v-popover.v-cascade-popover-root {
+  width: 288px;
+  padding: 6px;
+  border-radius: 14px;
+  max-height: none !important;
+  max-width: none !important;
+  overflow: visible !important;
+  z-index: 75;
+}
+.v-cascade-current {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 9px 7px;
+}
+.v-cascade-current-meta {
+  min-width: 0;
+  flex: 1;
+}
+.v-cascade-current-name {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.v-cascade-current-sub {
+  margin-top: 2px;
+  font-size: 12px;
+  line-height: 1.38;
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.v-cascade-row-wrap {
+  position: relative;
+}
+.v-cascade-row {
+  width: 100%;
+  appearance: none;
+  border: 1px solid transparent;
+  background: transparent;
+  border-radius: 9px;
+  padding: 8px 10px;
+  font-size: 13.5px;
+  font-weight: 450;
+  color: var(--text-primary);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  cursor: pointer;
+  text-align: left;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+.v-cascade-row:hover,
+.v-cascade-row[data-open="true"] {
+  background: var(--link-blue);
+  color: #FFFFFF;
+}
+.v-cascade-row-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12.5px;
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+.v-cascade-row:hover .v-cascade-row-right,
+.v-cascade-row[data-open="true"] .v-cascade-row-right {
+  color: rgba(255, 255, 255, 0.9);
+}
+.v-cascade-submenu {
+  position: absolute;
+  bottom: -6px;
+  width: 268px;
+  padding: 6px;
+  border-radius: 14px;
+  background: var(--bg-popover);
+  backdrop-filter: saturate(180%) blur(22px);
+  -webkit-backdrop-filter: saturate(180%) blur(22px);
+  border: 1px solid var(--border-popover);
+  box-shadow: var(--shadow-popover);
+  z-index: 80;
+  max-height: none !important;
+  max-width: none !important;
+  overflow: visible !important;
+}
+.v-cascade-submenu.is-models {
+  width: 288px;
+}
+.v-cascade-submenu[data-side="right"] {
+  left: calc(100% + 8px);
+}
+.v-cascade-submenu[data-side="left"] {
+  right: calc(100% + 8px);
+}
+.v-cascade-submenu[data-side="right"]::before,
+.v-cascade-submenu[data-side="left"]::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 12px;
+}
+.v-cascade-submenu[data-side="right"]::before { left: -12px; }
+.v-cascade-submenu[data-side="left"]::before { right: -12px; }
+.v-cascade-sub-note {
+  padding: 6px 10px 8px;
+  font-size: 11.5px;
+  line-height: 1.48;
+  color: var(--text-muted);
+}
+.v-cascade-sub-scroll {
+  max-height: min(350px, 50vh);
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.v-cascade-group {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 3px 0;
+}
+.v-cascade-group + .v-cascade-group {
+  border-top: 1px solid var(--border-hairline);
+}
+.v-cascade-group-head {
+  padding: 4px 10px 3px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-muted);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.v-cascade-link-btn {
+  padding: 1px 6px;
+  font-size: 11px;
+  color: var(--link-blue);
+}
+.v-cascade-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.v-cascade-option {
+  padding: 7px 10px;
+  border-radius: 8px;
+  align-items: center;
+}
+.v-cascade-option[data-selected="true"] {
+  font-weight: 550;
+}
+.v-cascade-option-col {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+.v-cascade-option-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.v-cascade-option-sub {
+  font-size: 11px;
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.v-cascade-pill {
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 500;
+  background: var(--bg-segment);
+  color: var(--text-secondary);
+  flex-shrink: 0;
+}
+.v-cascade-pill.is-warn {
+  background: rgba(217, 119, 6, 0.16);
+  color: var(--gold);
+}
+.v-cascade-check {
+  color: var(--link-blue);
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+.v-cascade-manage-btn {
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+.v-cascade-back-btn {
+  appearance: none;
+  border: none;
+  background: transparent;
+  width: 100%;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 8px;
+  border-radius: 7px;
+  font-size: 12px;
+  color: var(--link-blue);
+  cursor: pointer;
+}
+.v-cascade-back-btn:hover { background: var(--bg-hover); }
+
+.v-composer-bar .v-popover.v-perm-popover {
+  width: 288px;
+  padding: 6px;
+  border-radius: 14px;
+}
+.v-perm-popover-head {
+  padding: 4px 10px 6px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-muted);
+}
+.v-perm-option {
+  align-items: flex-start;
+  padding: 8.5px 10px;
+  border-radius: 9px;
+}
+.v-perm-option-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.v-perm-option-title {
+  font-size: 13.5px;
+  font-weight: 500;
+}
+.v-perm-option-title[data-current="true"] {
+  font-weight: 600;
+}
+.v-perm-option-desc {
+  font-size: 12px;
+  line-height: 1.44;
+  color: var(--text-muted);
+}
+.v-perm-option-check {
+  color: var(--link-blue);
+  margin-top: 2px;
+  flex-shrink: 0;
+}
+.v-perm-option-check[data-danger="true"] {
+  color: var(--danger);
 }

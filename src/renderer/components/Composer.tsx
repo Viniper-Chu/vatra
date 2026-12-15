@@ -1,12 +1,8 @@
 import React, { useEffect, useRef, useState } from "react";
 import {
-  REASONING_EFFORT_LABELS,
   type ModelDescriptor,
 } from "../../shared/model-presets";
 import {
-  PERMISSION_MODES,
-  PERMISSION_MODE_DESCRIPTIONS,
-  PERMISSION_MODE_LABELS,
   type ChatAttachment,
   type ChatMessage,
   type ConnectionConfig,
@@ -33,15 +29,13 @@ import {
   WorkspaceMentionPopover,
   type SlashCommandItem,
 } from "./composer/ComposerPopovers";
+import { ComposerModelAndPermMenus } from "./composer/ComposerModelAndPermMenus";
 import { ComposerPrimaryAction } from "./composer/ComposerPrimaryAction";
 import { useVoiceInput } from "./composer/useVoiceInput";
 import { ContextTelemetry } from "./ContextTelemetry";
 import { FullAccessConfirmModal } from "./FullAccessConfirmModal";
 import {
-  AlertTriangleIcon,
-  AsymmetricInfinityMark,
   CheckIcon,
-  ChevronDownIcon,
   CloseIcon,
   CompassPlanIcon,
   FolderIcon,
@@ -50,8 +44,6 @@ import {
   PaperclipIcon,
   PlusIcon,
   RefreshIcon,
-  ShieldIcon,
-  SplitModelIcon,
   TargetGoalIcon,
 } from "./Icons";
 
@@ -778,351 +770,30 @@ export const Composer: React.FC<ComposerProps> = ({
               ) : null}
             </div>
 
-            {/* 模型与自定义规划执行组合选择器 */}
-            <div ref={modelMenuRef} style={{ position: "relative" }}>
-              <button
-                type="button"
-                className="v-ghost-btn v-model-trigger"
-                data-active={modelMenuOpen ? "true" : "false"}
-                data-tip={
-                  activeCombo
-                    ? `自定义组合：${activeCombo.name}`
-                    : `当前模型：${currentModel?.label ?? currentModel?.id ?? "未选择"}`
-                }
-                data-tip-sub={
-                  activeCombo
-                    ? `${activeCombo.plannerModelId} -> ${activeCombo.executorModelId}`
-                    : "点击切换模型或深度思考档位"
-                }
-                onClick={() => {
-                  setPermMenuOpen(false);
-                  setPlusMenuOpen(false);
-                  setModelMenuOpen((o) => !o);
-                }}
-              >
-                {activeCombo ? (
-                  <SplitModelIcon size={12} />
-                ) : currentConnection?.isLocal ? (
-                  <span
-                    className={`v-dot ${currentStatus?.online ? "v-dot-online" : "v-dot-offline"}`}
-                    title={currentStatus?.message}
-                  />
-                ) : null}
-                <span className="v-model-trigger-name">
-                  {activeCombo
-                    ? activeCombo.name
-                    : currentModel?.label ?? currentModel?.id ?? "未选择模型"}
-                </span>
-                {activeCombo ? (
-                  <span className="v-model-effort-tag">
-                    {REASONING_EFFORT_LABELS[activeEffortValue]}→{REASONING_EFFORT_LABELS[modelConfig.executorReasoningEffort]}
-                  </span>
-                ) : activeEffortValue !== "off" ? (
-                  <span className="v-model-effort-tag">{REASONING_EFFORT_LABELS[activeEffortValue]}</span>
-                ) : (
-                  <span className="v-model-effort-tag is-off">直答</span>
-                )}
-                <ChevronDownIcon size={12} />
-              </button>
-
-              {modelMenuOpen ? (
-                <div
-                  className="v-popover v-scroll"
-                  data-origin="bottom-left"
-                  style={{ bottom: 36, left: 0, width: 312, maxHeight: 440 }}
-                >
-                  <div style={{ padding: "4px 0 6px", borderBottom: "1px solid var(--border-hairline)", marginBottom: 4 }}>
-                    <div
-                      style={{
-                        padding: "3px 10px",
-                        fontSize: 11.5,
-                        color: "var(--text-muted)",
-                        display: "flex",
-                        alignItems: "center",
-                        justifyContent: "space-between",
-                      }}
-                    >
-                      <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
-                        <SplitModelIcon size={11} />
-                        <span>规划与执行组合</span>
-                      </span>
-                      <button
-                        type="button"
-                        className="v-ghost-btn"
-                        style={{ padding: "1px 6px", fontSize: 11, color: "var(--accent)" }}
-                        onClick={() => {
-                          setModelMenuOpen(false);
-                          onOpenSettings("combos");
-                        }}
-                      >
-                        管理
-                      </button>
-                    </div>
-
-                    {modelCombos.length === 0 ? (
-                      <button
-                        type="button"
-                        className="v-popover-item"
-                        style={{ fontSize: 12, color: "var(--text-muted)" }}
-                        onClick={() => {
-                          setModelMenuOpen(false);
-                          onOpenSettings("combos");
-                        }}
-                      >
-                        创建并命名规划 + 执行组合…
-                      </button>
-                    ) : (
-                      modelCombos.map((combo) => {
-                        const isComboSelected = Boolean(modelConfig.dualModelEnabled && activeCombo?.id === combo.id);
-                        return (
-                          <button
-                            key={combo.id}
-                            type="button"
-                            className="v-popover-item"
-                            onClick={() => {
-                              onUpdateModelConfig({
-                                comboId: combo.id,
-                                dualModelEnabled: true,
-                                connectionId: combo.plannerConnectionId,
-                                modelId: combo.plannerModelId,
-                                reasoningEffort: combo.plannerEffort,
-                                plannerConnectionId: combo.plannerConnectionId,
-                                plannerModelId: combo.plannerModelId,
-                                plannerReasoningEffort: combo.plannerEffort,
-                                executorConnectionId: combo.executorConnectionId,
-                                executorModelId: combo.executorModelId,
-                                executorReasoningEffort: combo.executorEffort,
-                              });
-                              setModelMenuOpen(false);
-                            }}
-                          >
-                            <span style={{ display: "flex", flexDirection: "column", gap: 1, minWidth: 0 }}>
-                              <span
-                                style={{
-                                  fontWeight: isComboSelected ? 600 : 500,
-                                  overflow: "hidden",
-                                  textOverflow: "ellipsis",
-                                  whiteSpace: "nowrap",
-                                }}
-                              >
-                                {combo.name}
-                              </span>
-                              <span
-                                style={{
-                                  fontSize: 11,
-                                  color: "var(--text-muted)",
-                                  overflow: "hidden",
-                                  textOverflow: "ellipsis",
-                                  whiteSpace: "nowrap",
-                                }}
-                              >
-                                {combo.plannerModelId}({REASONING_EFFORT_LABELS[combo.plannerEffort]}) →{" "}
-                                {combo.executorModelId}({REASONING_EFFORT_LABELS[combo.executorEffort]})
-                              </span>
-                            </span>
-                            {isComboSelected ? (
-                              <span style={{ color: "var(--accent)", flexShrink: 0 }}>
-                                <CheckIcon size={14} />
-                              </span>
-                            ) : null}
-                          </button>
-                        );
-                      })
-                    )}
-                  </div>
-
-                  {(connections.some((c) => c.enabled)
-                    ? connections.filter((c) => c.enabled || c.id === modelConfig.connectionId)
-                    : connections
-                  ).map((conn) => {
-                    const st = modelStatuses[conn.id];
-                    return (
-                      <div key={conn.id} style={{ padding: "4px 0" }}>
-                        <div
-                          style={{
-                            padding: "3px 10px",
-                            fontSize: 11.5,
-                            color: "var(--text-muted)",
-                            display: "flex",
-                            alignItems: "center",
-                            justifyContent: "space-between",
-                          }}
-                        >
-                          <span>{conn.name}</span>
-                          {conn.isLocal ? (
-                            <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
-                              <span className={`v-dot ${st?.online ? "v-dot-online" : "v-dot-offline"}`} />
-                              <span>{st?.online ? "在线" : "未运行"}</span>
-                            </span>
-                          ) : !conn.hasApiKey && conn.requiresApiKey ? (
-                            <span>未填 Key</span>
-                          ) : null}
-                        </div>
-
-                        {conn.models.map((m) => {
-                          const isSelected =
-                            !activeCombo &&
-                            !modelConfig.dualModelEnabled &&
-                            conn.id === modelConfig.connectionId &&
-                            m.id === modelConfig.modelId;
-                          return (
-                            <button
-                              key={`${conn.id}:${m.id}`}
-                              type="button"
-                              className="v-popover-item"
-                              onClick={() => {
-                                const nextEffort = m.supportedEfforts.includes(modelConfig.reasoningEffort)
-                                  ? modelConfig.reasoningEffort
-                                  : m.supportedEfforts[0];
-                                onUpdateModelConfig({
-                                  comboId: null,
-                                  dualModelEnabled: false,
-                                  connectionId: conn.id,
-                                  modelId: m.id,
-                                  reasoningEffort: nextEffort,
-                                });
-                                setModelMenuOpen(false);
-                              }}
-                            >
-                              <span style={{ display: "flex", flexDirection: "column", gap: 1 }}>
-                                <span style={{ fontWeight: isSelected ? 600 : 400 }}>{m.label}</span>
-                                {m.contextTokens ? (
-                                  <span className="v-tabular" style={{ fontSize: 11, color: "var(--text-muted)" }}>
-                                    {Math.round(m.contextTokens / 1024)}K 上下文
-                                  </span>
-                                ) : null}
-                              </span>
-                              {isSelected ? (
-                                <span style={{ color: "var(--accent)" }}>
-                                  <CheckIcon size={14} />
-                                </span>
-                              ) : null}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    );
-                  })}
-
-                  {/* 内置 Claude Code / Codex 式思考强度选择区 */}
-                  <div className="v-model-effort-sec">
-                    <div className="v-model-effort-head">
-                      <span className="v-model-effort-title">
-                        <AsymmetricInfinityMark size={13} active={activeEffortValue !== "off"} />
-                        <span>{activeCombo ? "规划思考强度" : "思考强度"}</span>
-                      </span>
-                    </div>
-                    <div
-                      className="v-segmented v-model-effort-seg"
-                      role="group"
-                      aria-label={activeCombo ? "规划思考强度" : "思考强度"}
-                    >
-                      {supportedEfforts.map((effort) => {
-                        const active = activeEffortValue === effort;
-                        return (
-                          <button
-                            key={effort}
-                            type="button"
-                            className="v-segmented-item"
-                            data-active={active ? "true" : "false"}
-                            title={`思考强度：${REASONING_EFFORT_LABELS[effort]}`}
-                            onClick={() => {
-                              const patch: Partial<DraftModelConfig> = { reasoningEffort: effort };
-                              if (modelConfig.dualModelEnabled) {
-                                patch.plannerReasoningEffort = effort;
-                              }
-                              onUpdateModelConfig(patch);
-                            }}
-                          >
-                            {REASONING_EFFORT_LABELS[effort]}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-
-                  <div style={{ borderTop: "1px solid var(--border-hairline)", marginTop: 4, paddingTop: 4 }}>
-                    <button
-                      type="button"
-                      className="v-popover-item"
-                      style={{ color: "var(--accent)" }}
-                      onClick={() => {
-                        setModelMenuOpen(false);
-                        onOpenSettings("connections");
-                      }}
-                    >
-                      管理模型连接（含本机 Qwen4 启用）…
-                    </button>
-                  </div>
-                </div>
-              ) : null}
-            </div>
-
-            {/* 四档访问模式触发器（去掉“权限”前缀，完全访问常驻标红） */}
-            <div ref={permMenuRef} style={{ position: "relative" }}>
-              <button
-                type="button"
-                className="v-ghost-btn v-perm-trigger"
-                data-active={permMenuOpen ? "true" : "false"}
-                data-danger={permissionMode === "full" ? "true" : undefined}
-                data-tip={`访问模式：${PERMISSION_MODE_LABELS[permissionMode]}`}
-                data-tip-sub={PERMISSION_MODE_DESCRIPTIONS[permissionMode]}
-                aria-label={`当前模式：${PERMISSION_MODE_LABELS[permissionMode]}`}
-                onClick={() => {
-                  setModelMenuOpen(false);
-                  setPlusMenuOpen(false);
-                  setPermMenuOpen((o) => !o);
-                }}
-              >
-                {permissionMode === "full" ? <AlertTriangleIcon size={12} /> : <ShieldIcon size={12} />}
-                <span>{PERMISSION_MODE_LABELS[permissionMode]}</span>
-                <ChevronDownIcon size={11} />
-              </button>
-
-              {permMenuOpen ? (
-                <div
-                  className="v-popover"
-                  data-origin="bottom-left"
-                  style={{ bottom: 36, left: 0, width: 266 }}
-                >
-                  {PERMISSION_MODES.map((mode) => {
-                    const isCurrent = permissionMode === mode;
-                    const isDanger = mode === "full";
-                    return (
-                      <button
-                        key={mode}
-                        type="button"
-                        className="v-popover-item"
-                        data-danger={isDanger ? "true" : undefined}
-                        style={{ alignItems: "flex-start", padding: "8px 10px" }}
-                        onClick={() => {
-                          setPermMenuOpen(false);
-                          if (mode === "full" && permissionMode !== "full") {
-                            setConfirmingFullAccess(true);
-                            return;
-                          }
-                          void onChangePermissionMode(mode);
-                        }}
-                      >
-                        <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
-                          <span style={{ fontWeight: isCurrent ? 600 : 500 }}>
-                            {PERMISSION_MODE_LABELS[mode]}
-                          </span>
-                          <span style={{ fontSize: 11.5, color: "var(--text-muted)", lineHeight: 1.4 }}>
-                            {PERMISSION_MODE_DESCRIPTIONS[mode]}
-                          </span>
-                        </div>
-                        {isCurrent ? (
-                          <span style={{ color: isDanger ? "var(--danger)" : "var(--accent)", marginTop: 2 }}>
-                            <CheckIcon size={14} />
-                          </span>
-                        ) : null}
-                      </button>
-                    );
-                  })}
-                </div>
-              ) : null}
-            </div>
+            <ComposerModelAndPermMenus
+              connections={connections}
+              modelCombos={modelCombos}
+              modelStatuses={modelStatuses}
+              modelConfig={modelConfig}
+              permissionMode={permissionMode}
+              activeCombo={activeCombo}
+              currentConnection={currentConnection}
+              currentModel={currentModel}
+              currentStatus={currentStatus}
+              supportedEfforts={supportedEfforts}
+              activeEffortValue={activeEffortValue}
+              modelMenuOpen={modelMenuOpen}
+              setModelMenuOpen={setModelMenuOpen}
+              permMenuOpen={permMenuOpen}
+              setPermMenuOpen={setPermMenuOpen}
+              onClosePlusMenu={() => setPlusMenuOpen(false)}
+              modelMenuRef={modelMenuRef}
+              permMenuRef={permMenuRef}
+              onUpdateModelConfig={onUpdateModelConfig}
+              onChangePermissionMode={onChangePermissionMode}
+              onRequestFullAccess={() => setConfirmingFullAccess(true)}
+              onOpenSettings={onOpenSettings}
+            />
           </div>
 
           <div className="v-composer-right">

@@ -133,7 +133,7 @@ export async function executeDualModelTurn(ctx: TurnModeRuntimeContext): Promise
       );
 
       const stepSystemPrompt = [extraSystemPrompt, basePlanNotice].filter(Boolean).join("\n\n");
-      const { stepReasoning, stepText, incomingToolCalls, stepUsage, finishReason } = await streamOneStep({
+      const { stepText, incomingToolCalls, stepUsage, finishReason, stepRecordMeta } = await streamOneStep({
         phase: "plan",
         stepConnection: plannerConnection,
         stepApiKey: plannerApiKey,
@@ -203,7 +203,7 @@ export async function executeDualModelTurn(ctx: TurnModeRuntimeContext): Promise
         }
         const nextPlanStep: AgentStepRecord = {
           stepIndex: pStep,
-          ...(stepReasoning ? { reasoning: stepReasoning } : {}),
+          ...stepRecordMeta,
           content: stepText,
           toolCalls: stepToolResults,
         };
@@ -336,7 +336,7 @@ export async function executeDualModelTurn(ctx: TurnModeRuntimeContext): Promise
         });
       }
 
-      const { stepReasoning, stepText, incomingToolCalls, stepUsage, finishReason } = await streamOneStep({
+      const { stepReasoning, stepText, incomingToolCalls, stepUsage, finishReason, stepRecordMeta } = await streamOneStep({
         phase: "execute",
         stepConnection: executorConnection,
         stepApiKey: executorApiKey,
@@ -466,7 +466,7 @@ export async function executeDualModelTurn(ctx: TurnModeRuntimeContext): Promise
         if (execStepsSoFar.length > 0) {
           execStepsSoFar.push({
             stepIndex: eStep,
-            ...(stepReasoning ? { reasoning: stepReasoning } : {}),
+            ...stepRecordMeta,
             content: stepText,
             toolCalls: [],
           });
@@ -502,7 +502,7 @@ export async function executeDualModelTurn(ctx: TurnModeRuntimeContext): Promise
 
       const nextExecStep: AgentStepRecord = {
         stepIndex: eStep,
-        ...(stepReasoning ? { reasoning: stepReasoning } : {}),
+        ...stepRecordMeta,
         content: stepText,
         toolCalls: stepToolResults,
       };

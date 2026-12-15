@@ -1,4 +1,4 @@
-import { normalizeResponseStyle } from "../shared/protocol";
+import { normalizeChatWidthMode, normalizeMotionPreference, normalizeReplyFontFamily, normalizeResponseStyle } from "../shared/protocol";
 import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -128,7 +128,7 @@ export class VatraDatabase {
   getSettings(): AppSettings {
     const row = this.db
       .prepare(
-        `SELECT theme_mode, subagent_access, response_style, font_scale, sidebar_collapsed, sidebar_width, sidebar_sort_mode, new_session_draft, default_permission_mode,
+        `SELECT theme_mode, subagent_access, response_style, font_scale, reply_font_family, chat_width_mode, reduce_motion, sidebar_collapsed, sidebar_width, sidebar_sort_mode, new_session_draft, default_permission_mode,
                 default_dual_model_enabled, default_combo_id, default_planner_connection_id, default_planner_model_id, default_planner_effort,
                 default_executor_connection_id, default_executor_model_id, default_executor_effort, question_bank_dirs_json, update_repo
          FROM settings WHERE id = 1`,
@@ -139,6 +139,9 @@ export class VatraDatabase {
       subagentAccess: row?.subagent_access === "read_only" ? "read_only" : "inherit",
       responseStyle: normalizeResponseStyle(row?.response_style),
       fontScale: normalizeFontScale(row?.font_scale),
+      replyFontFamily: normalizeReplyFontFamily(row?.reply_font_family),
+      chatWidthMode: normalizeChatWidthMode(row?.chat_width_mode),
+      reduceMotion: normalizeMotionPreference(row?.reduce_motion),
       sidebarCollapsed: Boolean(row?.sidebar_collapsed),
       sidebarWidth: normalizeSidebarWidth(row?.sidebar_width),
       sidebarSortMode: normalizeSortMode(row?.sidebar_sort_mode),
@@ -167,6 +170,9 @@ export class VatraDatabase {
         ? patch.subagentAccess : current.subagentAccess,
       responseStyle: normalizeResponseStyle(patch.responseStyle ?? current.responseStyle),
       fontScale: patch.fontScale ? normalizeFontScale(patch.fontScale) : current.fontScale,
+      replyFontFamily: normalizeReplyFontFamily(patch.replyFontFamily ?? current.replyFontFamily),
+      chatWidthMode: normalizeChatWidthMode(patch.chatWidthMode ?? current.chatWidthMode),
+      reduceMotion: normalizeMotionPreference(patch.reduceMotion ?? current.reduceMotion),
       sidebarCollapsed: patch.sidebarCollapsed ?? current.sidebarCollapsed,
       sidebarWidth:
         patch.sidebarWidth !== undefined ? normalizeSidebarWidth(patch.sidebarWidth) : current.sidebarWidth,
@@ -195,7 +201,7 @@ export class VatraDatabase {
     this.db
       .prepare(
         `UPDATE settings SET
-           theme_mode = ?, subagent_access = ?, response_style = ?, font_scale = ?, sidebar_collapsed = ?, sidebar_width = ?, sidebar_sort_mode = ?, new_session_draft = ?, default_permission_mode = ?,
+           theme_mode = ?, subagent_access = ?, response_style = ?, font_scale = ?, reply_font_family = ?, chat_width_mode = ?, reduce_motion = ?, sidebar_collapsed = ?, sidebar_width = ?, sidebar_sort_mode = ?, new_session_draft = ?, default_permission_mode = ?,
            default_dual_model_enabled = ?, default_combo_id = ?, default_planner_connection_id = ?, default_planner_model_id = ?, default_planner_effort = ?,
            default_executor_connection_id = ?, default_executor_model_id = ?, default_executor_effort = ?, question_bank_dirs_json = ?, update_repo = ?
          WHERE id = 1`,
@@ -205,6 +211,9 @@ export class VatraDatabase {
         next.subagentAccess,
         next.responseStyle,
         next.fontScale,
+        next.replyFontFamily,
+        next.chatWidthMode,
+        next.reduceMotion,
         next.sidebarCollapsed ? 1 : 0,
         next.sidebarWidth,
         next.sidebarSortMode,

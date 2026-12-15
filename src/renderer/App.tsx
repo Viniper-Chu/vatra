@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { resolveBranchView } from "../shared/branch-tree";
-import type {
-  AppSettings,
+import {
+  DEFAULT_APP_SETTINGS,
+  type AppSettings,
   AppUpdateCheckResult,
   AutomationItem,
   AutomationRunItem,
@@ -58,27 +59,7 @@ import { useVatraDomainActions } from "./state/use-vatra-domain-actions";
 import { useVatraWorkspaceAndSettings } from "./state/use-vatra-workspace-and-settings";
 
 export const App: React.FC = () => {
-  const [settings, setSettings] = useState<AppSettings>({
-    themeMode: "system",
-    fontScale: "default",
-    responseStyle: "default",
-    subagentAccess: "inherit",
-    sidebarCollapsed: false,
-    sidebarWidth: 248,
-    sidebarSortMode: "project",
-    newSessionDraft: "",
-    defaultPermissionMode: "ask",
-    defaultDualModelEnabled: false,
-    defaultComboId: null,
-    defaultPlannerConnectionId: "conn-deepseek",
-    defaultPlannerModelId: "deepseek-flash",
-    defaultPlannerEffort: "high",
-    defaultExecutorConnectionId: "conn-deepseek",
-    defaultExecutorModelId: "deepseek-flash",
-    defaultExecutorEffort: "low",
-    questionBankDirs: [],
-    updateRepo: "Viniper-Chu/vatra",
-  });
+  const [settings, setSettings] = useState<AppSettings>(DEFAULT_APP_SETTINGS);
   const [connections, setConnections] = useState<ConnectionConfig[]>([]);
   const [modelStatuses, setModelStatuses] = useState<Record<string, LocalModelStatus>>({});
   const [modelCombos, setModelCombos] = useState<ModelCombo[]>([]);
@@ -163,8 +144,12 @@ export const App: React.FC = () => {
   }, [settings.themeMode]);
 
   useEffect(() => {
-    document.documentElement.setAttribute("data-font-scale", settings.fontScale ?? "default");
-  }, [settings.fontScale]);
+    const el = document.documentElement;
+    el.setAttribute("data-font-scale", settings.fontScale ?? "default");
+    el.setAttribute("data-reply-font", settings.replyFontFamily ?? "sans");
+    el.setAttribute("data-chat-width", settings.chatWidthMode ?? "narrow");
+    el.setAttribute("data-reduce-motion", settings.reduceMotion ?? "system");
+  }, [settings.fontScale, settings.replyFontFamily, settings.chatWidthMode, settings.reduceMotion]);
 
   useEffect(() => {
     if (!workspaceMenuOpen) return;
@@ -907,6 +892,7 @@ export const App: React.FC = () => {
           onReorderProjects={handleReorderProjects}
           onOpenProjectSettings={(proj) => setEditingProject(proj)}
           onPickDirectory={pickProjectDirectory}
+          onOpenSearch={() => setCommandPaletteOpen(true)}
           onOpenSettings={() => openSettingsAt("general")}
           onExportSessionMarkdown={handleExportSessionMarkdown}
           onExportSessionPdf={handleExportSessionPdf}
@@ -1128,6 +1114,8 @@ export const App: React.FC = () => {
               .reverse()
               .find((m) => (m.planHandoffs?.length ?? 0) > 0)?.planHandoffs ?? []
           }
+          taskSteps={[...(activeSession?.messages ?? [])].reverse().find((m) => (m.taskSteps?.length ?? 0) > 0)?.taskSteps ?? []}
+          workspaceDir={effectiveWorkspaceDir}
           backgroundJobs={backgroundJobs}
           currentSessionId={activeSessionId}
           onResizeWidth={setWorkbenchWidth}

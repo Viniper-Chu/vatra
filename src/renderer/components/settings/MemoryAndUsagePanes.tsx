@@ -92,36 +92,39 @@ export const MemorySettingsPane: React.FC<MemorySettingsPaneProps> = ({
   }, [active, open, refreshMemories]);
 
   return (
-    <section style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
-        <div>
-          <div style={{ fontWeight: 500 }}>分层记忆与规则系统</div>
-          <div style={{ fontSize: 12.5, color: "var(--text-muted)" }}>
-            自动发现祖先/项目 AGENT.md，并维护全局/项目 MEMORY.md 长期主题档案
+    <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
+      <section className="v-settings-section">
+        <div className="v-grouped-panel">
+          <div className="v-grouped-row">
+            <div>
+              <div className="v-row-title">分层记忆与规则系统</div>
+              <div className="v-row-desc">
+                自动发现祖先/项目 AGENT.md，并维护全局/项目 MEMORY.md 长期主题档案
+              </div>
+            </div>
+            <button
+              type="button"
+              className="v-calm-btn"
+              disabled={memoryLoading}
+              onClick={() => void refreshMemories()}
+            >
+              <RefreshIcon size={13} />
+              <span>刷新</span>
+            </button>
           </div>
         </div>
-        <button
-          type="button"
-          className="v-ghost-btn"
-          style={{ padding: "4px 9px", fontSize: 12 }}
-          disabled={memoryLoading}
-          onClick={() => void refreshMemories()}
-        >
-          <RefreshIcon size={13} />
-          <span>刷新</span>
-        </button>
-      </div>
+      </section>
 
       {/* 1. 已发现 AGENT.md 规则层次 */}
-      <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-        <div style={{ fontSize: 12.5, fontWeight: 500 }}>已注入上下文规范文件（{ruleFiles.length}）</div>
+      <section className="v-settings-section">
+        <h3 className="v-settings-section-title">已注入上下文规范文件（{ruleFiles.length}）</h3>
         {ruleFiles.length > 0 ? (
           <div className="v-grouped-panel">
             {ruleFiles.map((rf) => (
               <div key={rf.filePath} className="v-grouped-row">
                 <div style={{ minWidth: 0 }}>
-                  <div style={{ fontSize: 13, fontWeight: 500 }}>{rf.label}</div>
-                  <div style={{ fontSize: 11.5, color: "var(--text-muted)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                  <div className="v-row-title">{rf.label}</div>
+                  <div className="v-row-desc" style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                     {rf.filePath}
                   </div>
                 </div>
@@ -130,48 +133,53 @@ export const MemorySettingsPane: React.FC<MemorySettingsPaneProps> = ({
             ))}
           </div>
         ) : (
-          <div className="v-grouped-panel" style={{ padding: "12px 14px", fontSize: 12.5, color: "var(--text-muted)" }}>
-            暂未检测到 ~/.vatra/AGENT.md 或工作区 AGENT.md 规范文件
+          <div className="v-grouped-panel">
+            <div className="v-grouped-row">
+              <div className="v-row-desc">暂未检测到 ~/.vatra/AGENT.md 或工作区 AGENT.md 规范文件</div>
+            </div>
           </div>
         )}
-      </div>
+      </section>
 
       {/* 2. 全局 / 当前项目记忆条目 */}
-      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-        <div className="v-segmented" role="group" aria-label="记忆作用域">
-          <button
-            type="button"
-            className="v-segmented-item"
-            data-active={memoryScope === "global" ? "true" : "false"}
-            onClick={() => setMemoryScope("global")}
-          >
-            全局记忆 ({globalMemories.length})
-          </button>
-          <button
-            type="button"
-            className="v-segmented-item"
-            data-active={memoryScope === "project" ? "true" : "false"}
-            onClick={() => setMemoryScope("project")}
-          >
-            项目记忆 ({projectMemories.length})
-          </button>
+      <section className="v-settings-section" style={{ gap: 10 }}>
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
+          <h3 className="v-settings-section-title" style={{ margin: 0 }}>记忆条目档案</h3>
+          <div style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+            <div className="v-segmented" role="group" aria-label="记忆作用域">
+              <button
+                type="button"
+                className="v-segmented-item"
+                data-active={memoryScope === "global" ? "true" : "false"}
+                onClick={() => setMemoryScope("global")}
+              >
+                全局记忆 ({globalMemories.length})
+              </button>
+              <button
+                type="button"
+                className="v-segmented-item"
+                data-active={memoryScope === "project" ? "true" : "false"}
+                onClick={() => setMemoryScope("project")}
+              >
+                项目记忆 ({projectMemories.length})
+              </button>
+            </div>
+            <button
+              type="button"
+              className="v-calm-btn"
+              onClick={() => {
+                setMemSlug("");
+                setMemName("");
+                setMemDesc("");
+                setMemContent("");
+                setMemNotice(null);
+              }}
+            >
+              <PlusIcon size={13} />
+              <span>新增条目</span>
+            </button>
+          </div>
         </div>
-        <button
-          type="button"
-          className="v-ghost-btn"
-          style={{ padding: "4px 9px", fontSize: 12, color: "var(--accent)" }}
-          onClick={() => {
-            setMemSlug("");
-            setMemName("");
-            setMemDesc("");
-            setMemContent("");
-            setMemNotice(null);
-          }}
-        >
-          <PlusIcon size={13} />
-          <span>新增条目</span>
-        </button>
-      </div>
 
       <div style={{ display: "grid", gridTemplateColumns: "210px 1fr", gap: 12, alignItems: "start" }}>
         <div className="v-memory-list v-scroll">
@@ -229,7 +237,7 @@ export const MemorySettingsPane: React.FC<MemorySettingsPaneProps> = ({
           )}
         </div>
 
-        <div className="v-grouped-panel" style={{ padding: 12, display: "flex", flexDirection: "column", gap: 9 }}>
+        <div className="v-memory-editor-card">
           <div style={{ display: "grid", gridTemplateColumns: "1fr 120px", gap: 8 }}>
             <input
               className="v-input"
@@ -299,8 +307,9 @@ export const MemorySettingsPane: React.FC<MemorySettingsPaneProps> = ({
           </div>
         </div>
       </div>
-    </section>
-);
+      </section>
+    </div>
+  );
 };
 
 const USAGE_RANGES: Array<{ id: UsageRangeKey; label: string }> = [

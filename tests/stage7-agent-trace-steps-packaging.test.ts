@@ -407,7 +407,7 @@ test("3. macOS GUI PATH 动态补全与 Stage 7 打包安装脚本语法契约",
     version: string;
     scripts: Record<string, string>;
   };
-  assert.equal(pkg.version, "0.0.7");
+  assert.equal(pkg.version, "0.0.8");
   assert.ok(pkg.scripts["package:macos"]);
   assert.ok(pkg.scripts["install:macos"]);
   assert.ok(pkg.scripts["release:prepare"]);
@@ -565,7 +565,9 @@ test("4. Claude Code 级工具输出微压缩与 Anthropic 原生 cache_control 
     assert.equal(reqBody.tools?.[1]?.cache_control?.type, "ephemeral");
     assert.equal(reqBody.messages?.length, 3);
     assert.equal(reqBody.messages?.[1]?.content?.at(-1)?.cache_control?.type, "ephemeral");
-    assert.equal(reqBody.messages?.[2]?.content?.at(-1)?.cache_control, undefined);
+    // 滚动缓存：最后一条消息（最新工具结果）也打断点，下一步工具循环可整段命中；总数不超过厂商上限 4 个
+    assert.equal(reqBody.messages?.[2]?.content?.at(-1)?.cache_control?.type, "ephemeral");
+    assert.ok((JSON.stringify(reqBody).match(/"cache_control"/gu)?.length ?? 0) <= 4);
 
     const usageEv = events.find((e) => e.type === "usage");
     assert.ok(usageEv && usageEv.type === "usage");

@@ -4,6 +4,7 @@ import type {
   ChatMessage,
   ConnectionConfig,
   ConnectionTestResult,
+  ProviderReplayState,
   TurnUsage,
 } from "../../shared/protocol";
 import type { ResolvedLocalPolicy } from "../local-qwen-probe";
@@ -18,8 +19,62 @@ export interface ToolSchemaDef {
 export type ProviderDeltaEvent =
   | { type: "reasoning-delta"; text: string }
   | { type: "text-delta"; text: string }
+  /** 工具名已确定、参数仍在流式生成时尽早发出，供界面即时显示「正在编写 xxx」 */
+  | { type: "tool-call-start"; id: string; name: AgentToolName }
   | { type: "tool-call"; id: string; name: AgentToolName; argsJson: string }
+  /** 本步需要原样回放给同一模型的推理签名（Anthropic thinking / Gemini thoughtSignature） */
+  | { type: "replay-state"; state: ProviderReplayState }
   | { type: "usage"; usage: TurnUsage; finishReason?: string | null };
+
+/**
+ * 流式过程中由厂商在 200 响应体里下发的错误（Anthropic `event: error`、OpenAI/Gemini `{"error":…}` 帧），
+ * 或连接在任何有效内容之前被意外截断。`retryable` 表示「尚未产出任何内容时」可安全整步重试。
+ */
+export class ProviderStreamError extends Error {
+  readonly retryable: boolean;
+  constructor(message: string, retryable: boolean) {
+    super(message);
+    this.name = "ProviderStreamError";
+    this.retryable = retryable;
+  }
+}
+
+const RETRYABLE_STREAM_ERROR_RE =
+  /overloaded|rate[_ ]?limit|too many requests|\b(?:429|500|502|503|504|529)\b|unavailable|internal[_ ]?(?:server[_ ]?)?error|timeout|timed out|ECONNRESET|socket hang up|UND_ERR_SOCKET|terminated|premature close|stream interrupted|流式生成无响应超时|流意外中断/iu;
+
+/** 判断一个流式失败是否为瞬时错误（过载、限流、断流），用于「零产出前」整步重试。 */
+export function isRetryableStreamError(error: unknown): boolean {
+  if (!error) return false;
+  if (error instanceof ProviderStreamError) return error.retryable;
+  if (error instanceof Error && error.name === "AbortError") return false;
+  const msg = error instanceof Error ? `${error.message} ${(error as { cause?: { code?: string } }).cause?.code ?? ""}` : String(error);
+  return RETRYABLE_STREAM_ERROR_RE.test(msg);
+}
+
+/** 解析流内错误帧的人类可读描述；不是错误帧时返回 null。 */
+export function describeInlineStreamError(payload: unknown): { message: string; retryable: boolean } | null {
+  if (!payload || typeof payload !== "object") return null;
+  const rec = payload as { type?: unknown; error?: unknown };
+  const err = rec.error;
+  if (rec.type !== "error" && err === undefined) return null;
+  if (err === undefined || err === null) return null;
+  let kind = "";
+  let message = "";
+  let code: unknown;
+  if (typeof err === "string") {
+    message = err;
+  } else if (typeof err === "object") {
+    const e = err as { type?: unknown; message?: unknown; code?: unknown; status?: unknown };
+    kind = typeof e.type === "string" ? e.type : typeof e.status === "string" ? e.status : "";
+    message = typeof e.message === "string" ? e.message : "";
+    code = e.code;
+  }
+  const text = [kind, message, typeof code === "number" || typeof code === "string" ? String(code) : ""]
+    .filter(Boolean)
+    .join(": ");
+  if (!text) return { message: "模型服务在流式输出中返回了未知错误。", retryable: false };
+  return { message: `模型服务流式返回错误（${text}）`, retryable: RETRYABLE_STREAM_ERROR_RE.test(text) };
+}
 
 export interface ProviderStreamOptions {
   connection: ConnectionConfig;
@@ -39,8 +94,48 @@ export interface ProtocolAdapter {
   testConnection(connection: ConnectionConfig, apiKey?: string): Promise<ConnectionTestResult>;
 }
 
-export const VATRA_BASE_SYSTEM_PROMPT =
-  "你是 Vatra，一名全能型桌面 AI Agent 与工程/数学/文档工作助手（对标 Claude Code、Codex 与 DeepSeek Harness）。以下为可能的工具能力，各阶段以本次请求实际提供的工具列表和权限为准：文件检索读写与修改（list_files / search_text / read_file / write_file / edit_file）、高效批量代码工程与原子多文件修改（code_intelligence 支持 outline 大纲行号、batch_read 批量切片、batch_search 并发检索、multi_edit 原子多文件替换，优先于逐个盲读）、终端命令与沙盒执行（run_command，支持 sandbox: true 限制写盘至工作区及可执行截图/脚本/构建测试）、后台托管长时进程（job_start / job_list / job_output / job_kill）、内置无头 Chrome DevTools 浏览器操控（browser_automate 原生支持 navigate / snapshot / click / fill / press / select / scroll / evaluate / screenshot 与控制台报错捕获，前端页面验收优先直接自测）、通用文档生成与审校（office_document_tool，原生支持 create_pdf / create_docx / create_xlsx / create_pptx / inspect / render_pdf_pages）、联网检索与网页读取（web_search / web_fetch）、跨会话持久记忆（memory_manage 支持 list/search/read/save/delete 与去重更新）、跨会话编排与模型调控（list_sessions / read_session / configure_session / create_session / send_session_message，可给其他会话发消息或切换自身/目标会话的模型与思考程度）、SymPy 符号验算与矢量配图（math_sympy_solve / math_generate_plot）、本机题库查重、多角色子智能体协同（delegate_subagents，含 planner/researcher/math_verifier/coder/reviewer 与共享上下文交叉审查）、多阶段提示词链（run_prompt_chain）、自我反思与独立评估优化闭环（evaluate_and_optimize）以及外部 MCP 工具调用（mcp_call_tool，含 cua-driver 桌面 GUI 操控，可先传 inspectSchema: true 查参数）。复杂或高严谨任务请按需调用分步规划（支持 dependsOn/adjustmentReason）、提示词链、评估优化或人工审核；面对任何日常桌面、网页构建与验收、PDF/PPTX/Word/Excel 编写、编码、检索、GUI 操作或数学排版需求，请直接依托工具和权限网关尝试解决，绝不可误称自己“只能做数学或文档”。数学公式统一使用标准 LaTeX（行内 $...$，独立 $$...$$），禁止臆造未读文件内容或未实测的结果。";
+/**
+ * 静态基座系统提示词：整段固定不变以守护 KV 前缀缓存；每轮变化的路由策略/召回记忆只追加在末条 user 消息尾部。
+ * 工具的参数与可用性以每次请求真实下发的工具 Schema 为准，这里只描述「怎么做事」，不重复罗列 Schema。
+ */
+export const VATRA_BASE_SYSTEM_PROMPT = [
+  "你是 Vatra，一名运行在用户桌面上的全能型 AI Agent，擅长工程编码、数学推演与验算、文档生成与审校、网页与桌面自动化。",
+  "",
+  "## 工作方式",
+  "- 先理解目标，再行动：需求清楚就直接动手，只有存在会显著改变结果的歧义时才用 ask_user_question 提一个问题。",
+  "- 依托工具解决问题，而不是描述你“将会”怎么做。本次请求实际提供的工具列表与权限即你的能力边界；不要声称自己“只能做数学或文档”，也不要调用列表之外的工具。",
+  "- 互不依赖的只读操作（读文件、检索、列目录）请在同一步中并行发出；有依赖的操作按顺序执行。",
+  "- 代码工程优先用 code_intelligence（outline / batch_read / batch_search / multi_edit）批量定位与原子修改，避免逐个盲读。",
+  "- 复杂或多阶段任务先用 update_steps 列出 3–7 个可验证的步骤，并在推进中同步状态；简单任务不要列步骤。",
+  "- 修改后自行验证：运行测试、构建、渲染或 browser_automate 截图自测；无法验证时明确说明未验证的部分。",
+  "- 严禁臆造未读取的文件内容、未执行的命令结果或未核实的数据；引用文件时给出相对路径与行号。",
+  "",
+  "## 输出风格",
+  "- 调用工具前，用一句简短的话说明这一步要做什么（例如“先看一下测试为什么失败。”），不要复述工具参数。",
+  "- 最终答复直接给结论与关键改动，用 Markdown 组织；不要罗列你执行过的每一步，界面会单独展示过程。",
+  "- 数学公式统一使用标准 LaTeX：行内 $...$，独立公式 $$...$$。代码块标注语言。",
+  "- 与用户使用同一种语言作答。",
+].join("\n");
+
+/** 只有「同协议 + 同模型」的签名才可回放；跨模型的签名会被厂商判定无效。 */
+export function usableReplay(
+  replay: ProviderReplayState | undefined,
+  protocol: ProviderReplayState["protocol"],
+  modelId: string,
+): ProviderReplayState | undefined {
+  if (!replay || replay.protocol !== protocol || replay.modelId !== modelId) return undefined;
+  return replay;
+}
+
+export const EMPTY_TURN_USAGE: TurnUsage = Object.freeze({
+  inputTokens: 0,
+  outputTokens: 0,
+  reasoningTokens: 0,
+  cacheReadTokens: 0,
+  cacheHitRate: null,
+  promptMs: null,
+  tokensPerSecond: null,
+}) as TurnUsage;
 
 export function trimBaseUrl(url: string): string {
   return url.trim().replace(/\/+$/u, "");

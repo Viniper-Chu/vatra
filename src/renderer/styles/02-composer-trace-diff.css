@@ -389,15 +389,27 @@ html[data-resolved-theme="dark"] .v-level-slider::-webkit-slider-runnable-track 
   align-items: flex-end;
   gap: 6px;
 }
+.v-msg-user-meta {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 3px;
+  min-height: 22px;
+}
+.v-msg-user-time {
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
 .v-msg-user-actions {
   display: inline-flex;
   align-items: center;
   gap: 2px;
   opacity: 0;
   transition: opacity 140ms ease;
-  margin-bottom: 2px;
 }
-.v-msg-user-group:hover .v-msg-user-actions {
+.v-msg-user-group:hover .v-msg-user-actions,
+.v-msg-user-group:focus-within .v-msg-user-actions {
   opacity: 1;
 }
 .v-msg-user-edit {

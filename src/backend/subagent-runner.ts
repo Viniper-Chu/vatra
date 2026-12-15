@@ -11,13 +11,14 @@ import type {
   MultiAgentCollaborationTrace,
   PermissionMode,
   SubagentRunRecord,
+  ProviderReplayState,
   TurnUsage,
 } from "../shared/protocol";
 import type { VatraDatabase } from "./db";
 import { type ResolvedLocalPolicy } from "./local-qwen-probe";
 import { isLocalConnectionEndpoint } from "./net-policy";
 import { getProtocolAdapter } from "./providers";
-import type { ToolSchemaDef } from "./providers/types";
+import { isRetryableStreamError, type ToolSchemaDef } from "./providers/types";
 import { compactInFlightSteps } from "./runtime/context-compactor";
 import { canChangeFiles, needsFileChange, reportsMissingTools } from "./runtime/plan-execution";
 import { ToolLoopGuard } from "./runtime/loop-guard";
@@ -322,24 +323,41 @@ export async function executeDelegateSubagents(
         let stepReason = "";
         let stepText = "";
         let stepUsage: TurnUsage | undefined;
-        const calls: Array<{ id: string; name: AgentToolName; argsJson: string }> = [];
+        let stepReplay: ProviderReplayState | undefined;
+        let calls: Array<{ id: string; name: AgentToolName; argsJson: string }> = [];
 
-        for await (const ev of adapter.stream({
-          connection,
-          apiKey,
-          modelId,
-          reasoningEffort: reasoningEffort ?? "low",
-          messages: stepMessages,
-          tools: stepIdx === 24 ? undefined : allowedTools,
-          toolChoice: stepIdx === 24 ? "none" : "auto",
-          extraSystemPrompt: systemPrompt,
-          localPolicy,
-          signal,
-        })) {
-          if (ev.type === "reasoning-delta") stepReason += ev.text;
-          else if (ev.type === "text-delta") stepText += ev.text;
-          else if (ev.type === "tool-call") calls.push({ id: ev.id, name: ev.name, argsJson: ev.argsJson });
-          else if (ev.type === "usage") stepUsage = ev.usage;
+        // 子智能体的流不直接推送到界面，因此瞬时故障（过载/限流/断流）可整步重试，每次重置本步累积量。
+        for (let attempt = 0; ; attempt++) {
+          stepReason = "";
+          stepText = "";
+          stepUsage = undefined;
+          stepReplay = undefined;
+          calls = [];
+          try {
+            for await (const ev of adapter.stream({
+              connection,
+              apiKey,
+              modelId,
+              reasoningEffort: reasoningEffort ?? "low",
+              messages: stepMessages,
+              tools: stepIdx === 24 ? undefined : allowedTools,
+              toolChoice: stepIdx === 24 ? "none" : "auto",
+              extraSystemPrompt: systemPrompt,
+              localPolicy,
+              signal,
+            })) {
+              if (ev.type === "reasoning-delta") stepReason += ev.text;
+              else if (ev.type === "text-delta") stepText += ev.text;
+              else if (ev.type === "tool-call") calls.push({ id: ev.id, name: ev.name, argsJson: ev.argsJson });
+              else if (ev.type === "replay-state") stepReplay = ev.state;
+              else if (ev.type === "usage") stepUsage = ev.usage;
+            }
+            break;
+          } catch (error) {
+            if (signal.aborted || attempt >= 2 || !isRetryableStreamError(error)) throw error;
+            await new Promise((r) => setTimeout(r, attempt === 0 ? 1500 : 4000));
+            signal.throwIfAborted();
+          }
         }
 
         if (stepUsage || stepText || stepReason) {
@@ -421,6 +439,7 @@ export async function executeDelegateSubagents(
         steps.push({
           stepIndex: stepIdx,
           ...(stepReason ? { reasoning: stepReason } : {}),
+          ...(stepReplay ? { replay: stepReplay } : {}),
           content: stepText,
           toolCalls: toolResults,
         });

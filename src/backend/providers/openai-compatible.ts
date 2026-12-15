@@ -11,7 +11,10 @@ import { isLoopbackUrl } from "../net-policy";
 import { fetchWithTransientRetry } from "./fetch-retry";
 import { readSseFrames } from "./sse-reader";
 import {
+  describeInlineStreamError,
+  EMPTY_TURN_USAGE,
   extractMultimodalPayload,
+  ProviderStreamError,
   formatDeepSeekAuthDiagnostic,
   readHttpErrorText,
   resolveModelSupportsVision,
@@ -378,16 +381,37 @@ export const openAICompatibleAdapter: ProtocolAdapter = {
     let lastUsage: OpenAIChunk["usage"];
     let lastTimings: OpenAIChunk["timings"];
     let lastFinishReason: string | null = null;
-    const toolAcc = new Map<number, { id: string; name: string; argsJson: string }>();
+    let sawDone = false;
+    let producedAny = false;
+    // 部分厂商（Gemini OpenAI 兼容层、部分代理）不下发 index 而是每个调用给出独立 id；
+    // 旧实现统一落到 index 0 会把并行调用的参数拼接成非法 JSON。这里按 index → id 双重定位槽位。
+    const toolAcc = new Map<number, { id: string; name: string; argsJson: string; announced: boolean }>();
+    let lastSlot = -1;
+    const resolveSlot = (tcDelta: { index?: number; id?: string }): number => {
+      if (typeof tcDelta.index === "number") return tcDelta.index;
+      if (tcDelta.id) {
+        for (const [slot, cur] of toolAcc) if (cur.id === tcDelta.id) return slot;
+        return toolAcc.size === 0 ? 0 : Math.max(...toolAcc.keys()) + 1;
+      }
+      return lastSlot >= 0 ? lastSlot : 0;
+    };
 
     for await (const frame of readSseFrames(res.body, signal)) {
       const data = frame.data.trim();
-      if (!data || data === "[DONE]") continue;
+      if (!data) continue;
+      if (data === "[DONE]") {
+        sawDone = true;
+        continue;
+      }
       let chunk: OpenAIChunk;
       try {
         chunk = JSON.parse(data) as OpenAIChunk;
       } catch {
         continue;
+      }
+      const inlineErr = describeInlineStreamError(chunk);
+      if (inlineErr) {
+        throw new ProviderStreamError(inlineErr.message, inlineErr.retryable && !producedAny);
       }
       if (chunk.usage) lastUsage = chunk.usage;
       if (chunk.timings) lastTimings = chunk.timings;
@@ -398,24 +422,37 @@ export const openAICompatibleAdapter: ProtocolAdapter = {
         if (!delta) continue;
         const reasoning = delta.reasoning_content ?? delta.reasoning ?? "";
         if (reasoning) {
+          producedAny = true;
           yield { type: "reasoning-delta", text: reasoning };
         }
         if (delta.content) {
+          producedAny = true;
           yield { type: "text-delta", text: delta.content };
         }
         for (const tcDelta of delta.tool_calls ?? []) {
-          const idx = tcDelta.index ?? 0;
+          const idx = resolveSlot(tcDelta);
+          lastSlot = idx;
           const cur = toolAcc.get(idx) ?? {
-            id: tcDelta.id || `call_${idx}`,
-            name: tcDelta.function?.name || "",
+            id: tcDelta.id || `call_${idx}_${Date.now().toString(36)}`,
+            name: "",
             argsJson: "",
+            announced: false,
           };
           if (tcDelta.id) cur.id = tcDelta.id;
           if (tcDelta.function?.name) cur.name = tcDelta.function.name;
           if (tcDelta.function?.arguments) cur.argsJson += tcDelta.function.arguments;
           toolAcc.set(idx, cur);
+          if (cur.name && !cur.announced) {
+            cur.announced = true;
+            producedAny = true;
+            yield { type: "tool-call-start", id: cur.id, name: cur.name as AgentToolName };
+          }
         }
       }
+    }
+
+    if (!producedAny && !sawDone && !lastFinishReason && !lastUsage) {
+      throw new ProviderStreamError("模型流意外中断（连接已关闭但未收到任何内容）。", true);
     }
 
     for (const [, call] of [...toolAcc.entries()].sort(([a], [b]) => a - b)) {
@@ -432,19 +469,7 @@ export const openAICompatibleAdapter: ProtocolAdapter = {
     if (finalUsage) {
       yield { type: "usage", usage: finalUsage, finishReason: lastFinishReason };
     } else if (lastFinishReason) {
-      yield {
-        type: "usage",
-        usage: {
-          inputTokens: 0,
-          outputTokens: 0,
-          reasoningTokens: 0,
-          cacheReadTokens: 0,
-          cacheHitRate: null,
-          promptMs: null,
-          tokensPerSecond: null,
-        },
-        finishReason: lastFinishReason,
-      };
+      yield { type: "usage", usage: { ...EMPTY_TURN_USAGE }, finishReason: lastFinishReason };
     }
   },
 

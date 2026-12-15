@@ -1,5 +1,6 @@
 import type {
   AgentPhase,
+  AgentStepRecord,
   AgentToolName,
   ApprovalDecision,
   ChatMessage,
@@ -108,6 +109,8 @@ export interface StreamOneStepFn {
     incomingToolCalls: Array<{ id: string; name: AgentToolName; argsJson: string }>;
     stepUsage?: TurnUsage;
     finishReason?: string | null;
+    /** 直接展开进 AgentStepRecord：推理文本 + 厂商签名回放状态 */
+    stepRecordMeta: Pick<AgentStepRecord, "reasoning" | "replay">;
   }>;
 }
 

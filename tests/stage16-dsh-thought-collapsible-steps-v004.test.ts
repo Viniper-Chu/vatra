@@ -374,13 +374,13 @@ test("3. Qwen4 原生 <function=><parameter=> 兜底解析 + 单思考空正文�
   assert.ok(assistant.content.includes("截断恢复已完成"));
 });
 
-test("4. v0.0.7 版本一致性、DSH 限高滚窗、可收缩规划卡与容器防重叠 CSS 契约", () => {
+test("4. v0.0.8 版本一致性、DSH 限高滚窗、可收缩规划卡与容器防重叠 CSS 契约", () => {
   const pkg = JSON.parse(readFileSync(join(process.cwd(), "package.json"), "utf8")) as { version: string };
-  assert.equal(pkg.version, "0.0.7");
-  assert.equal(VATRA_APP_VERSION, "0.0.7");
+  assert.equal(pkg.version, "0.0.8");
+  assert.equal(VATRA_APP_VERSION, "0.0.8");
 
   const prepareScript = readFileSync(join(process.cwd(), "scripts", "prepare-release.mjs"), "utf8");
-  assert.ok(prepareScript.includes('expectedVersion = "0.0.7"'));
+  assert.ok(prepareScript.includes('expectedVersion = "0.0.8"'));
 
   const tokensCss = readFileSync(join(process.cwd(), "src", "renderer", "styles", "01-tokens-layout-chat.css"), "utf8");
   const composerCss = readFileSync(join(process.cwd(), "src", "renderer", "styles", "02-composer-trace-diff.css"), "utf8");
@@ -400,14 +400,16 @@ test("4. v0.0.7 版本一致性、DSH 限高滚窗、可收缩规划卡与容器
   assert.equal(streamCss.includes("v-live-red-dot"), false, "运行态不再渲染红点");
   assert.ok(composerCss.includes("container-name: chat-stage;") && composerCss.includes("@container chat-stage (max-width: 860px)"));
   assert.ok(planCss.includes(".v-steps-collapse-head") && planCss.includes(".v-steps-panel"));
+  // v0.0.8：思考不再集中在顶部方框里，而是按时间穿插进 Claude 式过程时间线（「思考了 N 秒」可折叠行）
   assert.ok(
-    streamCss.includes(".v-dsh-thought-viewport") &&
-      streamCss.includes("max-height: 156px") &&
+    streamCss.includes(".v-thought-body") &&
+      streamCss.includes(".v-tl-item") &&
       streamCss.includes(".v-live-run-header") &&
       streamCss.includes(".v-diff-add") &&
       streamCss.includes(".v-diff-del"),
   );
-  assert.ok(streamTsx.includes("DeepSeekThoughtBox") && streamTsx.includes("LiveClockTicker"));
+  assert.equal(streamCss.includes(".v-dsh-thought-viewport"), false, "旧的顶部思考方框样式应已移除");
+  assert.ok(streamTsx.includes("ThoughtRow") && streamTsx.includes("LiveClockTicker") && streamTsx.includes("formatThoughtDuration"));
   assert.ok(streamTsx.indexOf("<TaskStepsBlock") > streamTsx.indexOf("processBlocks.map"), "规划卡应在实际调用处显示");
   assert.equal(timelineTsx.includes('className="v-steps-claude-row"'), true);
   assert.equal(timelineTsx.includes("data-tip={step.note"), false, "步骤行不应绑定会遮挡上方文本的悬浮黑框");

@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { safeJsonParseObj } from "../../shared/path-utils";
 import type {
   AgentToolName,
@@ -9,21 +10,25 @@ import type {
 import { fetchWithTransientRetry } from "./fetch-retry";
 import { readSseFrames } from "./sse-reader";
 import {
+  describeInlineStreamError,
   extractMultimodalPayload,
+  ProviderStreamError,
   readHttpErrorText,
   resolveModelSupportsVision,
   trimBaseUrl,
+  usableReplay,
   VATRA_BASE_SYSTEM_PROMPT,
   type ProtocolAdapter,
   type ProviderDeltaEvent,
   type ProviderStreamOptions,
 } from "./types";
 
-type GeminiPart =
+type GeminiPart = (
   | { text: string }
   | { inlineData: { mimeType: string; data: string } }
   | { functionCall: { name: string; args: Record<string, unknown> } }
-  | { functionResponse: { name: string; response: { content: string; isError?: boolean } } };
+  | { functionResponse: { name: string; response: { content: string; isError?: boolean } } }
+) & { thoughtSignature?: string };
 
 interface GeminiChunk {
   candidates?: Array<{
@@ -32,6 +37,7 @@ interface GeminiChunk {
       parts?: Array<{
         text?: string;
         thought?: boolean;
+        thoughtSignature?: string;
         functionCall?: {
           name?: string;
           args?: Record<string, unknown>;
@@ -51,6 +57,7 @@ function toGeminiContents(
   history: ChatMessage[],
   includeTools: boolean,
   supportsVision: boolean,
+  modelId = "",
 ): Array<{ role: "user" | "model"; parts: GeminiPart[] }> {
   const out: Array<{ role: "user" | "model"; parts: GeminiPart[] }> = [];
 
@@ -86,8 +93,9 @@ function toGeminiContents(
     if (includeTools && msg.agentSteps && msg.agentSteps.length > 0) {
       for (const step of msg.agentSteps) {
         const modelParts: GeminiPart[] = [];
+        const sigs = usableReplay(step.replay, "gemini", modelId)?.signatures ?? {};
         if (step.content?.trim()) {
-          modelParts.push({ text: step.content });
+          modelParts.push({ text: step.content, ...(sigs[""] ? { thoughtSignature: sigs[""] } : {}) });
         }
         for (const tc of step.toolCalls) {
           modelParts.push({
@@ -95,6 +103,7 @@ function toGeminiContents(
               name: tc.name,
               args: safeJsonParseObj(tc.argsJson),
             },
+            ...(sigs[tc.id] ? { thoughtSignature: sigs[tc.id] } : {}),
           });
         }
         pushParts("model", modelParts);
@@ -147,7 +156,7 @@ export const geminiAdapter: ProtocolAdapter = {
 
     const body: Record<string, unknown> = {
       systemInstruction: { parts: [{ text: systemText }] },
-      contents: toGeminiContents(messages, hasTools, supportsVision),
+      contents: toGeminiContents(messages, hasTools, supportsVision, modelId),
       ...(hasTools
         ? {
             tools: [
@@ -204,7 +213,10 @@ export const geminiAdapter: ProtocolAdapter = {
 
     let lastMeta: GeminiChunk["usageMetadata"];
     let lastFinishReason: string | null = null;
+    let producedAny = false;
+    const callSalt = randomUUID().slice(0, 8);
     const emittedCalls: Array<{ id: string; name: AgentToolName; argsJson: string }> = [];
+    const signatures: Record<string, string> = {};
 
     for await (const frame of readSseFrames(res.body, signal)) {
       const data = frame.data.trim();
@@ -215,6 +227,10 @@ export const geminiAdapter: ProtocolAdapter = {
       } catch {
         continue;
       }
+      const inlineErr = describeInlineStreamError(payload);
+      if (inlineErr) {
+        throw new ProviderStreamError(inlineErr.message, inlineErr.retryable && !producedAny);
+      }
       if (payload.usageMetadata) lastMeta = payload.usageMetadata;
       for (const candidate of payload.candidates ?? []) {
         if (candidate.finishReason) {
@@ -223,14 +239,22 @@ export const geminiAdapter: ProtocolAdapter = {
         }
         for (const part of candidate.content?.parts ?? []) {
           if (part.functionCall?.name) {
+            const id = `gem_${callSalt}_${emittedCalls.length}`;
+            if (part.thoughtSignature) signatures[id] = part.thoughtSignature;
             emittedCalls.push({
-              id: `gem_call_${emittedCalls.length}`,
+              id,
               name: part.functionCall.name as AgentToolName,
               argsJson: JSON.stringify(part.functionCall.args ?? {}),
             });
+            producedAny = true;
+            yield { type: "tool-call-start", id, name: part.functionCall.name as AgentToolName };
             continue;
           }
+          if (part.thoughtSignature && !part.thought && signatures[""] === undefined) {
+            signatures[""] = part.thoughtSignature;
+          }
           if (!part.text) continue;
+          producedAny = true;
           if (part.thought) {
             yield { type: "reasoning-delta", text: part.text };
           } else {
@@ -238,6 +262,14 @@ export const geminiAdapter: ProtocolAdapter = {
           }
         }
       }
+    }
+
+    if (!producedAny && !lastFinishReason && !lastMeta) {
+      throw new ProviderStreamError("Gemini 流意外中断（未收到任何内容）。", true);
+    }
+
+    if (Object.keys(signatures).length > 0) {
+      yield { type: "replay-state", state: { protocol: "gemini", modelId, signatures } };
     }
 
     for (const call of emittedCalls) {

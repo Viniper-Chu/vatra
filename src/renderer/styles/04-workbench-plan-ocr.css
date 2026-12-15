@@ -375,6 +375,7 @@ html[data-resolved-theme="dark"] .v-question-option[data-selected="true"] {
   background: var(--bg-canvas);
   border: 1px solid var(--border-hairline);
 }
+.v-workbench-prose pre { max-width: 100%; overflow-x: auto; white-space: pre-wrap; word-break: break-word; }
 .v-workbench-source {
   margin: 0;
   padding: 12px;
@@ -1367,8 +1368,31 @@ html[data-resolved-theme="dark"] .v-steps-row[data-status="done"] .v-steps-icon 
   .v-infinity-svg[data-active="true"],
   .v-infinity-comet,
   .v-infinity-comet-tail,
-  .v-step-ring.is-running {
+    .v-step-ring.is-running {
     animation: none !important;
   }
 }
+
+/* Claude Desktop 风格右侧工作台：进度步骤卡与本次会话中已使用卡片 */
+.v-wb-claude-card { border-radius: 12px; border: 1px solid var(--border-hairline); background: var(--bg-elevated); padding: 12px 13px; display: flex; flex-direction: column; gap: 10px; }
+.v-wb-claude-card-head { display: flex; align-items: center; justify-content: space-between; font-size: 12.5px; font-weight: 600; color: var(--text-primary); }
+.v-wb-claude-count { font-size: 11.5px; font-weight: 500; color: var(--text-muted); }
+.v-wb-progress-list { display: flex; flex-direction: column; }
+.v-wb-progress-item { position: relative; display: flex; align-items: flex-start; gap: 10px; padding: 5px 0; }
+.v-wb-progress-item:not(:last-child)::before { content: ""; position: absolute; left: 6px; top: 20px; bottom: -5px; width: 1px; background: var(--border-hairline); }
+.v-wb-step-dot { width: 13px; height: 13px; margin-top: 2px; border-radius: 50%; flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center; border: 1.5px solid var(--border-medium); background: var(--bg-elevated); color: var(--text-muted); position: relative; z-index: 1; }
+.v-wb-step-dot[data-status="in_progress"] { border-color: var(--claude-coral); background: var(--claude-coral); box-shadow: 0 0 0 3px rgba(201, 100, 66, 0.22); }
+.v-wb-step-dot[data-status="done"] { border-color: var(--text-muted); color: var(--text-muted); }
+.v-wb-step-dot[data-status="skipped"] { border-style: dashed; }
+.v-wb-progress-text { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 2px; }
+.v-wb-progress-title { font-size: 13px; line-height: 1.45; color: var(--text-muted); }
+.v-wb-progress-item[data-status="in_progress"] .v-wb-progress-title { color: var(--text-primary); font-weight: 500; }
+.v-wb-progress-note { font-size: 11.5px; color: var(--text-muted); line-height: 1.4; }
+.v-wb-progress-empty { font-size: 12.5px; color: var(--text-muted); line-height: 1.5; }
+.v-wb-used-list { display: flex; flex-direction: column; gap: 2px; }
+.v-wb-used-row { width: 100%; border: none; background: transparent; padding: 6px 8px; margin: 0 -8px; border-radius: 8px; display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 12.5px; color: var(--text-secondary); cursor: pointer; text-align: left; transition: background-color 120ms var(--ease-out-quart); }
+.v-wb-used-row:hover { background: var(--bg-hover); color: var(--text-primary); }
+.v-wb-used-left { display: inline-flex; align-items: center; gap: 7px; min-width: 0; }
+.v-wb-used-right { font-size: 12px; color: var(--text-muted); max-width: 55%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
 

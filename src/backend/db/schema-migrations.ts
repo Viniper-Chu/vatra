@@ -258,6 +258,9 @@ export function migrateSchema(db: DatabaseSync, interruptedOnBoot: Array<{ sessi
   ensureColumn(db, "settings", "subagent_access", "TEXT NOT NULL DEFAULT 'inherit'");
   ensureColumn(db, "settings", "response_style", "TEXT NOT NULL DEFAULT 'default'");
   ensureColumn(db, "settings", "font_scale", "TEXT NOT NULL DEFAULT 'default'");
+  ensureColumn(db, "settings", "reply_font_family", "TEXT NOT NULL DEFAULT 'sans'");
+  ensureColumn(db, "settings", "chat_width_mode", "TEXT NOT NULL DEFAULT 'narrow'");
+  ensureColumn(db, "settings", "reduce_motion", "TEXT NOT NULL DEFAULT 'system'");
   ensureColumn(db, "settings", "sidebar_width", "INTEGER NOT NULL DEFAULT 248");
   ensureColumn(db, "settings", "sidebar_sort_mode", "TEXT NOT NULL DEFAULT 'project'");
   ensureColumn(db, "settings", "new_session_draft", "TEXT NOT NULL DEFAULT ''");

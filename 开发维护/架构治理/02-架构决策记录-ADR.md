@@ -34,6 +34,25 @@
 ## ADR-008：全量品牌归一 `Vatra` 与四文件兼容迁移白名单
 - **决策**：全库标识、Bundle ID（`app.vatra.desktop`）、Skills/MCP（`vatra-*`）、GitHub 仓库（`Viniper-Chu/vatra`）统一为 **Vatra**；仅允许 `src/backend/server.ts`、`src/backend/db/schema-migrations.ts`、`src/backend/keychain.ts`、`scripts/retire-viniper-and-deploy.mjs` 保留对历史 `vatre` 库文件、钥匙串、内置表行、应用包及 `~/.vatre` 目录的只读/一次性迁入兼容，由 `tests/architecture-governance.test.ts` 强制防回归。
 
+## ADR-009：厂商推理签名回放、流式韧性与 Claude 式过程时间线
+- **背景**：① Anthropic 开启 adaptive/extended thinking 时，工具循环的下一次请求必须原样带回同一步的 `thinking`/`redacted_thinking` 块及签名，原实现丢弃签名会导致多步工具调用 400；Gemini 3 思考模型的 `functionCall` 需回传 `thoughtSignature`，且工具调用 id 每步都是 `gem_call_0` 会跨步重复。② 厂商在 200 响应体里下发的过载/限流错误帧被静默吞掉，回合以空答复“成功”结束。③ OpenAI 兼容层缺 `index` 的并行工具调用会被拼进同一槽位。④ 思考内容集中在顶部方框，无法看出与工具动作的先后关系。
+- **决策**：
+  1. 新增 `ProviderReplayState`（`AgentStepRecord.replay`），适配器以 `replay-state` 事件上报，仅在「同协议 + 同模型」时回放；上下文压缩剥离早期步骤推理时一并释放签名。
+  2. `ProviderStreamError` + `isRetryableStreamError`：流内错误帧显式抛出；在本步尚未产出任何推理/正文/工具调用时，对过载、限流、断流整步重试 2 次（1.5s / 4s 退避），主回合与子智能体同策略。
+  3. Anthropic 请求：滚动缓存断点（system + tools + 末两条消息，共 ≤4 个）；`max_tokens` 取模型元数据；400 参数回退链 adaptive → 固定预算 → 关闭思考。
+  4. `tool-call-start` / `tool.preparing`：工具名一确定即播报，长文件写入期间显示「正在编写文件」。
+  5. 前端过程区改为单一时间线：思考分段按时间穿插在叙述与动作之间，完成后折叠为「思考了 N 秒」，纯思考答复只显示一行；折叠抬头给出整轮动作总览。
+  6. 基座系统提示词改为分节、静态的行为准则，不再罗列工具 Schema（以实际下发的工具列表为准），并约定“工具调用前一句话说明意图”以匹配时间线呈现。
+- **后果**：新增 `tests/stage20-provider-replay-and-stream-resilience.test.ts`（7 项，含端到端回合）；`stage7` 缓存断点断言与 `stage16` 界面断言随设计更新。
+
+## ADR-010：Claude Desktop 风格全界面对齐与外观偏好扩展（v0.0.8）
+- **背景**：为使主对话区、底部模型与权限选择器、左右边栏、设置中心与二级管理页拥有统一的静谧桌面交互风格，同时新增「回复字体」「对话记录宽度」「动效」持久配置项并保持 `db.ts` / `Composer.tsx` / `App.tsx` 单文件行数预算与 RPC 契约 1:1 对齐。
+- **决策**：
+  1. 新增外观设置 `replyFontFamily`（`sans`/`serif`）、`chatWidthMode`（`narrow`/`wide`）、`reduceMotion`（`system`/`on`/`off`），经由 `schema-migrations.ts` + `db.ts` 落库，复用既有 `settings.update` RPC 路由，由 `App.tsx` 同步至 `html[data-*]` 属性驱动样式切换。
+  2. 拆分 `src/renderer/components/composer/ComposerModelAndPermMenus.tsx` 承载「思考强度 / 更多模型」自适应方向双级级联弹层与宽松两行式「权限模式」弹层，避免 `Composer.tsx` 突破行数限制，并用 `.v-cascade-popover-root` 显式豁免级联容器的纵向裁剪。
+  3. 对话过程卡改为横向发丝线圆角容器 + `ClaudeSparkleClusterIcon` 珊瑚红五点运行头 + 折叠态思考单行摘要；左侧栏新增「搜索（⌘K）」命令面板入口；工作台「进度」页签置顶「进度」步骤轨道与「本次会话中已使用」卡片；设置弹窗新增左栏「搜索设置…」与双组导航，并将「通用 / 外观 / 记忆」统一为无框横线分隔行及主题三图标切换器。
+- **后果**：新增 `tests/stage21-claude-ui-and-settings-v008.test.ts`，全库保持 `.ts/.tsx <= 1250` 行、`.css <= 1500` 行及 `src/renderer/**` 零 `\u00b7`。
+
 ## 待用户 `/grill-me` 最终拍板的发布决策
 1. GitHub 仓库 `Viniper-Chu/vatra` 可见性：`Public`（推荐，支持免令牌更新检测）vs `Private`。
 2. 本机默认连接预设（`18080` Qwen4 / `18765` 数研桥）面向 GitHub 外部用户的初始呈现方式。

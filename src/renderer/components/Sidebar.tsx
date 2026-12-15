@@ -17,6 +17,7 @@ import {
   MoreDotsIcon,
   PinIcon,
   PlusIcon,
+  SearchGlassIcon,
   SettingsGearIcon,
   SidebarToggleIcon,
   SlidersIcon,
@@ -24,7 +25,14 @@ import {
   TrashDeleteIcon,
 } from "./Icons";
 import { openContextMenu, type ContextMenuItem } from "./ContextMenu";
-import { PROJECT_ICON_OPTIONS, ProjectCreateForm, renderProjectGlyph, SessionItemRow, SORT_LABELS } from "./sidebar/SidebarSubcomponents";
+import {
+  groupSessionsByRecency,
+  PROJECT_ICON_OPTIONS,
+  ProjectCreateForm,
+  renderProjectGlyph,
+  SessionItemRow,
+  SORT_LABELS,
+} from "./sidebar/SidebarSubcomponents";
 
 
 interface SidebarProps {
@@ -58,6 +66,7 @@ interface SidebarProps {
   onReorderProjects: (projectIds: string[]) => Promise<void>;
   onOpenProjectSettings: (project: ProjectSummary) => void;
   onPickDirectory: () => Promise<string | null>;
+  onOpenSearch?: () => void;
   onOpenSettings: () => void;
   onExportSessionMarkdown?: (sessionId: string) => Promise<void>;
   onExportSessionPdf?: (sessionId: string) => Promise<void>;
@@ -102,6 +111,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onReorderProjects,
   onOpenProjectSettings,
   onPickDirectory,
+  onOpenSearch,
   onOpenSettings,
   onExportSessionMarkdown,
   onExportSessionPdf,
@@ -650,6 +660,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
     [nonPinnedSessions, orderedProjects],
   );
   const threadListSessions = sortMode === "project" ? unassignedSessions : nonPinnedSessions;
+  // 分组基准每 30 秒随 nowTick 刷新，跨午夜时「今天/昨天」自动滚动
+  const recencyGroups = useMemo(
+    () => (sortMode === "time" ? groupSessionsByRecency(threadListSessions, nowTick) : []),
+    [sortMode, threadListSessions, nowTick],
+  );
 
   return (
     <aside className="v-sidebar" style={{ width }}>
@@ -669,7 +684,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       <nav className="v-sidebar-nav" aria-label="工作区主导航" onContextMenu={openSidebarBlankContextMenu}>
         <button
           type="button"
-          className="v-ghost-btn v-nav-item"
+          className="v-ghost-btn v-nav-item v-nav-item-new"
           data-active={mainSurface === "chat" && !activeSessionId ? "true" : "false"}
           data-tip="发起新对话"
           data-kbd="⌘N"
@@ -679,10 +694,27 @@ export const Sidebar: React.FC<SidebarProps> = ({
           }}
         >
           <span className="v-nav-item-left">
-            <ComposeNewIcon size={15} />
+            <span className="v-nav-new-icon" aria-hidden="true">
+              <PlusIcon size={12} />
+            </span>
             <span>新对话</span>
           </span>
           <span className="v-nav-kbd">⌘N</span>
+        </button>
+
+        <button
+          type="button"
+          className="v-ghost-btn v-nav-item v-nav-item-search"
+          data-active="false"
+          data-tip="快速检索历史对话、工程文件与命令"
+          data-kbd="⌘K"
+          onClick={() => onOpenSearch?.()}
+        >
+          <span className="v-nav-item-left">
+            <SearchGlassIcon size={14} />
+            <span>搜索</span>
+          </span>
+          <span className="v-nav-kbd">⌘K</span>
         </button>
 
         <button
@@ -723,12 +755,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <div className="v-sidebar-section" data-drop-pinned-zone="true">
             <div className="v-section-head">
               <span className="v-section-title">
-                <PinIcon size={11} />
                 <span>置顶</span>
               </span>
-              {pinnedSessions.length > 0 ? (
-                <span className="v-section-count v-tabular">{pinnedSessions.length}</span>
-              ) : null}
             </div>
             {pinnedSessions.map((s) => renderSessionRow(s))}
           </div>
@@ -739,9 +767,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <div className="v-section-head">
             <span className="v-section-title">
               <span>项目</span>
-              {orderedProjects.length > 0 ? (
-                <span className="v-section-count v-tabular">{orderedProjects.length}</span>
-              ) : null}
             </span>
             <button
               type="button"
@@ -862,7 +887,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
                   {!isEditingProj && proj.collapsed && groupSessions.length > 0 ? (
                     <span className="v-section-count v-tabular">{groupSessions.length}</span>
-                  ) : !isEditingProj && proj.folderPath ? (
+                  ) : !isEditingProj && proj.folderPath && folderBaseName(proj.folderPath) !== proj.name ? (
                     <span className="v-project-dir-hint">{folderBaseName(proj.folderPath)}</span>
                   ) : null}
 
@@ -1033,7 +1058,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         >
           <div className="v-section-head">
             <span className="v-section-title">
-              <span>{sortMode === "project" ? "会话" : sortMode === "time" ? "最近会话" : "会话顺序"}</span>
+              <span>{sortMode === "project" ? "未归入项目" : sortMode === "time" ? "最近" : "对话"}</span>
             </span>
 
             <div style={{ display: "inline-flex", alignItems: "center", gap: 2 }}>
@@ -1089,6 +1114,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <div className="v-project-empty" style={{ paddingLeft: 10 }}>
               {sessions.length === 0 ? "暂无历史对话" : "拖至此处移出项目"}
             </div>
+          ) : sortMode === "time" ? (
+            recencyGroups.map((group) => (
+              <React.Fragment key={group.label}>
+                <div className="v-recency-label">{group.label}</div>
+                {group.items.map((s) => renderSessionRow(s))}
+              </React.Fragment>
+            ))
           ) : (
             threadListSessions.map((s) => renderSessionRow(s))
           )}
@@ -1109,15 +1141,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
       ) : null}
 
       <div className="v-sidebar-footer">
-        <button
-          type="button"
-          className="v-ghost-btn v-icon-btn"
-          data-tip="打开设置"
-          data-kbd="⌘,"
-          aria-label="设置"
-          onClick={onOpenSettings}
-        >
-          <SettingsGearIcon size={16} />
+        <button type="button" className="v-ghost-btn v-sidebar-footer-btn" aria-label="设置" onClick={onOpenSettings}>
+          <span className="v-sidebar-avatar" aria-hidden="true">V</span>
+          <span className="v-sidebar-footer-text">
+            <span className="v-sidebar-footer-title">Vatra</span>
+            <span className="v-sidebar-footer-sub">设置与模型连接</span>
+          </span>
+          <SettingsGearIcon size={15} />
         </button>
       </div>
     </aside>

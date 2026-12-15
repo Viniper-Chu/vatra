@@ -143,10 +143,18 @@ export function applyStreamEventToAllMessages(
   return allMessages.map((m) => {
     if (!("messageId" in event) || m.id !== event.messageId) return m;
 
+    if (event.type === "tool.preparing") {
+      return {
+        ...m,
+        preparingTool: { callId: event.callId, toolName: event.toolName, startedAt: event.startedAt },
+      };
+    }
+
     if (event.type === "thinking.segment.started") {
       if (m.thinkingSegments.some((s) => s.index === event.segmentIndex)) return m;
       return {
         ...m,
+        preparingTool: undefined,
         thinkingSegments: [
           ...m.thinkingSegments,
           {
@@ -225,6 +233,7 @@ export function applyStreamEventToAllMessages(
     if (event.type === "text.delta") {
       return {
         ...m,
+        ...(m.preparingTool ? { preparingTool: undefined } : {}),
         content: m.content + event.delta,
       };
     }
@@ -232,6 +241,7 @@ export function applyStreamEventToAllMessages(
     if (event.type === "tool.started" || event.type === "tool.completed") {
       return {
         ...m,
+        preparingTool: undefined,
         toolCalls: upsertToolCall(m.toolCalls ?? [], event.toolCall),
       };
     }
@@ -261,7 +271,7 @@ export function applyStreamEventToAllMessages(
     }
 
     if (event.type === "steps.updated") {
-      return { ...m, taskSteps: event.steps };
+      return { ...m, preparingTool: undefined, taskSteps: event.steps };
     }
 
     if (event.type === "blind.updated") {

@@ -109,6 +109,15 @@ export type ChatStreamEvent =
       delta: string;
     }
   | {
+      /** 模型刚开始流式生成某个工具调用的参数（尚未执行），用于即时展示「正在编写 xxx」 */
+      type: "tool.preparing";
+      sessionId: string;
+      messageId: string;
+      callId: string;
+      toolName: string;
+      startedAt: number;
+    }
+  | {
       type: "tool.started";
       sessionId: string;
       messageId: string;

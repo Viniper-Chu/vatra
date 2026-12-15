@@ -775,3 +775,39 @@ export const ClockMiniIcon: React.FC<IconProps> = ({ size = 12 }) => (
     <path d="M12 7.4V12l3.1 2" />
   </svg>
 );
+
+export const ClaudeSparkleClusterIcon: React.FC<IconProps & { active?: boolean }> = ({ size = 14, active }) => (
+  <svg
+    width={size}
+    height={size}
+    viewBox="0 0 16 16"
+    fill="currentColor"
+    className={active ? "v-claude-dots is-active" : "v-claude-dots"}
+    aria-hidden="true"
+  >
+    <circle cx="5.2" cy="5.2" r="1.55" />
+    <circle cx="10.8" cy="5.2" r="1.55" />
+    <circle cx="5.2" cy="10.8" r="1.55" />
+    <circle cx="10.8" cy="10.8" r="1.55" />
+  </svg>
+);
+
+export const MonitorSystemIcon: React.FC<IconProps> = ({ size = 14 }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round">
+    <rect x="3" y="4.2" width="18" height="12.6" rx="2.2" />
+    <path d="M8.5 20h7M12 16.8V20" />
+  </svg>
+);
+
+export const SunLightIcon: React.FC<IconProps> = ({ size = 14 }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round">
+    <circle cx="12" cy="12" r="4.2" />
+    <path d="M12 2.8v2.1M12 19.1v2.1M4.9 4.9l1.5 1.5M17.6 17.6l1.5 1.5M2.8 12h2.1M19.1 12h2.1M4.9 19.1l1.5-1.5M17.6 6.4l1.5-1.5" />
+  </svg>
+);
+
+export const MoonDarkIcon: React.FC<IconProps> = ({ size = 14 }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round">
+    <path d="M20.2 14.5A8.2 8.2 0 0 1 9.5 3.8a8.5 8.5 0 1 0 10.7 10.7Z" />
+  </svg>
+);

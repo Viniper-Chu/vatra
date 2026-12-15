@@ -410,21 +410,21 @@ export const ExtensionsView: React.FC<ExtensionsViewProps> = ({
           <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
             <button
               type="button"
-              className="v-ghost-btn"
-              style={{ padding: "6px 11px", fontSize: 13 }}
+              className="v-calm-btn"
               onClick={onBackToChat}
             >
               返回对话
             </button>
             <button
               type="button"
-              className="v-ghost-btn v-icon-btn"
+              className="v-calm-btn"
+              style={{ padding: "6px 8px" }}
               disabled={loading}
               title="刷新技能与 MCP 状态"
               aria-label="刷新技能与 MCP 状态"
               onClick={() => void onRefresh()}
             >
-              <RefreshIcon size={15} />
+              <RefreshIcon size={14} />
             </button>
           </div>
         </div>
@@ -499,8 +499,7 @@ export const ExtensionsView: React.FC<ExtensionsViewProps> = ({
               {workspaceDir ? (
                 <button
                   type="button"
-                  className="v-primary-btn"
-                  style={{ padding: "7px 12px", fontSize: 13, whiteSpace: "nowrap", flexShrink: 0 }}
+                  className="v-calm-btn"
                   onClick={() => setCreatingSkill((c) => !c)}
                 >
                   <PlusIcon size={13} />
@@ -509,8 +508,7 @@ export const ExtensionsView: React.FC<ExtensionsViewProps> = ({
               ) : (
                 <button
                   type="button"
-                  className="v-ghost-btn"
-                  style={{ padding: "7px 12px", fontSize: 12.5, color: "var(--accent)", whiteSpace: "nowrap", flexShrink: 0 }}
+                  className="v-calm-btn"
                   onClick={() => void onBindDirectoryQuick()}
                 >
                   <FolderIcon size={13} />

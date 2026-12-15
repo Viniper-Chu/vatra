@@ -3,7 +3,6 @@ import { folderBaseName } from "../../../shared/path-utils";
 import type { MainSurface, SidebarSortMode, ProjectIconKind, ProjectSummary, SessionSummary } from "../../../shared/protocol";
 import { formatRelativeCompletedAgo } from "../../../shared/turn-stream-split";
 import {
-  AsymmetricInfinityMark,
   BookClosedIcon,
   BookOpenIcon,
   CheckIcon,
@@ -34,6 +33,32 @@ export const SORT_LABELS: Array<{ id: SidebarSortMode; label: string }> = [
   { id: "time", label: "按最近时间" },
   { id: "manual", label: "按手动顺序" },
 ];
+
+/** 按最近更新时间分组：今天 / 昨天 / 过去 7 天 / 过去 30 天 / 更早（输入需已按时间倒序）。 */
+export function groupSessionsByRecency(
+  sessions: SessionSummary[],
+  now: number,
+): Array<{ label: string; items: SessionSummary[] }> {
+  const startOfToday = new Date(now);
+  startOfToday.setHours(0, 0, 0, 0);
+  const t0 = startOfToday.getTime();
+  const DAY = 86_400_000;
+  const bucket = (ts: number): string => {
+    if (ts >= t0) return "今天";
+    if (ts >= t0 - DAY) return "昨天";
+    if (ts >= t0 - 7 * DAY) return "过去 7 天";
+    if (ts >= t0 - 30 * DAY) return "过去 30 天";
+    return "更早";
+  };
+  const groups: Array<{ label: string; items: SessionSummary[] }> = [];
+  for (const s of sessions) {
+    const label = bucket(s.updatedAt);
+    const last = groups.at(-1);
+    if (last && last.label === label) last.items.push(s);
+    else groups.push({ label, items: [s] });
+  }
+  return groups;
+}
 
 export const PROJECT_ICON_OPTIONS: Array<{ id: ProjectIconKind; label: string }> = [
   { id: "folder", label: "文件夹（开合）" },
@@ -150,14 +175,6 @@ export const SessionItemRow: React.FC<SessionItemRowProps> = ({
         }
       }}
     >
-      {s.isRunning ? (
-        <span className="v-session-infinity" data-tip="正在思考与执行">
-          <AsymmetricInfinityMark size={15} active />
-        </span>
-      ) : s.hasInterrupted ? (
-        <span className="v-dot v-dot-warn" data-tip="上次中断未完成" />
-      ) : null}
-
       {isEditing ? (
         <input
           autoFocus
@@ -177,7 +194,11 @@ export const SessionItemRow: React.FC<SessionItemRowProps> = ({
           }}
         />
       ) : (
-        <span className="v-session-title" data-tip={s.title} data-tip-sub={s.effectiveWorkspaceDir ?? undefined}>
+        <span
+          className="v-session-title"
+          data-tip={s.title}
+          data-tip-sub={[doneAtText ? `${doneAtText}更新` : null, s.effectiveWorkspaceDir].filter(Boolean).join("  ") || undefined}
+        >
           {s.title}
         </span>
       )}
@@ -188,13 +209,11 @@ export const SessionItemRow: React.FC<SessionItemRowProps> = ({
         </span>
       ) : null}
 
-      {doneAtText ? (
-        <span
-          className="v-session-time v-tabular"
-          title={`上次任务结束于 ${new Date(s.lastCompletedAt!).toLocaleString("zh-CN")}`}
-        >
-          {doneAtText}
-        </span>
+      {/* 与 Claude 一致：列表不常驻时间戳（时间进入悬停提示与分组标题），右侧只保留运行/中断状态 */}
+      {!isEditing && s.isRunning ? (
+        <span className="v-session-status" data-kind="running" data-tip="正在思考与执行" aria-label="运行中" />
+      ) : !isEditing && s.hasInterrupted ? (
+        <span className="v-session-status" data-kind="interrupted" data-tip="上次中断未完成" aria-label="中断未完成" />
       ) : null}
 
       {!isEditing ? (

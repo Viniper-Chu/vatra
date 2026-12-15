@@ -7,6 +7,7 @@ import type {
   OcrRepairTargetWriteback,
   PlanHandoffRecord,
   SandboxStatusDetail,
+  TaskStepItem,
   WorkbenchArtifact,
   WorkbenchArtifactMeta,
   WorkbenchTab,
@@ -60,6 +61,8 @@ interface WorkbenchPanelProps {
   diffDetail: CheckpointDetail | null;
   sandboxInfo: SandboxStatusDetail | null;
   planHandoffs: PlanHandoffRecord[];
+  taskSteps?: TaskStepItem[];
+  workspaceDir?: string | null;
   backgroundJobs?: BackgroundJobItem[];
   currentSessionId?: string | null;
   onResizeWidth: (nextWidth: number) => void;
@@ -119,6 +122,8 @@ export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
   diffDetail,
   sandboxInfo,
   planHandoffs,
+  taskSteps = [],
+  workspaceDir = null,
   backgroundJobs = [],
   currentSessionId = null,
   onResizeWidth,
@@ -346,7 +351,7 @@ export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
             data-active={activeTab === "plan" ? "true" : "false"}
             onClick={() => onChangeTab("plan")}
           >
-            计划
+            进度
           </button>
           <button
             type="button"
@@ -865,6 +870,16 @@ export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
             planArtifacts={planArtifacts}
             activePlan={activePlan}
             planHandoffs={planHandoffs}
+            taskSteps={taskSteps}
+            workspaceDir={workspaceDir}
+            artifactsCount={artifacts.length}
+            checkpointsCount={checkpoints.length}
+            onJumpTab={onChangeTab}
+            onRevealWorkspace={
+              workspaceDir && onFileAction
+                ? () => void onFileAction(workspaceDir, "reveal")
+                : undefined
+            }
             onSelectArtifact={onSelectArtifact}
             onApprovePlan={onApprovePlan}
             onQuotePlanToComposer={onQuotePlanToComposer}

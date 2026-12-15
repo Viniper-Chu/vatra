@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import type { BranchSiblingInfo } from "../../../shared/branch-tree";
 import type { BlindVerificationRecord, ChatMessage } from "../../../shared/protocol";
+import { formatRelativeCompletedAgo } from "../../../shared/turn-stream-split";
 import { renderMarkdownHtml } from "../../lib/markdown";
 import { openContextMenu, type ContextMenuItem } from "../ContextMenu";
 import { AsymmetricInfinityMark, BlindVerifyIcon, CheckIcon, ChevronIcon, CopyIcon, EditPencilIcon, QuoteAskIcon } from "../Icons";
@@ -149,21 +150,18 @@ export const UserMessageItem: React.FC<{
       ) : null}
 
       <div className="v-msg-user-wrap">
+        <div className="v-msg-user">{message.content}</div>
+      </div>
+
+      <div className="v-msg-user-meta">
+        <span className="v-msg-user-time v-tabular">
+          {formatRelativeCompletedAgo(message.createdAt, Date.now(), "compact")}
+        </span>
         <div className="v-msg-user-actions">
           <button
             type="button"
             className="v-ghost-btn v-icon-btn"
-            style={{ width: 26, height: 26 }}
-            title="复制提问"
-            aria-label="复制提问"
-            onClick={() => void handleCopy()}
-          >
-            {copied ? <CheckIcon size={12} /> : <CopyIcon size={12} />}
-          </button>
-          <button
-            type="button"
-            className="v-ghost-btn v-icon-btn"
-            style={{ width: 26, height: 26 }}
+            style={{ width: 24, height: 24 }}
             disabled={isRunning}
             title={isRunning ? "生成中暂不可编辑" : "编辑并创建新分支"}
             aria-label="编辑并重新发送"
@@ -174,8 +172,17 @@ export const UserMessageItem: React.FC<{
           >
             <EditPencilIcon size={12} />
           </button>
+          <button
+            type="button"
+            className="v-ghost-btn v-icon-btn"
+            style={{ width: 24, height: 24 }}
+            title="复制提问"
+            aria-label="复制提问"
+            onClick={() => void handleCopy()}
+          >
+            {copied ? <CheckIcon size={12} /> : <CopyIcon size={12} />}
+          </button>
         </div>
-        <div className="v-msg-user">{message.content}</div>
       </div>
 
       {message.attachments && message.attachments.length > 0 ? (

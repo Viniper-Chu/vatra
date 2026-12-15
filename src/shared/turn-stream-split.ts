@@ -579,6 +579,77 @@ export function summarizeClaudeActionBatch(
   return { text, added, removed, failedCount, running, kind };
 }
 
+/** 「思考了 N 秒」——与 Claude 一致的思考时长短语（不足 1 秒按 1 秒计）。 */
+export function formatThoughtDuration(ms: number): string {
+  const totalSec = Math.max(1, Math.round(Math.max(0, ms) / 1000));
+  if (totalSec < 60) return `思考了 ${totalSec} 秒`;
+  const mins = Math.floor(totalSec / 60);
+  const secs = totalSec % 60;
+  return secs > 0 ? `思考了 ${mins} 分 ${secs} 秒` : `思考了 ${mins} 分钟`;
+}
+
+/**
+ * 整轮动作的一句话总览（用于折叠后的过程抬头），按「读 → 搜 → 改 → 跑 → 网页 → 其他」固定顺序，最多 3 段。
+ * 例：「读取 3 个文件，编辑 2 个文件，运行 1 条命令」。
+ */
+export function summarizeTurnActions(toolCalls: ToolCallRecord[]): string {
+  const visible = toolCalls.filter((tc) => !tc.subagentId && !HIDDEN_ORCHESTRATION_TOOLS.has(tc.name));
+  if (visible.length === 0) return "";
+  const readFiles = new Set<string>();
+  let reads = 0;
+  let searches = 0;
+  let lists = 0;
+  const editFiles = new Set<string>();
+  let edits = 0;
+  let cmds = 0;
+  let web = 0;
+  let other = 0;
+  for (const tc of visible) {
+    if (SHELL_ROLLUP_TOOLS.has(tc.name)) cmds += 1;
+    else if (FILE_MUTATE_TOOLS.has(tc.name) || (tc.name === "code_intelligence" && tc.riskLevel === "write")) {
+      edits += 1;
+      if (tc.filePath) editFiles.add(tc.filePath);
+    } else if (tc.name === "read_file" || tc.name === "code_intelligence") {
+      reads += 1;
+      if (tc.filePath) readFiles.add(tc.filePath);
+    } else if (tc.name === "search_text" || tc.name === "search_question_bank") searches += 1;
+    else if (tc.name === "list_files") lists += 1;
+    else if (tc.name === "web_search" || tc.name === "web_fetch" || tc.name === "browser_automate") web += 1;
+    else other += 1;
+  }
+  // 产生副作用的动作（改文件、跑命令）优先，其次才是查看类动作
+  const parts: string[] = [];
+  const editN = editFiles.size || edits;
+  if (editN > 0) parts.push(`编辑 ${editN} 个文件`);
+  if (cmds > 0) parts.push(`运行 ${cmds} 条命令`);
+  const readN = readFiles.size || reads;
+  if (readN > 0) parts.push(`读取 ${readN} 个文件`);
+  if (searches + lists > 0) parts.push(`检索 ${searches + lists} 次`);
+  if (web > 0) parts.push(`查阅 ${web} 个网页`);
+  if (other > 0) parts.push(`执行 ${other} 项操作`);
+  if (parts.length <= 3) return parts.join("，");
+  return `${parts.slice(0, 3).join("，")} 等`;
+}
+
+const PREPARING_TOOL_VERBS: Record<string, string> = {
+  write_file: "正在编写文件",
+  edit_file: "正在修改文件",
+  code_intelligence: "正在准备代码操作",
+  run_command: "正在准备命令",
+  job_start: "正在准备命令",
+  office_document_tool: "正在编写文档",
+  web_search: "正在准备检索",
+  web_fetch: "正在准备读取网页",
+  browser_automate: "正在准备浏览器操作",
+  delegate_subagents: "正在分派子任务",
+  update_steps: "正在规划步骤",
+};
+
+/** 模型正在生成工具参数（尚未执行）时的动词，例如长文件写入时显示「正在编写文件」。 */
+export function describePreparingTool(toolName: string): string {
+  return PREPARING_TOOL_VERBS[toolName] ?? "正在准备操作";
+}
+
 /**
  * 推导流式执行底部的即时状态动词，对应 Claude Code 实时状态栏。
  */
@@ -606,6 +677,7 @@ export function deriveLiveStreamingVerb(message: ChatMessage): string {
     if (runningTool.name === "delegate_subagents") return "正在协同调度";
     return "正在执行";
   }
+  if (message.preparingTool) return describePreparingTool(message.preparingTool.toolName);
   const activeThinking = message.thinkingSegments.some((s) => !s.endedAt);
   if (activeThinking) return "正在思考";
   if ((message.subagentRuns ?? []).some((r) => r.status === "running" || r.status === "queued")) {

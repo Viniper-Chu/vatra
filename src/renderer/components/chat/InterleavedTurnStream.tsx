@@ -14,15 +14,21 @@ import type { ChatMessage, InteractionTelemetryInput, ThinkingSegment, ToolCallR
 import {
   aggregateDiffStats,
   deriveLiveStreamingVerb,
+  describePreparingTool,
   formatClaudeDuration,
+  formatThoughtDuration,
   summarizeClaudeActionBatch,
+  summarizeTurnActions,
   type StreamSplitResult,
 } from "../../../shared/turn-stream-split";
 import { renderMarkdownHtml } from "../../lib/markdown";
 import { openContextMenu, type ContextMenuItem } from "../ContextMenu";
 import {
   ChevronIcon,
+  ClaudeSparkleClusterIcon,
+  ClockMiniIcon,
   CloseIcon,
+  CompassPlanIcon,
   CopyIcon,
   ExternalOpenIcon,
   FolderOpenIcon,
@@ -171,8 +177,6 @@ function segmentToolsChronologically(items: ToolCallRecord[]): ToolRenderSegment
   return out;
 }
 
-const MAX_VISIBLE_THOUGHT_SEGS = 36;
-
 const LiveClockTicker: React.FC<{ startedAt: number }> = React.memo(({ startedAt }) => {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -186,153 +190,145 @@ const LiveClockTicker: React.FC<{ startedAt: number }> = React.memo(({ startedAt
   );
 });
 
-const CompletedThoughtSeg: React.FC<{ segment: ThinkingSegment; showTag: boolean }> = React.memo(
-  ({ segment, showTag }) => {
-    const phaseLabel =
-      segment.phase === "plan" ? "规划思考" : segment.phase === "execute" ? "执行思考" : null;
-    if (!segment.text.trim()) return null;
-    return (
-      <div className="v-dsh-thought-seg">
-        {showTag || phaseLabel || segment.modelLabel ? (
-          <div className="v-dsh-thought-seg-tag v-tabular">
-            {phaseLabel ? <span style={{ color: "var(--accent)", fontWeight: 500 }}>{phaseLabel}</span> : null}
-            {segment.modelLabel ? <span>{segment.modelLabel}</span> : null}
-            {showTag ? <span>第 {segment.index + 1} 段</span> : null}
-          </div>
-        ) : null}
-        <pre className="v-dsh-thought-pre">{segment.text}</pre>
-      </div>
-    );
-  },
-);
+function thoughtDurationMs(seg: ThinkingSegment): number {
+  return seg.endedAt ? Math.max(0, seg.endedAt - seg.startedAt) : Math.max(0, seg.durationMs);
+}
 
-const DeepSeekThoughtBox: React.FC<{
-  thinkingSegments: ThinkingSegment[];
-  rawReasoning: string;
-  activeSeg?: ThinkingSegment;
-  isStreaming: boolean;
+function thoughtSummaryPreview(text: string): string {
+  const flat = text
+    .replace(/```[\s\S]*?```/gu, " ")
+    .replace(/[#>*`]+/gu, " ")
+    .replace(/\s+/gu, " ")
+    .trim();
+  if (!flat) return "";
+  return flat.length > 64 ? `${flat.slice(0, 64)}…` : flat;
+}
+
+/**
+ * Claude 式思考行：完成后折叠为「思考了 N 秒」+ 单行摘要，点击展开为无框弱化正文；
+ * 进行中自动展开为底部锚定的短窗口（顶部渐隐），结束后自动收起。
+ */
+const ThoughtRow: React.FC<{
+  segment: ThinkingSegment;
+  live: boolean;
+  showPhase: boolean;
   onToggle: (expanded: boolean) => void;
-}> = React.memo(({ thinkingSegments, rawReasoning, activeSeg, isStreaming, onToggle }) => {
-  const [collapsed, setCollapsed] = useState(false);
-  const [showAllSegs, setShowAllSegs] = useState(false);
-  const viewportRef = useRef<HTMLDivElement>(null);
-  const pinnedBottomRef = useRef(true);
-
-  const nonEmptySegs = useMemo(
-    () => thinkingSegments.filter((s) => s.text.trim().length > 0),
-    [thinkingSegments],
-  );
-  const hiddenSegCount =
-    !showAllSegs && nonEmptySegs.length > MAX_VISIBLE_THOUGHT_SEGS
-      ? nonEmptySegs.length - MAX_VISIBLE_THOUGHT_SEGS
-      : 0;
-  const visibleSegs =
-    hiddenSegCount > 0 ? nonEmptySegs.slice(-MAX_VISIBLE_THOUGHT_SEGS) : nonEmptySegs;
-  const totalTokens = useMemo(
-    () => nonEmptySegs.reduce((sum, s) => sum + (s.tokens || 0), 0),
-    [nonEmptySegs],
-  );
-  const activeTextLen = activeSeg?.text.length ?? 0;
+}> = React.memo(({ segment, live, showPhase, onToggle }) => {
+  const [userOpen, setUserOpen] = useState<boolean | null>(null);
+  const open = userOpen ?? live;
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const [overflowing, setOverflowing] = useState(false);
+  const textLen = segment.text.length;
 
   useEffect(() => {
-    if (collapsed || !isStreaming || !activeSeg || !pinnedBottomRef.current) return;
-    const el = viewportRef.current;
+    if (!live || !open) return;
+    const el = bodyRef.current;
     if (!el) return;
     el.scrollTop = el.scrollHeight;
-  }, [collapsed, isStreaming, activeSeg, nonEmptySegs.length, activeTextLen]);
+    const next = el.scrollHeight - el.clientHeight > 2;
+    if (next !== overflowing) setOverflowing(next);
+  }, [live, open, textLen, overflowing]);
 
-  if (nonEmptySegs.length === 0 && !rawReasoning) return null;
+  const phaseLabel =
+    showPhase && segment.phase === "plan" ? "规划" : showPhase && segment.phase === "execute" ? "执行" : null;
+  const label = live ? "正在思考" : formatThoughtDuration(thoughtDurationMs(segment));
+  const summaryPreview = !open && !live ? thoughtSummaryPreview(segment.text) : "";
 
   return (
-    <div className="v-dsh-thought-card">
+    <div className="v-thought-row" data-live={live ? "true" : "false"} data-open={open ? "true" : "false"}>
       <button
         type="button"
-        className="v-dsh-thought-head"
-        aria-expanded={!collapsed}
+        className="v-thought-head"
+        aria-expanded={open}
         onClick={() => {
-          const nextCollapsed = !collapsed;
-          setCollapsed(nextCollapsed);
-          onToggle(!nextCollapsed);
+          const next = !open;
+          setUserOpen(next);
+          onToggle(next);
         }}
       >
-        <span className="v-dsh-thought-title">{activeSeg ? "正在深度思考" : "深度思考"}</span>
-        {nonEmptySegs.length > 1 ? (
-          <span className="v-dsh-thought-meta v-tabular">共 {nonEmptySegs.length} 段</span>
+        <span className={live ? "v-shimmer-text" : undefined}>{label}</span>
+        {phaseLabel || (showPhase && segment.modelLabel) ? (
+          <span className="v-thought-tag">{[phaseLabel, segment.modelLabel].filter(Boolean).join(" ")}</span>
         ) : null}
-        {totalTokens > 0 ? (
-          <span className="v-dsh-thought-meta v-tabular">{totalTokens} tokens</span>
-        ) : null}
-        <span className="v-link-affordance">
-          <ChevronIcon size={11} rotated={!collapsed} />
-        </span>
+        {summaryPreview ? <span className="v-thought-summary">{summaryPreview}</span> : null}
+        <ChevronIcon size={11} rotated={open} />
       </button>
-
-      {!collapsed ? (
+      {open && segment.text.trim() ? (
         <div
-          ref={viewportRef}
-          className="v-dsh-thought-viewport v-scroll"
-          onScroll={() => {
-            const el = viewportRef.current;
-            if (!el) return;
-            pinnedBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 32;
-          }}
+          ref={bodyRef}
+          className="v-thought-body v-scroll"
+          data-live={live ? "true" : "false"}
+          data-overflow={live && overflowing ? "true" : "false"}
         >
-          {hiddenSegCount > 0 ? (
-            <button
-              type="button"
-              className="v-dsh-earlier-btn v-tabular"
-              onClick={() => setShowAllSegs(true)}
-            >
-              展开更早 {hiddenSegCount} 段思考
-            </button>
-          ) : null}
-
-          {visibleSegs.length > 0 ? (
-            visibleSegs.map((seg) =>
-              seg.endedAt == null && isStreaming ? (
-                <div key={seg.index} className="v-dsh-thought-seg">
-                  <pre className="v-dsh-thought-pre">
-                    {seg.text}
-                    <span className="v-stream-cursor" aria-hidden="true" />
-                  </pre>
-                </div>
-              ) : (
-                <CompletedThoughtSeg
-                  key={seg.index}
-                  segment={seg}
-                  showTag={nonEmptySegs.length > 1}
-                />
-              ),
-            )
-          ) : (
-            <pre className="v-dsh-thought-pre">{rawReasoning}</pre>
-          )}
+          {segment.text}
+          {live ? <span className="v-stream-cursor" aria-hidden="true" /> : null}
         </div>
       ) : null}
     </div>
   );
 });
 
-const ProcessNarrationItem: React.FC<{ text: string; workspaceDir?: string | null }> = React.memo(
+/** 中途叙述：与 Claude 一致直接以正文呈现在时间线里，不再加折叠箭头。 */
+const TimelineNarration: React.FC<{ text: string; workspaceDir?: string | null }> = React.memo(
   ({ text, workspaceDir }) => {
     const html = useMemo(() => renderMarkdownHtml(text, { workspaceDir }), [text, workspaceDir]);
-    const [collapsed, setCollapsed] = useState(false);
-    return (
-      <div className="v-narration-row">
-        <button
-          type="button"
-          className="v-ghost-btn v-narration-toggle"
-          aria-expanded={!collapsed}
-          aria-label={collapsed ? "展开中途输出" : "收起中途输出"}
-          onClick={() => setCollapsed(!collapsed)}
-        >
-          <ChevronIcon size={12} rotated={!collapsed} />
-          {collapsed && <span>{text.replace(/[#*\x60]/gu, "").trim().slice(0, 56)}</span>}
-        </button>
-        {!collapsed && <div className="v-prose v-process-narration" dangerouslySetInnerHTML={{ __html: html }} />}
-      </div>
-    );
+    return <div className="v-prose v-tl-narration" dangerouslySetInnerHTML={{ __html: html }} />;
   },
+);
+
+type TimelineIconKind = "thought" | "narration" | "read" | "search" | "edit" | "shell" | "web" | "plan" | "agents" | "error" | "other";
+
+function TimelineIcon({ kind }: { kind: TimelineIconKind }) {
+  switch (kind) {
+    case "thought":
+      return <ClockMiniIcon size={12} />;
+    case "narration":
+      return <span className="v-tl-dot" aria-hidden="true" />;
+    case "read":
+      return <ToolReadEyeIcon size={12} />;
+    case "search":
+      return <ToolSearchRadarIcon size={12} />;
+    case "edit":
+      return <ToolEditDiffIcon size={12} />;
+    case "shell":
+      return <ToolShellBoxIcon size={12} />;
+    case "error":
+      return <ToolShellFailIcon size={12} />;
+    case "web":
+      return <ToolWebGlobeIcon size={12} />;
+    case "plan":
+      return <CompassPlanIcon size={12} />;
+    case "agents":
+      return <SplitModelIcon size={12} />;
+    default:
+      return <ToolMcpCubeIcon size={12} />;
+  }
+}
+
+function iconKindForTools(items: ToolCallRecord[]): TimelineIconKind {
+  const visible = items.filter((tc) => !HIDDEN_ORCHESTRATION_TOOLS.has(tc.name));
+  if (visible.some((tc) => tc.status === "error" || tc.isError) && visible.every((tc) => tc.status !== "running")) {
+    if (visible.every((tc) => tc.status === "error" || tc.isError)) return "error";
+  }
+  if (visible.some((tc) => isFileMutateTraceTool(tc))) return "edit";
+  if (visible.some((tc) => SHELL_TOOLS.has(tc.name))) return "shell";
+  if (visible.some((tc) => tc.name === "web_search" || tc.name === "web_fetch" || tc.name === "browser_automate")) return "web";
+  if (visible.some((tc) => tc.name === "search_text" || tc.name === "search_question_bank")) return "search";
+  if (visible.some((tc) => isExploreTraceTool(tc))) return "read";
+  return "other";
+}
+
+const TimelineItem: React.FC<{ kind: TimelineIconKind; live?: boolean; children: React.ReactNode }> = ({
+  kind,
+  live,
+  children,
+}) => (
+  <div className="v-tl-item" data-kind={kind} data-live={live ? "true" : "false"}>
+    <span className="v-tl-icon" aria-hidden="true">
+      <TimelineIcon kind={kind} />
+    </span>
+    <div className="v-tl-body">{children}</div>
+  </div>
 );
 
 export const InterleavedTurnStream: React.FC<InterleavedTurnStreamProps> = ({
@@ -352,29 +348,47 @@ export const InterleavedTurnStream: React.FC<InterleavedTurnStreamProps> = ({
 
   const isStreaming = message.status === "streaming";
   const thinkingSegments = message.thinkingSegments;
-  const activeSeg = isStreaming ? thinkingSegments.find((s) => !s.endedAt) : undefined;
-  const rawReasoning = thinkingSegments.length ? "" : (message.reasoningRaw ?? "").trim();
+  const visibleThoughts = useMemo(
+    () => thinkingSegments.filter((s) => s.text.trim().length > 0 || (!s.endedAt && isStreaming)),
+    [thinkingSegments, isStreaming],
+  );
+  // 旧数据只有 reasoningRaw、没有分段时，合成一个只读分段以便统一渲染
+  const legacyThought = useMemo<ThinkingSegment | null>(() => {
+    if (thinkingSegments.length > 0) return null;
+    const raw = (message.reasoningRaw ?? "").trim();
+    if (!raw) return null;
+    return { index: 0, text: raw, startedAt: message.createdAt, endedAt: message.createdAt, durationMs: 0, tokens: 0 };
+  }, [thinkingSegments.length, message.reasoningRaw, message.createdAt]);
+  const showPhaseTags = useMemo(
+    () => new Set(visibleThoughts.map((s) => `${s.phase ?? ""}|${s.modelLabel ?? ""}`)).size > 1,
+    [visibleThoughts],
+  );
 
   const diffTotals = useMemo(
     () => aggregateDiffStats(message.toolCalls ?? []),
     [message.toolCalls],
   );
   const liveVerb = useMemo(() => deriveLiveStreamingVerb(message), [message]);
+  const actionSummary = useMemo(() => summarizeTurnActions(message.toolCalls ?? []), [message.toolCalls]);
 
   const headerLabel = useMemo(() => {
-    if (isStreaming) return liveVerb;
+    if (isStreaming) return { title: liveVerb, meta: "" };
     const wallMs = Math.max(0, message.updatedAt - message.createdAt);
-    const thoughtMs = thinkingSegments.reduce(
-      (sum, seg) =>
-        sum + (seg.endedAt ? Math.max(0, seg.endedAt - seg.startedAt) : Math.max(0, seg.durationMs)),
-      0,
-    );
+    const thoughtMs = thinkingSegments.reduce((sum, seg) => sum + thoughtDurationMs(seg), 0);
     const displayMs = wallMs >= 100 ? wallMs : thoughtMs > 0 ? thoughtMs : wallMs;
-    const durText = formatTurnWallDuration(displayMs);
-    return message.status === "stopped" ? `用时 ${durText}（已停止）` : `用时 ${durText}`;
+    const stoppedNote = message.status === "stopped" ? "（已停止）" : "";
+    if (actionSummary) {
+      return { title: `${actionSummary}${stoppedNote}`, meta: formatTurnWallDuration(displayMs) };
+    }
+    if (thoughtMs > 0 || legacyThought) {
+      return { title: `${formatThoughtDuration(thoughtMs || displayMs)}${stoppedNote}`, meta: "" };
+    }
+    return { title: `用时 ${formatTurnWallDuration(displayMs)}${stoppedNote}`, meta: "" };
   }, [
     isStreaming,
     liveVerb,
+    actionSummary,
+    legacyThought,
     message.updatedAt,
     message.createdAt,
     message.status,
@@ -817,29 +831,39 @@ export const InterleavedTurnStream: React.FC<InterleavedTurnStreamProps> = ({
     );
   };
 
+  type ProcessBlock =
+    | { kind: "narration"; key: string; text: string; at?: number }
+    | { kind: "plan"; key: string; at?: number }
+    | { kind: "children"; key: string; at?: number }
+    | { kind: "tools" | "web"; key: string; items: ToolCallRecord[]; at?: number }
+    | { kind: "thought"; key: string; segment: ThinkingSegment; at: number };
+
   const processBlocks = useMemo(() => {
-    const out: Array<
-      | { kind: "narration"; key: string; text: string }
-      | { kind: "plan"; key: string }
-      | { kind: "children"; key: string }
-      | { kind: "tools" | "web"; key: string; items: ToolCallRecord[] }
-    > = [];
+    const out: ProcessBlock[] = [];
+    const firstStart = (items: ToolCallRecord[]): number | undefined => {
+      let min = Number.POSITIVE_INFINITY;
+      for (const tc of items) if (Number.isFinite(tc.startedAt) && tc.startedAt > 0) min = Math.min(min, tc.startedAt);
+      return Number.isFinite(min) ? min : undefined;
+    };
     const append = (items: ToolCallRecord[]) => {
       for (const tc of items) {
         if (HIDDEN_ORCHESTRATION_TOOLS.has(tc.name)) continue;
         if (tc.name === "delegate_subagents" && message.subagentRuns?.some(r => r.parentToolCallId === tc.id)) {
-          out.push({ kind: "children", key: tc.id });
+          out.push({ kind: "children", key: tc.id, at: tc.startedAt });
           continue;
         }
         const kind = tc.name === "web_search" || tc.name === "web_fetch" ? "web" : "tools";
         const last = out.at(-1);
-        if (last?.kind === kind) last.items.push(tc);
-        else out.push({ kind, key: tc.id, items: [tc] });
+        if (last && last.kind === kind) last.items.push(tc);
+        else out.push({ kind, key: tc.id, items: [tc], at: tc.startedAt });
       }
     };
     let planPlaced = false;
     for (const st of split.interleavedSteps) {
-      if (st.narration) out.push({ kind: "narration", key: "nar-" + st.stepIndex, text: st.narration });
+      if (st.narration) {
+        const t0 = firstStart(st.toolCalls);
+        out.push({ kind: "narration", key: "nar-" + st.stepIndex, text: st.narration, at: t0 !== undefined ? t0 - 1 : undefined });
+      }
       if (st.planAt !== undefined) {
         append(st.toolCalls.slice(0, st.planAt));
         out.push({ kind: "plan", key: "plan" });
@@ -850,7 +874,7 @@ export const InterleavedTurnStream: React.FC<InterleavedTurnStreamProps> = ({
     append(split.trailingToolCalls);
     if (!planPlaced && message.taskSteps?.length) {
       // Inherited steps exist at handoff. A fresh update may arrive just before its tool record.
-      if (message.planHandoffs?.length) out.unshift({ kind: "plan", key: "plan" });
+      if (message.planHandoffs?.length) out.unshift({ kind: "plan", key: "plan", at: Number.NEGATIVE_INFINITY });
       else out.push({ kind: "plan", key: "plan" });
     }
     for (const run of message.subagentRuns ?? []) {
@@ -858,8 +882,30 @@ export const InterleavedTurnStream: React.FC<InterleavedTurnStreamProps> = ({
         out.push({ kind: "children", key: run.parentToolCallId });
       }
     }
-    return out;
-  }, [split.interleavedSteps, split.trailingToolCalls, message.taskSteps, message.planHandoffs, message.subagentRuns]);
+
+    // 按时间把思考分段插回到动作之间，还原「思考 → 叙述 → 动作 → 思考 …」的真实先后顺序
+    const thoughts = [...visibleThoughts, ...(legacyThought ? [legacyThought] : [])].sort(
+      (a, b) => a.startedAt - b.startedAt,
+    );
+    if (thoughts.length === 0) return out;
+    const merged: ProcessBlock[] = [];
+    let cursorAt = Number.NEGATIVE_INFINITY;
+    let ti = 0;
+    for (const blk of out) {
+      const at = blk.at ?? cursorAt;
+      cursorAt = Math.max(cursorAt, at);
+      while (ti < thoughts.length && thoughts[ti]!.startedAt < at) {
+        const seg = thoughts[ti++]!;
+        merged.push({ kind: "thought", key: `thought-${seg.index}`, segment: seg, at: seg.startedAt });
+      }
+      merged.push(blk);
+    }
+    while (ti < thoughts.length) {
+      const seg = thoughts[ti++]!;
+      merged.push({ kind: "thought", key: `thought-${seg.index}`, segment: seg, at: seg.startedAt });
+    }
+    return merged;
+  }, [split.interleavedSteps, split.trailingToolCalls, message.taskSteps, message.planHandoffs, message.subagentRuns, visibleThoughts, legacyThought]);
 
   const renderClaudeToolRollup = (items: ToolCallRecord[], blkKey: string) => {
     const summary = summarizeClaudeActionBatch(items, workspaceDir);
@@ -904,47 +950,103 @@ export const InterleavedTurnStream: React.FC<InterleavedTurnStreamProps> = ({
     ? `${liveVerb} — ${activeTaskStep.title} (${doneStepsCount}/${taskSteps.length})`
     : liveVerb;
 
+  // 纯思考（无动作、无图像、无规划）时与 Claude 一致：只显示一行「思考了 N 秒」，不再套一层过程抬头
+  const soloThought =
+    userImageCount === 0 &&
+    !(message.planHandoffs?.length) &&
+    !message.preparingTool &&
+    processBlocks.length === 1 &&
+    processBlocks[0]!.kind === "thought"
+      ? processBlocks[0]!.segment
+      : null;
+  if (soloThought) {
+    const live = isStreaming && !soloThought.endedAt;
+    return (
+      <div className="v-turn-process" data-solo="true" data-streaming={isStreaming ? "true" : "false"}>
+        <ThoughtRow segment={soloThought} live={live} showPhase={false} onToggle={handleToggleThoughtTelemetry} />
+      </div>
+    );
+  }
+
+  const preparing = isStreaming && message.preparingTool &&
+    !(message.toolCalls ?? []).some((tc) => tc.id === message.preparingTool!.callId)
+    ? message.preparingTool
+    : null;
+
   const processBodyNode = (
-    <div className="v-turn-process-body" data-live={isStreaming ? "true" : "false"}>
+    <div className="v-turn-process-body v-tl" data-live={isStreaming ? "true" : "false"}>
       {userImageCount > 0 ? (
-        <div className="v-claude-static-line">已读取 {userImageCount} 张图像</div>
+        <TimelineItem kind="read">
+          <div className="v-claude-static-line">已读取 {userImageCount} 张图像</div>
+        </TimelineItem>
       ) : null}
 
-      <PlanHandoffsBlock handoffs={message.planHandoffs ?? []} isStreaming={isStreaming} />
-
-      <DeepSeekThoughtBox
-        thinkingSegments={thinkingSegments}
-        rawReasoning={rawReasoning}
-        activeSeg={activeSeg}
-        isStreaming={isStreaming}
-        onToggle={handleToggleThoughtTelemetry}
-      />
+      {(message.planHandoffs?.length ?? 0) > 0 ? (
+        <TimelineItem kind="plan" live={isStreaming && message.planHandoffs!.some((h) => h.status !== "completed")}>
+          <PlanHandoffsBlock handoffs={message.planHandoffs ?? []} isStreaming={isStreaming} />
+        </TimelineItem>
+      ) : null}
 
       {processBlocks.map((blk) => {
+        if (blk.kind === "thought") {
+          const live = isStreaming && !blk.segment.endedAt;
+          return (
+            <TimelineItem key={blk.key} kind="thought" live={live}>
+              <ThoughtRow
+                segment={blk.segment}
+                live={live}
+                showPhase={showPhaseTags}
+                onToggle={handleToggleThoughtTelemetry}
+              />
+            </TimelineItem>
+          );
+        }
         if (blk.kind === "plan") return (
-          <TaskStepsBlock
-            key={blk.key}
-            steps={taskSteps}
-            planRevisions={message.patternTrace?.planRevisions}
-            isStreaming={isStreaming}
-            createdAt={message.createdAt}
-            updatedAt={message.updatedAt}
-            hideElapsed
-          />
+          <TimelineItem key={blk.key} kind="plan">
+            <TaskStepsBlock
+              steps={taskSteps}
+              planRevisions={message.patternTrace?.planRevisions}
+              isStreaming={isStreaming}
+              createdAt={message.createdAt}
+              updatedAt={message.updatedAt}
+              hideElapsed
+            />
+          </TimelineItem>
         );
         if (blk.kind === "children") return (
-          <SubagentBoard
-            key={blk.key} sessionId={message.sessionId} calls={message.toolCalls}
-            runs={(message.subagentRuns ?? []).filter(r => r.parentToolCallId === blk.key)}
-            multiAgent={message.subagentRuns?.at(-1)?.parentToolCallId === blk.key ? message.patternTrace?.multiAgent : undefined}
-            isStreaming={isStreaming}
-          />
+          <TimelineItem key={blk.key} kind="agents">
+            <SubagentBoard
+              sessionId={message.sessionId} calls={message.toolCalls}
+              runs={(message.subagentRuns ?? []).filter(r => r.parentToolCallId === blk.key)}
+              multiAgent={message.subagentRuns?.at(-1)?.parentToolCallId === blk.key ? message.patternTrace?.multiAgent : undefined}
+              isStreaming={isStreaming}
+            />
+          </TimelineItem>
         );
-        if (blk.kind === "web") return <WebActivity key={blk.key} items={blk.items} />;
-        if (blk.kind === "narration") return <ProcessNarrationItem key={blk.key} text={blk.text} workspaceDir={workspaceDir} />;
-        return renderClaudeToolRollup(blk.items, blk.key);
+        if (blk.kind === "web") return (
+          <TimelineItem key={blk.key} kind="web" live={blk.items.some((i) => i.status === "running")}>
+            <WebActivity items={blk.items} />
+          </TimelineItem>
+        );
+        if (blk.kind === "narration") return (
+          <TimelineItem key={blk.key} kind="narration">
+            <TimelineNarration text={blk.text} workspaceDir={workspaceDir} />
+          </TimelineItem>
+        );
+        const rollup = renderClaudeToolRollup(blk.items, blk.key);
+        if (!rollup) return null;
+        return (
+          <TimelineItem key={blk.key} kind={iconKindForTools(blk.items)} live={blk.items.some((i) => i.status === "running")}>
+            {rollup}
+          </TimelineItem>
+        );
       })}
 
+      {preparing ? (
+        <TimelineItem kind={iconKindForTools([{ name: preparing.toolName, status: "running" } as ToolCallRecord])} live>
+          <div className="v-tl-preparing v-shimmer-text">{describePreparingTool(preparing.toolName)}</div>
+        </TimelineItem>
+      ) : null}
     </div>
   );
 
@@ -962,7 +1064,8 @@ export const InterleavedTurnStream: React.FC<InterleavedTurnStreamProps> = ({
           title={processOpen ? "收起实时过程" : "展开查看实时过程"}
           onClick={onToggleProcess}
         >
-          <span className="v-live-run-title">{runningHeaderTitle}</span>
+          <ClaudeSparkleClusterIcon size={14} active />
+          <span className="v-live-run-title v-shimmer-text">{runningHeaderTitle}</span>
           <LiveClockTicker startedAt={message.createdAt} />
           {diffTotals.added > 0 || diffTotals.removed > 0 ? (
             <span className="v-rollup-diff">
@@ -980,7 +1083,8 @@ export const InterleavedTurnStream: React.FC<InterleavedTurnStreamProps> = ({
           title={processOpen ? "收起思考与执行过程" : "展开查看思考与执行过程"}
           onClick={onToggleProcess}
         >
-          <span>{headerLabel}</span>
+          <span className="v-process-toggle-title">{headerLabel.title}</span>
+          {headerLabel.meta ? <span className="v-process-toggle-meta v-tabular">{headerLabel.meta}</span> : null}
           {taskSteps.length > 0 ? (
             <span className="v-process-step-count v-tabular">
               {doneStepsCount}/{taskSteps.length} 步
@@ -992,9 +1096,7 @@ export const InterleavedTurnStream: React.FC<InterleavedTurnStreamProps> = ({
               {diffTotals.removed > 0 ? <span className="v-diff-del">-{diffTotals.removed}</span> : null}
             </span>
           ) : null}
-          <span className="v-link-affordance">
-            <ChevronIcon size={11} rotated={processOpen} />
-          </span>
+          <ChevronIcon size={11} rotated={processOpen} />
         </button>
       )}
       {processOpen ? processBodyNode : null}

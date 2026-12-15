@@ -166,11 +166,11 @@ export const AutomationsView: React.FC<AutomationsViewProps> = ({
                 定时规则{automations.length > 0 ? ` (${automations.length})` : ""}
               </button>
             </div>
-            <button type="button" className="v-ghost-btn" style={{ padding: "6px 11px", fontSize: 13 }} onClick={onBackToChat}>
+            <button type="button" className="v-calm-btn" onClick={onBackToChat}>
               返回对话
             </button>
-            <button type="button" className="v-primary-btn" onClick={openCreate}>
-              <PlusIcon size={14} />
+            <button type="button" className="v-primary-btn" style={{ padding: "6px 12px", fontSize: 12.5 }} onClick={openCreate}>
+              <PlusIcon size={13} />
               <span>新建自动化</span>
             </button>
           </div>
