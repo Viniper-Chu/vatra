@@ -114,11 +114,14 @@ export const AsymmetricInfinityMark: React.FC<IconProps & { active?: boolean }> 
   active = false,
   className,
 }) => {
-  const maskId = `v_inf_${useId().replace(/:/gu, "")}`;
+  const uid = useId().replace(/:/gu, "");
+  const maskId = `v_inf_${uid}`;
+  const flowGradId = `v_inf_flow_${uid}`;
+  const sparkGradId = `v_inf_spark_${uid}`;
   return (
     <svg
-      width={Math.round(size * 1.48)}
-      height={Math.round(size * 0.9)}
+      width={Math.round(size * 1.56)}
+      height={Math.round(size * 0.94)}
       viewBox="0 0 28 16"
       fill="none"
       className={className ? `v-infinity-svg ${className}` : "v-infinity-svg"}
@@ -129,11 +132,22 @@ export const AsymmetricInfinityMark: React.FC<IconProps & { active?: boolean }> 
         <mask id={maskId} maskUnits="userSpaceOnUse" x="-4" y="-4" width="36" height="24">
           <path d={INFINITY_RIBBON_PATH} fill="#FFFFFF" fillRule="nonzero" />
         </mask>
+        <linearGradient id={flowGradId} x1="2" y1="3" x2="26" y2="14" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="#3B82F6" />
+          <stop offset="34%" stopColor="#14B8A6" />
+          <stop offset="68%" stopColor="#F06A3B" />
+          <stop offset="100%" stopColor="#EAB949" />
+        </linearGradient>
+        <linearGradient id={sparkGradId} x1="25" y1="2" x2="3" y2="13" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="#FFFFFF" />
+          <stop offset="45%" stopColor="#F59E0B" />
+          <stop offset="100%" stopColor="#60A5FA" />
+        </linearGradient>
       </defs>
       <path
         className="v-infinity-track"
         d={INFINITY_RIBBON_PATH}
-        fill="currentColor"
+        fill={active ? `url(#${flowGradId})` : "currentColor"}
         fillRule="nonzero"
       />
       {active ? (
@@ -143,8 +157,8 @@ export const AsymmetricInfinityMark: React.FC<IconProps & { active?: boolean }> 
             d={INFINITY_CENTER_PATH}
             pathLength={100}
             fill="none"
-            stroke="currentColor"
-            strokeWidth={5.6}
+            stroke={`url(#${flowGradId})`}
+            strokeWidth={6.2}
             strokeLinecap="round"
             strokeLinejoin="round"
           />
@@ -153,8 +167,18 @@ export const AsymmetricInfinityMark: React.FC<IconProps & { active?: boolean }> 
             d={INFINITY_CENTER_PATH}
             pathLength={100}
             fill="none"
-            stroke="currentColor"
-            strokeWidth={3.8}
+            stroke={`url(#${sparkGradId})`}
+            strokeWidth={3.4}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+          <path
+            className="v-infinity-comet-echo"
+            d={INFINITY_CENTER_PATH}
+            pathLength={100}
+            fill="none"
+            stroke="#FFFFFF"
+            strokeWidth={1.8}
             strokeLinecap="round"
             strokeLinejoin="round"
           />

@@ -4,17 +4,20 @@ import type { BlindVerificationRecord, ChatMessage } from "../../../shared/proto
 import { formatRelativeCompletedAgo } from "../../../shared/turn-stream-split";
 import { renderMarkdownHtml } from "../../lib/markdown";
 import { openContextMenu, type ContextMenuItem } from "../ContextMenu";
+import { HoverScrollLabel } from "../HoverScrollLabel";
 import { AsymmetricInfinityMark, BlindVerifyIcon, CheckIcon, ChevronIcon, CopyIcon, EditPencilIcon, QuoteAskIcon } from "../Icons";
+import { UserAvatar } from "../UserAvatar";
 import { BranchSwitcher, extractSelectionWithLatex } from "./ToolCallsTimeline";
 
 export const UserMessageItem: React.FC<{
   message: ChatMessage;
   branchInfo?: BranchSiblingInfo;
+  userAvatarDataUrl?: string | null;
   isRunning: boolean;
   onEditAndResend: (userMessageId: string, newContent: string) => Promise<void>;
   onSwitchBranch: (targetMessageId: string) => Promise<void>;
   onQuoteSelection: (quotedText: string) => void;
-}> = ({ message, branchInfo, isRunning, onEditAndResend, onSwitchBranch, onQuoteSelection }) => {
+}> = ({ message, branchInfo, userAvatarDataUrl, isRunning, onEditAndResend, onSwitchBranch, onQuoteSelection }) => {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(message.content);
   const [copied, setCopied] = useState(false);
@@ -149,8 +152,11 @@ export const UserMessageItem: React.FC<{
         </div>
       ) : null}
 
-      <div className="v-msg-user-wrap">
+      <div className={userAvatarDataUrl ? "v-msg-user-wrap has-avatar" : "v-msg-user-wrap"}>
         <div className="v-msg-user">{message.content}</div>
+        {userAvatarDataUrl ? (
+          <UserAvatar avatarDataUrl={userAvatarDataUrl} size={26} className="v-msg-user-avatar" />
+        ) : null}
       </div>
 
       <div className="v-msg-user-meta">
@@ -192,7 +198,7 @@ export const UserMessageItem: React.FC<{
               {att.kind === "image" && att.previewDataUrl ? (
                 <img src={att.previewDataUrl} alt={att.name} className="v-msg-attach-img" />
               ) : null}
-              <span className="v-msg-attach-name">{att.name}</span>
+              <HoverScrollLabel className="v-msg-attach-name" text={att.name} />
               {att.pageCount ? (
                 <span className="v-msg-attach-meta v-tabular">{att.pageCount} 页</span>
               ) : att.formulaCount ? (
@@ -206,9 +212,7 @@ export const UserMessageItem: React.FC<{
       {message.referencedFiles && message.referencedFiles.length > 0 ? (
         <div className="v-msg-ref-row">
           {message.referencedFiles.map((file) => (
-            <span key={file} className="v-msg-ref-chip">
-              @{file}
-            </span>
+            <HoverScrollLabel key={file} className="v-msg-ref-chip" text={`@${file}`} />
           ))}
         </div>
       ) : null}

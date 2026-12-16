@@ -1,4 +1,4 @@
-import { useCallback, useEffect } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type React from "react";
 import type {
   ApprovalDecision,
@@ -33,7 +33,13 @@ import type {
   WorkflowMode,
 } from "../../shared/protocol";
 import { callRpc } from "../lib/desktop-api";
-import { upsertArtifact, upsertCheckpoint } from "./session-stream-reducer";
+import { upsertArtifact, upsertCheckpoint, upsertSessionSummary } from "./session-stream-reducer";
+
+export interface CompactFeedbackState {
+  busy: boolean;
+  text: string;
+  isError?: boolean;
+}
 
 export interface UseVatraDomainActionsParams {
   ready: boolean;
@@ -281,10 +287,67 @@ export function useVatraDomainActions({
     [activeSession?.summary.id],
   );
 
-  const handleCompactSession = async () => {
-    if (!activeSession || activeSession.summary.isRunning) return;
-    const res = await callRpc("chat.compact", { sessionId: activeSession.summary.id });
-    setActiveSession(res.session);
+  const [compactStatus, setCompactStatus] = useState<CompactFeedbackState | null>(null);
+  const compactTimerRef = useRef<number | null>(null);
+
+  const showCompactNotice = useCallback((next: CompactFeedbackState, autoHideMs?: number) => {
+    if (compactTimerRef.current !== null) {
+      window.clearTimeout(compactTimerRef.current);
+      compactTimerRef.current = null;
+    }
+    setCompactStatus(next);
+    if (autoHideMs && autoHideMs > 0) {
+      compactTimerRef.current = window.setTimeout(() => {
+        compactTimerRef.current = null;
+        setCompactStatus(null);
+      }, autoHideMs);
+    }
+  }, []);
+
+  const dismissCompactStatus = useCallback(() => {
+    if (compactTimerRef.current !== null) {
+      window.clearTimeout(compactTimerRef.current);
+      compactTimerRef.current = null;
+    }
+    setCompactStatus(null);
+  }, []);
+
+  useEffect(() => () => {
+    if (compactTimerRef.current !== null) window.clearTimeout(compactTimerRef.current);
+  }, []);
+
+  const handleCompactSession = async (focusHint?: string) => {
+    if (!activeSession || activeSession.messages.filter((m) => !m.id.startsWith("ctx_sum_")).length === 0) {
+      showCompactNotice({ busy: false, text: "当前对话暂无可压缩的历史消息", isError: true }, 4200);
+      return;
+    }
+    if (activeSession.summary.isRunning) {
+      showCompactNotice({ busy: false, text: "当前对话正在生成中，请先停止或等待完成后再压缩", isError: true }, 4200);
+      return;
+    }
+    showCompactNotice({ busy: true, text: "正在压缩对话上下文…" });
+    try {
+      const res = await callRpc("chat.compact", {
+        sessionId: activeSession.summary.id,
+        ...(focusHint?.trim() ? { focusHint: focusHint.trim() } : {}),
+      });
+      setActiveSession(res.session);
+      setSessions((prev) => upsertSessionSummary(prev, res.session.summary));
+      showCompactNotice(
+        {
+          busy: false,
+          text: res.compactedCount > 0
+            ? `已将早期 ${res.compactedCount} 条消息浓缩为上下文记忆摘要`
+            : "已更新当前上下文记忆摘要",
+        },
+        5200,
+      );
+    } catch (err) {
+      showCompactNotice(
+        { busy: false, text: err instanceof Error ? err.message : "上下文压缩失败", isError: true },
+        5200,
+      );
+    }
   };
 
   const handleExportSessionMarkdown = async (sessionId: string) => {
@@ -769,6 +832,8 @@ export function useVatraDomainActions({
     handleSaveCodeToWorkbench,
     handleResolveImagePreview,
     handleCompactSession,
+    compactStatus,
+    dismissCompactStatus,
     handleExportSessionMarkdown,
     handleExportSessionPdf,
     handleSearchSessions,

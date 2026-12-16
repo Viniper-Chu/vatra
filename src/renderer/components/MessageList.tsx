@@ -12,6 +12,7 @@ import { BlindVerificationsBlock, UserMessageItem } from "./chat/UserAndBlindBlo
 import { ApprovalCard, CheckpointBar, extractSelectionWithLatex, resolveDeliverableImageUrl } from "./chat/ToolCallsTimeline";
 import { openContextMenu, type ContextMenuItem } from "./ContextMenu";
 import { DerivativeFieldCanvas, STARTER_DERIVATIVE_PROMPT } from "./DerivativeFieldCanvas";
+import { HoverScrollLabel } from "./HoverScrollLabel";
 import { ArrowRightMiniIcon, AsymmetricInfinityMark, BlindVerifyIcon, ChevronIcon, CloseIcon, CompassPlanIcon, CopyIcon, ExternalOpenIcon, FilePdfIcon, FileTextIcon, FolderOpenIcon, ImageFileIcon, MathCurveIcon, OpenInPanelIcon, QuoteAskIcon, RefreshIcon, VatraMark, ZoomExpandIcon } from "./Icons";
 
 interface MessageListProps {
@@ -20,6 +21,7 @@ interface MessageListProps {
   checkpoints: WorkspaceCheckpoint[];
   artifacts: WorkbenchArtifact[];
   workspaceDir?: string | null;
+  userAvatarDataUrl?: string | null;
   contextSummary?: string | null;
   pendingApproval: PendingToolApproval | null;
   pendingQuestion: PendingUserQuestion | null;
@@ -529,7 +531,7 @@ const AssistantMessageItem: React.FC<{
         !showApprovalHere &&
         !showQuestionHere ? (
         <div className="v-waiting-inline">
-          <AsymmetricInfinityMark size={16} active />
+          <AsymmetricInfinityMark size={18} active />
           <span className="v-shimmer-text">正在组织回答</span>
         </div>
       ) : !isMsgStreaming &&
@@ -566,7 +568,7 @@ const AssistantMessageItem: React.FC<{
                 <div className="v-deliverable-img-foot">
                   <span className="v-deliverable-name" title={imgItem.path}>
                     <ImageFileIcon size={12} />
-                    <span>{fname}</span>
+                    <HoverScrollLabel text={fname} title={imgItem.path} />
                   </span>
                   <div className="v-deliverable-btns">
                     <button
@@ -610,8 +612,8 @@ const AssistantMessageItem: React.FC<{
                   onClick={() => void onFileAction(fileItem.path, "preview", message.id)}
                 >
                   <span className="v-attach-badge v-tabular">{fileExtBadge(fileItem.path)}</span>
-                  <span className="v-deliverable-file-title">{fname}</span>
-                  <span className="v-deliverable-file-sub">{fileItem.path}</span>
+                  <HoverScrollLabel className="v-deliverable-file-title" text={fname} title={`在工作台预览：${fileItem.path}`} />
+                  <HoverScrollLabel className="v-deliverable-file-sub" text={fileItem.path} />
                 </button>
                 <div className="v-deliverable-btns">
                   <button
@@ -657,7 +659,7 @@ const AssistantMessageItem: React.FC<{
                 ) : (
                   <FileTextIcon size={13} />
                 )}
-                <span className="v-artifact-title">{art.title}</span>
+                <HoverScrollLabel className="v-artifact-title" text={art.title} />
                 <span className="v-artifact-kind-tag">
                   {art.kind === "plan"
                     ? art.meta?.approvalStatus === "awaiting_approval"
@@ -771,6 +773,7 @@ export const MessageList: React.FC<MessageListProps> = ({
   checkpoints,
   artifacts,
   workspaceDir,
+  userAvatarDataUrl,
   contextSummary,
   pendingApproval,
   pendingQuestion,
@@ -1105,6 +1108,7 @@ export const MessageList: React.FC<MessageListProps> = ({
                 key={msg.id}
                 message={msg}
                 branchInfo={branchByMessageId[msg.id]}
+                userAvatarDataUrl={userAvatarDataUrl}
                 isRunning={isRunning}
                 onEditAndResend={onEditAndResend}
                 onSwitchBranch={onSwitchBranch}

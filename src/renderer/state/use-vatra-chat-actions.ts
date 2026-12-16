@@ -9,6 +9,7 @@ import type {
   SessionSummary,
   WorkflowMode,
 } from "../../shared/protocol";
+import { parseCompactCommand } from "../../shared/path-utils";
 import { callRpc } from "../lib/desktop-api";
 import { readFileAsBase64 } from "./session-stream-reducer";
 
@@ -28,6 +29,7 @@ export interface UseVatraChatActionsParams {
   draftTimerRef: React.MutableRefObject<number | null>;
   latestDraftRef: React.MutableRefObject<{ sessionId: string | null; text: string }>;
   handleDraftChange: (nextText: string) => void;
+  onCompactSession?: (focusHint?: string) => Promise<void>;
 }
 
 export function useVatraChatActions({
@@ -46,6 +48,7 @@ export function useVatraChatActions({
   draftTimerRef,
   latestDraftRef,
   handleDraftChange,
+  onCompactSession,
 }: UseVatraChatActionsParams) {
   const handleSearchWorkspaceFiles = useCallback(
     async (query: string) => {
@@ -84,6 +87,22 @@ export function useVatraChatActions({
   }, []);
 
   const handleSend = async (content: string, quoteArg?: string, attachmentsArg?: ChatAttachment[]) => {
+    const compactCmd = parseCompactCommand(content);
+    if (compactCmd.isCompact) {
+      if (draftTimerRef.current !== null) {
+        window.clearTimeout(draftTimerRef.current);
+        draftTimerRef.current = null;
+      }
+      if (activeSession?.summary.id) {
+        await callRpc("sessions.saveDraft", { sessionId: activeSession.summary.id, draftText: "" });
+        latestDraftRef.current = { sessionId: activeSession.summary.id, text: "" };
+      } else {
+        await callRpc("sessions.saveDraft", { sessionId: null, draftText: "" });
+        latestDraftRef.current = { sessionId: null, text: "" };
+      }
+      await onCompactSession?.(compactCmd.focusHint);
+      return;
+    }
     if (draftTimerRef.current !== null) {
       window.clearTimeout(draftTimerRef.current);
       draftTimerRef.current = null;

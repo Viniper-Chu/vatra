@@ -32,8 +32,8 @@ after(() => {
   rmSync(tmpRoot, { recursive: true, force: true });
 });
 
-test("1. VATRA_APP_VERSION 与 v0.0.8 默认外观偏好设置", () => {
-  assert.equal(VATRA_APP_VERSION, "0.0.8");
+test("1. VATRA_APP_VERSION 与 v0.0.9 默认外观偏好设置", () => {
+  assert.equal(VATRA_APP_VERSION, "0.0.9");
   assert.equal(DEFAULT_APP_SETTINGS.replyFontFamily, "sans");
   assert.equal(DEFAULT_APP_SETTINGS.chatWidthMode, "narrow");
   assert.equal(DEFAULT_APP_SETTINGS.reduceMotion, "system");
@@ -86,7 +86,7 @@ test("3. Claude Desktop 界面与交互静态契约检查", () => {
   assert.match(icons, /export const MoonDarkIcon/);
 
   const stream = readSrc("src/renderer/components/chat/InterleavedTurnStream.tsx");
-  assert.match(stream, /ClaudeSparkleClusterIcon/);
+  assert.match(stream, /AsymmetricInfinityMark/);
   assert.match(stream, /thoughtSummaryPreview/);
 
   const userBlocks = readSrc("src/renderer/components/chat/UserAndBlindBlocks.tsx");
@@ -106,7 +106,7 @@ test("3. Claude Desktop 界面与交互静态契约检查", () => {
   const workbench = readSrc("src/renderer/components/WorkbenchPanel.tsx");
   assert.match(workbench, />\s*进度\s*<\/button>/);
 
-  const planPane = readSrc("src/renderer/components/workbench/WorkbenchDiffAndJobsPanes.tsx");
+  const planPane = readSrc("src/renderer/components/workbench/WorkbenchProgressPane.tsx");
   assert.match(planPane, /<span>进度<\/span>/);
   assert.match(planPane, /<span>本次会话中已使用<\/span>/);
   assert.match(planPane, /v-wb-claude-card/);

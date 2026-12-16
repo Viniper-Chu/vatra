@@ -6,6 +6,7 @@ import type {
   WorkspaceCheckpoint,
 } from "../../../shared/protocol";
 import { ChevronIcon, FileReviewDiffIcon, HistoryUndoIcon, OpenInPanelIcon } from "../Icons";
+import { HoverScrollLabel } from "../HoverScrollLabel";
 import { UnifiedDiffView } from "./UnifiedDiffView";
 
 export interface TurnChangedFileItem {
@@ -187,9 +188,9 @@ export const TurnChangesReviewBar: React.FC<TurnChangesReviewBarProps> = ({
                     title={item.path}
                     onClick={() => onFileAction(item.path, "preview", message.id)}
                   >
-                    {baseFileName(item.path)}
+                    <HoverScrollLabel text={baseFileName(item.path)} title={item.path} />
                   </button>
-                  <span className="v-turn-change-path" title={item.path}>{item.path}</span>
+                  <HoverScrollLabel className="v-turn-change-path" text={item.path} />
                   <span className="v-trace-diff v-tabular">
                     {item.added > 0 ? <span className="v-diff-add">+{item.added}</span> : null}
                     {item.removed > 0 ? <span className="v-diff-del">-{item.removed}</span> : null}

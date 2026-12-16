@@ -5,8 +5,12 @@ import type {
   MainSurface,
   SandboxStatusDetail,
   SessionDetail,
+  TaskStepItem,
+  WorkbenchTab,
 } from "../../shared/protocol";
+import { HoverScrollLabel } from "./HoverScrollLabel";
 import {
+  CompassPlanIcon,
   FolderIcon,
   GitBranchSandboxIcon,
   PlusIcon,
@@ -30,7 +34,9 @@ export interface TopbarWorkspaceControlProps {
   sandboxError: string | null;
   updateInfo: AppUpdateCheckResult | null;
   workbenchOpen: boolean;
+  workbenchTab?: WorkbenchTab;
   workbenchBadgeCount: number;
+  taskSteps?: TaskStepItem[];
   onToggleSidebar: () => Promise<void>;
   onNewSession: (projectId?: string | null) => void;
   onOpenWorkspaceMenu: () => Promise<void>;
@@ -39,6 +45,7 @@ export interface TopbarWorkspaceControlProps {
   onEnableSandbox: () => Promise<void>;
   onResolveSandbox: (action: "apply" | "discard") => Promise<void>;
   onOpenUpdateModal: () => void;
+  onOpenProgress?: () => void;
   onToggleWorkbench: () => void;
 }
 
@@ -56,7 +63,9 @@ export const TopbarWorkspaceControl: React.FC<TopbarWorkspaceControlProps> = ({
   sandboxError,
   updateInfo,
   workbenchOpen,
+  workbenchTab = "plan",
   workbenchBadgeCount,
+  taskSteps = [],
   onToggleSidebar,
   onNewSession,
   onOpenWorkspaceMenu,
@@ -65,8 +74,12 @@ export const TopbarWorkspaceControl: React.FC<TopbarWorkspaceControlProps> = ({
   onEnableSandbox,
   onResolveSandbox,
   onOpenUpdateModal,
+  onOpenProgress,
   onToggleWorkbench,
 }) => {
+  const stepDone = taskSteps.filter((s) => s.status === "done" || s.status === "skipped").length;
+  const stepRunning = taskSteps.some((s) => s.status === "in_progress");
+  const progressActive = workbenchOpen && workbenchTab === "plan";
   return (
 <header
   className="v-topbar v-drag"
@@ -121,13 +134,16 @@ export const TopbarWorkspaceControl: React.FC<TopbarWorkspaceControlProps> = ({
       onClick={() => void onOpenWorkspaceMenu()}
     >
       {inSandbox ? <GitBranchSandboxIcon size={13} /> : <FolderIcon size={13} />}
-      <span className="v-workspace-pill-label">
-        {inSandbox
-          ? "安全副本沙盒中"
-          : effectiveWorkspaceDir
-            ? folderBaseName(effectiveWorkspaceDir)
-            : "绑定目录"}
-      </span>
+      <HoverScrollLabel
+        className="v-workspace-pill-label"
+        text={
+          inSandbox
+            ? "安全副本沙盒中"
+            : effectiveWorkspaceDir
+              ? folderBaseName(effectiveWorkspaceDir)
+              : "绑定目录"
+        }
+      />
     </button>
 
     {workspaceMenuOpen && activeSession ? (
@@ -254,6 +270,23 @@ export const TopbarWorkspaceControl: React.FC<TopbarWorkspaceControlProps> = ({
       updateInfo={updateInfo}
       onOpenUpdateModal={onOpenUpdateModal}
     />
+
+    {onOpenProgress ? (
+      <button
+        type="button"
+        className="v-ghost-btn v-topbar-progress-btn"
+        data-active={progressActive ? "true" : "false"}
+        data-live={stepRunning ? "true" : "false"}
+        data-tip="查看或切换右侧任务进度"
+        onClick={onOpenProgress}
+      >
+        {stepRunning ? <span className="v-wb-live-dot" aria-hidden="true" /> : <CompassPlanIcon size={13} />}
+        <span>进度</span>
+        {taskSteps.length > 0 ? (
+          <span className="v-tabular v-topbar-prog-count">{stepDone}/{taskSteps.length}</span>
+        ) : null}
+      </button>
+    ) : null}
 
     <button
       type="button"

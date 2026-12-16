@@ -53,6 +53,16 @@
   3. 对话过程卡改为横向发丝线圆角容器 + `ClaudeSparkleClusterIcon` 珊瑚红五点运行头 + 折叠态思考单行摘要；左侧栏新增「搜索（⌘K）」命令面板入口；工作台「进度」页签置顶「进度」步骤轨道与「本次会话中已使用」卡片；设置弹窗新增左栏「搜索设置…」与双组导航，并将「通用 / 外观 / 记忆」统一为无框横线分隔行及主题三图标切换器。
 - **后果**：新增 `tests/stage21-claude-ui-and-settings-v008.test.ts`，全库保持 `.ts/.tsx <= 1250` 行、`.css <= 1500` 行及 `src/renderer/**` 零 `\u00b7`。
 
+## ADR-011：`/compact` 闭环、悬停滚屏文件名、动态无穷符号、自定义头像与融合进度工作台（v0.0.9）
+- **背景**：v0.0.8 后反馈集中在 6 项高频体验问题：① `/compact` 在输入框点选未填充英文指令且直接发送会走普通聊天或因单轮消息数不足无法压缩；② 长文件名以 `...` 截断导致同名/深层路径难辨；③ 思考中无穷符号需更强流动动感与艺术色彩；④ 用户希望自定义头像并持久跨侧边栏与消息气泡显示；⑤ 右侧「进度」工作台需要同时具备 Claude 的轻量双卡片与 Antigravity 的百分比进度条、步骤说明展开、回退阶段识别与变更文件行级增删统计；⑥ `App.tsx` 与 `db.ts` 需保持单文件 1,250 行架构门禁。
+- **决策**：
+  1. 新增跨端 `parseCompactCommand` 识别 `/compact [focusHint]`；点击 `/` 菜单或 `+` 面板统一填入 `"/compact "` 并定位光标至末尾，发送/回车（含运行中抢先）统一拦截转调 `chat.compact`，并在 `context-compactor.ts` 对 `<= 2` 条消息同样允许归档压缩，`Composer` 上方以 `.v-compact-status-strip` 即时播报结果。
+  2. 新建 `HoverScrollLabel.tsx` + `ResizeObserver` 溢出测量，配合 `.v-hover-scroll` 裁剪遮罩与 `--v-scroll-dist` 悬浮平滑横移，替代过程时间线、文件变更栏、引用附件、顶栏工作区按钮与进度工作台中的 `...` 截断。
+  3. 重构 `AsymmetricInfinityMark` 为多段渐变（蓝/青/珊瑚橙/琥珀金）与双向流动彗尾层，并将 `ThoughtRow` 思考中状态统一切换至该动态标识（同时尊重 `reduceMotion`）。
+  4. 拆出 `src/backend/db/settings-repo.ts` 保持 `db.ts` 精简；新增 `userAvatarDataUrl` 安全归一化（仅允许 `<= 512KB` 图片 Base64 Data URL）、`settings.user_avatar_data_url` 迁移、`UserAvatar.tsx`（5 款艺术 SVG 预设 + 192px Canvas 中心裁剪）与设置「通用 → 个人形象」上传入口。
+  5. 新建 `WorkbenchProgressPane.tsx` 融合「进度」头部比例进度条、可展开说明的步骤列表、无结构化步骤时的回合动作智能回退提取，以及「本次会话中已使用」工作区+可预览文件列表（带 Hover 滚屏与 +/- 行数统计）；在 `TopbarWorkspaceControl` 新增「进度」快捷胶囊并在 `steps.updated` / `goal.updated` 时自动打开；同时从 `App.tsx` 抽出 `useVatraDomAndGlobalShortcuts` 守住 `< 1,250` 行门禁。
+- **后果**：新增 `tests/stage22-compact-marquee-infinity-avatar-progress-v009.test.ts` 覆盖全链路与静态契约，所有文件继续满足行数、零中点符与 `parity-contract` 门禁。
+
 ## 待用户 `/grill-me` 最终拍板的发布决策
 1. GitHub 仓库 `Viniper-Chu/vatra` 可见性：`Public`（推荐，支持免令牌更新检测）vs `Private`。
 2. 本机默认连接预设（`18080` Qwen4 / `18765` 数研桥）面向 GitHub 外部用户的初始呈现方式。

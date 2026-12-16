@@ -195,3 +195,10 @@ export function formatCleanToolPreview(opts: {
   }
   return cleaned;
 }
+
+export function parseCompactCommand(raw: string): { isCompact: boolean; focusHint?: string } {
+  const m = /^\s*\/compact(?:\s+([\s\S]*))?\s*$/iu.exec(raw);
+  if (!m) return { isCompact: false };
+  const hint = m[1]?.trim();
+  return hint ? { isCompact: true, focusHint: hint } : { isCompact: true };
+}

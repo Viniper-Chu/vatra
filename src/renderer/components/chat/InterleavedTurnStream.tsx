@@ -24,8 +24,8 @@ import {
 import { renderMarkdownHtml } from "../../lib/markdown";
 import { openContextMenu, type ContextMenuItem } from "../ContextMenu";
 import {
+  AsymmetricInfinityMark,
   ChevronIcon,
-  ClaudeSparkleClusterIcon,
   ClockMiniIcon,
   CloseIcon,
   CompassPlanIcon,
@@ -46,6 +46,7 @@ import {
   ToolShellFailIcon,
   ToolWebGlobeIcon,
 } from "../Icons";
+import { HoverScrollLabel } from "../HoverScrollLabel";
 import {
   formatDuration,
   PlanHandoffsBlock,
@@ -246,6 +247,7 @@ const ThoughtRow: React.FC<{
           onToggle(next);
         }}
       >
+        {live ? <AsymmetricInfinityMark size={14} active /> : null}
         <span className={live ? "v-shimmer-text" : undefined}>{label}</span>
         {phaseLabel || (showPhase && segment.modelLabel) ? (
           <span className="v-thought-tag">{[phaseLabel, segment.modelLabel].filter(Boolean).join(" ")}</span>
@@ -278,10 +280,10 @@ const TimelineNarration: React.FC<{ text: string; workspaceDir?: string | null }
 
 type TimelineIconKind = "thought" | "narration" | "read" | "search" | "edit" | "shell" | "web" | "plan" | "agents" | "error" | "other";
 
-function TimelineIcon({ kind }: { kind: TimelineIconKind }) {
+function TimelineIcon({ kind, live }: { kind: TimelineIconKind; live?: boolean }) {
   switch (kind) {
     case "thought":
-      return <ClockMiniIcon size={12} />;
+      return live ? <AsymmetricInfinityMark size={13} active /> : <ClockMiniIcon size={12} />;
     case "narration":
       return <span className="v-tl-dot" aria-hidden="true" />;
     case "read":
@@ -325,7 +327,7 @@ const TimelineItem: React.FC<{ kind: TimelineIconKind; live?: boolean; children:
 }) => (
   <div className="v-tl-item" data-kind={kind} data-live={live ? "true" : "false"}>
     <span className="v-tl-icon" aria-hidden="true">
-      <TimelineIcon kind={kind} />
+      <TimelineIcon kind={kind} live={live} />
     </span>
     <div className="v-tl-body">{children}</div>
   </div>
@@ -564,10 +566,10 @@ export const InterleavedTurnStream: React.FC<InterleavedTurnStreamProps> = ({
                   onFileAction(filePath, "preview", message.id);
                 }}
               >
-                {displayFile}
+                <HoverScrollLabel text={displayFile || ""} />
               </button>
             ) : (
-              <span className="v-trace-target-name">{displayFile}</span>
+              <HoverScrollLabel className="v-trace-target-name" text={displayFile || ""} />
             )}
             {tc.diffStat && (tc.diffStat.added > 0 || tc.diffStat.removed > 0) ? (
               <span className="v-trace-diff v-tabular">
@@ -635,12 +637,10 @@ export const InterleavedTurnStream: React.FC<InterleavedTurnStreamProps> = ({
                   onFileAction(filePath, "preview", message.id);
                 }}
               >
-                {displayFile}
+                <HoverScrollLabel text={displayFile || ""} />
               </button>
             ) : (
-              <span className="v-trace-target-name" title={shortenDisplayPath(filePath, workspaceDir)}>
-                {displayFile}
-              </span>
+              <HoverScrollLabel className="v-trace-target-name" text={displayFile || ""} title={shortenDisplayPath(filePath, workspaceDir)} />
             )}
             {tc.lineRange && !isRowError ? <span className="v-trace-range v-tabular">#{tc.lineRange}</span> : null}
             {isRowError ? (
@@ -666,10 +666,10 @@ export const InterleavedTurnStream: React.FC<InterleavedTurnStreamProps> = ({
                   onFileAction(filePath, "preview", message.id);
                 }}
               >
-                {displayFile || "工作区"}
+                <HoverScrollLabel text={displayFile || "工作区"} />
               </button>
             ) : (
-              <span className="v-trace-target-name">{displayFile || "工作区"}</span>
+              <HoverScrollLabel className="v-trace-target-name" text={displayFile || "工作区"} />
             )}
             <span className="v-trace-verb">中搜索</span>
             {q ? <code className="v-trace-query">{q.slice(0, 44)}</code> : null}
@@ -734,7 +734,7 @@ export const InterleavedTurnStream: React.FC<InterleavedTurnStreamProps> = ({
       }
       const cleanTarget =
         tc.target && !RAW_ACTION_TARGETS.has(tc.target.trim())
-          ? shortenDisplayPath(tc.target, workspaceDir).slice(0, 56)
+          ? shortenDisplayPath(tc.target, workspaceDir)
           : "";
       return (
         <>
@@ -749,10 +749,10 @@ export const InterleavedTurnStream: React.FC<InterleavedTurnStreamProps> = ({
                 onFileAction(tc.filePath!, "preview", message.id);
               }}
             >
-              {baseFileName(tc.filePath)}
+              <HoverScrollLabel text={baseFileName(tc.filePath)} />
             </button>
           ) : cleanTarget ? (
-            <span className="v-trace-target-name">{cleanTarget}</span>
+            <HoverScrollLabel className="v-trace-target-name" text={cleanTarget} />
           ) : null}
         </>
       );
@@ -1064,7 +1064,7 @@ export const InterleavedTurnStream: React.FC<InterleavedTurnStreamProps> = ({
           title={processOpen ? "收起实时过程" : "展开查看实时过程"}
           onClick={onToggleProcess}
         >
-          <ClaudeSparkleClusterIcon size={14} active />
+          <AsymmetricInfinityMark size={18} active />
           <span className="v-live-run-title v-shimmer-text">{runningHeaderTitle}</span>
           <LiveClockTicker startedAt={message.createdAt} />
           {diffTotals.added > 0 || diffTotals.removed > 0 ? (

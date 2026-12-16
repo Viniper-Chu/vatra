@@ -25,6 +25,7 @@ import {
   TrashDeleteIcon,
 } from "./Icons";
 import { openContextMenu, type ContextMenuItem } from "./ContextMenu";
+import { UserAvatar } from "./UserAvatar";
 import {
   groupSessionsByRecency,
   PROJECT_ICON_OPTIONS,
@@ -37,6 +38,7 @@ import {
 
 interface SidebarProps {
   width: number;
+  userAvatarDataUrl?: string | null;
   sessions: SessionSummary[];
   projects: ProjectSummary[];
   sortMode: SidebarSortMode;
@@ -90,6 +92,7 @@ interface ActiveDragVisual {
 
 export const Sidebar: React.FC<SidebarProps> = ({
   width,
+  userAvatarDataUrl,
   sessions,
   projects,
   sortMode,
@@ -1142,7 +1145,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
       <div className="v-sidebar-footer">
         <button type="button" className="v-ghost-btn v-sidebar-footer-btn" aria-label="设置" onClick={onOpenSettings}>
-          <span className="v-sidebar-avatar" aria-hidden="true">V</span>
+          <UserAvatar avatarDataUrl={userAvatarDataUrl} size={28} className="v-sidebar-avatar" />
           <span className="v-sidebar-footer-text">
             <span className="v-sidebar-footer-title">Vatra</span>
             <span className="v-sidebar-footer-sub">设置与模型连接</span>

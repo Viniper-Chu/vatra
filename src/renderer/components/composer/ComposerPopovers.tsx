@@ -6,6 +6,7 @@ import type {
   WorkflowMode,
   WorkspaceFileItem,
 } from "../../../shared/protocol";
+import { HoverScrollLabel } from "../HoverScrollLabel";
 import {
   AsymmetricInfinityMark,
   CheckIcon,
@@ -177,11 +178,9 @@ export const WorkspaceMentionPopover: React.FC<{
           applyMentionSelection(file.relativePath);
         }}
       >
-        <span style={{ display: "inline-flex", alignItems: "center", gap: 7, minWidth: 0 }}>
+        <span style={{ display: "inline-flex", alignItems: "center", gap: 7, minWidth: 0, width: "100%" }}>
           <FileTextIcon size={13} />
-          <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-            {file.relativePath}
-          </span>
+          <HoverScrollLabel text={file.relativePath} />
         </span>
       </button>
     ))
@@ -205,7 +204,7 @@ export const ComposerAttachmentsStrip: React.FC<{
         </span>
       )}
       <div className="v-attach-meta">
-        <span className="v-attach-name">{att.name}</span>
+        <HoverScrollLabel className="v-attach-name" text={att.name} />
         <span className="v-attach-sub v-tabular">
           {att.pageCount
             ? `${att.pageCount} 页`

@@ -261,6 +261,7 @@ export function migrateSchema(db: DatabaseSync, interruptedOnBoot: Array<{ sessi
   ensureColumn(db, "settings", "reply_font_family", "TEXT NOT NULL DEFAULT 'sans'");
   ensureColumn(db, "settings", "chat_width_mode", "TEXT NOT NULL DEFAULT 'narrow'");
   ensureColumn(db, "settings", "reduce_motion", "TEXT NOT NULL DEFAULT 'system'");
+  ensureColumn(db, "settings", "user_avatar_data_url", "TEXT");
   ensureColumn(db, "settings", "sidebar_width", "INTEGER NOT NULL DEFAULT 248");
   ensureColumn(db, "settings", "sidebar_sort_mode", "TEXT NOT NULL DEFAULT 'project'");
   ensureColumn(db, "settings", "new_session_draft", "TEXT NOT NULL DEFAULT ''");

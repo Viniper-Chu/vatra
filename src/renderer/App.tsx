@@ -48,7 +48,6 @@ import {
 } from "./lib/desktop-api";
 import {
   applyStreamEventToAllMessages,
-  resolveDomTheme,
   upsertArtifact,
   upsertBackgroundJob,
   upsertCheckpoint,
@@ -56,7 +55,10 @@ import {
 } from "./state/session-stream-reducer";
 import { useVatraChatActions } from "./state/use-vatra-chat-actions";
 import { useVatraDomainActions } from "./state/use-vatra-domain-actions";
-import { useVatraWorkspaceAndSettings } from "./state/use-vatra-workspace-and-settings";
+import {
+  useVatraDomAndGlobalShortcuts,
+  useVatraWorkspaceAndSettings,
+} from "./state/use-vatra-workspace-and-settings";
 
 export const App: React.FC = () => {
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_APP_SETTINGS);
@@ -106,8 +108,9 @@ export const App: React.FC = () => {
   const [diffDetail, setDiffDetail] = useState<CheckpointDetail | null>(null);
 
   const [workbenchOpen, setWorkbenchOpen] = useState(false);
-  const [workbenchTab, setWorkbenchTab] = useState<WorkbenchTab>("preview");
+  const [workbenchTab, setWorkbenchTab] = useState<WorkbenchTab>("plan");
   const [workbenchWidth, setWorkbenchWidth] = useState(430);
+  const userClosedProgressForRunRef = useRef(false);
   const [sidebarDragWidth, setSidebarDragWidth] = useState<number | null>(null);
   const effectiveSidebarWidth = sidebarDragWidth ?? (settings.sidebarWidth || 248);
   const [selectedArtifactId, setSelectedArtifactId] = useState<string | null>(null);
@@ -129,38 +132,6 @@ export const App: React.FC = () => {
     sessionId: null,
     text: "",
   });
-
-  // 同步 HTML 主题属性与阅读字号档位
-  useEffect(() => {
-    const apply = () => {
-      document.documentElement.setAttribute("data-resolved-theme", resolveDomTheme(settings.themeMode));
-    };
-    apply();
-    const mq = window.matchMedia?.("(prefers-color-scheme: dark)");
-    if (!mq || settings.themeMode !== "system") return;
-    const onChange = () => apply();
-    mq.addEventListener("change", onChange);
-    return () => mq.removeEventListener("change", onChange);
-  }, [settings.themeMode]);
-
-  useEffect(() => {
-    const el = document.documentElement;
-    el.setAttribute("data-font-scale", settings.fontScale ?? "default");
-    el.setAttribute("data-reply-font", settings.replyFontFamily ?? "sans");
-    el.setAttribute("data-chat-width", settings.chatWidthMode ?? "narrow");
-    el.setAttribute("data-reduce-motion", settings.reduceMotion ?? "system");
-  }, [settings.fontScale, settings.replyFontFamily, settings.chatWidthMode, settings.reduceMotion]);
-
-  useEffect(() => {
-    if (!workspaceMenuOpen) return;
-    const close = (e: MouseEvent) => {
-      if (workspaceMenuRef.current && !workspaceMenuRef.current.contains(e.target as Node)) {
-        setWorkspaceMenuOpen(false);
-      }
-    };
-    window.addEventListener("mousedown", close);
-    return () => window.removeEventListener("mousedown", close);
-  }, [workspaceMenuOpen]);
 
   // 初次加载
   useEffect(() => {
@@ -431,10 +402,29 @@ export const App: React.FC = () => {
               }
             : prev,
         );
+        if (
+          (event.workflowMode === "plan" || event.workflowMode === "goal") &&
+          window.innerWidth >= 960 &&
+          !userClosedProgressForRunRef.current
+        ) {
+          setWorkbenchTab("plan");
+          setWorkbenchOpen(true);
+        }
         return;
       }
 
+      if (
+        event.type === "steps.updated" &&
+        event.steps.length > 0 &&
+        window.innerWidth >= 960 &&
+        !userClosedProgressForRunRef.current
+      ) {
+        setWorkbenchTab("plan");
+        setWorkbenchOpen(true);
+      }
+
       if (event.type === "run.started") {
+        userClosedProgressForRunRef.current = false;
         setSessions((prev) =>
           prev.map((s) =>
             s.id === event.sessionId
@@ -577,31 +567,20 @@ export const App: React.FC = () => {
     [draftSelection, flushDraftImmediate, settings.defaultPermissionMode],
   );
 
-  // 全局快捷键：⌘N 新建对话，⌘K 命令面板与检索，⌘B 切换工作台，⌘, 打开设置，Esc 关闭弹窗
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
-        e.preventDefault();
-        setCommandPaletteOpen((o) => !o);
-      } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "n") {
-        e.preventDefault();
-        void handleNewSession(null);
-      } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "b") {
-        e.preventDefault();
-        setWorkbenchOpen((o) => !o);
-      } else if ((e.metaKey || e.ctrlKey) && e.key === ",") {
-        e.preventDefault();
-        setSettingsOpen((o) => !o);
-      } else if (e.key === "Escape") {
-        if (commandPaletteOpen) setCommandPaletteOpen(false);
-        else if (editingProject) setEditingProject(null);
-        else if (settingsOpen) setSettingsOpen(false);
-        else if (workspaceMenuOpen) setWorkspaceMenuOpen(false);
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [commandPaletteOpen, editingProject, handleNewSession, settingsOpen, workspaceMenuOpen]);
+  useVatraDomAndGlobalShortcuts({
+    settings,
+    workspaceMenuOpen,
+    workspaceMenuRef,
+    setWorkspaceMenuOpen,
+    commandPaletteOpen,
+    setCommandPaletteOpen,
+    editingProject,
+    setEditingProject,
+    settingsOpen,
+    setSettingsOpen,
+    setWorkbenchOpen,
+    handleNewSession,
+  });
 
   const handleSelectSession = async (sessionId: string) => {
     setMainSurface("chat");
@@ -731,39 +710,6 @@ export const App: React.FC = () => {
     initialUpdateCheckedRef,
   });
   const {
-    handleSearchWorkspaceFiles,
-    handleAddAttachments,
-    handleRemoveAttachment,
-    handleSend,
-    handleEnqueue,
-    handleSteer,
-    handleBlindVerify,
-    handleRemoveQueued,
-    handleClearQueue,
-    handleStop,
-    handleRegenerate,
-    handleEditAndResend,
-    handleSwitchBranch,
-    handleResumeInterrupted,
-  } = useVatraChatActions({
-    activeSession,
-    activeSessionId,
-    setActiveSession,
-    setSessions,
-    setSettings,
-    setAttachmentBusy,
-    setDraftAttachments,
-    draftText,
-    draftSelection,
-    draftPermissionMode,
-    draftWorkflowMode,
-    setDraftWorkflowMode,
-    draftTimerRef,
-    latestDraftRef,
-    handleDraftChange,
-  });
-
-  const {
     handleRespondApproval,
     handlePreviewCheckpoint,
     handleChangeWorkflowMode,
@@ -777,6 +723,8 @@ export const App: React.FC = () => {
     handleSaveCodeToWorkbench,
     handleResolveImagePreview,
     handleCompactSession,
+    compactStatus,
+    dismissCompactStatus,
     handleExportSessionMarkdown,
     handleExportSessionPdf,
     handleSearchSessions,
@@ -848,6 +796,40 @@ export const App: React.FC = () => {
     onSelectSession: handleSelectSession,
   });
 
+  const {
+    handleSearchWorkspaceFiles,
+    handleAddAttachments,
+    handleRemoveAttachment,
+    handleSend,
+    handleEnqueue,
+    handleSteer,
+    handleBlindVerify,
+    handleRemoveQueued,
+    handleClearQueue,
+    handleStop,
+    handleRegenerate,
+    handleEditAndResend,
+    handleSwitchBranch,
+    handleResumeInterrupted,
+  } = useVatraChatActions({
+    activeSession,
+    activeSessionId,
+    setActiveSession,
+    setSessions,
+    setSettings,
+    setAttachmentBusy,
+    setDraftAttachments,
+    draftText,
+    draftSelection,
+    draftPermissionMode,
+    draftWorkflowMode,
+    setDraftWorkflowMode,
+    draftTimerRef,
+    latestDraftRef,
+    handleDraftChange,
+    onCompactSession: handleCompactSession,
+  });
+
   const currentConnection =
     connections.find((c) => c.id === draftSelection.connectionId) ?? connections[0];
   const currentModel =
@@ -861,6 +843,10 @@ export const App: React.FC = () => {
       ),
     [activeSession?.allMessages, activeSession?.summary.activeLeafId],
   );
+  const latestTaskSteps = useMemo(
+    () => [...branchView.visibleMessages].reverse().find((m) => (m.taskSteps?.length ?? 0) > 0)?.taskSteps ?? [],
+    [branchView.visibleMessages],
+  );
 
   if (!ready) {
     return <div className="v-app" />;
@@ -871,6 +857,7 @@ export const App: React.FC = () => {
       {!settings.sidebarCollapsed ? (
         <Sidebar
           width={effectiveSidebarWidth}
+          userAvatarDataUrl={settings.userAvatarDataUrl}
           sessions={sessions}
           projects={projects}
           sortMode={settings.sidebarSortMode}
@@ -955,7 +942,9 @@ export const App: React.FC = () => {
           sandboxError={sandboxError}
           updateInfo={updateInfo}
           workbenchOpen={workbenchOpen}
+          workbenchTab={workbenchTab}
           workbenchBadgeCount={workbenchBadgeCount}
+          taskSteps={latestTaskSteps}
           onToggleSidebar={handleToggleSidebar}
           onNewSession={handleNewSession}
           onOpenWorkspaceMenu={handleOpenWorkspaceMenu}
@@ -966,7 +955,21 @@ export const App: React.FC = () => {
           onOpenUpdateModal={() => {
             setUpdateModalOpen(true);
           }}
-          onToggleWorkbench={() => setWorkbenchOpen((o) => !o)}
+          onOpenProgress={() => {
+            if (workbenchOpen && workbenchTab === "plan") {
+              if (activeSession?.summary.isRunning) userClosedProgressForRunRef.current = true;
+              setWorkbenchOpen(false);
+            } else {
+              setWorkbenchTab("plan");
+              setWorkbenchOpen(true);
+            }
+          }}
+          onToggleWorkbench={() => {
+            if (workbenchOpen && activeSession?.summary.isRunning) {
+              userClosedProgressForRunRef.current = true;
+            }
+            setWorkbenchOpen((o) => !o);
+          }}
         />
 
         {mainSurface === "chat" && effectiveGoalState ? (
@@ -1023,6 +1026,7 @@ export const App: React.FC = () => {
               checkpoints={activeSession?.checkpoints ?? []}
               artifacts={activeSession?.artifacts ?? []}
               workspaceDir={effectiveWorkspaceDir}
+              userAvatarDataUrl={settings.userAvatarDataUrl}
               contextSummary={activeSession?.contextSummary}
               pendingApproval={activeSession?.pendingApproval ?? null}
               pendingQuestion={activeSession?.pendingQuestion ?? null}
@@ -1089,6 +1093,8 @@ export const App: React.FC = () => {
               onRefreshStatus={handleRefreshStatus}
               onOpenSettings={(tab) => openSettingsAt(tab ?? "connections")}
               onCompactSession={handleCompactSession}
+              compactStatus={compactStatus}
+              onDismissCompactStatus={dismissCompactStatus}
               customSlashCommands={customCommands}
               onVoiceTranscribe={handleVoiceTranscribe}
               onOpenCommandPalette={() => setCommandPaletteOpen(true)}
@@ -1114,14 +1120,19 @@ export const App: React.FC = () => {
               .reverse()
               .find((m) => (m.planHandoffs?.length ?? 0) > 0)?.planHandoffs ?? []
           }
-          taskSteps={[...(activeSession?.messages ?? [])].reverse().find((m) => (m.taskSteps?.length ?? 0) > 0)?.taskSteps ?? []}
+          taskSteps={latestTaskSteps}
+          messages={branchView.visibleMessages}
+          goalState={effectiveGoalState}
           workspaceDir={effectiveWorkspaceDir}
           backgroundJobs={backgroundJobs}
           currentSessionId={activeSessionId}
           onResizeWidth={setWorkbenchWidth}
           onChangeTab={setWorkbenchTab}
           onSelectArtifact={setSelectedArtifactId}
-          onClose={() => setWorkbenchOpen(false)}
+          onClose={() => {
+            if (activeSession?.summary.isRunning) userClosedProgressForRunRef.current = true;
+            setWorkbenchOpen(false);
+          }}
           onSaveArtifact={handleSaveArtifact}
           onDeleteArtifact={handleDeleteArtifact}
           onPreviewCheckpoint={handlePreviewCheckpoint}

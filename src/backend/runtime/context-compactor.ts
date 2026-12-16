@@ -531,7 +531,7 @@ deps: { db: VatraDatabase; secrets: SecretStore; activeRuns: Map<string, ActiveR
   const apiKey = conn?.requiresApiKey ? (await deps.secrets.get(conn.id)) ?? undefined : undefined;
   const modelLimit = conn?.models.find((m) => m.id === detail.summary.modelId)?.contextTokens ?? 65536;
   const tailCapTokens = Math.floor(modelLimit * 0.45);
-  let keepTail = visible.length > 4 ? 4 : Math.max(0, visible.length - 1);
+  let keepTail = visible.length <= 2 ? 0 : visible.length > 4 ? 4 : Math.max(0, visible.length - 1);
   while (keepTail > 0) {
     const tailSlice = visible.slice(-keepTail);
     const tailTokens = tailSlice.reduce((sum, m) => sum + measureMessageEffectiveTokens(m), 0);

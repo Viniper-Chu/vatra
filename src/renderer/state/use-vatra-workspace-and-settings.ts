@@ -17,7 +17,7 @@ import type {
   ThemeMode,
 } from "../../shared/protocol";
 import { callRpc, pickProjectDirectory, setDesktopTheme } from "../lib/desktop-api";
-import { upsertCheckpoint } from "./session-stream-reducer";
+import { resolveDomTheme, upsertCheckpoint } from "./session-stream-reducer";
 
 export interface UseVatraWorkspaceAndSettingsParams {
   ready: boolean;
@@ -468,4 +468,102 @@ export function useVatraWorkspaceAndSettings({
     handleResolveSandbox,
     handleOpenWorkspaceMenu,
   };
+}
+
+export interface UseVatraDomAndGlobalShortcutsParams {
+  settings: AppSettings;
+  workspaceMenuOpen: boolean;
+  workspaceMenuRef: React.RefObject<HTMLDivElement | null>;
+  setWorkspaceMenuOpen: React.Dispatch<React.SetStateAction<boolean>>;
+  commandPaletteOpen: boolean;
+  setCommandPaletteOpen: React.Dispatch<React.SetStateAction<boolean>>;
+  editingProject: ProjectSummary | null;
+  setEditingProject: React.Dispatch<React.SetStateAction<ProjectSummary | null>>;
+  settingsOpen: boolean;
+  setSettingsOpen: React.Dispatch<React.SetStateAction<boolean>>;
+  setWorkbenchOpen: React.Dispatch<React.SetStateAction<boolean>>;
+  handleNewSession: (projectId?: string | null) => Promise<void>;
+}
+
+/** 同步 HTML 主题/阅读属性、工作区外点关闭与全局快捷键（⌘K/⌘N/⌘B/⌘,/Esc） */
+export function useVatraDomAndGlobalShortcuts({
+  settings,
+  workspaceMenuOpen,
+  workspaceMenuRef,
+  setWorkspaceMenuOpen,
+  commandPaletteOpen,
+  setCommandPaletteOpen,
+  editingProject,
+  setEditingProject,
+  settingsOpen,
+  setSettingsOpen,
+  setWorkbenchOpen,
+  handleNewSession,
+}: UseVatraDomAndGlobalShortcutsParams) {
+  useEffect(() => {
+    const apply = () => {
+      document.documentElement.setAttribute("data-resolved-theme", resolveDomTheme(settings.themeMode));
+    };
+    apply();
+    const mq = window.matchMedia?.("(prefers-color-scheme: dark)");
+    if (!mq || settings.themeMode !== "system") return;
+    const onChange = () => apply();
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, [settings.themeMode]);
+
+  useEffect(() => {
+    const el = document.documentElement;
+    el.setAttribute("data-font-scale", settings.fontScale ?? "default");
+    el.setAttribute("data-reply-font", settings.replyFontFamily ?? "sans");
+    el.setAttribute("data-chat-width", settings.chatWidthMode ?? "narrow");
+    el.setAttribute("data-reduce-motion", settings.reduceMotion ?? "system");
+  }, [settings.fontScale, settings.replyFontFamily, settings.chatWidthMode, settings.reduceMotion]);
+
+  useEffect(() => {
+    if (!workspaceMenuOpen) return;
+    const close = (e: MouseEvent) => {
+      if (workspaceMenuRef.current && !workspaceMenuRef.current.contains(e.target as Node)) {
+        setWorkspaceMenuOpen(false);
+      }
+    };
+    window.addEventListener("mousedown", close);
+    return () => window.removeEventListener("mousedown", close);
+  }, [workspaceMenuOpen, workspaceMenuRef, setWorkspaceMenuOpen]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setCommandPaletteOpen((o) => !o);
+      } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "n") {
+        e.preventDefault();
+        void handleNewSession(null);
+      } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "b") {
+        e.preventDefault();
+        setWorkbenchOpen((o) => !o);
+      } else if ((e.metaKey || e.ctrlKey) && e.key === ",") {
+        e.preventDefault();
+        setSettingsOpen((o) => !o);
+      } else if (e.key === "Escape") {
+        if (commandPaletteOpen) setCommandPaletteOpen(false);
+        else if (editingProject) setEditingProject(null);
+        else if (settingsOpen) setSettingsOpen(false);
+        else if (workspaceMenuOpen) setWorkspaceMenuOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [
+    commandPaletteOpen,
+    editingProject,
+    handleNewSession,
+    setCommandPaletteOpen,
+    setEditingProject,
+    setSettingsOpen,
+    setWorkbenchOpen,
+    settingsOpen,
+    workspaceMenuOpen,
+    setWorkspaceMenuOpen,
+  ]);
 }

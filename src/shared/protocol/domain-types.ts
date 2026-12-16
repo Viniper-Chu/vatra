@@ -5,7 +5,7 @@ import type {
   VendorPresetId,
 } from "../model-presets";
 
-export const VATRA_APP_VERSION = "0.0.8";
+export const VATRA_APP_VERSION = "0.0.9";
 
 export type ThemeMode = "light" | "dark" | "system";
 export type ChatFontScale = "compact" | "default" | "comfortable";
@@ -431,6 +431,16 @@ export function normalizeMotionPreference(value: unknown): MotionPreference {
   return value === "on" || value === "off" ? value : "system";
 }
 
+const SAFE_AVATAR_DATA_URL_RE = /^data:image\/(?:png|jpeg|jpg|webp|gif|svg\+xml);base64,[a-z0-9+/=\s]+$/iu;
+
+export function normalizeUserAvatarDataUrl(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  if (!trimmed || trimmed.length > 512_000) return null;
+  if (!SAFE_AVATAR_DATA_URL_RE.test(trimmed)) return null;
+  return trimmed;
+}
+
 export interface AppSettings {
   responseStyle: ResponseStyle;
   subagentAccess: "inherit" | "read_only";
@@ -439,6 +449,7 @@ export interface AppSettings {
   replyFontFamily: ReplyFontFamily;
   chatWidthMode: ChatWidthMode;
   reduceMotion: MotionPreference;
+  userAvatarDataUrl: string | null;
   sidebarCollapsed: boolean;
   sidebarWidth: number;
   sidebarSortMode: SidebarSortMode;
@@ -462,6 +473,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   replyFontFamily: "sans",
   chatWidthMode: "narrow",
   reduceMotion: "system",
+  userAvatarDataUrl: null,
   responseStyle: "default",
   subagentAccess: "inherit",
   sidebarCollapsed: false,

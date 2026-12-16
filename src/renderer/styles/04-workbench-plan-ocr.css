@@ -1233,10 +1233,9 @@ html[data-resolved-theme="dark"] .v-steps-row[data-status="done"] .v-steps-icon 
   font-size: 12px;
   color: var(--text-secondary);
 }
-.v-deliverable-name span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.v-deliverable-name > span {
+  min-width: 0;
+  flex: 1 1 auto;
 }
 .v-deliverable-btns {
   display: inline-flex;
@@ -1276,12 +1275,14 @@ html[data-resolved-theme="dark"] .v-steps-row[data-status="done"] .v-steps-icon 
   font-weight: 500;
   color: var(--text-primary);
   white-space: nowrap;
+  max-width: 58%;
+  flex: 0 1 auto;
 }
 .v-deliverable-file-sub {
   font-size: 11.5px;
   color: var(--text-muted);
+  flex: 1 1 80px;
   overflow: hidden;
-  text-overflow: ellipsis;
   white-space: nowrap;
 }
 

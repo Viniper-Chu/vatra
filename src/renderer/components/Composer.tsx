@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import {
   type ModelDescriptor,
 } from "../../shared/model-presets";
+import { parseCompactCommand } from "../../shared/path-utils";
 import {
   type ChatAttachment,
   type ChatMessage,
@@ -35,6 +36,7 @@ import { useVoiceInput } from "./composer/useVoiceInput";
 import { ContextTelemetry } from "./ContextTelemetry";
 import { FullAccessConfirmModal } from "./FullAccessConfirmModal";
 import {
+  AsymmetricInfinityMark,
   CheckIcon,
   CloseIcon,
   CompassPlanIcon,
@@ -84,7 +86,9 @@ interface ComposerProps {
   onStop: () => Promise<void>;
   onRefreshStatus: (connectionId: string) => Promise<void>;
   onOpenSettings: (tab?: SettingsTab) => void;
-  onCompactSession?: () => Promise<void>;
+  onCompactSession?: (focusHint?: string) => Promise<void>;
+  compactStatus?: { busy: boolean; text: string; isError?: boolean } | null;
+  onDismissCompactStatus?: () => void;
   customSlashCommands?: CustomSlashCommandItem[];
   onVoiceTranscribe?: (wavBase64: string) => Promise<VoiceTranscribeResult>;
   onOpenCommandPalette?: () => void;
@@ -128,6 +132,8 @@ export const Composer: React.FC<ComposerProps> = ({
   onRefreshStatus,
   onOpenSettings,
   onCompactSession,
+  compactStatus = null,
+  onDismissCompactStatus,
   customSlashCommands = [],
   onVoiceTranscribe,
   onOpenCommandPalette,
@@ -277,12 +283,21 @@ export const Composer: React.FC<ComposerProps> = ({
       window.requestAnimationFrame(() => textareaRef.current?.focus());
       return;
     }
+    if (item.kind === "action" && item.action === "compact") {
+      const nextDraft = "/compact ";
+      onDraftChange(nextDraft);
+      window.requestAnimationFrame(() => {
+        const el = textareaRef.current;
+        if (!el) return;
+        el.focus();
+        el.setSelectionRange(nextDraft.length, nextDraft.length);
+      });
+      return;
+    }
     if (item.kind === "mode") {
       onChangeWorkflowMode(item.mode);
     } else if (item.action === "memory") {
       onOpenSettings("memory");
-    } else if (item.action === "compact") {
-      void onCompactSession?.();
     }
     if (/^\s*\/[a-z0-9\u4e00-\u9fff_-]*$/iu.test(draftText)) {
       onDraftChange("");
@@ -351,6 +366,10 @@ export const Composer: React.FC<ComposerProps> = ({
   const submitEnqueue = async () => {
     const trimmed = draftText.trim();
     if (!trimmed) return;
+    if (parseCompactCommand(trimmed).isCompact) {
+      await submitSend();
+      return;
+    }
     onDraftChange("");
     setMentionMatch(null);
     try {
@@ -363,6 +382,10 @@ export const Composer: React.FC<ComposerProps> = ({
   const submitSteer = async () => {
     const trimmed = draftText.trim();
     if (!trimmed && attachments.length === 0) return;
+    if (parseCompactCommand(trimmed).isCompact) {
+      await submitSend();
+      return;
+    }
     const activeQuote = quotedText ?? undefined;
     const steerAttachments = [...attachments];
     onDraftChange("");
@@ -501,6 +524,26 @@ export const Composer: React.FC<ComposerProps> = ({
           </div>
         ) : null}
 
+        {compactStatus ? (
+          <div className="v-compact-status-strip" data-error={compactStatus.isError ? "true" : "false"} role="status" aria-live="polite">
+            <span style={{ display: "inline-flex", alignItems: "center", gap: 7, minWidth: 0 }}>
+              {compactStatus.busy ? <AsymmetricInfinityMark size={14} active /> : null}
+              <span>{compactStatus.text}</span>
+            </span>
+            {!compactStatus.busy && onDismissCompactStatus ? (
+              <button
+                type="button"
+                className="v-ghost-btn v-icon-btn"
+                style={{ width: 20, height: 20 }}
+                aria-label="关闭压缩提示"
+                onClick={onDismissCompactStatus}
+              >
+                <CloseIcon size={11} />
+              </button>
+            ) : null}
+          </div>
+        ) : null}
+
         {voiceError ? (
           <div className="v-local-status-tip">
             <span>{voiceError}</span>
@@ -578,6 +621,11 @@ export const Composer: React.FC<ComposerProps> = ({
                 return;
               }
               if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey && !e.metaKey && !e.ctrlKey)) {
+                if (e.key === "Enter" && draftText.trim().toLowerCase() === "/compact") {
+                  e.preventDefault();
+                  void submitSend();
+                  return;
+                }
                 e.preventDefault();
                 applySlashCommand(filteredSlashCommands[slashIndex] ?? filteredSlashCommands[0]);
                 return;
@@ -612,15 +660,16 @@ export const Composer: React.FC<ComposerProps> = ({
               }
             }
 
+            const isCompactDraft = parseCompactCommand(draftText).isCompact;
             if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
               e.preventDefault();
               if (!draftText.trim() && attachments.length === 0) return;
-              if (isRunning) void submitSteer();
+              if (isRunning && !isCompactDraft) void submitSteer();
               else void submitSend();
             } else if (e.key === "Enter" && !e.shiftKey) {
               e.preventDefault();
               if (!draftText.trim() && attachments.length === 0) return;
-              if (isRunning) void submitEnqueue();
+              if (isRunning && !isCompactDraft) void submitEnqueue();
               else void submitSend();
             }
           }}
@@ -766,6 +815,29 @@ export const Composer: React.FC<ComposerProps> = ({
                       </button>
                     );
                   })}
+
+                  <div className="v-popover-divider" />
+                  <button
+                    type="button"
+                    className="v-popover-item"
+                    onClick={() => {
+                      setPlusMenuOpen(false);
+                      const nextDraft = "/compact ";
+                      onDraftChange(nextDraft);
+                      window.requestAnimationFrame(() => {
+                        const el = textareaRef.current;
+                        if (!el) return;
+                        el.focus();
+                        el.setSelectionRange(nextDraft.length, nextDraft.length);
+                      });
+                    }}
+                  >
+                    <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+                      <CompassPlanIcon size={14} />
+                      <span>压缩上下文整理记忆</span>
+                    </span>
+                    <span className="v-plus-hotkey">/compact</span>
+                  </button>
                 </div>
               ) : null}
             </div>

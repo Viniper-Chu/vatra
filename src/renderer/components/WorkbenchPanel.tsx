@@ -2,11 +2,13 @@ import React, { useEffect, useMemo, useState } from "react";
 import type {
   ArtifactKind,
   BackgroundJobItem,
+  ChatMessage,
   CheckpointDetail,
   GitWorkspaceStatus,
   OcrRepairTargetWriteback,
   PlanHandoffRecord,
   SandboxStatusDetail,
+  SessionGoalState,
   TaskStepItem,
   WorkbenchArtifact,
   WorkbenchArtifactMeta,
@@ -28,8 +30,10 @@ import {
   UndoIcon,
 } from "./Icons";
 import { openContextMenu, type ContextMenuItem } from "./ContextMenu";
+import { HoverScrollLabel } from "./HoverScrollLabel";
 import { WorkbenchCanvasPane } from "./workbench/WorkbenchCanvasPane";
-import { WorkbenchDiffPane, WorkbenchJobsPane, WorkbenchPlanPane } from "./workbench/WorkbenchDiffAndJobsPanes";
+import { WorkbenchDiffPane, WorkbenchJobsPane } from "./workbench/WorkbenchDiffAndJobsPanes";
+import { WorkbenchProgressPane } from "./workbench/WorkbenchProgressPane";
 
 const TYPOGRAPHY_RULE_LABELS: Record<string, string> = {
   upright_log_operator: "直立对数算子",
@@ -62,6 +66,8 @@ interface WorkbenchPanelProps {
   sandboxInfo: SandboxStatusDetail | null;
   planHandoffs: PlanHandoffRecord[];
   taskSteps?: TaskStepItem[];
+  messages?: ChatMessage[];
+  goalState?: SessionGoalState | null;
   workspaceDir?: string | null;
   backgroundJobs?: BackgroundJobItem[];
   currentSessionId?: string | null;
@@ -82,7 +88,7 @@ interface WorkbenchPanelProps {
   onApprovePlan: (artifactId: string, note?: string) => Promise<void>;
   onRefreshJobs?: () => Promise<void>;
   onKillJob?: (jobId: string) => Promise<void>;
-  onFileAction?: (filePath: string, action: "open" | "reveal") => Promise<void>;
+  onFileAction?: (filePath: string, action: "preview" | "open" | "reveal") => Promise<void>;
   onNormalizeOcr?: (
     text: string,
     mode?: "text" | "formula" | "table",
@@ -123,6 +129,8 @@ export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
   sandboxInfo,
   planHandoffs,
   taskSteps = [],
+  messages = [],
+  goalState = null,
   workspaceDir = null,
   backgroundJobs = [],
   currentSessionId = null,
@@ -409,7 +417,7 @@ export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
                       onClick={() => onSelectArtifact(art.id)}
                       onContextMenu={(e) => openArtifactContextMenu(e, art)}
                     >
-                      {art.title}
+                      <HoverScrollLabel text={art.title} />
                     </button>
                   ))}
                 </div>
@@ -419,7 +427,7 @@ export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
                 <>
                   <div className="v-workbench-toolbar">
                     <div className="v-workbench-art-title" title={activePreview.title}>
-                      <span className="v-workbench-art-title-text">{activePreview.title}</span>
+                      <HoverScrollLabel className="v-workbench-art-title-text" text={activePreview.title} />
                     </div>
                     <div style={{ display: "flex", alignItems: "center", gap: 4, flexShrink: 0 }}>
                       <div className="v-segmented" style={{ padding: 2 }}>
@@ -865,19 +873,26 @@ export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
             onRestoreCheckpoint={onRestoreCheckpoint}
           />
         ) : activeTab === "plan" ? (
-          <WorkbenchPlanPane
+          <WorkbenchProgressPane
             isRunning={isRunning}
+            messages={messages}
+            checkpoints={checkpoints}
+            artifacts={artifacts}
+            goalState={goalState}
             planArtifacts={planArtifacts}
             activePlan={activePlan}
             planHandoffs={planHandoffs}
             taskSteps={taskSteps}
             workspaceDir={workspaceDir}
-            artifactsCount={artifacts.length}
-            checkpointsCount={checkpoints.length}
             onJumpTab={onChangeTab}
             onRevealWorkspace={
               workspaceDir && onFileAction
                 ? () => void onFileAction(workspaceDir, "reveal")
+                : undefined
+            }
+            onPreviewFile={
+              onFileAction
+                ? (fp) => void onFileAction(fp, "preview")
                 : undefined
             }
             onSelectArtifact={onSelectArtifact}

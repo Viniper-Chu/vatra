@@ -1176,3 +1176,20 @@ html[data-resolved-theme="dark"] .v-update-brand-core {
 .v-perm-option-check[data-danger="true"] {
   color: var(--danger);
 }
+
+.v-compact-status-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 10px;
+  margin-bottom: 5px;
+  border-radius: 10px;
+  background: var(--accent-soft);
+  color: var(--text-primary);
+  font-size: 12px;
+}
+.v-compact-status-strip[data-error="true"] {
+  background: var(--danger-soft);
+  color: var(--danger);
+}

@@ -35,6 +35,11 @@ import { FullAccessConfirmModal } from "./FullAccessConfirmModal";
 import { ConnectionEditorPane } from "./settings/ConnectionEditorPane";
 import { MemorySettingsPane, UsageSettingsPane } from "./settings/MemoryAndUsagePanes";
 import {
+  AVATAR_PRESETS,
+  resizeImageFileToAvatarDataUrl,
+  UserAvatar,
+} from "./UserAvatar";
+import {
   ArrowRightMiniIcon,
   ArrowUpCircleIcon,
   ChartBarIcon,
@@ -143,7 +148,7 @@ const NAV_TABS: Array<{
   keywords: string;
   icon: React.ReactNode;
 }> = [
-  { id: "general", label: "通用", group: "core", keywords: "回答 风格 语气 权限 默认模式 更新 版本 检查", icon: <SlidersIcon size={14} /> },
+  { id: "general", label: "通用", group: "core", keywords: "头像 avatar 个人 形象 照片 图标 回答 风格 语气 权限 默认模式 更新 版本 检查", icon: <SlidersIcon size={14} /> },
   { id: "appearance", label: "外观", group: "core", keywords: "主题 浅色 深色 跟随系统 回复字体 衬线 对话记录宽度 宽屏 窄版 缩放 字号 辅助功能 动效 动画", icon: <PaletteAppearanceIcon size={14} /> },
   { id: "memory", label: "记忆", group: "core", keywords: "记忆 memory agent 规则 长期 上下文 档案", icon: <MemoryBrainIcon size={14} /> },
   { id: "combos", label: "规划与执行", group: "workspace", keywords: "双模 组合 子智能体 权限 规划 执行", icon: <SplitModelIcon size={14} /> },
@@ -283,6 +288,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [comboNotice, setComboNotice] = useState<string | null>(null);
   const [comboConfirmDelete, setComboConfirmDelete] = useState(false);
   const [confirmingFullAccess, setConfirmingFullAccess] = useState(false);
+  const [avatarBusy, setAvatarBusy] = useState(false);
+  const [avatarError, setAvatarError] = useState<string | null>(null);
+  const avatarInputRef = useRef<HTMLInputElement>(null);
 
   const loadCombo = useCallback(
     (combo: ModelCombo) => {
@@ -321,6 +329,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     if (!open) return;
     setActiveTab(initialTab);
     setSettingsQuery("");
+    setAvatarError(null);
     if (comboSelectedId !== "new") {
       const matchedCombo = modelCombos.find((c) => c.id === comboSelectedId) ?? modelCombos[0];
       if (matchedCombo) loadCombo(matchedCombo);
@@ -452,6 +461,88 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </header>
             {activeTab === "general" ? (
               <>
+                <section className="v-settings-section">
+                  <h3 className="v-settings-section-title">个人形象</h3>
+                  <div className="v-grouped-panel">
+                    <div className="v-grouped-row">
+                      <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+                        <UserAvatar avatarDataUrl={settings.userAvatarDataUrl} size={44} />
+                        <div>
+                          <div className="v-row-title">个人头像</div>
+                          <div className="v-row-desc">
+                            支持上传本地图片或选择预设徽章，将显示于侧栏与你的提问气泡旁
+                          </div>
+                          {avatarError ? (
+                            <div style={{ fontSize: 12, color: "var(--danger)", marginTop: 3 }}>{avatarError}</div>
+                          ) : null}
+                        </div>
+                      </div>
+                      <div className="v-avatar-controls">
+                        <input
+                          ref={avatarInputRef}
+                          type="file"
+                          accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml"
+                          style={{ display: "none" }}
+                          onChange={async (e) => {
+                            const file = e.target.files?.[0];
+                            e.target.value = "";
+                            if (!file) return;
+                            setAvatarBusy(true);
+                            setAvatarError(null);
+                            try {
+                              const dataUrl = await resizeImageFileToAvatarDataUrl(file);
+                              await onUpdateSettings({ userAvatarDataUrl: dataUrl });
+                            } catch (err) {
+                              setAvatarError(err instanceof Error ? err.message : "上传头像失败");
+                            } finally {
+                              setAvatarBusy(false);
+                            }
+                          }}
+                        />
+                        <div className="v-avatar-presets" role="group" aria-label="预设头像">
+                          {AVATAR_PRESETS.map((preset) => (
+                            <button
+                              key={preset.id}
+                              type="button"
+                              className="v-avatar-preset-btn"
+                              title={preset.label}
+                              aria-label={preset.label}
+                              data-active={settings.userAvatarDataUrl === preset.dataUrl ? "true" : "false"}
+                              onClick={() => {
+                                setAvatarError(null);
+                                void onUpdateSettings({ userAvatarDataUrl: preset.dataUrl });
+                              }}
+                            >
+                              <UserAvatar avatarDataUrl={preset.dataUrl} size={24} />
+                            </button>
+                          ))}
+                        </div>
+                        <button
+                          type="button"
+                          className="v-calm-btn"
+                          disabled={avatarBusy}
+                          onClick={() => avatarInputRef.current?.click()}
+                        >
+                          {avatarBusy ? "处理中…" : "上传图片…"}
+                        </button>
+                        {settings.userAvatarDataUrl ? (
+                          <button
+                            type="button"
+                            className="v-ghost-btn"
+                            style={{ padding: "5px 9px", fontSize: 12 }}
+                            onClick={() => {
+                              setAvatarError(null);
+                              void onUpdateSettings({ userAvatarDataUrl: null });
+                            }}
+                          >
+                            恢复默认
+                          </button>
+                        ) : null}
+                      </div>
+                    </div>
+                  </div>
+                </section>
+
                 <section className="v-settings-section">
                   <h3 className="v-settings-section-title">回答</h3>
                   <div className="v-grouped-panel">

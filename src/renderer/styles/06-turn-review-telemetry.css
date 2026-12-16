@@ -1118,3 +1118,202 @@ html[data-resolved-theme="dark"] .v-udiff-row[data-kind="del"] {
 .v-turn-process[data-solo="true"] {
   margin-bottom: 4px;
 }
+
+/* Codex 式文件名：非悬浮右缘轻柔裁剪，绝不显示 "..."；悬浮时平滑横向滚动 */
+.v-hover-scroll {
+  display: inline-block;
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: clip !important;
+  vertical-align: bottom;
+}
+.v-hover-scroll[data-overflow="true"] {
+  mask-image: linear-gradient(90deg, #000 calc(100% - 16px), transparent 100%);
+  -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 16px), transparent 100%);
+}
+.v-hover-scroll-track {
+  display: inline-block;
+  white-space: nowrap;
+  overflow: visible !important;
+  text-overflow: clip !important;
+  transform: translateX(0);
+  transition: transform 0.32s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.v-hover-scroll[data-overflow="true"]:hover,
+:is(
+  .v-trace-file-btn, .v-trace-row-head, .v-edit-trace-row,
+  .v-deliverable-file-card, .v-deliverable-img-card, .v-artifact-card,
+  .v-turn-change-row, .v-attach-chip, .v-msg-attach-chip,
+  .v-wb-used-row, .v-wb-file-row, .v-mention-item,
+  .v-workspace-pill, .v-workbench-chip
+):hover .v-hover-scroll[data-overflow="true"] {
+  mask-image: none;
+  -webkit-mask-image: none;
+}
+.v-hover-scroll[data-overflow="true"]:hover .v-hover-scroll-track,
+:is(
+  .v-trace-file-btn, .v-trace-row-head, .v-edit-trace-row,
+  .v-deliverable-file-card, .v-deliverable-img-card, .v-artifact-card,
+  .v-turn-change-row, .v-attach-chip, .v-msg-attach-chip,
+  .v-wb-used-row, .v-wb-file-row, .v-mention-item,
+  .v-workspace-pill, .v-workbench-chip
+):hover .v-hover-scroll[data-overflow="true"] .v-hover-scroll-track {
+  transform: translateX(var(--v-scroll-dist));
+  transition: transform var(--v-scroll-dur, 1.8s) linear 0.14s;
+}
+.v-trace-file-btn {
+  display: inline-flex;
+  align-items: center;
+  max-width: min(360px, 68%);
+  min-width: 0;
+}
+.v-trace-target-name {
+  display: inline-flex;
+  align-items: center;
+  max-width: min(320px, 65%);
+  min-width: 0;
+  vertical-align: middle;
+}
+
+/* 顶栏直达「进度」入口与 Antigravity+Claude 融合工作台进度样式 */
+.v-topbar-progress-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 9px;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+.v-topbar-progress-btn[data-active="true"] {
+  background: var(--bg-active);
+  color: var(--text-primary);
+}
+.v-topbar-prog-count {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+.v-wb-live-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--claude-coral);
+  box-shadow: 0 0 0 2.5px rgba(201, 100, 66, 0.24);
+  flex-shrink: 0;
+}
+.v-wb-progress-head-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+.v-wb-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 500;
+  background: var(--bg-segment);
+  color: var(--text-secondary);
+}
+.v-wb-status-pill[data-tone="running"] {
+  background: rgba(201, 100, 66, 0.14);
+  color: var(--claude-coral);
+}
+.v-wb-status-pill[data-tone="done"] {
+  background: var(--success-soft);
+  color: var(--success);
+}
+.v-wb-progress-track {
+  width: 100%;
+  height: 2.5px;
+  border-radius: 999px;
+  background: var(--border-hairline);
+  overflow: hidden;
+}
+.v-wb-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--claude-coral);
+  transition: width 260ms var(--ease-out-quart);
+}
+.v-wb-progress-fill[data-done="true"] {
+  background: var(--success);
+}
+.v-wb-progress-note-btn {
+  appearance: none;
+  border: none;
+  background: transparent;
+  padding: 0;
+  text-align: left;
+  font-size: 11.5px;
+  color: var(--text-muted);
+  line-height: 1.4;
+  cursor: pointer;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.v-wb-progress-note-btn[data-expanded="true"] {
+  display: block;
+  -webkit-line-clamp: unset;
+}
+.v-wb-file-row {
+  width: 100%;
+  border: none;
+  background: transparent;
+  padding: 5px 8px;
+  margin: 0 -8px;
+  border-radius: 8px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12.5px;
+  color: var(--text-primary);
+  cursor: pointer;
+  text-align: left;
+  transition: background-color 120ms ease;
+}
+.v-wb-file-row:hover {
+  background: var(--bg-hover);
+}
+.v-wb-file-action {
+  font-size: 10.5px;
+  font-weight: 500;
+  padding: 1px 5px;
+  border-radius: 5px;
+  flex-shrink: 0;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.v-wb-file-action[data-action="created"] {
+  background: var(--success-soft);
+  color: var(--success);
+}
+.v-wb-file-action[data-action="deleted"] {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+.v-wb-file-name {
+  flex: 1;
+  min-width: 0;
+}
+.v-wb-file-stats {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  flex-shrink: 0;
+}
+.v-wb-expand-btn {
+  align-self: flex-start;
+  padding: 3px 8px;
+  font-size: 11.5px;
+  color: var(--link-blue);
+}
