@@ -239,7 +239,14 @@ export function normalizeMathTypography(
   });
 
   if (mode !== "formula") {
-    const rawLines = rebuilt.split(/\r?\n/u);
+    // 保护行内数学/代码/链接后再执行文本行标点与子问编号规整
+    const savedTokens: string[] = [];
+    const maskedRebuilt = rebuilt.replace(TOKEN_RE, (full) => {
+      const idx = savedTokens.length;
+      savedTokens.push(full);
+      return `\u0000TK${idx}\u0000`;
+    });
+    const rawLines = maskedRebuilt.split(/\r?\n/u);
     let inCode = false;
     const processedLines = rawLines.map((line) => {
       if (line.trim().startsWith("```")) {
@@ -270,21 +277,36 @@ export function normalizeMathTypography(
           return `${lead}（${token}）`;
         });
       }
+      if (mode === "text" && !cur.trim().startsWith("#")) {
+        cur = cur.replace(
+          /([，,。.；;：:\s]|^)\(\s*(\d{1,2}|i{1,3}|iv)\s*\)(?=\s*(?:[\u4e00-\u9fffA-Za-z]|\u0000TK\d+\u0000))/gu,
+          (_m, lead: string, token: string) => {
+            bump(counts, "subquestion_parens_unified");
+            return `${lead}（${token}）`;
+          },
+        );
+      }
       cur = cur.replace(UNDERSCORE_RUN_RE, () => {
         bump(counts, "blank_underline_unified");
         return "____";
       });
-      if (mode === "text" && cur.trim() && !cur.trim().startsWith("#") && cur.trim().endsWith("。")) {
-        const nextEnd = cur.replace(/。\s*$/u, ".");
-        if (nextEnd !== cur) {
+      if (mode === "text" && cur.trim() && !cur.trim().startsWith("#") && !REF_DATA_LINE_RE.test(cur)) {
+        cur = cur.replace(/。([ \t]*)(?=[A-Za-z0-9\u0000])/gu, () => {
           bump(counts, "prose_solid_period");
-          cur = nextEnd;
-        }
+          return ". ";
+        });
+        cur = cur.replace(/。/gu, () => {
+          bump(counts, "prose_solid_period");
+          return ".";
+        });
       }
       return cur;
     });
 
-    const afterChoice = normalizeChoiceLines(processedLines, counts);
+    const unmaskedLines = processedLines.map((line) =>
+      line.replace(/\u0000TK(\d+)\u0000/gu, (_m, idx) => savedTokens[Number(idx)] ?? ""),
+    );
+    const afterChoice = normalizeChoiceLines(unmaskedLines, counts);
     rebuilt = afterChoice.join("\n");
   }
 

@@ -49,6 +49,13 @@ export function validateExamSections(sections: MathHandoutSectionInput[], standa
       if (!question.teacherFigurePath && !question.figurePath && /示意图如下|如下图|见下图|如图所示/u.test(question.analysis)) {
         issues.push(label + "解析引用了缺失的图形，请补充解析图或修正引用。");
       }
+      const subNums = [...new Set([...question.stem.matchAll(/[（(]\s*(\d+)\s*[）)]/gu)].map(m => m[1]!))];
+      if (subNums.includes("1") && subNums.includes("2")) {
+        const missingAns = subNums.filter(n => !new RegExp(`[（(]\\s*${n}\\s*[）)]`, "u").test(question.answer));
+        if (missingAns.length > 0) {
+          issues.push(`${label}缺少第（${missingAns.join("）（")}）问答案，请逐问给出完整结论。`);
+        }
+      }
       if (!expected) continue;
       if (question.type !== expected[0] || question.score !== expected[1][pos]) issues.push(label + "题型或分值不符。");
       const stem = [question.stem, ...(Array.isArray(question.options) ? question.options : []), question.figurePath].join("|").replace(/\s/g, "");
@@ -67,4 +74,23 @@ export function validateExamSections(sections: MathHandoutSectionInput[], standa
   }
   if (standard && number !== 19) issues.push("共 " + number + " 题，目标为 19 题、150 分。");
   return issues;
+}
+
+export function collectExamWarnings(sections: MathHandoutSectionInput[], standard: boolean): string[] {
+  const warnings: string[] = [];
+  if (standard && sections[0]?.questions?.length === 8) {
+    const counts: Record<string, number> = { A: 0, B: 0, C: 0, D: 0 };
+    for (const q of sections[0].questions) {
+      const letter = String(q.answer ?? "").replace(/[\s$、,，.。]/gu, "").toUpperCase();
+      if (letter in counts) counts[letter]++;
+    }
+    const entries = Object.entries(counts);
+    const hasZero = entries.some(([, c]) => c === 0);
+    const hasOveruse = entries.some(([, c]) => c >= 5);
+    if (hasZero || hasOveruse) {
+      const summary = entries.map(([k, c]) => `${k}:${c}`).join(" ");
+      warnings.push(`单选题选项分布失衡（${summary}），正式试卷应均衡分配 A/B/C/D。`);
+    }
+  }
+  return warnings;
 }

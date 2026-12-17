@@ -32,8 +32,8 @@ after(() => {
   rmSync(tmpRoot, { recursive: true, force: true });
 });
 
-test("1. VATRA_APP_VERSION 与 v0.0.9 默认外观偏好设置", () => {
-  assert.equal(VATRA_APP_VERSION, "0.0.9");
+test("1. VATRA_APP_VERSION 与 v0.0.10 默认外观偏好设置", () => {
+  assert.equal(VATRA_APP_VERSION, "0.0.10");
   assert.equal(DEFAULT_APP_SETTINGS.replyFontFamily, "sans");
   assert.equal(DEFAULT_APP_SETTINGS.chatWidthMode, "narrow");
   assert.equal(DEFAULT_APP_SETTINGS.reduceMotion, "system");

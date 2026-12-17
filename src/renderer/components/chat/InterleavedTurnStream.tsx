@@ -26,9 +26,7 @@ import { openContextMenu, type ContextMenuItem } from "../ContextMenu";
 import {
   AsymmetricInfinityMark,
   ChevronIcon,
-  ClockMiniIcon,
   CloseIcon,
-  CompassPlanIcon,
   CopyIcon,
   ExternalOpenIcon,
   FolderOpenIcon,
@@ -280,33 +278,6 @@ const TimelineNarration: React.FC<{ text: string; workspaceDir?: string | null }
 
 type TimelineIconKind = "thought" | "narration" | "read" | "search" | "edit" | "shell" | "web" | "plan" | "agents" | "error" | "other";
 
-function TimelineIcon({ kind, live }: { kind: TimelineIconKind; live?: boolean }) {
-  switch (kind) {
-    case "thought":
-      return live ? <AsymmetricInfinityMark size={13} active /> : <ClockMiniIcon size={12} />;
-    case "narration":
-      return <span className="v-tl-dot" aria-hidden="true" />;
-    case "read":
-      return <ToolReadEyeIcon size={12} />;
-    case "search":
-      return <ToolSearchRadarIcon size={12} />;
-    case "edit":
-      return <ToolEditDiffIcon size={12} />;
-    case "shell":
-      return <ToolShellBoxIcon size={12} />;
-    case "error":
-      return <ToolShellFailIcon size={12} />;
-    case "web":
-      return <ToolWebGlobeIcon size={12} />;
-    case "plan":
-      return <CompassPlanIcon size={12} />;
-    case "agents":
-      return <SplitModelIcon size={12} />;
-    default:
-      return <ToolMcpCubeIcon size={12} />;
-  }
-}
-
 function iconKindForTools(items: ToolCallRecord[]): TimelineIconKind {
   const visible = items.filter((tc) => !HIDDEN_ORCHESTRATION_TOOLS.has(tc.name));
   if (visible.some((tc) => tc.status === "error" || tc.isError) && visible.every((tc) => tc.status !== "running")) {
@@ -326,9 +297,6 @@ const TimelineItem: React.FC<{ kind: TimelineIconKind; live?: boolean; children:
   children,
 }) => (
   <div className="v-tl-item" data-kind={kind} data-live={live ? "true" : "false"}>
-    <span className="v-tl-icon" aria-hidden="true">
-      <TimelineIcon kind={kind} live={live} />
-    </span>
     <div className="v-tl-body">{children}</div>
   </div>
 );
@@ -483,7 +451,12 @@ export const InterleavedTurnStream: React.FC<InterleavedTurnStreamProps> = ({
 
     if (isShell) {
       const rawCmd = extractShellCommand(tc);
-      const displayCmd = shortenDisplayPath(rawCmd, workspaceDir);
+      const firstLine =
+        rawCmd
+          .split(/\r?\n/u)
+          .map((line) => line.trim())
+          .find((line) => line && !line.startsWith("#!")) ?? rawCmd;
+      const displayCmd = shortenDisplayPath(firstLine, workspaceDir);
       const failed = tc.status === "error" || Boolean(tc.isError);
       const running = tc.status === "running";
       const expanded = expandedToolIds[tc.id] ?? false;
@@ -924,7 +897,12 @@ export const InterleavedTurnStream: React.FC<InterleavedTurnStreamProps> = ({
           aria-expanded={open}
           onClick={() => setExpandedRollups((prev) => ({ ...prev, [blkKey]: !open }))}
         >
-          <span className={summary.running ? "v-shimmer-text" : undefined}>{summary.text}</span>
+          <span
+            className={summary.running ? "v-shimmer-text v-claude-rollup-label" : "v-claude-rollup-label"}
+            title={summary.text}
+          >
+            {summary.text}
+          </span>
           {summary.added > 0 || summary.removed > 0 ? (
             <span className="v-rollup-diff v-tabular">
               {summary.added > 0 ? <span className="v-diff-add">+{summary.added}</span> : null}
@@ -944,10 +922,9 @@ export const InterleavedTurnStream: React.FC<InterleavedTurnStreamProps> = ({
   if (!hasContent) return null;
 
   const taskSteps = message.taskSteps ?? [];
-  const doneStepsCount = taskSteps.filter((s) => s.status === "done" || s.status === "skipped").length;
   const activeTaskStep = taskSteps.find((s) => s.status === "in_progress");
   const runningHeaderTitle = activeTaskStep
-    ? `${liveVerb} — ${activeTaskStep.title} (${doneStepsCount}/${taskSteps.length})`
+    ? `${liveVerb} — ${activeTaskStep.title}`
     : liveVerb;
 
   // 纯思考（无动作、无图像、无规划）时与 Claude 一致：只显示一行「思考了 N 秒」，不再套一层过程抬头
@@ -973,36 +950,66 @@ export const InterleavedTurnStream: React.FC<InterleavedTurnStreamProps> = ({
     ? message.preparingTool
     : null;
 
-  const processBodyNode = (
-    <div className="v-turn-process-body v-tl" data-live={isStreaming ? "true" : "false"}>
-      {userImageCount > 0 ? (
-        <TimelineItem kind="read">
+  const renderProcessSegmentList = () => {
+    const groups: Array<
+      | { kind: "narration"; key: string; text: string }
+      | { kind: "table"; key: string; items: React.ReactNode[]; live: boolean }
+    > = [];
+    const pushTableRow = (keyHint: string, node: React.ReactNode, rowLive = false) => {
+      const prev = groups.at(-1);
+      if (prev && prev.kind === "table") {
+        prev.items.push(node);
+        if (rowLive) prev.live = true;
+      } else {
+        groups.push({ kind: "table", key: keyHint, items: [node], live: rowLive });
+      }
+    };
+
+    if (userImageCount > 0) {
+      pushTableRow(
+        "user-images",
+        <TimelineItem key="user-images" kind="read">
           <div className="v-claude-static-line">已读取 {userImageCount} 张图像</div>
-        </TimelineItem>
-      ) : null}
+        </TimelineItem>,
+      );
+    }
 
-      {(message.planHandoffs?.length ?? 0) > 0 ? (
-        <TimelineItem kind="plan" live={isStreaming && message.planHandoffs!.some((h) => h.status !== "completed")}>
+    if ((message.planHandoffs?.length ?? 0) > 0) {
+      const handoffLive = isStreaming && message.planHandoffs!.some((h) => h.status !== "completed");
+      pushTableRow(
+        "plan-handoffs",
+        <TimelineItem key="plan-handoffs" kind="plan" live={handoffLive}>
           <PlanHandoffsBlock handoffs={message.planHandoffs ?? []} isStreaming={isStreaming} />
-        </TimelineItem>
-      ) : null}
+        </TimelineItem>,
+        handoffLive,
+      );
+    }
 
-      {processBlocks.map((blk) => {
-        if (blk.kind === "thought") {
-          const live = isStreaming && !blk.segment.endedAt;
-          return (
-            <TimelineItem key={blk.key} kind="thought" live={live}>
-              <ThoughtRow
-                segment={blk.segment}
-                live={live}
-                showPhase={showPhaseTags}
-                onToggle={handleToggleThoughtTelemetry}
-              />
-            </TimelineItem>
-          );
-        }
-        if (blk.kind === "plan") return (
-          <TimelineItem key={blk.key} kind="plan">
+    processBlocks.map((blk) => {
+      if (blk.kind === "narration") {
+        groups.push({ kind: "narration", key: blk.key, text: blk.text });
+        return;
+      }
+      if (blk.kind === "thought") {
+        const live = isStreaming && !blk.segment.endedAt;
+        pushTableRow(
+          blk.key,
+          <TimelineItem key={blk.key} kind="thought" live={live}>
+            <ThoughtRow
+              segment={blk.segment}
+              live={live}
+              showPhase={showPhaseTags}
+              onToggle={handleToggleThoughtTelemetry}
+            />
+          </TimelineItem>,
+          live,
+        );
+        return;
+      }
+      if (blk.kind === "plan") {
+        pushTableRow(
+          blk.key,
+          <TimelineItem key={blk.key} kind="plan" live={isStreaming}>
             <TaskStepsBlock
               steps={taskSteps}
               planRevisions={message.patternTrace?.planRevisions}
@@ -1011,42 +1018,87 @@ export const InterleavedTurnStream: React.FC<InterleavedTurnStreamProps> = ({
               updatedAt={message.updatedAt}
               hideElapsed
             />
-          </TimelineItem>
+          </TimelineItem>,
+          isStreaming,
         );
-        if (blk.kind === "children") return (
-          <TimelineItem key={blk.key} kind="agents">
+        return;
+      }
+      if (blk.kind === "children") {
+        pushTableRow(
+          blk.key,
+          <TimelineItem key={blk.key} kind="agents" live={isStreaming}>
             <SubagentBoard
-              sessionId={message.sessionId} calls={message.toolCalls}
-              runs={(message.subagentRuns ?? []).filter(r => r.parentToolCallId === blk.key)}
-              multiAgent={message.subagentRuns?.at(-1)?.parentToolCallId === blk.key ? message.patternTrace?.multiAgent : undefined}
+              sessionId={message.sessionId}
+              calls={message.toolCalls}
+              runs={(message.subagentRuns ?? []).filter((r) => r.parentToolCallId === blk.key)}
+              multiAgent={
+                message.subagentRuns?.at(-1)?.parentToolCallId === blk.key
+                  ? message.patternTrace?.multiAgent
+                  : undefined
+              }
               isStreaming={isStreaming}
             />
-          </TimelineItem>
+          </TimelineItem>,
+          isStreaming,
         );
-        if (blk.kind === "web") return (
-          <TimelineItem key={blk.key} kind="web" live={blk.items.some((i) => i.status === "running")}>
+        return;
+      }
+      if (blk.kind === "web") {
+        const webLive = blk.items.some((i) => i.status === "running");
+        pushTableRow(
+          blk.key,
+          <TimelineItem key={blk.key} kind="web" live={webLive}>
             <WebActivity items={blk.items} />
-          </TimelineItem>
+          </TimelineItem>,
+          webLive,
         );
-        if (blk.kind === "narration") return (
-          <TimelineItem key={blk.key} kind="narration">
-            <TimelineNarration text={blk.text} workspaceDir={workspaceDir} />
-          </TimelineItem>
-        );
-        const rollup = renderClaudeToolRollup(blk.items, blk.key);
-        if (!rollup) return null;
-        return (
-          <TimelineItem key={blk.key} kind={iconKindForTools(blk.items)} live={blk.items.some((i) => i.status === "running")}>
-            {rollup}
-          </TimelineItem>
-        );
-      })}
+        return;
+      }
+      const rollup = renderClaudeToolRollup(blk.items, blk.key);
+      if (!rollup) return;
+      const toolLive = blk.items.some((i) => i.status === "running");
+      pushTableRow(
+        blk.key,
+        <TimelineItem key={blk.key} kind={iconKindForTools(blk.items)} live={toolLive}>
+          {rollup}
+        </TimelineItem>,
+        toolLive,
+      );
+    });
 
-      {preparing ? (
-        <TimelineItem kind={iconKindForTools([{ name: preparing.toolName, status: "running" } as ToolCallRecord])} live>
+    if (preparing) {
+      pushTableRow(
+        `prep-${preparing.callId}`,
+        <TimelineItem
+          key={`prep-${preparing.callId}`}
+          kind={iconKindForTools([{ name: preparing.toolName, status: "running" } as ToolCallRecord])}
+          live
+        >
           <div className="v-tl-preparing v-shimmer-text">{describePreparingTool(preparing.toolName)}</div>
-        </TimelineItem>
-      ) : null}
+        </TimelineItem>,
+        true,
+      );
+    }
+
+    return groups.map((g) => {
+      if (g.kind === "narration") {
+        return (
+          <div key={g.key} className="v-interleaved-narration">
+            <TimelineNarration text={g.text} workspaceDir={workspaceDir} />
+          </div>
+        );
+      }
+      return (
+        <div key={g.key} className="v-tl" data-live={g.live ? "true" : "false"}>
+          {g.items}
+        </div>
+      );
+    });
+  };
+
+  const processBodyNode = (
+    <div className="v-turn-process-body" data-live={isStreaming ? "true" : "false"}>
+      {renderProcessSegmentList()}
     </div>
   );
 
@@ -1085,11 +1137,6 @@ export const InterleavedTurnStream: React.FC<InterleavedTurnStreamProps> = ({
         >
           <span className="v-process-toggle-title">{headerLabel.title}</span>
           {headerLabel.meta ? <span className="v-process-toggle-meta v-tabular">{headerLabel.meta}</span> : null}
-          {taskSteps.length > 0 ? (
-            <span className="v-process-step-count v-tabular">
-              {doneStepsCount}/{taskSteps.length} 步
-            </span>
-          ) : null}
           {diffTotals.added > 0 || diffTotals.removed > 0 ? (
             <span className="v-rollup-diff">
               {diffTotals.added > 0 ? <span className="v-diff-add">+{diffTotals.added}</span> : null}

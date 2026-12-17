@@ -46,7 +46,7 @@ const protocolSrc = existsSync(join(rootDir, "src", "shared", "protocol", "domai
   ? readFileSync(join(rootDir, "src", "shared", "protocol", "domain-types.ts"), "utf8")
   : readFileSync(join(rootDir, "src", "shared", "protocol.ts"), "utf8");
 const verMatch = /VATRA_APP_VERSION\s*=\s*"([^"]+)"/u.exec(protocolSrc);
-const expectedVersion = "0.0.9";
+const expectedVersion = "0.0.10";
 
 if (String(pkg.version) !== expectedVersion || !verMatch || verMatch[1] !== expectedVersion) {
   throw new Error(
@@ -111,12 +111,10 @@ runOrThrow("/usr/bin/ditto", ["-c", "-k", "--keepParent", manifest.appPath, zipP
 const releaseNotes = [
   `# Vatra v${expectedVersion}`,
   "",
-  "### 核心交互与视觉体验升级",
-  "- **`/compact` 命令交互与执行闭环修复**：点击 `/compact` 补全项（及左下角 `+` 菜单快捷入口）将直接填入 `/compact ` 至输入框并聚焦；支持直接回车或发送执行上下文压缩（含自定义聚焦提示词），即使仅单轮对话或离线环境也可完成压缩并呈现清晰的执行进度与结果提示。",
-  "- **文件名悬浮平滑滚动展示**：全界面文件胶囊、过程时间线文件、产出文档、审查差异列表与工作区标题不再使用 `...` 截断，鼠标悬浮时平滑横向滚动显示完整名称（模仿 Codex 体验）。",
-  "- **全新动态艺术思考无穷标（`∞`）**：重构 `AsymmetricInfinityMark` 为不对称莫比乌斯双环与蓝/青/珊瑚/琥珀四色渐变流动光带，并接入思考行实时态、首包等待态与过程抬头，兼顾「减弱动效」无障碍设定。",
-  "- **设置中心支持自定义头像**：在「通用 → 个人形象」支持上传本地图片（自动居中裁切缩放持久化存储）或点选 5 款极简艺术预设头像，左栏底部与用户气泡同步更新。",
-  "- **融合 Claude + Antigravity 右侧「进度」工作台**：顶部工具栏新增「进度」快捷胶囊入口，支持步骤进度条、智能动作阶段提炼、「本次会话中已使用」工作区/变更文件/工件速览及多步任务自动展开。",
+  "### 核心交互与排版引擎升级",
+  "- **输出过程对齐 Claude 桌面版**：中间叙述正文全宽直排于画布，运行抬头与折叠后的思考/工具轨迹保持无前缀图标的扁平细线列表与自然语言摘要，并缩短交付路径显示。",
+  "- **右侧工作台对齐 Claude 悬浮「进度」卡**：常驻进度视角以独立悬浮圆角卡呈现（隐藏多余 Tab 栏与进度条），采用连续竖线轨道搭配珊瑚橙进行中节点，下方「本次会话中已使用」统一三段式列表。",
+  "- **数学矢量绘图与试卷排版全面修复**：升级 `solid_3d` 自动补全多面体面棱、非退化投影角择优、射线遮挡虚实判定及真矢量化虚线 PDF 输出；在 XeLaTeX 内按实际选项排版宽度自动切换四列 / 双行 / 四行并修复向量粗斜体、页眉、填空测宽与中英文句号/子问序号规范。",
   "",
   "### 安装说明（Apple Silicon Mac）",
   `下载 \`${zipName}\`，解压后将 \`Vatra.app\` 拖入「应用程序」文件夹。应用使用本机临时签名，未经 Apple 公证。`,

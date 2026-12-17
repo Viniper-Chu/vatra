@@ -10,7 +10,7 @@ import type {
 } from "../../shared/protocol";
 import { HoverScrollLabel } from "./HoverScrollLabel";
 import {
-  CompassPlanIcon,
+  ClaudeProgressListIcon,
   FolderIcon,
   GitBranchSandboxIcon,
   PlusIcon,
@@ -274,24 +274,23 @@ export const TopbarWorkspaceControl: React.FC<TopbarWorkspaceControlProps> = ({
     {onOpenProgress ? (
       <button
         type="button"
-        className="v-ghost-btn v-topbar-progress-btn"
+        className="v-ghost-btn v-icon-btn v-topbar-progress-btn"
         data-active={progressActive ? "true" : "false"}
         data-live={stepRunning ? "true" : "false"}
-        data-tip="查看或切换右侧任务进度"
+        data-tip={taskSteps.length > 0 ? `进度（${stepDone}/${taskSteps.length}）` : "查看或切换右侧任务进度"}
+        title="进度"
+        aria-label="进度"
         onClick={onOpenProgress}
       >
-        {stepRunning ? <span className="v-wb-live-dot" aria-hidden="true" /> : <CompassPlanIcon size={13} />}
-        <span>进度</span>
-        {taskSteps.length > 0 ? (
-          <span className="v-tabular v-topbar-prog-count">{stepDone}/{taskSteps.length}</span>
-        ) : null}
+        <ClaudeProgressListIcon size={15} />
+        {stepRunning ? <span className="v-wb-live-dot v-topbar-prog-dot" aria-hidden="true" /> : null}
       </button>
     ) : null}
 
     <button
       type="button"
       className="v-ghost-btn v-icon-btn"
-      data-active={workbenchOpen ? "true" : "false"}
+      data-active={workbenchOpen && !progressActive ? "true" : "false"}
       style={{ width: 30, height: 30, position: "relative" }}
       data-tip="切换右侧辅助工作台"
       data-kbd="⌘B"

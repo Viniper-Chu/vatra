@@ -359,6 +359,10 @@ function summarizeSingleShellAction(
       label = "Git 检查";
     } else if (/\b(?:rg|grep)\b/iu.test(rawCmd)) {
       label = "文件文本检索";
+    } else if (/\b(?:ls|find|stat)\b/iu.test(rawCmd)) {
+      label = "目录检索";
+    } else if (/\b(?:sed|head|tail|cat)\b/iu.test(rawCmd)) {
+      label = "内容查看";
     }
   }
   return `${verb} ${label}${failed && !running ? "（未通过）" : ""}`;
@@ -446,10 +450,14 @@ function summarizeSingleAction(tc: ToolCallRecord, workspaceDir?: string | null)
           : `${tc.title}${cleanTarget ? ` ${cleanTarget}` : ""}`;
     return { text, added: 0, removed: 0, failedCount, running, kind: "session" };
   }
-  const cleanTarget =
+  let cleanTarget =
     tc.target && !RAW_ACTION_TARGETS.has(tc.target.trim())
-      ? shortenDisplayPath(tc.target, workspaceDir).slice(0, 32)
+      ? shortenDisplayPath(tc.target, workspaceDir)
       : "";
+  if (cleanTarget.length > 36) {
+    const base = baseFileName(cleanTarget);
+    cleanTarget = base && base.length <= 38 ? base : `${cleanTarget.slice(0, 35)}…`;
+  }
   const titleText = shortenDisplayPath(tc.title || tc.name, workspaceDir);
   return {
     text: cleanTarget && !titleText.includes(cleanTarget) ? `${titleText} ${cleanTarget}` : titleText,

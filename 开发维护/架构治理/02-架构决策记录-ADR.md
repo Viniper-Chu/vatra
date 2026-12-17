@@ -63,6 +63,15 @@
   5. 新建 `WorkbenchProgressPane.tsx` 融合「进度」头部比例进度条、可展开说明的步骤列表、无结构化步骤时的回合动作智能回退提取，以及「本次会话中已使用」工作区+可预览文件列表（带 Hover 滚屏与 +/- 行数统计）；在 `TopbarWorkspaceControl` 新增「进度」快捷胶囊并在 `steps.updated` / `goal.updated` 时自动打开；同时从 `App.tsx` 抽出 `useVatraDomAndGlobalShortcuts` 守住 `< 1,250` 行门禁。
 - **后果**：新增 `tests/stage22-compact-marquee-infinity-avatar-progress-v009.test.ts` 覆盖全链路与静态契约，所有文件继续满足行数、零中点符与 `parity-contract` 门禁。
 
+## ADR-012：Claude 分层流式输出、右上内容贴合浮动进度卡与高反差三维配图/TeX 盒宽自适配排版引擎（v0.0.10）
+- **背景**：v0.0.9 实机与试卷对比揭示 4 类深度结构问题：① 主对话流把中途叙述、思考与工具动作包裹进同一外框并附带冗余前置图标列与 `X/Y 步` 计数，底栏遥测长期刺眼；② 右侧「进度」在无待审批 `/plan` 时仍以全高 5 选项卡停靠侧栏占屏，竖线轨道在缺失变量与 Halo 遮罩下出现断线；③ `math-plot-engine.ts` 的 `solid_3d` 不支持整型顶点下标 `faces` 导致四棱锥缺棱共线、PyMuPDF NanoSVG 忽略 `stroke-dasharray` 使背面虚线变实线、点标签压线；④ `math-doc-engine.ts` 用字符长度估测选项列宽造成宽选项溢出 2 列却未切至 4 行、`unicode-math` 下 `\boldsymbol` 呈正体、`xeCJK` 吞噬中文后填空空格且页外 `\vspace` 被分页吞并。
+- **决策**：
+  1. 重构 `InterleavedTurnStream.tsx`、`MessageList.tsx`（路径 `shortenDisplayPath`）与 `06-turn-review-telemetry.css`：将 `.v-interleaved-narration` 全幅无框直排于主画布，相邻轨迹项收拢进缩进 `22px` 的画布透明 `.v-tl` 扁平表格（去掉前置图标列，保留右侧 `›` 与外层 `[总结/动作] [耗时] [+N -M] [›]`）；Shell 首行意图提炼收起长脚本；尾栏 `.v-msg-usage-item` 默认弱化至 `0.35` 仅悬浮渐显。
+  2. 改造右侧「进度」为内容高度贴合的右上浮动单卡（`data-floating-progress="true"`）：仅在存在 `draft`/`awaiting_approval` 规划方案时停靠 5 选项卡工作台；常规进度下隐藏选项卡头与 `×`、移除百分比进度条与数量胶囊，将「进度」与「本次会话中已使用」合并入单张 `.v-wb-claude-card`（`.v-wb-claude-divider` 分隔），采用 `--border-tl` 连续 `1.5px` 竖线轨道与仅在 `in_progress` 裁出缺口的珊瑚红节点；顶栏改用纯图标 `ClaudeProgressListIcon`。
+  3. 全面升级 `math-plot-engine.ts`：支持整型下标 `faces` 自动提取并去重全部棱与 Newell 外法向、非共线抗退化三维投影择优、全线段及已放字标防碰撞偏移算法（避开非端点穿行棱与辅助线），并在导出矢量 PDF / 240 DPI PNG 前显式展开 `<line>/<path>/<circle>` 虚线子段；学生题图强制纯黑白无辅助线，教师解析另配 `teacherFigurePath`。
+  4. 抽出 `src/backend/math-handout-tex.ts`：以 `\sbox` + `\wd` + `\VatraSyncHeight` 在 XeLaTeX 编译期实测 4 列/2×2/4 行切换并保障 `\dfrac` 纵向间距；以 `\AtBeginDocument` + `\symbfit`（数字 `\symbf`）恢复粗斜体向量；首页 `\thispagestyle{plain}` 去重页眉；`\hspace{0.3em}` 修复 `xeCJK` 填空横线与 `【答案】` 粘连；将学生解答留白纳入不可拆 `minipage` 防止跨页吞空；在 `math-typography.ts` 与 `exam-validation.ts` 补齐段中句号空格、行内小问号、漏问答案阻断及单选 A/B/C/D 均衡警告。
+- **后果**：新增 `tests/stage23-claude-stream-progress-and-exam-engine-v010.test.ts`，全量 `115/115` 测项、`typecheck`、8 页高三模拟卷视觉 QA（`VERDICT: PASS`）与 `/Applications/Vatra.app v0.0.10` 实机检查闭环通过；全仓保持 `.ts/.tsx <= 1,250` 行、`.css <= 1,500` 行及 `src/renderer/**` 零 `\u00b7`。
+
 ## 待用户 `/grill-me` 最终拍板的发布决策
 1. GitHub 仓库 `Viniper-Chu/vatra` 可见性：`Public`（推荐，支持免令牌更新检测）vs `Private`。
 2. 本机默认连接预设（`18080` Qwen4 / `18765` 数研桥）面向 GitHub 外部用户的初始呈现方式。

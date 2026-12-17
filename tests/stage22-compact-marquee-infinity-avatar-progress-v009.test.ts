@@ -35,7 +35,7 @@ after(() => {
 });
 
 test("1. VATRA_APP_VERSION 与 parseCompactCommand 指令解析", () => {
-  assert.equal(VATRA_APP_VERSION, "0.0.9");
+  assert.equal(VATRA_APP_VERSION, "0.0.10");
   assert.equal(DEFAULT_APP_SETTINGS.userAvatarDataUrl, null);
 
   assert.deepEqual(parseCompactCommand("/compact"), { isCompact: true });
@@ -161,7 +161,7 @@ test("4. v0.0.9 UI 交互、动效、头像与融合进度工作台静态契约"
   assert.match(topbar, /进度/);
 
   const progressPane = readSrc("src/renderer/components/workbench/WorkbenchProgressPane.tsx");
-  assert.match(progressPane, /v-wb-progress-fill/);
+  assert.match(progressPane, /v-wb-claude-divider/);
   assert.match(progressPane, /本次会话中已使用/);
   assert.match(progressPane, /HoverScrollLabel/);
 });

@@ -1,11 +1,14 @@
-import { validateExamSections, type MathHandoutSectionInput, type MathHandoutQuestionInput } from "./exam-validation";
+import { collectExamWarnings, validateExamSections, type MathHandoutSectionInput, type MathHandoutQuestionInput } from "./exam-validation";
 import { resolveWorkspaceTarget, isCredentialSecretPath } from "./workspace-tools";
-import { copyFileSync, mkdtempSync, readdirSync, renameSync, rmSync, statSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { basename, dirname, extname, join, resolve } from "node:path";
+import { mkdtempSync, readdirSync, renameSync, rmSync, statSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { basename, dirname, join, resolve } from "node:path";
 import type { DocBundleEdition, DocBundleMeta } from "../shared/protocol";
 import { auditStudentEditionLeak, normalizeMathTypography, type TypographyMode } from "./math-typography";
+import { buildHandoutTexBody, buildTexPreamble, markdownMathToLatex, prepareFigureForTex } from "./math-handout-tex";
 import type { ToolSchemaDef } from "./providers/types";
 import { runPythonJson, runXelatex } from "./python-runner";
+
+export { markdownMathToLatex };
 
 export const MATH_DOC_MANAGE_TOOL_DEF: ToolSchemaDef = {
   name: "math_doc_manage",
@@ -111,281 +114,7 @@ export interface MathHandoutCompileResult {
   error?: string;
 }
 
-function escapeLatexProse(plain: string): string {
-  return plain
-    .replace(/\\/gu, "\\textbackslash{}")
-    .replace(/([%$&#_{}])/gu, "\\$1")
-    .replace(/~/gu, "\\textasciitilde{}")
-    .replace(/\^/gu, "\\textasciicircum{}");
-}
 
-function measureFillBlankMm(answer: string): number {
-  const plain = answer
-    .replace(/\\[a-zA-Z]+/gu, "x")
-    .replace(/[\${}\s]/gu, "");
-  return Math.max(20, Math.min(52, Math.round(plain.length * 3.4 + 14)));
-}
-
-/**
- * 将含 $...$ / $$...$$ / **粗体** / 填空横线 的数学讲义文本转换为安全 XeLaTeX 代码。
- */
-export function markdownMathToLatex(raw: string, answerForBlank = ""): string {
-  const blankMm = measureFillBlankMm(answerForBlank);
-  raw = raw.replace(/[①-⑳]/gu, c => "（" + (c.charCodeAt(0) - 0x245f) + "）");
-  const parts: string[] = [];
-  const tokenRe = /(\$\$[\s\S]*?\$\$|\\\[[\s\S]*?\\\]|\\\([\s\S]*?\\\)|(?<!\\)\$(?!\$)(?:\\.|[^$\\\n])+?(?<!\\)\$)/gu;
-  let cursor = 0;
-  let match: RegExpExecArray | null;
-  while ((match = tokenRe.exec(raw)) !== null) {
-    if (match.index > cursor) {
-      parts.push(renderProseChunkToLatex(raw.slice(cursor, match.index), blankMm));
-    }
-    let mathTok = match[0];
-    if (mathTok.startsWith("$$")) {
-      const inner = mathTok.slice(2, -2).trim();
-      parts.push(`\n\\[\n${inner}\n\\]\n`);
-    } else {
-      parts.push(mathTok);
-    }
-    cursor = match.index + mathTok.length;
-  }
-  if (cursor < raw.length) {
-    parts.push(renderProseChunkToLatex(raw.slice(cursor), blankMm));
-  }
-  return parts.join("").trim();
-}
-
-function renderProseChunkToLatex(chunk: string, blankMm: number): string {
-  const boldTokenRe = /\*\*([^*\n]+)\*\*/gu;
-  const segments: string[] = [];
-  let cursor = 0;
-  let m: RegExpExecArray | null;
-  while ((m = boldTokenRe.exec(chunk)) !== null) {
-    if (m.index > cursor) {
-      segments.push(renderPlainWithBlanks(chunk.slice(cursor, m.index), blankMm));
-    }
-    segments.push(`\\textbf{${renderPlainWithBlanks(m[1]!, blankMm)}}`);
-    cursor = m.index + m[0].length;
-  }
-  if (cursor < chunk.length) {
-    segments.push(renderPlainWithBlanks(chunk.slice(cursor), blankMm));
-  }
-  return segments
-    .join("")
-    .replace(/\r?\n\r?\n+/gu, "\n\n")
-    .replace(/\r?\n/gu, "\\\\{}\n");
-}
-
-function renderPlainWithBlanks(text: string, blankMm: number): string {
-  const blankRe = /____+/gu;
-  const choiceTailRe = /（[\s\u3000]*）$/u;
-  const out: string[] = [];
-  let cursor = 0;
-  let m: RegExpExecArray | null;
-  while ((m = blankRe.exec(text)) !== null) {
-    if (m.index > cursor) {
-      out.push(escapeLatexProse(text.slice(cursor, m.index)));
-    }
-    out.push(`\\underline{\\hspace{${blankMm}mm}}`);
-    cursor = m.index + m[0].length;
-  }
-  let tail = text.slice(cursor);
-  let hasChoiceTail = false;
-  if (choiceTailRe.test(tail)) {
-    tail = tail.replace(choiceTailRe, "");
-    hasChoiceTail = true;
-  }
-  out.push(escapeLatexProse(tail));
-  if (hasChoiceTail) {
-    out.push("\\hfill（\\hspace{1.4em}）");
-  }
-  return out.join("");
-}
-
-function buildTexPreamble(opts: { title: string; isTeacher: boolean; totalStudentPages?: number }): string {
-  const roleLabel = opts.isTeacher ? "教师版" : "学生版";
-  return [
-    "\\documentclass[12pt,a4paper,UTF8,heading=false,scheme=plain]{ctexart}",
-    "\\usepackage[a4paper,left=20mm,right=20mm,top=20mm,bottom=21mm,footskip=10mm]{geometry}",
-    "\\usepackage{amsmath,amssymb,xcolor,graphicx,fancyhdr}",
-    "\\IfFileExists{unicode-math.sty}{\\usepackage{unicode-math}\\IfFontExistsTF{texgyretermes-math.otf}{\\setmathfont{texgyretermes-math.otf}}{}}{}",
-    "\\IfFontExistsTF{Times New Roman}{\\setmainfont{Times New Roman}}{}",
-    "\\IfFontExistsTF{Source Han Serif SC}{\\setCJKmainfont{Source Han Serif SC}}{\\IfFontExistsTF{SourceHanSerifSC-Regular.otf}{\\setCJKmainfont{SourceHanSerifSC-Regular.otf}[BoldFont=SourceHanSerifSC-Bold.otf]}{\\IfFontExistsTF{Songti SC}{\\setCJKmainfont{Songti SC}}{}}}",
-    "\\definecolor{teacherred}{HTML}{B91C1C}",
-    "\\definecolor{cardborder}{HTML}{CBD5E1}",
-    "\\setlength{\\headheight}{15pt}",
-    "\\setlength{\\parindent}{0pt}",
-    "\\setlength{\\parskip}{4pt}",
-    "\\linespread{1.34}\\selectfont",
-    "\\lineskiplimit=3.5pt",
-    "\\lineskip=4.5pt",
-    "\\newwrite\\vatrapgfile",
-    "\\immediate\\openout\\vatrapgfile=\\jobname.pgmap",
-    opts.isTeacher
-      ? `\\pagestyle{fancy}\n\\fancyhf{}\n\\renewcommand{\\headrulewidth}{0pt}\n\\fancyhead[C]{\\small\\color{gray} ${escapeLatexProse(opts.title)}（${roleLabel}）}\n\\fancyfoot[C]{\\small 第 \\thepage 页\\quad（对应学生版第 \\VatraStudentPage{\\value{page}} 页）}`
-      : `\\pagestyle{fancy}\n\\fancyhf{}\n\\renewcommand{\\headrulewidth}{0pt}\n\\fancyhead[C]{\\small\\color{gray} ${escapeLatexProse(opts.title)}（${roleLabel}）}\n\\fancyfoot[C]{\\small 第 \\thepage 页}`,
-  ].join("\n");
-}
-
-function buildOptionsTex(options: string[] | undefined): string {
-  if (!options || options.length === 0) return "";
-  const labels = ["A", "B", "C", "D", "E", "F"];
-  const items = options.map((opt, idx) => {
-    const clean = opt.replace(/^[A-F]\s*[.．、]\s*/u, "").trim();
-    return `${labels[idx] ?? String(idx + 1)}. ${markdownMathToLatex(clean)}`;
-  });
-  const maxLen = Math.max(...options.map((o) => o.replace(/[\$\\{}]/gu, "").length));
-  if (options.length === 4 && maxLen <= 12) {
-    return `\n\n\\noindent\\begin{tabular}{@{}*{4}{p{\\dimexpr(\\linewidth-6\\tabcolsep)/4-0.1pt\\relax}}@{}}\n${items.join(" & ")}\n\\end{tabular}`;
-  }
-  if (options.length === 4 && maxLen <= 28) {
-    return `\n\n\\noindent\\begin{tabular}{@{}*{2}{p{\\dimexpr(\\linewidth-2\\tabcolsep)/2-0.1pt\\relax}}@{}}\n${items[0]} & ${items[1]} \\\\\n${items[2]} & ${items[3]}\n\\end{tabular}`;
-  }
-  return `\n\n${items.join("\\\\\n")}`;
-}
-
-async function rasterizeSvgIfNeeded(srcPath: string, outDir: string, tag: string): Promise<string | null> {
-  if (!existsSync(srcPath)) return null;
-  if (srcPath.toLowerCase().endsWith(".svg")) {
-    const pngOut = join(outDir, `${tag}.png`);
-    const res = await runPythonJson<{ ok: boolean; path?: string }>(
-      `
-import sys, json
-import pymupdf
-payload = json.load(sys.stdin)
-doc = pymupdf.open(payload["svg"])
-page = doc[0]
-pix = page.get_pixmap(dpi=220, alpha=False)
-pix.save(payload["png"])
-doc.close()
-print(json.dumps({"ok": True, "path": payload["png"]}))
-      `,
-      { svg: srcPath, png: pngOut },
-    );
-    if (res.ok && existsSync(pngOut)) return pngOut;
-    return null;
-  }
-  const safeExt = (extname(srcPath).toLowerCase() || ".png").replace(/[^.\da-z]/gu, "") || ".png";
-  const staged = join(outDir, `${tag}${safeExt}`);
-  if (resolve(srcPath) !== resolve(staged)) {
-    copyFileSync(srcPath, staged);
-  }
-  return staged;
-}
-
-function buildHandoutTexBody(opts: {
-  title: string;
-  subtitle?: string;
-  examInfo?: string[];
-  knowledgeCards: Array<{ title: string; content: string }>;
-  sections: MathHandoutSectionInput[];
-  isTeacher: boolean;
-  figureMap: Map<string, string>;
-}): string {
-  const lines: string[] = [];
-  lines.push("\\begin{document}");
-
-  if (opts.examInfo && opts.examInfo.length > 0) {
-    lines.push("\\begin{center}");
-    opts.examInfo.slice(0, 3).forEach((row, idx) => {
-      lines.push(idx === 0 ? `{\\Large\\bfseries ${escapeLatexProse(row)}}\\\\[3pt]` : `{\\normalsize ${escapeLatexProse(row)}}\\\\[2pt]`);
-    });
-    lines.push("\\end{center}\\vspace{4pt}");
-  } else {
-    lines.push(`\\begin{center}{\\Large\\bfseries ${escapeLatexProse(opts.title)}（${opts.isTeacher ? "教师版" : "学生版"}）}`);
-    if (opts.subtitle) {
-      lines.push(`\\\\[4pt]{\\small\\color{gray} ${escapeLatexProse(opts.subtitle)}}`);
-    }
-    lines.push("\\end{center}\\vspace{4pt}");
-  }
-
-  // 教师版紧凑客观题速查区（与各题答案核对一致）
-  if (opts.isTeacher) {
-    const quickItems: string[] = [];
-    let qCounter = 0;
-    for (const sec of opts.sections) {
-      for (const q of sec.questions) {
-        qCounter++;
-        if (q.type === "single_choice" || q.type === "multi_choice" || q.type === "fill") {
-          quickItems.push(`${qCounter}. ${markdownMathToLatex(q.answer)}`);
-        }
-      }
-    }
-    if (quickItems.length > 0) {
-      lines.push(
-        `\\noindent\\fcolorbox{cardborder}{white}{\\parbox{\\dimexpr\\textwidth-2\\fboxsep-2\\fboxrule\\relax}{\\small\\textcolor{teacherred}{\\textbf{【客观题答案速查】}} ${quickItems.join("\\quad ")}}}\\vspace{6pt}`,
-      );
-    }
-  }
-
-  // 知识卡片（师生同留）
-  for (const card of opts.knowledgeCards) {
-    lines.push(
-      `\n\\begin{samepage}\\noindent\\fcolorbox{cardborder}{white}{\\parbox{\\dimexpr\\textwidth-2\\fboxsep-2\\fboxrule\\relax}{\\textbf{${escapeLatexProse(card.title)}}\\\\[3pt]${markdownMathToLatex(card.content)}}}\\par\\end{samepage}\\vspace{6pt}`,
-    );
-  }
-
-  let qIndex = 0;
-  for (const sec of opts.sections) {
-    let firstInSection = true;
-    for (const q of sec.questions) {
-      qIndex++;
-      const scorePrefix = typeof q.score === "number" && q.score > 0 ? `（${q.score}分）` : "";
-      const qHead = `${qIndex}.${scorePrefix}`;
-      const stemTex = markdownMathToLatex(q.stem, q.answer);
-      const optsTex = buildOptionsTex(q.options);
-
-      // Keep the page marker in the same physical box as the question and its choices.
-      lines.push("\\par\\penalty0\\noindent\\begin{minipage}{\\linewidth}");
-      if (firstInSection) {
-        lines.push("\\textbf{" + escapeLatexProse(sec.title) + "}\\par\\vspace{3pt}");
-        firstInSection = false;
-      }
-      lines.push(`\\write\\vatrapgfile{Q:${qIndex}:\\thepage}`);
-      lines.push(`\\noindent ${qHead}${stemTex}${optsTex}`);
-
-      const figKey = q.figurePath ? opts.figureMap.get(`fig_${qIndex}`) : undefined;
-      if (figKey) {
-        lines.push(
-          `\n\\begin{center}\\includegraphics[width=0.42\\textwidth,keepaspectratio]{${figKey}}\\end{center}`,
-        );
-      }
-      lines.push("\\end{minipage}\\par\\nopagebreak[4]");
-
-      if (!opts.isTeacher && q.type === "solution") {
-        const reserveLines = Math.max(3, Math.min(12, q.answerLines ?? 5));
-        lines.push(`\\vspace*{${reserveLines * 14}pt}`);
-      }
-
-      if (opts.isTeacher) {
-        lines.push(`\\par\\nopagebreak\\vspace{3pt}`);
-        lines.push(
-          `\\noindent{\\color{teacherred}\\textbf{【答案】}${markdownMathToLatex(q.answer)}}`,
-        );
-        lines.push(`\\par\\nopagebreak\\vspace{2pt}`);
-        const stepSuffix =
-          q.stepScores && q.stepScores.length > 0
-            ? q.stepScores.map((s) => `\\hfill\\dotfill\\hspace{0.5em}${escapeLatexProse(s)}`).join("\\\\\n")
-            : "";
-        lines.push(
-          `\\noindent{\\color{teacherred}\\textbf{【解析】}${markdownMathToLatex(q.analysis)}${stepSuffix}}`,
-        );
-        const tFigKey = q.teacherFigurePath ? opts.figureMap.get(`tfig_${qIndex}`) : undefined;
-        if (tFigKey) {
-          lines.push(
-            `\n\\begin{center}\\includegraphics[width=0.38\\textwidth,keepaspectratio]{${tFigKey}}\\end{center}`,
-          );
-        }
-        lines.push("\\ifhmode\\vadjust{\\write\\vatrapgfile{E:" + qIndex + ":\\thepage}}\\else\\write\\vatrapgfile{E:" + qIndex + ":\\thepage}\\fi\\par\\vspace{6pt}");
-      } else {
-        lines.push(`\\vspace{4pt}`);
-      }
-    }
-  }
-
-  lines.push("\n\\clearpage\n\\immediate\\closeout\\vatrapgfile\n\\end{document}");
-  return lines.join("\n");
-}
 
 function parsePageMapFile(pgmapPath: string): Map<number, number[]> {
   const map = new Map<number, number[]>();
@@ -438,7 +167,7 @@ function buildTeacherStudentPageMacro(
       label =
         uniqueSorted[0] === uniqueSorted.at(-1)
           ? String(uniqueSorted[0])
-          : `${uniqueSorted[0]}--${uniqueSorted.at(-1)}`;
+          : `${uniqueSorted[0]}～${uniqueSorted.at(-1)}`;
     } else {
       label = String(lastKnownStudentPage);
     }
@@ -505,8 +234,8 @@ print(json.dumps({
   const texts = py.data.pageTexts.map(t => t.replace(/\s+/gu, ""));
   if (footerByPage.size) {
     for (const [page, label] of footerByPage) {
-      const text = texts[page - 1]?.replace(/(?:--|[–—])/gu, "-");
-      if (!text?.includes("对应学生版第" + label.replace("--", "-") + "页")) {
+      const text = texts[page - 1]?.replace(/(?:--|[～~–—])/gu, "-");
+      if (!text?.includes("对应学生版第" + label.replace(/(?:--|[～~–—])/gu, "-") + "页")) {
         leakAudit.leaks.push("第 " + page + " 页页脚未匹配");
       }
     }
@@ -631,9 +360,18 @@ for is_teacher, path in ((False, payload["studentDocx"]), (True, payload["teache
             paras.append(make_para(f"{q_idx}.{score}{q['stem']}", size_half_pt=24, space_after=60))
             opts = q.get("options") or []
             if opts:
+                import re as _re
                 labels = ["A", "B", "C", "D", "E", "F"]
-                opt_line = "   ".join(f"{labels[i] if i < len(labels) else i+1}. {o}" for i, o in enumerate(opts))
-                paras.append(make_para(opt_line, size_half_pt=22, space_after=80))
+                labeled = [f"{labels[i] if i < len(labels) else i+1}. {o}" for i, o in enumerate(opts)]
+                max_len = max((len(_re.sub(r'[\\{}\x24]', '', s)) for s in labeled), default=0)
+                if len(labeled) == 4 and max_len <= 13:
+                    paras.append(make_para("    ".join(labeled), size_half_pt=22, space_after=80))
+                elif len(labeled) == 4 and max_len <= 26:
+                    paras.append(make_para(f"{labeled[0]}    {labeled[1]}", size_half_pt=22, space_after=30))
+                    paras.append(make_para(f"{labeled[2]}    {labeled[3]}", size_half_pt=22, space_after=80))
+                else:
+                    for item in labeled:
+                        paras.append(make_para(item, size_half_pt=22, space_after=40))
             if is_teacher:
                 paras.append(make_para(f"【答案】{q['answer']}", bold=True, color="B91C1C", size_half_pt=23, space_after=50))
                 paras.append(make_para(f"【解析】{q['analysis']}", color="B91C1C", size_half_pt=23, space_after=140))
@@ -756,6 +494,9 @@ async function renderHandout(
   const addCounts = (src: Record<string, number>) => {
     for (const [k, v] of Object.entries(src)) ruleCounts[k] = (ruleCounts[k] ?? 0) + v;
   };
+  const standard =
+    args.examProfile === "new_curriculum_2024" ||
+    (args.examProfile !== "custom" && /新(?:课标|高考).*数学.*(?:模拟|试)卷/u.test(title));
 
   const knowledgeCards = rawCards.map((c) => {
     const norm = normalizeMathTypography(String(c.content ?? ""), "text");
@@ -811,8 +552,9 @@ async function renderHandout(
       if (!leak.ok) return { ok: false, output: "学生题面混入答案或解析：" + leak.leaks.join("、") };
     }
   }
+  collectExamWarnings(sections, standard).forEach((w) => warnings.add(w));
 
-  // 2. 预处理 SVG/图片资源（转高分 PNG 保证 XeLaTeX 稳定内嵌）
+  // 2. 预处理 SVG/图片资源（矢量 PDF 内嵌保证虚线与刻度清晰）
   const figureMap = new Map<string, string>();
   let figQIdx = 0;
   for (const sec of sections) {
@@ -820,13 +562,13 @@ async function renderHandout(
       figQIdx++;
       if (q.figurePath) {
         const abs = resolve(workspaceRoot, q.figurePath);
-        const ready = await rasterizeSvgIfNeeded(abs, outDir, `${slug}-fig-${figQIdx}`);
+        const ready = await prepareFigureForTex(abs, outDir, `${slug}-fig-${figQIdx}`);
         if (!ready) return { ok: false, output: "第 " + figQIdx + " 题配图不存在或无法转换。" };
         figureMap.set(`fig_${figQIdx}`, basename(ready));
       }
       if (q.teacherFigurePath) {
         const abs = resolve(workspaceRoot, q.teacherFigurePath);
-        const ready = await rasterizeSvgIfNeeded(abs, outDir, `${slug}-tfig-${figQIdx}`);
+        const ready = await prepareFigureForTex(abs, outDir, `${slug}-tfig-${figQIdx}`);
         if (!ready) return { ok: false, output: "第 " + figQIdx + " 题解析配图不存在或无法转换。" };
         figureMap.set(`tfig_${figQIdx}`, basename(ready));
       }
@@ -834,11 +576,12 @@ async function renderHandout(
   }
 
   // No cross-references. Page markers are emitted by TeX at shipout.
+  const runningHeader = examInfo?.[0] || title;
   const studentBase = `${slug}-学生版`;
   const studentTexPath = join(outDir, `${studentBase}.tex`);
   const studentPdfPath = join(outDir, `${studentBase}.pdf`);
   const studentTex = [
-    buildTexPreamble({ title, isTeacher: false }),
+    buildTexPreamble({ title, headerTitle: runningHeader, isTeacher: false }),
     buildHandoutTexBody({
       title,
       subtitle,
@@ -886,7 +629,7 @@ async function renderHandout(
   const placeholderMacro = "\\newcommand{\\VatraStudentPage}[1]{1}";
   writeFileSync(
     teacherTexPath,
-    [buildTexPreamble({ title, isTeacher: true }), placeholderMacro, bodyTeacher].join("\n"),
+    [buildTexPreamble({ title, headerTitle: runningHeader, isTeacher: true }), placeholderMacro, bodyTeacher].join("\n"),
     "utf8",
   );
   const tPass1 = await runXelatex(teacherTexPath, outDir, 30000, signal);
@@ -907,7 +650,7 @@ async function renderHandout(
 
   writeFileSync(
     teacherTexPath,
-    [buildTexPreamble({ title, isTeacher: true }), macroTex, bodyTeacher].join("\n"),
+    [buildTexPreamble({ title, headerTitle: runningHeader, isTeacher: true }), macroTex, bodyTeacher].join("\n"),
     "utf8",
   );
   {

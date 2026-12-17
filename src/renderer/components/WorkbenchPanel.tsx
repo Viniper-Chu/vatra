@@ -315,8 +315,18 @@ export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
     openContextMenu(e.clientX, e.clientY, items);
   };
 
+  const hasPendingPlanDraft =
+    activePlan?.meta?.approvalStatus === "awaiting_approval" ||
+    activePlan?.meta?.approvalStatus === "draft";
+  const isFloatingProgress = activeTab === "plan" && !hasPendingPlanDraft;
+
   return (
-    <aside className="v-workbench" style={{ width }} aria-label="辅助工作台">
+    <aside
+      className="v-workbench"
+      data-floating-progress={isFloatingProgress ? "true" : "false"}
+      style={isFloatingProgress ? undefined : { width }}
+      aria-label="辅助工作台"
+    >
       <div className="v-workbench-resizer" onMouseDown={startResize} aria-hidden="true" />
 
       <div className="v-workbench-head">
@@ -874,6 +884,7 @@ export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
           />
         ) : activeTab === "plan" ? (
           <WorkbenchProgressPane
+            floatingProgress={isFloatingProgress}
             isRunning={isRunning}
             messages={messages}
             checkpoints={checkpoints}

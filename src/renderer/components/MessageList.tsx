@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { BranchSiblingInfo } from "../../shared/branch-tree";
-import { baseFileName, fileExtBadge, isImagePath, safeJsonParseObj } from "../../shared/path-utils";
+import { baseFileName, fileExtBadge, isImagePath, safeJsonParseObj, shortenDisplayPath } from "../../shared/path-utils";
 import type { ApprovalDecision, ChatMessage, InteractionTelemetryInput, PendingToolApproval, PendingUserQuestion, UserQuestionAnswer, WorkbenchArtifact, WorkspaceCheckpoint } from "../../shared/protocol";
 import { renderMarkdownHtml } from "../lib/markdown";
 import { AskUserQuestionCard, CompletedQuestionStrip } from "./AskUserQuestionCard";
@@ -613,7 +613,7 @@ const AssistantMessageItem: React.FC<{
                 >
                   <span className="v-attach-badge v-tabular">{fileExtBadge(fileItem.path)}</span>
                   <HoverScrollLabel className="v-deliverable-file-title" text={fname} title={`在工作台预览：${fileItem.path}`} />
-                  <HoverScrollLabel className="v-deliverable-file-sub" text={fileItem.path} />
+                  <HoverScrollLabel className="v-deliverable-file-sub" text={shortenDisplayPath(fileItem.path, workspaceDir)} />
                 </button>
                 <div className="v-deliverable-btns">
                   <button

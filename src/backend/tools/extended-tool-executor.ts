@@ -247,7 +247,12 @@ export async function executeExtendedToolCall(
       args,
       signal: controller.signal,
     });
-    execRes = { output: plotRes.output, isError: !plotRes.ok };
+    const plotFile = plotRes.pngPath ?? plotRes.svgPath ?? plotRes.pdfPath;
+    execRes = {
+      output: plotRes.output,
+      isError: !plotRes.ok,
+      ...(plotFile ? { meta: { filePath: plotFile, fileActionKind: "created" as const } } : {}),
+    };
     if (plotRes.ok && plotRes.svgContent) {
       pushArtifactToWorkbench({
         kind: "svg",
@@ -265,9 +270,14 @@ export async function executeExtendedToolCall(
       args,
       signal: controller.signal,
     });
-    execRes = { output: docRes.output, isError: !docRes.ok };
+    const firstEd = docRes.docBundle?.editions[0];
+    const docFile = firstEd?.pdfPath || firstEd?.docxPath;
+    execRes = {
+      output: docRes.output,
+      isError: !docRes.ok,
+      ...(docFile ? { meta: { filePath: docFile, fileActionKind: "created" as const } } : {}),
+    };
     if (docRes.ok && docRes.docBundle) {
-      const firstEd = docRes.docBundle.editions[0];
       pushArtifactToWorkbench({
         kind: "doc-bundle",
         title: docRes.bundleTitle || "师生双版讲义",

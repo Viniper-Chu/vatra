@@ -835,3 +835,10 @@ export const MoonDarkIcon: React.FC<IconProps> = ({ size = 14 }) => (
     <path d="M20.2 14.5A8.2 8.2 0 0 1 9.5 3.8a8.5 8.5 0 1 0 10.7 10.7Z" />
   </svg>
 );
+
+export const ClaudeProgressListIcon: React.FC<IconProps> = ({ size = 15 }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.7} strokeLinecap="round" strokeLinejoin="round">
+    <rect x="3.5" y="4" width="17" height="16" rx="3.2" />
+    <path d="M8 9.2h.01M11 9.2h5.2M8 12.2h.01M11 12.2h5.2M8 15.2h.01M11 15.2h4" />
+  </svg>
+);

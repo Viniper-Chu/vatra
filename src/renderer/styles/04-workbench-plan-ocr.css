@@ -1374,26 +1374,60 @@ html[data-resolved-theme="dark"] .v-steps-row[data-status="done"] .v-steps-icon 
   }
 }
 
-/* Claude Desktop 风格右侧工作台：进度步骤卡与本次会话中已使用卡片 */
-.v-wb-claude-card { border-radius: 12px; border: 1px solid var(--border-hairline); background: var(--bg-elevated); padding: 12px 13px; display: flex; flex-direction: column; gap: 10px; }
+/* Claude Desktop 风格右侧工作台：内容包裹浮动卡 + 单卡合并「进度 / 本次会话中已使用」 */
+.v-workbench[data-floating-progress="true"] {
+  position: fixed;
+  top: 56px;
+  right: 14px;
+  width: 304px !important;
+  min-width: 284px;
+  max-width: 328px;
+  height: auto;
+  max-height: calc(100vh - 74px);
+  z-index: 28;
+  border-left: none;
+  background: transparent;
+  border-radius: 13px;
+  overflow: visible;
+}
+.v-workbench[data-floating-progress="true"] .v-workbench-resizer,
+.v-workbench[data-floating-progress="true"] .v-workbench-head { display: none; }
+.v-workbench[data-floating-progress="true"] .v-workbench-body { padding: 0; max-height: calc(100vh - 74px); overflow-y: auto; border-radius: 13px; }
+.v-app:has(.v-workbench[data-floating-progress="true"]) .v-messages-scroll,
+.v-app:has(.v-workbench[data-floating-progress="true"]) .v-empty-stage,
+.v-app:has(.v-workbench[data-floating-progress="true"]) .v-composer-dock { padding-right: 332px; }
+.v-wb-claude-card {
+  border-radius: 13px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-elevated);
+  padding: 13px 14px;
+  display: flex;
+  flex-direction: column;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.14);
+}
+.v-wb-claude-section { display: flex; flex-direction: column; gap: 8px; }
+.v-wb-claude-divider { height: 1px; background: var(--border-hairline); margin: 12px -14px; }
 .v-wb-claude-card-head { display: flex; align-items: center; justify-content: space-between; font-size: 12.5px; font-weight: 600; color: var(--text-primary); }
-.v-wb-claude-count { font-size: 11.5px; font-weight: 500; color: var(--text-muted); }
 .v-wb-progress-list { display: flex; flex-direction: column; }
 .v-wb-progress-item { position: relative; display: flex; align-items: flex-start; gap: 10px; padding: 5px 0; }
-.v-wb-progress-item:not(:last-child)::before { content: ""; position: absolute; left: 6px; top: 20px; bottom: -5px; width: 1px; background: var(--border-hairline); }
-.v-wb-step-dot { width: 13px; height: 13px; margin-top: 2px; border-radius: 50%; flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center; border: 1.5px solid var(--border-medium); background: var(--bg-elevated); color: var(--text-muted); position: relative; z-index: 1; }
-.v-wb-step-dot[data-status="in_progress"] { border-color: var(--claude-coral); background: var(--claude-coral); box-shadow: 0 0 0 3px rgba(201, 100, 66, 0.22); }
-.v-wb-step-dot[data-status="done"] { border-color: var(--text-muted); color: var(--text-muted); }
-.v-wb-step-dot[data-status="skipped"] { border-style: dashed; }
+.v-wb-progress-item::before { content: ""; position: absolute; left: 5.75px; top: 0; bottom: 0; width: 1.5px; background: var(--border-tl); }
+.v-wb-progress-item:first-child::before { top: 14px; }
+.v-wb-progress-item:last-child::before { bottom: auto; height: 14px; }
+.v-wb-progress-item:only-child::before { display: none; }
+.v-wb-progress-item[data-status="done"]::before { background: var(--text-muted); opacity: 0.72; }
+.v-wb-step-dot { width: 13px; height: 13px; margin-top: 3px; border-radius: 50%; flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center; background: transparent; position: relative; z-index: 1; }
+.v-wb-step-dot[data-status="in_progress"] { width: 7px; height: 7px; margin: 6px 3px 0; background: var(--claude-coral); box-shadow: 0 0 0 2.5px var(--bg-elevated); }
+.v-wb-step-dot[data-status="done"] { width: 6px; height: 6px; margin: 6.5px 3.5px 0; background: var(--text-muted); box-shadow: none; }
 .v-wb-progress-text { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 2px; }
 .v-wb-progress-title { font-size: 13px; line-height: 1.45; color: var(--text-muted); }
 .v-wb-progress-item[data-status="in_progress"] .v-wb-progress-title { color: var(--text-primary); font-weight: 500; }
-.v-wb-progress-note { font-size: 11.5px; color: var(--text-muted); line-height: 1.4; }
 .v-wb-progress-empty { font-size: 12.5px; color: var(--text-muted); line-height: 1.5; }
 .v-wb-used-list { display: flex; flex-direction: column; gap: 2px; }
-.v-wb-used-row { width: 100%; border: none; background: transparent; padding: 6px 8px; margin: 0 -8px; border-radius: 8px; display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 12.5px; color: var(--text-secondary); cursor: pointer; text-align: left; transition: background-color 120ms var(--ease-out-quart); }
+.v-wb-used-row { width: 100%; border: none; background: transparent; padding: 5px 8px; margin: 0 -8px; border-radius: 8px; display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 12.5px; color: var(--text-secondary); cursor: pointer; text-align: left; transition: background-color 120ms var(--ease-out-quart); }
 .v-wb-used-row:hover { background: var(--bg-hover); color: var(--text-primary); }
-.v-wb-used-left { display: inline-flex; align-items: center; gap: 7px; min-width: 0; }
-.v-wb-used-right { font-size: 12px; color: var(--text-muted); max-width: 55%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.v-wb-used-left { display: inline-flex; align-items: center; gap: 7px; min-width: 0; flex: 1; }
+.v-wb-used-left svg { color: var(--text-muted); flex-shrink: 0; }
+.v-wb-used-name { min-width: 0; flex: 1; }
+.v-wb-used-right { font-size: 12px; color: var(--text-muted); max-width: 46%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex-shrink: 0; }
 
 

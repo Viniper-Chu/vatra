@@ -756,7 +756,7 @@ export const TaskStepsBlock: React.FC<{
   updatedAt: number;
   hideElapsed?: boolean;
 }> = ({ steps, isStreaming }) => {
-  const [collapsed, setCollapsed] = useState(false);
+  const [collapsed, setCollapsed] = useState(() => !isStreaming);
   if (!steps || steps.length === 0) return null;
 
   const doneCount = steps.filter((s) => s.status === "done" || s.status === "skipped").length;
