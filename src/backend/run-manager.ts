@@ -57,6 +57,7 @@ import {
   runResumeInterrupted,
   type SessionBranchHost,
 } from "./runtime/session-branch-ops";
+import { createChatMessage } from "../shared/chat-message";
 export class RunManager {
   readonly jobs: BackgroundJobManager;
   private readonly activeRuns = new Map<string, ActiveRun>();
@@ -589,7 +590,7 @@ export class RunManager {
     );
 
     const now = Date.now();
-    const userMessage: ChatMessage = {
+    const userMessage: ChatMessage = createChatMessage({
       id: `msg_${randomUUID()}`,
       sessionId,
       parentId: parentLeafId,
@@ -599,13 +600,11 @@ export class RunManager {
       referencedFiles,
       ...(contextBlock ? { referencedContextBlock: contextBlock } : {}),
       ...(attachments.length > 0 ? { attachments } : {}),
-      thinkingSegments: [],
-      toolCalls: [],
       workflowMode: effectiveWorkflow,
       status: "completed",
       createdAt: now,
       updatedAt: now,
-    };
+    });
 
     const usePlannerIdentity =
       !opts?.approvedPlanArtifact &&
@@ -623,15 +622,13 @@ export class RunManager {
         ? session.executorReasoningEffort
         : session.reasoningEffort;
 
-    const assistantMessage: ChatMessage = {
+    const assistantMessage: ChatMessage = createChatMessage({
       id: `msg_${randomUUID()}`,
       sessionId,
       parentId: userMessage.id,
       role: "assistant",
       content: "",
       reasoningRaw: "",
-      thinkingSegments: [],
-      toolCalls: [],
       planHandoffs: [],
       agentSteps: [],
       workflowMode: effectiveWorkflow,
@@ -644,7 +641,7 @@ export class RunManager {
       steered: false,
       createdAt: now + 1,
       updatedAt: now + 1,
-    };
+    });
 
     this.db.insertMessage(userMessage);
     this.db.insertMessage(assistantMessage);

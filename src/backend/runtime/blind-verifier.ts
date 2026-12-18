@@ -19,6 +19,7 @@ import { getProtocolAdapter } from "../providers";
 import { extractReferencedFiles } from "../workspace-tools";
 import { estimateTokens } from "./token-estimator";
 import { formatConnectionError, resolveModelLabel } from "./runtime-helpers";
+import { createChatMessage } from "../../shared/chat-message";
 
 function extractLastBoxed(text: string): string | null {
   const idx = text.lastIndexOf("\\boxed{");
@@ -206,19 +207,15 @@ host: {
         blindSteps.length > 0
           ? [
               ...blindHistory,
-              {
+              createChatMessage({
                 id: `bv_msg_${randomUUID()}`,
                 sessionId,
                 parentId: parentUser.id,
                 role: "assistant",
                 content: "",
-                thinkingSegments: [],
-                toolCalls: [],
                 agentSteps: blindSteps,
                 status: "streaming",
-                createdAt: Date.now(),
-                updatedAt: Date.now(),
-              },
+              }),
             ]
           : blindHistory;
 

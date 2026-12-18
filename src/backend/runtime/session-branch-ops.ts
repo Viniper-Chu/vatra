@@ -6,6 +6,7 @@ import type { SecretStore } from "../keychain";
 import { probeConnectionStatus } from "../local-qwen-probe";
 import { extractReferencedFiles } from "../workspace-tools";
 import { INTERRUPTED_CONTINUE_PROMPT, type ActiveRun } from "./runtime-helpers";
+import { createChatMessage } from "../../shared/chat-message";
 
 export interface SessionBranchHost {
   db: VatraDatabase;
@@ -71,15 +72,13 @@ host: SessionBranchHost,
 
   const historyForProvider = collectAncestorChain(allMessages, parentUser.id);
   const now = Date.now();
-  const newAssistant: ChatMessage = {
+  const newAssistant: ChatMessage = createChatMessage({
     id: `msg_${randomUUID()}`,
     sessionId,
     parentId: parentUser.id,
     role: "assistant",
     content: "",
     reasoningRaw: "",
-    thinkingSegments: [],
-    toolCalls: [],
     planHandoffs: [],
     agentSteps: [],
     connectionId: connection.id,
@@ -89,7 +88,7 @@ host: SessionBranchHost,
     steered: false,
     createdAt: now,
     updatedAt: now,
-  };
+  });
   host.db.insertMessage(newAssistant);
 
   return host.launchAssistantStream({
@@ -143,7 +142,7 @@ host: SessionBranchHost,
   const { referencedFiles, contextBlock } = extractReferencedFiles(session.effectiveWorkspaceDir, content);
 
   const now = Date.now();
-  const newUser: ChatMessage = {
+  const newUser: ChatMessage = createChatMessage({
     id: `msg_${randomUUID()}`,
     sessionId,
     parentId: originalUser.parentId,
@@ -152,22 +151,18 @@ host: SessionBranchHost,
     ...(originalUser.quotedText ? { quotedText: originalUser.quotedText } : {}),
     referencedFiles,
     ...(contextBlock ? { referencedContextBlock: contextBlock } : {}),
-    thinkingSegments: [],
-    toolCalls: [],
     status: "completed",
     createdAt: now,
     updatedAt: now,
-  };
+  });
 
-  const newAssistant: ChatMessage = {
+  const newAssistant: ChatMessage = createChatMessage({
     id: `msg_${randomUUID()}`,
     sessionId,
     parentId: newUser.id,
     role: "assistant",
     content: "",
     reasoningRaw: "",
-    thinkingSegments: [],
-    toolCalls: [],
     planHandoffs: [],
     agentSteps: [],
     connectionId: connection.id,
@@ -177,7 +172,7 @@ host: SessionBranchHost,
     steered: false,
     createdAt: now + 1,
     updatedAt: now + 1,
-  };
+  });
 
   host.db.insertMessage(newUser);
   host.db.insertMessage(newAssistant);
@@ -262,18 +257,16 @@ host: SessionBranchHost,
     historyForProvider = collectAncestorChain(allMessages, targetAssistant.parentId);
   } else {
     const chainUpToPartial = collectAncestorChain(allMessages, targetAssistant.id);
-    const syntheticPrompt: ChatMessage = {
+    const syntheticPrompt: ChatMessage = createChatMessage({
       id: `resume_${randomUUID()}`,
       sessionId,
       parentId: targetAssistant.id,
       role: "user",
       content: INTERRUPTED_CONTINUE_PROMPT,
-      thinkingSegments: [],
-      toolCalls: [],
       status: "completed",
       createdAt: now,
       updatedAt: now,
-    };
+    });
     historyForProvider = [...chainUpToPartial, syntheticPrompt];
   }
 

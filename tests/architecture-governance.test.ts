@@ -389,3 +389,17 @@ test("样式死规则门禁：样式表中的类名必须在渲染层代码中�
   }
   assert.deepEqual(dead, [], `样式表中存在渲染层从未使用的类名（请删除对应规则）:\n${dead.join("\n")}`);
 });
+
+test("单一权威实现门禁：新建 ChatMessage 一律经 shared/chat-message.createChatMessage", () => {
+  const tsFiles = walkFiles(SRC_ROOT, new Set([".ts", ".tsx"]));
+  const hits: string[] = [];
+  for (const f of tsFiles) {
+    const rel = relative(ROOT, f).replace(/\\/gu, "/");
+    if (rel === "src/shared/chat-message.ts") continue;
+    // 含 role 字面量且手写空 thinkingSegments 的对象字面量 = 手工拼装新消息（对已有消息 {...m} 重置字段不受限）。
+    if (/role:\s*"(?:user|assistant)",(?:(?!\.\.\.[a-zA-Z])[\s\S]){0,600}?thinkingSegments:\s*\[\]/u.test(readFileSync(f, "utf8"))) {
+      hits.push(`${rel} 手工拼装 ChatMessage，请改用 createChatMessage()`);
+    }
+  }
+  assert.deepEqual(hits, [], `发现平行的消息构造:\n${hits.join("\n")}`);
+});

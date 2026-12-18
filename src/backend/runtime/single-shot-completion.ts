@@ -1,10 +1,11 @@
 import { randomUUID } from "node:crypto";
 import type { ReasoningEffort } from "../../shared/model-presets";
-import type { AgentPhase, ChatMessage, ConnectionConfig } from "../../shared/protocol";
+import type { AgentPhase, ConnectionConfig } from "../../shared/protocol";
 import type { VatraDatabase } from "../db";
 import type { ResolvedLocalPolicy } from "../local-qwen-probe";
 import { getProtocolAdapter } from "../providers";
 import { estimateTokens } from "./token-estimator";
+import { createChatMessage } from "../../shared/chat-message";
 
 /**
  * 「单条提示 → 无工具单步补全」的唯一实现（上下文压缩、多智能体交叉审查、提示词链 / 评估优化环共用）。
@@ -32,19 +33,14 @@ interface SingleShotResult {
 }
 
 export async function runSingleShotCompletion(req: SingleShotRequest): Promise<SingleShotResult> {
-  const now = Date.now();
-  const message: ChatMessage = {
+  const message = createChatMessage({
     id: `${req.idPrefix}_${randomUUID().slice(0, 8)}`,
     sessionId: req.sessionId,
     parentId: null,
     role: "user",
     content: req.userPrompt,
-    thinkingSegments: [],
-    toolCalls: [],
     status: "completed",
-    createdAt: now,
-    updatedAt: now,
-  };
+  });
   const result: SingleShotResult = {
     text: "",
     reasoning: "",

@@ -32,6 +32,7 @@ import {
 import { estimateTokens } from "./runtime/token-estimator";
 import { isMutatingToolCall } from "./tools/tool-policy";
 import { errorMessage } from "../shared/errors";
+import { createChatMessage } from "../shared/chat-message";
 
 const CHILD_TOOLS = new Set<AgentToolName>([
   "list_files", "search_text", "read_file", "write_file", "edit_file", "run_command",
@@ -269,18 +270,14 @@ export async function executeDelegateSubagents(
       "禁止递归委派子智能体。按需充分调用工具查证、核验并直接返回面向主协调者的清晰发现与核心结论。",
     ].join("\n");
 
-    const baseUserMsg: ChatMessage = {
+    const baseUserMsg: ChatMessage = createChatMessage({
       id: `sub_u_${spec.record.id}`,
       sessionId,
       parentId: null,
       role: "user",
       content: `任务：${spec.title}\n\n${spec.prompt}${priorContext}`,
-      thinkingSegments: [],
-      toolCalls: [],
       status: "completed",
-      createdAt: Date.now(),
-      updatedAt: Date.now(),
-    };
+    });
 
     const adapter = getProtocolAdapter(connection.protocol);
     const steps: AgentStepRecord[] = [];
@@ -305,19 +302,15 @@ export async function executeDelegateSubagents(
           steps.length > 0
             ? [
                 baseUserMsg,
-                {
+                createChatMessage({
                   id: `sub_a_${spec.record.id}`,
                   sessionId,
                   parentId: baseUserMsg.id,
                   role: "assistant",
                   content: "",
-                  thinkingSegments: [],
-                  toolCalls: [],
                   agentSteps: steps,
                   status: "streaming",
-                  createdAt: Date.now(),
-                  updatedAt: Date.now(),
-                },
+                }),
               ]
             : [baseUserMsg];
 

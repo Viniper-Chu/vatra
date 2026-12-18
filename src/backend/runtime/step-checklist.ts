@@ -8,6 +8,7 @@ import type {
   WorkflowMode,
 } from "../../shared/protocol";
 import type { ToolLoopGuard } from "./loop-guard";
+import { createChatMessage } from "../../shared/chat-message";
 
 export function parseSlashPrefix(raw: string): { modeOverride?: WorkflowMode; cleanedContent: string } {
   const trimmed = raw.trim();
@@ -262,19 +263,15 @@ export function buildLinearContinuationMessages(
         reasoningRaw: "",
         agentSteps: undefined,
       });
-      out.push({
+      out.push(createChatMessage({
         id: `${assistantTemplate.id}_nudge_u_${i}`,
         sessionId: assistantTemplate.sessionId,
         parentId: assistantTemplate.id,
         role: "user",
         content: seg.userNudge,
         reasoningRaw: "",
-        thinkingSegments: [],
-        toolCalls: [],
         status: "completed",
-        createdAt: Date.now(),
-        updatedAt: Date.now(),
-      });
+      }));
     }
   }
   flushAgentBuf("tail");

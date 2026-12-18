@@ -12,6 +12,7 @@ import type { LinearContinuationSegment } from "./step-checklist";
 import { measureMessageEffectiveTokens } from "./token-estimator";
 
 import { runSingleShotCompletion } from "./single-shot-completion";
+import { createChatMessage } from "../../shared/chat-message";
 /**
  * 单轮长链路执行期间的滚动微压缩：在步骤数与累计工具输出/思考超过安全水位时，
  * 清理较早步骤的思考过程（仅保留最近 2 步思考）并折叠较早步骤超过阈值的工具输出（保留最近 keepRecentSteps 步完整输出）。
@@ -471,7 +472,7 @@ export async function autoCompactInFlightTurn(params: {
   const keepAttachments = currentUserMsg?.attachments ?? prevSummaryMsg?.attachments;
   const keepRefFiles = currentUserMsg?.referencedFiles ?? prevSummaryMsg?.referencedFiles;
   const keepRefBlock = currentUserMsg?.referencedContextBlock ?? prevSummaryMsg?.referencedContextBlock;
-  const summaryUserMsg: ChatMessage = {
+  const summaryUserMsg: ChatMessage = createChatMessage({
     id: `ctx_sum_${sessionId}`,
     sessionId,
     parentId: currentUserMsg?.parentId ?? prevSummaryMsg?.parentId ?? null,
@@ -480,12 +481,8 @@ export async function autoCompactInFlightTurn(params: {
     ...(keepAttachments?.length ? { attachments: keepAttachments } : {}),
     ...(keepRefFiles?.length ? { referencedFiles: keepRefFiles } : {}),
     ...(keepRefBlock?.trim() ? { referencedContextBlock: keepRefBlock } : {}),
-    thinkingSegments: [],
-    toolCalls: [],
     status: "completed",
-    createdAt: Date.now(),
-    updatedAt: Date.now(),
-  };
+  });
 
   return {
     compacted: true,

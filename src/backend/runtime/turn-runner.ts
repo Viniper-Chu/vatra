@@ -44,6 +44,7 @@ import {
 import { executeRoutedRepairPass, executeWorkflowOrSingleTurn } from "./turn-modes";
 
 import { FILE_MUTATE_TOOLS } from "../../shared/tool-taxonomy";
+import { createChatMessage } from "../../shared/chat-message";
 /** 零产出前的瞬时故障整步重试次数与退避（毫秒）。 */
 const STREAM_RETRY_LIMIT = 2;
 const STREAM_RETRY_BACKOFF_MS = [1500, 4000];
@@ -210,18 +211,14 @@ args: {
         : cutIdx >= 0
           ? compactedHistory.slice(-1)
           : compactedHistory.slice(-2);
-    const summaryMsg: ChatMessage = {
+    const summaryMsg: ChatMessage = createChatMessage({
       id: `ctx_sum_${sessionId}`,
       sessionId,
       parentId: null,
       role: "user",
       content: `[已压缩的历史对话记忆摘要]\n${sessionSnap.contextSummary}`,
-      thinkingSegments: [],
-      toolCalls: [],
       status: "completed",
-      createdAt: Date.now(),
-      updatedAt: Date.now(),
-    };
+    });
     compactedHistory = [summaryMsg, ...tail];
   }
 
@@ -287,18 +284,14 @@ args: {
           compactedUntilMessageId: autoRes.lastCompactedId,
         });
         compactedHistory = [
-          {
+          createChatMessage({
             id: `ctx_sum_${sessionId}`,
             sessionId,
             parentId: null,
             role: "user",
             content: `[已自动压缩的历史对话记忆摘要]\n${autoRes.summaryText}`,
-            thinkingSegments: [],
-            toolCalls: [],
             status: "completed",
-            createdAt: Date.now(),
-            updatedAt: Date.now(),
-          },
+          }),
           ...autoRes.tailMessages,
         ];
       }
