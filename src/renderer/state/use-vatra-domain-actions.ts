@@ -31,6 +31,7 @@ import type {
   WorkbenchArtifactMeta,
   WorkbenchTab,
   WorkflowMode,
+  RpcResult,
 } from "../../shared/protocol";
 import { callRpc } from "../lib/desktop-api";
 import { upsertArtifact, upsertCheckpoint, upsertSessionSummary } from "./session-stream-reducer";
@@ -514,18 +515,22 @@ export function useVatraDomainActions({
     setConnections(res.nextConnections);
   };
 
-  const handleSaveCombo = async (input: ModelComboSaveInput): Promise<ModelCombo> => {
-    const res = await callRpc("combos.save", input);
+  /** 组合增删后同步组合、设置、会话列表与当前会话摘要；返回更新后的当前会话摘要。 */
+  const applyComboMutation = (res: Pick<RpcResult<"combos.save">, "combos" | "settings" | "sessions">) => {
     setModelCombos(res.combos);
     setSettings(res.settings);
     setSessions(res.sessions);
+    const updatedActive = activeSessionId ? res.sessions.find((s) => s.id === activeSessionId) : undefined;
+    if (updatedActive) setActiveSession((prev) => (prev ? { ...prev, summary: updatedActive } : null));
+    return updatedActive;
+  };
+
+  const handleSaveCombo = async (input: ModelComboSaveInput): Promise<ModelCombo> => {
+    const res = await callRpc("combos.save", input);
+    const updatedActive = applyComboMutation(res);
     if (activeSessionId) {
-      const updatedActive = res.sessions.find((s) => s.id === activeSessionId);
-      if (updatedActive) {
-        setActiveSession((prev) => (prev ? { ...prev, summary: updatedActive } : null));
-        if (updatedActive.comboId === res.combo.id) {
-          setDraftSelection((prev) => ({ ...prev, ...comboDraftSelection(res.combo) }));
-        }
+      if (updatedActive?.comboId === res.combo.id) {
+        setDraftSelection((prev) => ({ ...prev, ...comboDraftSelection(res.combo) }));
       }
     } else if (draftSelection.comboId === res.combo.id || input.setAsDefault) {
       setDraftSelection((prev) => ({ ...prev, ...comboDraftSelection(res.combo) }));
@@ -535,20 +540,14 @@ export function useVatraDomainActions({
 
   const handleDeleteCombo = async (id: string) => {
     const res = await callRpc("combos.delete", { id });
-    setModelCombos(res.combos);
-    setSettings(res.settings);
-    setSessions(res.sessions);
+    const updatedActive = applyComboMutation(res);
     if (activeSessionId) {
-      const updatedActive = res.sessions.find((s) => s.id === activeSessionId);
-      if (updatedActive) {
-        setActiveSession((prev) => (prev ? { ...prev, summary: updatedActive } : null));
-        if (draftSelection.comboId === res.deletedId) {
-          setDraftSelection((prev) => ({
-            ...prev,
-            comboId: updatedActive.comboId ?? null,
-            dualModelEnabled: updatedActive.dualModelEnabled,
-          }));
-        }
+      if (updatedActive && draftSelection.comboId === res.deletedId) {
+        setDraftSelection((prev) => ({
+          ...prev,
+          comboId: updatedActive.comboId ?? null,
+          dualModelEnabled: updatedActive.dualModelEnabled,
+        }));
       }
     } else if (draftSelection.comboId === res.deletedId) {
       setDraftSelection((prev) => ({
