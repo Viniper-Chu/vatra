@@ -24,6 +24,7 @@ import { ToolLoopGuard } from "./loop-guard";
 import {
   deriveAutoTitle,
   compactPhaseInFlight,
+  ensureParagraphBreak,
   type TurnModeRuntimeContext,
 } from "./runtime-helpers";
 import {
@@ -111,19 +112,7 @@ async function runLinearReActLoop(
       segmentsForStep,
     );
 
-    if (
-      continuationSegments.length > 0 &&
-      assistantMessage.content.trim() &&
-      !assistantMessage.content.endsWith("\n\n")
-    ) {
-      assistantMessage.content += "\n\n";
-      ctx.emit({
-        type: "text.delta",
-        sessionId,
-        messageId: assistantMessage.id,
-        delta: "\n\n",
-      });
-    }
+    if (continuationSegments.length > 0) ensureParagraphBreak(ctx, sessionId, assistantMessage);
 
     const { stepReasoning, stepText, incomingToolCalls, stepUsage, finishReason, stepRecordMeta } = await streamOneStep({
       phase: opts.phase,
@@ -543,10 +532,7 @@ export async function executeWorkflowOrSingleTurn(
       }
       const stepMessages = buildLinearContinuationMessages(grillHistory, assistantMessage, grillSegments);
 
-      if (stepsSoFar.length > 0 && assistantMessage.content.trim()) {
-        assistantMessage.content += "\n\n";
-        ctx.emit({ type: "text.delta", sessionId, messageId: assistantMessage.id, delta: "\n\n" });
-      }
+      if (stepsSoFar.length > 0) ensureParagraphBreak(ctx, sessionId, assistantMessage);
 
       const { stepText, incomingToolCalls, stepUsage, finishReason, stepRecordMeta } = await streamOneStep({
         phase: session.dualModelEnabled ? "plan" : "single",
@@ -706,14 +692,7 @@ export async function executeWorkflowOrSingleTurn(
         }
         const stepMessages = buildLinearContinuationMessages(goalHistory, assistantMessage, goalSegments);
 
-        if (
-          stepsSoFar.length > 0 &&
-          assistantMessage.content.trim() &&
-          !assistantMessage.content.endsWith("\n\n")
-        ) {
-          assistantMessage.content += "\n\n";
-          ctx.emit({ type: "text.delta", sessionId, messageId: assistantMessage.id, delta: "\n\n" });
-        }
+        if (stepsSoFar.length > 0) ensureParagraphBreak(ctx, sessionId, assistantMessage);
 
         const { stepText, incomingToolCalls, stepUsage, finishReason, stepRecordMeta } = await streamOneStep({
           phase: session.dualModelEnabled ? "execute" : "single",

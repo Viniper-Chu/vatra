@@ -21,6 +21,7 @@ import { ToolLoopGuard } from "./loop-guard";
 import {
   resolveModelLabel,
   compactPhaseInFlight,
+  ensureParagraphBreak,
   type TurnModeRuntimeContext,
 } from "./runtime-helpers";
 import {
@@ -302,19 +303,7 @@ export async function executeDualModelTurn(ctx: TurnModeRuntimeContext): Promise
         execContinuationSegments,
       );
 
-      if (
-        execContinuationSegments.length > 0 &&
-        assistantMessage.content.trim() &&
-        !assistantMessage.content.endsWith("\n\n")
-      ) {
-        assistantMessage.content += "\n\n";
-        ctx.emit({
-          type: "text.delta",
-          sessionId,
-          messageId: assistantMessage.id,
-          delta: "\n\n",
-        });
-      }
+      if (execContinuationSegments.length > 0) ensureParagraphBreak(ctx, sessionId, assistantMessage);
 
       const { stepReasoning, stepText, incomingToolCalls, stepUsage, finishReason, stepRecordMeta } = await streamOneStep({
         phase: "execute",

@@ -219,3 +219,14 @@ export async function compactPhaseInFlight(
   );
   return res.nextHistory;
 }
+
+/** 多步回答的段间分隔：正文非空且尚未以空行结尾时补一个段落分隔并推送。 */
+export function ensureParagraphBreak(
+  ctx: Pick<TurnModeRuntimeContext, "emit">,
+  sessionId: string,
+  assistantMessage: ChatMessage,
+): void {
+  if (!assistantMessage.content.trim() || assistantMessage.content.endsWith("\n\n")) return;
+  assistantMessage.content += "\n\n";
+  ctx.emit({ type: "text.delta", sessionId, messageId: assistantMessage.id, delta: "\n\n" });
+}
