@@ -72,6 +72,15 @@
   4. 抽出 `src/backend/math-handout-tex.ts`：以 `\sbox` + `\wd` + `\VatraSyncHeight` 在 XeLaTeX 编译期实测 4 列/2×2/4 行切换并保障 `\dfrac` 纵向间距；以 `\AtBeginDocument` + `\symbfit`（数字 `\symbf`）恢复粗斜体向量；首页 `\thispagestyle{plain}` 去重页眉；`\hspace{0.3em}` 修复 `xeCJK` 填空横线与 `【答案】` 粘连；将学生解答留白纳入不可拆 `minipage` 防止跨页吞空；在 `math-typography.ts` 与 `exam-validation.ts` 补齐段中句号空格、行内小问号、漏问答案阻断及单选 A/B/C/D 均衡警告。
 - **后果**：新增 `tests/stage23-claude-stream-progress-and-exam-engine-v010.test.ts`，全量 `115/115` 测项、`typecheck`、8 页高三模拟卷视觉 QA（`VERDICT: PASS`）与 `/Applications/Vatra.app v0.0.10` 实机检查闭环通过；全仓保持 `.ts/.tsx <= 1,250` 行、`.css <= 1,500` 行及 `src/renderer/**` 零 `\u00b7`。
 
+## ADR-013：右侧辅助工作台对齐 Codex 并与右上悬浮进度解耦 + 左侧反重力轮次导轨（v0.0.11）
+- **背景**：v0.0.10 上线后反馈两项布局冗余与视觉打磨需求：① 停靠式「辅助工作台」内置常驻「进度」页签，与顶栏右上浮动「进度 / 本次会话中已使用」单卡功能重复，且共享单一 `workbenchOpen` + `"plan"` 默认标签导致 `⌘B` 快捷键可能弹出浮动进度；② 对话轮次历史导航圆点位于右侧易与滚动条及右上浮窗邻近，悬浮提示带有机械 `"第 N 轮 "` 前缀，且辅助工作台「改动」页签的 Git Diff 尚为裸 `<pre>`、无 Git 仓库的会话无法在工作台审阅工具调用差异。
+- **决策**：
+  1. 在 `App.tsx` 与 `TopbarWorkspaceControl.tsx` 拆出独立 `progressOpen` 状态并将 `workbenchTab` 默认切至 `"diff"`，通过状态互斥使右上浮动进度与右侧停靠工作台彼此自动收起；抽出 `toDraftSelection` 保持 `App.tsx` 低于 `1,250` 行门禁。
+  2. 将 `WorkbenchPanel.tsx` 与 `07-codex-workbench.css` 重构为 Codex 桌面版扁平 `48px` 细线顶栏与统一下划线四主标签（`改动 / 预览 / 画板 / 进程`，仅存在待批 `/plan` 或显式打开查看时按需展示 `方案`），多产物芯片条改用 `flex-wrap: wrap` 与 `HoverScrollLabel` `22px` 渐隐防汉字腰斩，均衡双版翻页栏并提升代码块按钮对比度。
+  3. 升级 `parseUnifiedDiffPatch` / `countUnifiedDiffStats`（过滤 Git 文件头、保留真实代码删除行、兼容无 hunk 补丁）及 `WorkbenchDiffPane`（`未提交改动 / 回合快照 / 安全沙盒` 范围栏、汇集未建检查点的工具改动 `diffPatch`、全部使用红绿高亮 `<UnifiedDiffView>` 及底部回车提交条）。
+  4. 将 `MessageList.tsx` `.v-turn-rail` 移至主对话区左侧（`left: 10px`、`userTurns.length >= 2` 触发，有导轨时 `padding-left: 38px` 避让正文列表圆点），去除 `"第 N 轮 "` 前缀并将悬停气泡向右弹出对齐 Antigravity 圆角描边阴影卡片。
+- **后果**：新增 `tests/stage24-codex-workbench-and-turn-rail.test.ts`，全量 `npm run typecheck`、`118/118` 单测及两轮 `/Applications/Vatra.app` 实机截图审计（`VERDICT: PASS`）通过并正式发布 `v0.0.11`。
+
 ## 待用户 `/grill-me` 最终拍板的发布决策
 1. GitHub 仓库 `Viniper-Chu/vatra` 可见性：`Public`（推荐，支持免令牌更新检测）vs `Private`。
 2. 本机默认连接预设（`18080` Qwen4 / `18765` 数研桥）面向 GitHub 外部用户的初始呈现方式。

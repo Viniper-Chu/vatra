@@ -46,7 +46,7 @@ const protocolSrc = existsSync(join(rootDir, "src", "shared", "protocol", "domai
   ? readFileSync(join(rootDir, "src", "shared", "protocol", "domain-types.ts"), "utf8")
   : readFileSync(join(rootDir, "src", "shared", "protocol.ts"), "utf8");
 const verMatch = /VATRA_APP_VERSION\s*=\s*"([^"]+)"/u.exec(protocolSrc);
-const expectedVersion = "0.0.10";
+const expectedVersion = "0.0.11";
 
 if (String(pkg.version) !== expectedVersion || !verMatch || verMatch[1] !== expectedVersion) {
   throw new Error(
@@ -111,10 +111,11 @@ runOrThrow("/usr/bin/ditto", ["-c", "-k", "--keepParent", manifest.appPath, zipP
 const releaseNotes = [
   `# Vatra v${expectedVersion}`,
   "",
-  "### 核心交互与排版引擎升级",
-  "- **输出过程对齐 Claude 桌面版**：中间叙述正文全宽直排于画布，运行抬头与折叠后的思考/工具轨迹保持无前缀图标的扁平细线列表与自然语言摘要，并缩短交付路径显示。",
-  "- **右侧工作台对齐 Claude 悬浮「进度」卡**：常驻进度视角以独立悬浮圆角卡呈现（隐藏多余 Tab 栏与进度条），采用连续竖线轨道搭配珊瑚橙进行中节点，下方「本次会话中已使用」统一三段式列表。",
-  "- **数学矢量绘图与试卷排版全面修复**：升级 `solid_3d` 自动补全多面体面棱、非退化投影角择优、射线遮挡虚实判定及真矢量化虚线 PDF 输出；在 XeLaTeX 内按实际选项排版宽度自动切换四列 / 双行 / 四行并修复向量粗斜体、页眉、填空测宽与中英文句号/子问序号规范。",
+  "### 核心界面与交互升级",
+  "- **右侧「辅助工作台」全面对齐 Codex 桌面版**：重做 `48px` 扁平细线顶栏与统一下划线四页签（`改动 / 预览 / 画板 / 进程`，按需在待审批或查看计划时展示 `方案`），聚焦已有核心能力不硬加冗余模块。",
+  "- **悬浮「进度」与停靠工作台彻底解耦互斥**：顶栏「进度」图标独立控制右上角 Claude 风格「进度 / 本次会话中已使用」浮动单卡，工作台（`⌘B`）移除了重复的常驻「进度」页签，两者在右侧自动互斥收起。",
+  "- **「改动」审阅面板升级高亮 Unified Diff**：支持 `未提交改动`（Git）/ `回合快照` / `安全沙盒` 范围切换，升级 `parseUnifiedDiffPatch` 过滤补丁文件头、兼容回溯工具调用 `edit_file`/`write_file` 行级差异并用 `<UnifiedDiffView>` 红绿高亮渲染，配合回车快捷本地提交条及多产物换行防半字裁剪标签条。",
+  "- **左置历史轮次导轨 & Antigravity 悬浮气泡**：对话轮次圆点移至主区左侧（留出 `38px` 避让边距隔开正文项目符号），去除「第 N 轮」机械前缀，悬停向右侧弹出 Antigravity 圆角描边阴影摘要卡片。",
   "",
   "### 安装说明（Apple Silicon Mac）",
   `下载 \`${zipName}\`，解压后将 \`Vatra.app\` 拖入「应用程序」文件夹。应用使用本机临时签名，未经 Apple 公证。`,

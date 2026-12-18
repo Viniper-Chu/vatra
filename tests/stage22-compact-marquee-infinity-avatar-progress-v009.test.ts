@@ -35,7 +35,7 @@ after(() => {
 });
 
 test("1. VATRA_APP_VERSION 与 parseCompactCommand 指令解析", () => {
-  assert.equal(VATRA_APP_VERSION, "0.0.10");
+  assert.equal(VATRA_APP_VERSION, "0.0.11");
   assert.equal(DEFAULT_APP_SETTINGS.userAvatarDataUrl, null);
 
   assert.deepEqual(parseCompactCommand("/compact"), { isCompact: true });

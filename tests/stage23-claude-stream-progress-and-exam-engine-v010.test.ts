@@ -28,12 +28,12 @@ function walkFiles(dir: string, exts: RegExp, out: string[] = []): string[] {
   return out;
 }
 
-test("1. v0.0.10 版本一致性、源码行数与零中点门禁", () => {
+test("1. 版本一致性、源码行数与零中点门禁", () => {
   const readSrc = (rel: string) => readFileSync(join(process.cwd(), rel), "utf8");
   const pkg = JSON.parse(readSrc("package.json")) as { version: string };
-  assert.equal(pkg.version, "0.0.10");
-  assert.equal(VATRA_APP_VERSION, "0.0.10");
-  assert.ok(readSrc("scripts/prepare-release.mjs").includes('expectedVersion = "0.0.10"'));
+  assert.equal(pkg.version, "0.0.11");
+  assert.equal(VATRA_APP_VERSION, "0.0.11");
+  assert.ok(readSrc("scripts/prepare-release.mjs").includes('expectedVersion = "0.0.11"'));
 
   for (const file of walkFiles(join(process.cwd(), "src"), /\.(?:tsx?|css)$/u)) {
     const content = readFileSync(file, "utf8");
