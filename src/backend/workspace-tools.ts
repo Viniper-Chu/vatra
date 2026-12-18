@@ -15,6 +15,7 @@ import { applySmartTextEdit, executeShellCommandInWorkspace } from "./workspace-
 import { withWorkspaceWriteLock } from "./workspace-lock";
 import { errorMessage } from "../shared/errors";
 import { clampIntArg, type IntArgSpec } from "./tools/int-arg";
+import { realpathOfClosestExisting } from "./real-path";
 
 const LIST_DEPTH_ARG = { def: 3, min: 1, max: 6 } satisfies IntArgSpec;
 const SEARCH_RESULTS_ARG = { def: 40, min: 1, max: 80 } satisfies IntArgSpec;
@@ -387,19 +388,6 @@ export const UPDATE_STEPS_TOOL_DEF: ToolSchemaDef = {
     required: ["steps"],
   },
 };
-
-function realpathOfClosestExisting(targetAbs: string): string {
-  let cursor = targetAbs;
-  const missingTail: string[] = [];
-  while (!existsSync(cursor)) {
-    const parent = dirname(cursor);
-    if (parent === cursor) break;
-    missingTail.unshift(basename(cursor));
-    cursor = parent;
-  }
-  const realBase = existsSync(cursor) ? realpathSync(cursor) : cursor;
-  return missingTail.length ? join(realBase, ...missingTail) : realBase;
-}
 
 export function ensureDefaultAgentWorkspace(dataDir: string): string {
   const dir = join(dataDir, "agent-workspace");

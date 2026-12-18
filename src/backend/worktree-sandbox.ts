@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, realpathSync, rmSync } from "node:fs";
+import { copyFileSync, existsSync, lstatSync, mkdirSync, realpathSync, rmSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { promisify } from "node:util";
 import type {
@@ -12,6 +12,7 @@ import type {
 import { TurnCheckpointCollector } from "./checkpoint-store";
 import type { VatraDatabase } from "./db";
 import { parsePorcelainV1 } from "./git-ops";
+import { isInsideRealRoot } from "./real-path";
 
 const execFileAsync = promisify(execFile);
 
@@ -234,8 +235,11 @@ export async function resolveSandbox(args: {
       for (const ch of changes) {
         const destAbs = resolve(realBase, ch.relativePath);
         const srcAbs = resolve(realSandbox, ch.relativePath);
-        const relDest = relative(realBase, destAbs);
-        if (relDest.startsWith("..") || isAbsolute(relDest)) {
+        // 按真实路径判定（符号链接目录可把写回 / 删除带到工作区外）；副本里的符号链接源文件不跟随复制。
+        if (!isInsideRealRoot(realBase, ch.relativePath)) {
+          continue;
+        }
+        if (ch.status !== "deleted" && existsSync(srcAbs) && lstatSync(srcAbs).isSymbolicLink()) {
           continue;
         }
         collector.captureBefore(destAbs, ch.relativePath);

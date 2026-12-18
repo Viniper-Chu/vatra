@@ -1,10 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, isAbsolute, relative, resolve } from "node:path";
+import { dirname, resolve } from "node:path";
 import type { CheckpointDetail, WorkspaceCheckpoint } from "../shared/protocol";
 import type { VatraDatabase } from "./db";
 import type { StoredFileSnapshot } from "./db/row-mappers";
 import { baseFileName } from "../shared/path-utils";
+import { isInsideRealRoot } from "./real-path";
 
 function splitLines(text: string): string[] {
   if (!text) return [];
@@ -248,8 +249,7 @@ export function restoreCheckpoint(
 
   for (const snap of row.snapshots) {
     const targetAbs = resolve(rootAbs, snap.relativePath);
-    const relCheck = relative(rootAbs, targetAbs);
-    if (relCheck.startsWith("..") || isAbsolute(relCheck)) {
+    if (!isInsideRealRoot(rootAbs, snap.relativePath)) {
       throw new Error(`检查点路径越界（${snap.relativePath}），拒绝执行还原。`);
     }
 
