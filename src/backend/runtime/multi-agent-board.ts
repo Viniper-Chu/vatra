@@ -9,7 +9,7 @@ import type {
 import type { VatraDatabase } from "../db";
 import { resolveLocalPolicy } from "../local-qwen-probe";
 
-import { runSingleShotCompletion, recordSingleShotUsage } from "./single-shot-completion";
+import { runSingleShotCompletion, recordSingleShotUsage } from "./model-step";
 export const ROLE_META: Record<SubagentRoleId, { label: string; guidance: string }> = {
   planner: {
     label: "规划员",

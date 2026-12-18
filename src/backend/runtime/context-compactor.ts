@@ -11,7 +11,7 @@ import type { ActiveRun } from "./runtime-helpers";
 import type { LinearContinuationSegment } from "./step-checklist";
 import { measureMessageEffectiveTokens } from "./token-estimator";
 
-import { runSingleShotCompletion } from "./single-shot-completion";
+import { runSingleShotCompletion } from "./model-step";
 import { createChatMessage } from "../../shared/chat-message";
 /**
  * 单轮长链路执行期间的滚动微压缩：在步骤数与累计工具输出/思考超过安全水位时，

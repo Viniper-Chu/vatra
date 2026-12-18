@@ -2,24 +2,14 @@ import { randomUUID } from "node:crypto";
 import { collectAncestorChain } from "../../shared/branch-tree";
 import { existsSync } from "node:fs";
 import { safeJsonParseObj } from "../../shared/path-utils";
-import type {
-  AgentStepRecord,
-  AgentToolName,
-  BlindVerificationRecord,
-  ChatMessage,
-  ChatStreamEvent,
-  ConnectionConfig,
-  SessionSummary,
-  TurnUsage,
-} from "../../shared/protocol";
+import type { AgentStepRecord, BlindVerificationRecord, ChatMessage, ChatStreamEvent, ConnectionConfig, SessionSummary } from "../../shared/protocol";
 import type { VatraDatabase } from "../db";
 import { resolveLocalPolicy } from "../local-qwen-probe";
 import { executeMathSympySolve, MATH_SYMPY_SOLVE_TOOL_DEF } from "../math-solver";
-import { getProtocolAdapter } from "../providers";
 import { extractReferencedFiles } from "../workspace-tools";
-import { estimateTokens } from "./token-estimator";
 import { formatConnectionError, resolveModelLabel } from "./runtime-helpers";
 import { createChatMessage } from "../../shared/chat-message";
+import { collectModelStep, recordUsage, UsageTally } from "./model-step";
 
 function extractLastBoxed(text: string): string | null {
   const idx = text.lastIndexOf("\\boxed{");
@@ -69,7 +59,6 @@ function normalizeComparableAnswer(raw: string): string {
     .replace(/\s+/gu, "")
     .toLowerCase();
 }
-
 
 export async function runBlindVerification(
 host: {
@@ -195,12 +184,8 @@ host: {
   };
 
   try {
-    const adapter = getProtocolAdapter(verifierConn.protocol);
     const blindSteps: AgentStepRecord[] = [];
-    let totalIn = 0;
-    let totalOut = 0;
-    let totalReason = 0;
-    let totalCache = 0;
+    const usage = new UsageTally();
 
     for (let step = 0; step < 4; step++) {
       const stepMsgs: ChatMessage[] =
@@ -219,43 +204,31 @@ host: {
             ]
           : blindHistory;
 
-      let stepReason = "";
-      let stepText = "";
-      let stepUsage: TurnUsage | undefined;
-      const calls: Array<{ id: string; name: AgentToolName; argsJson: string }> = [];
-
-      for await (const ev of adapter.stream({
-        connection: verifierConn,
-        apiKey: verifierApiKey,
-        modelId: verifierModelId,
-        reasoningEffort: verifierEffort,
-        messages: stepMsgs,
-        tools: step === 3 ? undefined : blindTools,
-        extraSystemPrompt: blindSystemPrompt,
-        localPolicy: verifierLocalPolicy,
-        signal: controller.signal,
-      })) {
-        if (ev.type === "reasoning-delta") {
-          stepReason += ev.text;
-          record.reasoning += ev.text;
-          emitProgress();
-        } else if (ev.type === "text-delta") {
-          stepText += ev.text;
-          record.blindAnswer += ev.text;
-          emitProgress();
-        } else if (ev.type === "tool-call") {
-          calls.push({ id: ev.id, name: ev.name, argsJson: ev.argsJson });
-        } else if (ev.type === "usage") {
-          stepUsage = ev.usage;
-        }
-      }
-
-      if (stepUsage || stepText || stepReason) {
-        totalIn = stepUsage?.inputTokens || totalIn;
-        totalOut += stepUsage?.outputTokens || estimateTokens(stepText);
-        totalReason += stepUsage?.reasoningTokens || estimateTokens(stepReason);
-        totalCache = stepUsage?.cacheReadTokens || totalCache;
-      }
+      const collected = await collectModelStep(
+        {
+          connection: verifierConn,
+          apiKey: verifierApiKey,
+          modelId: verifierModelId,
+          reasoningEffort: verifierEffort,
+          messages: stepMsgs,
+          tools: step === 3 ? undefined : blindTools,
+          extraSystemPrompt: blindSystemPrompt,
+          localPolicy: verifierLocalPolicy,
+          signal: controller.signal,
+        },
+        {
+          onReasoning: (t) => {
+            record.reasoning += t;
+            emitProgress();
+          },
+          onText: (t) => {
+            record.blindAnswer += t;
+            emitProgress();
+          },
+        },
+      );
+      const { text: stepText, reasoning: stepReason, calls } = collected;
+      usage.addStep(collected);
 
       const mathCalls = calls.filter((c) => c.name === "math_sympy_solve");
       if (mathCalls.length === 0) break;
@@ -280,22 +253,12 @@ host: {
       });
     }
 
-    if (totalIn || totalOut || totalReason) {
-      host.db.recordUsageEvent({
-        id: `ue_${randomUUID()}`,
-        sessionId,
-        messageId: assistantMessageId,
-        connectionId: verifierConn.id,
-        connectionName: verifierConn.name,
-        modelId: verifierModelId,
-        phase: "single",
-        inputTokens: totalIn,
-        outputTokens: totalOut,
-        reasoningTokens: totalReason,
-        cacheReadTokens: totalCache,
-        promptMs: null,
-        tokensPerSecond: null,
-      });
+    if (!usage.isEmpty) {
+      recordUsage(
+        host.db,
+        { sessionId, messageId: assistantMessageId, connection: verifierConn, modelId: verifierModelId, phase: "single" },
+        usage,
+      );
     }
 
     const origCand = extractConclusionCandidate(targetAssistant.content);

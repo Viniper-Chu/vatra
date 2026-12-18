@@ -2,22 +2,10 @@ import { CODE_INTELLIGENCE_READONLY_DEF } from "./code-intelligence";
 import { randomUUID } from "node:crypto";
 import { PERMISSION_MODE_LABELS } from "../shared/protocol";
 import { repairAndParseToolArgs } from "../shared/path-utils";
-import type {
-  AgentPhase,
-  AgentStepRecord,
-  AgentToolName,
-  ChatMessage,
-  ConnectionConfig,
-  MultiAgentCollaborationTrace,
-  PermissionMode,
-  SubagentRunRecord,
-  ProviderReplayState,
-  TurnUsage,
-} from "../shared/protocol";
+import type { AgentPhase, AgentStepRecord, AgentToolName, ChatMessage, ConnectionConfig, MultiAgentCollaborationTrace, PermissionMode, SubagentRunRecord } from "../shared/protocol";
 import type { VatraDatabase } from "./db";
 import { type ResolvedLocalPolicy } from "./local-qwen-probe";
 import { isLocalConnectionEndpoint } from "./net-policy";
-import { getProtocolAdapter } from "./providers";
 import { isRetryableStreamError, type ToolSchemaDef } from "./providers/types";
 import { compactInFlightSteps } from "./runtime/context-compactor";
 import { canChangeFiles, needsFileChange, reportsMissingTools } from "./runtime/plan-execution";
@@ -29,10 +17,10 @@ import {
   runMultiAgentCrossReview,
   summarizeArgsSnippet,
 } from "./runtime/multi-agent-board";
-import { estimateTokens } from "./runtime/token-estimator";
 import { isMutatingToolCall } from "./tools/tool-policy";
 import { errorMessage } from "../shared/errors";
 import { createChatMessage } from "../shared/chat-message";
+import { collectModelStep, recordUsage, UsageTally, type CollectedModelStep } from "./runtime/model-step";
 
 const CHILD_TOOLS = new Set<AgentToolName>([
   "list_files", "search_text", "read_file", "write_file", "edit_file", "run_command",
@@ -279,7 +267,6 @@ export async function executeDelegateSubagents(
       status: "completed",
     });
 
-    const adapter = getProtocolAdapter(connection.protocol);
     const steps: AgentStepRecord[] = [];
     const subLoopGuard = new ToolLoopGuard();
     let finalText = "";
@@ -287,10 +274,7 @@ export async function executeDelegateSubagents(
     let blockedWrite = "";
     let changedFiles = false;
     let concluded = false;
-    let totalIn = 0;
-    let totalOut = 0;
-    let totalReason = 0;
-    let totalCache = 0;
+    const usage = new UsageTally();
 
     try {
       for (let stepIdx = 0; stepIdx <= 24; stepIdx++) {
@@ -314,21 +298,11 @@ export async function executeDelegateSubagents(
               ]
             : [baseUserMsg];
 
-        let stepReason = "";
-        let stepText = "";
-        let stepUsage: TurnUsage | undefined;
-        let stepReplay: ProviderReplayState | undefined;
-        let calls: Array<{ id: string; name: AgentToolName; argsJson: string }> = [];
-
-        // 子智能体的流不直接推送到界面，因此瞬时故障（过载/限流/断流）可整步重试，每次重置本步累积量。
+        // 子智能体的流不直接推送到界面，因此瞬时故障（过载/限流/断流）可整步重试，每次重新收集本步。
+        let collected: CollectedModelStep;
         for (let attempt = 0; ; attempt++) {
-          stepReason = "";
-          stepText = "";
-          stepUsage = undefined;
-          stepReplay = undefined;
-          calls = [];
           try {
-            for await (const ev of adapter.stream({
+            collected = await collectModelStep({
               connection,
               apiKey,
               modelId,
@@ -339,13 +313,7 @@ export async function executeDelegateSubagents(
               extraSystemPrompt: systemPrompt,
               localPolicy,
               signal,
-            })) {
-              if (ev.type === "reasoning-delta") stepReason += ev.text;
-              else if (ev.type === "text-delta") stepText += ev.text;
-              else if (ev.type === "tool-call") calls.push({ id: ev.id, name: ev.name, argsJson: ev.argsJson });
-              else if (ev.type === "replay-state") stepReplay = ev.state;
-              else if (ev.type === "usage") stepUsage = ev.usage;
-            }
+            });
             break;
           } catch (error) {
             if (signal.aborted || attempt >= 2 || !isRetryableStreamError(error)) throw error;
@@ -353,13 +321,8 @@ export async function executeDelegateSubagents(
             signal.throwIfAborted();
           }
         }
-
-        if (stepUsage || stepText || stepReason) {
-          totalIn = stepUsage?.inputTokens || totalIn;
-          totalOut += stepUsage?.outputTokens || estimateTokens(stepText);
-          totalReason += stepUsage?.reasoningTokens || estimateTokens(stepReason);
-          totalCache = stepUsage?.cacheReadTokens || totalCache;
-        }
+        const { text: stepText, reasoning: stepReason, calls, replay: stepReplay } = collected;
+        usage.addStep(collected);
 
         if (calls.length === 0) {
           finalText = stepText.trim();
@@ -440,22 +403,8 @@ export async function executeDelegateSubagents(
         compactInFlightSteps(steps);
       }
 
-      if (totalIn || totalOut || totalReason) {
-        db.recordUsageEvent({
-          id: `ue_${randomUUID()}`,
-          sessionId,
-          messageId: assistantMessageId,
-          connectionId: connection.id,
-          connectionName: connection.name,
-          modelId,
-          phase: parentPhase,
-          inputTokens: totalIn,
-          outputTokens: totalOut,
-          reasoningTokens: totalReason,
-          cacheReadTokens: totalCache,
-          promptMs: null,
-          tokensPerSecond: null,
-        });
+      if (!usage.isEmpty) {
+        recordUsage(db, { sessionId, messageId: assistantMessageId, connection, modelId, phase: parentPhase }, usage);
       }
 
       signal.throwIfAborted();

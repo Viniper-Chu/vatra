@@ -123,3 +123,8 @@
 - **背景**：多轮 UI 迭代后，旧时间线组件（`ToolCallsBlock`、`ThinkingBlock`）、整套 `AgentPatternTrace` 视图与 `CheckpointDiffModal` 已无任何挂载点却仍保留；另有约 90 个仅在本文件内部使用的符号被 `export`，使模块公开面远大于真实契约，Agent 难以判断哪些是可依赖接口。
 - **决策**：删除全部零引用声明（含级联失效的私有辅助与导入），并将仅内部使用的符号去掉 `export`。`src/shared/protocol/**` 作为前后端契约词汇表整体保留导出。
 - **防回归**：`architecture-governance` 新增「最小公开接口门禁」：任何导出符号必须在其它源文件或测试中被引用，否则失败并提示「删除或去掉 export」。
+
+## ADR-020：后台模型调用统一为 `runtime/model-step`（Round 2，扩展 ADR-018）
+- **背景**：子智能体与盲算复核两个多步工具循环各自手写「驱动厂商流 → 收集正文/思考/工具调用/回放签名/用量」与逐字相同的用量累计和记账代码。
+- **决策**：`single-shot-completion.ts` 更名并扩展为 `runtime/model-step.ts`：`collectModelStep`（可选 onReasoning/onText 钩子供进度推送）、`UsageTally`（输入/缓存取最近、输出/思考累加并估算缺失）、`recordUsage`、`runSingleShotCompletion`、`recordSingleShotUsage`。子智能体保留自己的瞬时故障重试编排；盲算复核经钩子保留实时进度。
+- **边界**：主对话 `turn-runner` 需要逐事件向界面推流、处理工具参数流式预告与断流续写，保持独立；门禁仅允许它与 `model-step` 直接调用 `adapter.stream`。

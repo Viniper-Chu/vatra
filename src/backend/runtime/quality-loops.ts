@@ -12,7 +12,7 @@ import { resolveLocalPolicy } from "../local-qwen-probe";
 import { executeMathSympySolve } from "../math-solver";
 import type { ToolSchemaDef } from "../providers/types";
 
-import { runSingleShotCompletion, recordSingleShotUsage } from "./single-shot-completion";
+import { runSingleShotCompletion, recordSingleShotUsage } from "./model-step";
 export const RUN_PROMPT_CHAIN_TOOL_DEF: ToolSchemaDef = {
   name: "run_prompt_chain",
   description:

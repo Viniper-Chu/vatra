@@ -313,21 +313,19 @@ test("单一权威实现门禁：数据目录、~ 展开与工作区扫描忽略
   assert.deepEqual(hits, [], `发现平行基础设施实现:\n${hits.join("\n")}`);
 });
 
-test("单一权威实现门禁：直接驱动厂商流只允许在多步智能体循环与单步补全模块", () => {
+test("单一权威实现门禁：直接驱动厂商流只允许在主对话循环与 runtime/model-step", () => {
   const tsFiles = walkFiles(resolve(SRC_ROOT, "backend"), new Set([".ts"]));
-  // 多步工具循环各有独立的流式事件处理；无工具单步补全一律走 runtime/single-shot-completion。
+  // 主对话需逐事件推流（turn-runner）；其余后台模型调用一律经 runtime/model-step。
   const allowed = new Set([
-    "src/backend/runtime/single-shot-completion.ts",
+    "src/backend/runtime/model-step.ts",
     "src/backend/runtime/turn-runner.ts",
-    "src/backend/subagent-runner.ts",
-    "src/backend/runtime/blind-verifier.ts",
   ]);
   const hits: string[] = [];
   for (const f of tsFiles) {
     const rel = relative(ROOT, f).replace(/\\/gu, "/");
     if (allowed.has(rel) || rel.startsWith("src/backend/providers/")) continue;
     if (/\.stream\(\s*\{/u.test(readFileSync(f, "utf8"))) {
-      hits.push(`${rel} 直接调用 adapter.stream，单步补全请改用 runSingleShotCompletion()`);
+      hits.push(`${rel} 直接调用 adapter.stream，请改用 runtime/model-step 的 collectModelStep / runSingleShotCompletion`);
     }
   }
   assert.deepEqual(hits, [], `发现平行的单步补全实现:\n${hits.join("\n")}`);
