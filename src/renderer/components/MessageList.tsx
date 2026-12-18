@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { BranchSiblingInfo } from "../../shared/branch-tree";
-import { baseFileName, fileExtBadge, isImagePath, safeJsonParseObj, shortenDisplayPath } from "../../shared/path-utils";
+import { baseFileName, fileExtBadge, isImagePath, shortenDisplayPath } from "../../shared/path-utils";
 import type { ApprovalDecision, ChatMessage, InteractionTelemetryInput, PendingToolApproval, PendingUserQuestion, UserQuestionAnswer, WorkbenchArtifact, WorkspaceCheckpoint } from "../../shared/protocol";
 import { renderMarkdownHtml } from "../lib/markdown";
 import { AskUserQuestionCard, CompletedQuestionStrip } from "./AskUserQuestionCard";
@@ -15,6 +15,8 @@ import { DerivativeFieldCanvas, STARTER_DERIVATIVE_PROMPT } from "./DerivativeFi
 import { HoverScrollLabel } from "./HoverScrollLabel";
 import { ArrowRightMiniIcon, AsymmetricInfinityMark, BlindVerifyIcon, ChevronIcon, CloseIcon, CompassPlanIcon, CopyIcon, ExternalOpenIcon, FilePdfIcon, FileTextIcon, FolderOpenIcon, ImageFileIcon, MathCurveIcon, OpenInPanelIcon, QuoteAskIcon, RefreshIcon, VatraMark, ZoomExpandIcon } from "./Icons";
 
+import { FILE_MUTATE_TOOLS } from "../../shared/tool-taxonomy";
+import { collectChangedFiles } from "../../shared/file-changes";
 interface MessageListProps {
   messages: ChatMessage[];
   branchByMessageId: Record<string, BranchSiblingInfo>;
@@ -165,7 +167,7 @@ const AssistantMessageItem: React.FC<{
     for (const tc of message.toolCalls ?? []) {
       if (
         tc.status === "completed" &&
-        (tc.name === "write_file" || tc.name === "edit_file" || Boolean(tc.diffStat))
+        (FILE_MUTATE_TOOLS.has(tc.name) || Boolean(tc.diffStat))
       ) {
         lastTs = Math.max(lastTs ?? 0, tc.endedAt ?? message.updatedAt);
       }
@@ -194,7 +196,7 @@ const AssistantMessageItem: React.FC<{
     }
     for (const tc of message.toolCalls ?? []) {
       if (
-        (tc.name === "write_file" || tc.name === "edit_file" || tc.name === "office_document_tool") &&
+        (FILE_MUTATE_TOOLS.has(tc.name) || tc.name === "office_document_tool") &&
         tc.status === "completed"
       ) {
         try {
@@ -220,19 +222,9 @@ const AssistantMessageItem: React.FC<{
   );
   const deliverableFiles = useMemo(() => {
     if (isMsgStreaming) return [];
-    const coveredByReviewBar = new Set<string>();
-    for (const cp of messageCheckpoints) {
-      for (const f of cp.files) {
-        coveredByReviewBar.add(f.relativePath);
-      }
-    }
-    for (const tc of message.toolCalls ?? []) {
-      if (tc.status !== "completed") continue;
-      if (tc.name !== "write_file" && tc.name !== "edit_file") continue;
-      const args = safeJsonParseObj(tc.argsJson);
-      const rawPath = tc.filePath || (typeof args.path === "string" ? args.path : "");
-      if (rawPath) coveredByReviewBar.add(rawPath);
-    }
+    const coveredByReviewBar = new Set(
+      collectChangedFiles(messageCheckpoints, message.toolCalls ?? []).map((f) => f.path),
+    );
     return deliverables.filter((d) => !d.isImage && !coveredByReviewBar.has(d.path));
   }, [isMsgStreaming, deliverables, messageCheckpoints, message.toolCalls]);
 

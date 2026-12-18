@@ -4,11 +4,8 @@ import http from "node:http";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import type { AgentStepRecord, ChatMessage, ChatStreamEvent } from "../src/shared/protocol";
-import {
-  formatCleanToolPreview,
-  HIDDEN_ORCHESTRATION_TOOLS,
-  shortenDisplayPath,
-} from "../src/shared/path-utils";
+import { formatCleanToolPreview, shortenDisplayPath } from "../src/shared/path-utils";
+import { HIDDEN_ORCHESTRATION_TOOLS } from "../src/shared/tool-taxonomy";
 import { VatraDatabase } from "../src/backend/db";
 import { createMemorySecretStore } from "../src/backend/keychain";
 import { readSseFrames } from "../src/backend/providers/sse-reader";

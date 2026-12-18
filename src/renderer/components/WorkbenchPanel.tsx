@@ -1,5 +1,4 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { safeJsonParseObj } from "../../shared/path-utils";
 import type {
   ArtifactKind,
   BackgroundJobItem,
@@ -41,6 +40,7 @@ import { WorkbenchDiffPane, WorkbenchJobsPane } from "./workbench/WorkbenchDiffA
 import { WorkbenchProgressPane } from "./workbench/WorkbenchProgressPane";
 import { errorMessage } from "../../shared/errors";
 
+import { collectChangedFiles } from "../../shared/file-changes";
 const TYPOGRAPHY_RULE_LABELS: Record<string, string> = {
   upright_log_operator: "直立对数算子",
   glued_factor_log: "粘连对数修正",
@@ -268,19 +268,10 @@ export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
     window.addEventListener("mouseup", onUp);
   };
 
-  const checkpointFileCount = useMemo(() => {
-    const paths = new Set(checkpoints.flatMap((c) => c.files.map((f) => f.relativePath)));
-    for (const m of messages) {
-      for (const tc of m.toolCalls ?? []) {
-        if (tc.status !== "completed") continue;
-        if (tc.name !== "write_file" && tc.name !== "edit_file") continue;
-        const args = safeJsonParseObj(tc.argsJson);
-        const fp = (tc.filePath || (typeof args.path === "string" ? args.path : "")).trim();
-        if (fp) paths.add(fp);
-      }
-    }
-    return paths.size;
-  }, [checkpoints, messages]);
+  const checkpointFileCount = useMemo(
+    () => collectChangedFiles(checkpoints, messages.flatMap((m) => m.toolCalls ?? [])).length,
+    [checkpoints, messages],
+  );
   const hasPendingPlan = planArtifacts.some(
     (a) => a.meta?.approvalStatus === "awaiting_approval" || a.meta?.approvalStatus === "draft",
   );

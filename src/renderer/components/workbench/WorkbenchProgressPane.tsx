@@ -1,10 +1,5 @@
 import React, { useMemo, useState } from "react";
-import {
-  baseFileName,
-  folderBaseName,
-  HIDDEN_ORCHESTRATION_TOOLS,
-  safeJsonParseObj,
-} from "../../../shared/path-utils";
+import { baseFileName, folderBaseName } from "../../../shared/path-utils";
 import type {
   ChatMessage,
   PlanHandoffRecord,
@@ -25,6 +20,8 @@ import {
   QuoteAskIcon,
 } from "../Icons";
 
+import { FILE_MUTATE_TOOLS, EXPLORATION_TOOLS, WEB_TOOLS, HIDDEN_ORCHESTRATION_TOOLS } from "../../../shared/tool-taxonomy";
+import { collectChangedFiles } from "../../../shared/file-changes";
 const PLAN_APPROVAL_LABELS: Record<string, string> = {
   draft: "草稿方案",
   awaiting_approval: "待确认执行",
@@ -32,13 +29,6 @@ const PLAN_APPROVAL_LABELS: Record<string, string> = {
   incomplete: "未确认完成，请先核对执行记录",
   completed: "已落地完成",
 };
-
-interface SessionChangedFileSummary {
-  path: string;
-  action: "created" | "modified" | "deleted";
-  added: number;
-  removed: number;
-}
 
 export interface WorkbenchProgressPaneProps {
   floatingProgress?: boolean;
@@ -70,13 +60,10 @@ function deriveToolActivitySteps(messages: ChatMessage[], isRunning: boolean): T
   if (visibleCalls.length === 0) return [];
 
   const stages: TaskStepItem[] = [];
-  const readCalls = visibleCalls.filter((tc) =>
-    ["read_file", "list_files", "search_text", "search_question_bank", "web_search", "web_fetch"].includes(tc.name),
-  );
-  const editCalls = visibleCalls.filter((tc) => ["write_file", "edit_file"].includes(tc.name));
-  const execCalls = visibleCalls.filter((tc) =>
-    !["read_file", "list_files", "search_text", "search_question_bank", "web_search", "web_fetch", "write_file", "edit_file"].includes(tc.name),
-  );
+  const isReadLike = (tc: { name: string }) => EXPLORATION_TOOLS.has(tc.name) || WEB_TOOLS.has(tc.name);
+  const readCalls = visibleCalls.filter(isReadLike);
+  const editCalls = visibleCalls.filter((tc) => FILE_MUTATE_TOOLS.has(tc.name));
+  const execCalls = visibleCalls.filter((tc) => !isReadLike(tc) && !FILE_MUTATE_TOOLS.has(tc.name));
 
   const stageStatus = (items: typeof visibleCalls): TaskStepItem["status"] => {
     if (items.some((i) => i.status === "running")) return "in_progress";
@@ -178,38 +165,10 @@ export const WorkbenchProgressPane: React.FC<WorkbenchProgressPaneProps> = ({
     return { steps: [] as TaskStepItem[], source: "empty" as const };
   }, [taskSteps, messages, goalState, isRunning]);
 
-  const changedFiles = useMemo(() => {
-    const byPath = new Map<string, SessionChangedFileSummary>();
-    for (const cp of checkpoints) {
-      for (const f of cp.files) {
-        const prev = byPath.get(f.relativePath);
-        byPath.set(f.relativePath, {
-          path: f.relativePath,
-          action: prev?.action === "created" ? "created" : f.action,
-          added: (prev?.added ?? 0) + f.addedLines,
-          removed: (prev?.removed ?? 0) + f.removedLines,
-        });
-      }
-    }
-    for (const m of messages) {
-      for (const tc of m.toolCalls ?? []) {
-        if (tc.status !== "completed") continue;
-        if (tc.name !== "write_file" && tc.name !== "edit_file") continue;
-        const args = safeJsonParseObj(tc.argsJson);
-        const rawPath = tc.filePath || (typeof args.path === "string" ? args.path : "");
-        if (!rawPath) continue;
-        if (!byPath.has(rawPath)) {
-          byPath.set(rawPath, {
-            path: rawPath,
-            action: tc.fileActionKind ?? (tc.name === "write_file" ? "created" : "modified"),
-            added: tc.diffStat?.added ?? 0,
-            removed: tc.diffStat?.removed ?? 0,
-          });
-        }
-      }
-    }
-    return [...byPath.values()];
-  }, [checkpoints, messages]);
+  const changedFiles = useMemo(
+    () => collectChangedFiles(checkpoints, messages.flatMap((m) => m.toolCalls ?? [])),
+    [checkpoints, messages],
+  );
 
   const effectiveSteps = resolvedProgress.steps;
   const visibleChangedFiles = showAllFiles ? changedFiles : changedFiles.slice(0, 6);

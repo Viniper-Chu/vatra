@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { baseFileName, safeJsonParseObj } from "../../../shared/path-utils";
+import { baseFileName } from "../../../shared/path-utils";
 import type {
   BackgroundJobItem,
   ChatMessage,
@@ -25,6 +25,7 @@ import {
 import { UnifiedDiffView } from "../chat/UnifiedDiffView";
 import { errorMessage } from "../../../shared/errors";
 
+import { mutatedFilePath, mutationAction } from "../../../shared/file-changes";
 type DiffScope = "git" | "checkpoints" | "sandbox";
 
 function splitDirAndName(relPath: string): { dir: string; name: string } {
@@ -85,10 +86,7 @@ export const WorkbenchDiffPane: React.FC<WorkbenchDiffPaneProps> = ({
     const byPath = new Map<string, ToolCallDiffEntry>();
     for (const m of messages) {
       for (const tc of m.toolCalls ?? []) {
-        if (tc.status !== "completed") continue;
-        if (tc.name !== "write_file" && tc.name !== "edit_file") continue;
-        const args = safeJsonParseObj(tc.argsJson);
-        const rawPath = (tc.filePath || (typeof args.path === "string" ? args.path : "")).trim();
+        const rawPath = mutatedFilePath(tc);
         if (!rawPath || covered.has(rawPath)) continue;
         const prev = byPath.get(rawPath);
         const added = tc.diffStat?.added ?? (tc.diffPatch ? countUnifiedDiffStats(tc.diffPatch).added : 0);
@@ -96,7 +94,7 @@ export const WorkbenchDiffPane: React.FC<WorkbenchDiffPaneProps> = ({
         byPath.set(rawPath, {
           id: tc.id,
           path: rawPath,
-          action: prev?.action === "created" ? "created" : (tc.fileActionKind ?? (tc.name === "write_file" ? "created" : "modified")),
+          action: prev?.action === "created" ? "created" : mutationAction(tc),
           added: (prev?.added ?? 0) + added,
           removed: (prev?.removed ?? 0) + removed,
           diffPatch: tc.diffPatch || prev?.diffPatch,

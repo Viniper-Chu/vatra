@@ -98,3 +98,10 @@
   - `rpc-router.ts` 仅是组合根：合并为 `RPC_HANDLERS: RpcHandlerTable`（漏写即编译错误）、启动时断言领域表无重复键、`dispatchRpc` 查表分发。对外 `dispatchRpc` 签名不变。
 - **结果**：0 处结果强转；契约一致性由类型系统 + `parity-contract` 运行时比对 `Object.keys(RPC_HANDLERS)` 与 `RPC_METHODS` 双重保证（替换原先的源码文本 `case "x":` 匹配）。
 - **新增 RPC 的唯一路径**：`rpc-contract.ts` 声明 → 对应领域 `rpc/*-handlers.ts` 实现 → 前端 `callRpc`。
+
+## ADR-016：工具展示分类与文件变更推导单源化（Round 2）
+- **背景**：「哪些工具算文件改写 / 检索 / 命令 / 会话协作 / 隐藏编排」在 `turn-stream-split`、`InterleavedTurnStream`、`ToolCallsTimeline`、`WorkbenchProgressPane`、`MessageList` 等 10 余处以 `new Set([...])` 或 `name === "a" || name === "b"` 各自定义；`HIDDEN_ORCHESTRATION_TOOLS` / `RAW_ACTION_TARGETS` 还错放在 `path-utils`。同时「本轮改了哪些文件」（检查点 + 已完成改写调用合并、路径与动作推导）在 5 个组件各写一遍。新增一个检索/改写工具需要同步修改 8+ 文件。
+- **决策**：
+  - `src/shared/tool-taxonomy.ts`：`FILE_MUTATE / SEARCH / EXPLORATION / WEB / SHELL / SESSION / HIDDEN_ORCHESTRATION_TOOLS` 与 `RAW_ACTION_TARGETS`，成员以 `AgentToolName` 约束（拼错即编译失败）。只表达「类别」；单一工具的专属渲染仍直接比较名称，不强行归类（避免合并语义不同的概念，如含/不含联网的检索）。
+  - `src/shared/file-changes.ts`：`mutatedFilePath` / `mutationAction` / `collectChangedFiles`，复审栏、进度卡、工作台计数、交付卡片去重统一调用；`WorkbenchDiffPane` 的「检查点未覆盖的工具调用逐条累加」是不同语义，只复用前两个原语。
+- **防回归**：治理门禁拒绝在别处重新定义上述集合、手写改写动作/路径推导；`tests/shared-file-changes.test.ts` 固化合并语义。

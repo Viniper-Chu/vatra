@@ -14,6 +14,7 @@ import { renderMarkdownHtml } from "../../lib/markdown";
 import { openContextMenu, type ContextMenuItem } from "../ContextMenu";
 import { ArrowRightMiniIcon, AsymmetricInfinityMark, BookOpenIcon, ChevronIcon, ChevronLeftIcon, ChevronRightIcon, CodeOpenIcon, CopyIcon, ExternalOpenIcon, FileTextIcon, FolderIcon, FolderOpenIcon, HistoryUndoIcon, ImageFileIcon, MathDifferentialIcon, OpenInPanelIcon, SearchGlassIcon, ShieldIcon, SplitModelIcon, StepCheckIcon, StepDashedCircleIcon, StepFailedCircleIcon, TerminalIcon } from "../Icons";
 
+import { FILE_MUTATE_TOOLS, SEARCH_TOOLS, SHELL_TOOLS } from "../../../shared/tool-taxonomy";
 // 从用户划选的 Range 中精准提取含 KaTeX 原始 LaTeX 的文本，避免双层 MathML 重复
 export function extractSelectionWithLatex(containerRoot: HTMLElement): { text: string; rect: DOMRect } | null {
   const sel = window.getSelection();
@@ -399,22 +400,16 @@ export const ToolCallsBlock: React.FC<{
       readCount++;
       const fp = tc.filePath || tc.target;
       if (fp && isImagePath(fp)) toolImageCount++;
-    } else if (tc.name === "search_text" || tc.name === "search_question_bank" || tc.name === "web_search") {
+    } else if (SEARCH_TOOLS.has(tc.name) || tc.name === "web_search") {
       searchCount++;
     } else if (tc.name === "list_files") {
       listCount++;
-    } else if (tc.name === "write_file" || tc.name === "edit_file") {
+    } else if (FILE_MUTATE_TOOLS.has(tc.name)) {
       writeCount++;
     } else if (tc.name === "code_intelligence") {
       if (tc.diffStat) writeCount++;
       else searchCount++;
-    } else if (
-      tc.name === "run_command" ||
-      tc.name === "job_start" ||
-      tc.name === "job_output" ||
-      tc.name === "job_list" ||
-      tc.name === "job_kill"
-    ) {
+    } else if (SHELL_TOOLS.has(tc.name)) {
       cmdCount++;
     } else {
       mathOrOtherCount++;
@@ -499,17 +494,17 @@ export const ToolCallsBlock: React.FC<{
               filePath !== "工作区";
 
             const isInlineGlyphTool =
-              tc.name === "read_file" || tc.name === "write_file" || tc.name === "edit_file";
+              tc.name === "read_file" || FILE_MUTATE_TOOLS.has(tc.name);
 
             let leadingIcon: React.ReactNode = null;
             if (tc.status === "running" || tc.status === "awaiting_approval") {
               leadingIcon = <AsymmetricInfinityMark size={13} active />;
             } else if (!isInlineGlyphTool) {
-              if (tc.name === "search_text" || tc.name === "search_question_bank" || tc.name === "web_search") {
+              if (SEARCH_TOOLS.has(tc.name) || tc.name === "web_search") {
                 leadingIcon = <SearchGlassIcon size={12} />;
               } else if (tc.name === "list_files") {
                 leadingIcon = <FolderIcon size={12} />;
-              } else if (tc.name === "run_command" || tc.name === "job_start" || tc.name === "job_output" || tc.name === "job_list" || tc.name === "job_kill") {
+              } else if (SHELL_TOOLS.has(tc.name)) {
                 leadingIcon = <TerminalIcon size={12} />;
               } else if (tc.name === "math_sympy_solve" || tc.name === "math_generate_plot") {
                 leadingIcon = <MathDifferentialIcon size={12} />;
@@ -644,7 +639,7 @@ export const ToolCallsBlock: React.FC<{
                         <span className="v-trace-target-name">{fileDisplay}</span>
                         <span className="v-trace-verb">中的文件</span>
                       </>
-                    ) : tc.name === "write_file" || tc.name === "edit_file" ? (
+                    ) : FILE_MUTATE_TOOLS.has(tc.name) ? (
                       <>
                         <span className="v-trace-verb">
                           {tc.name === "write_file"

@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from "react";
-import { baseFileName, safeJsonParseObj } from "../../../shared/path-utils";
+import { baseFileName } from "../../../shared/path-utils";
 import type {
   ChatMessage,
   InteractionTelemetryInput,
@@ -9,14 +9,7 @@ import { ChevronIcon, FileReviewDiffIcon, HistoryUndoIcon, OpenInPanelIcon } fro
 import { HoverScrollLabel } from "../HoverScrollLabel";
 import { UnifiedDiffView } from "./UnifiedDiffView";
 
-export interface TurnChangedFileItem {
-  path: string;
-  action: "created" | "modified" | "deleted";
-  added: number;
-  removed: number;
-  diffPatch?: string;
-}
-
+import { collectChangedFiles } from "../../../shared/file-changes";
 export interface TurnChangesReviewBarProps {
   message: ChatMessage;
   messageCheckpoints: WorkspaceCheckpoint[];
@@ -44,47 +37,7 @@ export const TurnChangesReviewBar: React.FC<TurnChangesReviewBarProps> = ({
   const [restoring, setRestoring] = useState(false);
 
   const summary = useMemo(() => {
-    const byPath = new Map<string, TurnChangedFileItem>();
-
-    for (const cp of messageCheckpoints) {
-      for (const f of cp.files) {
-        const prev = byPath.get(f.relativePath);
-        byPath.set(f.relativePath, {
-          path: f.relativePath,
-          action: prev?.action === "created" ? "created" : f.action,
-          added: (prev?.added ?? 0) + f.addedLines,
-          removed: (prev?.removed ?? 0) + f.removedLines,
-          diffPatch: prev?.diffPatch,
-        });
-      }
-    }
-
-    for (const tc of message.toolCalls ?? []) {
-      if (tc.status !== "completed") continue;
-      if (tc.name !== "write_file" && tc.name !== "edit_file") continue;
-      const args = safeJsonParseObj(tc.argsJson);
-      const rawPath = tc.filePath || (typeof args.path === "string" ? args.path : "");
-      if (!rawPath) continue;
-      const existing = byPath.get(rawPath);
-      const added = tc.diffStat?.added ?? 0;
-      const removed = tc.diffStat?.removed ?? 0;
-      if (existing) {
-        byPath.set(rawPath, {
-          ...existing,
-          ...(tc.diffPatch ? { diffPatch: tc.diffPatch } : {}),
-        });
-      } else {
-        byPath.set(rawPath, {
-          path: rawPath,
-          action: tc.fileActionKind ?? (tc.name === "write_file" ? "created" : "modified"),
-          added,
-          removed,
-          diffPatch: tc.diffPatch,
-        });
-      }
-    }
-
-    const files = [...byPath.values()];
+    const files = collectChangedFiles(messageCheckpoints, message.toolCalls ?? []);
     const totalAdded = files.reduce((s, f) => s + f.added, 0);
     const totalRemoved = files.reduce((s, f) => s + f.removed, 0);
     return { files, totalAdded, totalRemoved };

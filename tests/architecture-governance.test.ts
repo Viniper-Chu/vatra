@@ -251,3 +251,45 @@ test("单一权威实现门禁：错误文案归一只经 shared/errors.errorMes
   }
   assert.deepEqual(hits, [], `发现平行错误文案实现:\n${hits.join("\n")}`);
 });
+
+test("单一权威实现门禁：工具展示分类只在 shared/tool-taxonomy 定义", () => {
+  const tsFiles = walkFiles(SRC_ROOT, new Set([".ts", ".tsx"]));
+  const canonical = "src/shared/tool-taxonomy.ts";
+  const forbidden: Array<[RegExp, string]> = [
+    [/===\s*"write_file"\s*\|\|\s*[\w.]+\s*===\s*"edit_file"/u, "FILE_MUTATE_TOOLS"],
+    [/!==\s*"write_file"\s*&&\s*[\w.]+\s*!==\s*"edit_file"/u, "FILE_MUTATE_TOOLS"],
+    [/===\s*"search_text"\s*\|\|\s*[\w.]+\s*===\s*"search_question_bank"/u, "SEARCH_TOOLS"],
+    [/new Set\(\[[^\]]*"write_file"[^\]]*"edit_file"/u, "FILE_MUTATE_TOOLS"],
+    [/new Set\(\[[^\]]*"job_start"[^\]]*"job_kill"/u, "SHELL_TOOLS"],
+    [/new Set\(\[[^\]]*"list_sessions"[^\]]*"send_session_message"/u, "SESSION_TOOLS"],
+    [/new Set\(\[[^\]]*"update_steps"[^\]]*"ask_user_question"/u, "HIDDEN_ORCHESTRATION_TOOLS"],
+  ];
+  const hits: string[] = [];
+  for (const f of tsFiles) {
+    const rel = relative(ROOT, f).replace(/\\/gu, "/");
+    if (rel === canonical) continue;
+    const content = readFileSync(f, "utf8");
+    for (const [re, replacement] of forbidden) {
+      if (re.test(content)) hits.push(`${rel} 手写工具分类，请改用 tool-taxonomy.${replacement}`);
+    }
+  }
+  assert.deepEqual(hits, [], `发现平行工具分类定义:\n${hits.join("\n")}`);
+});
+
+test("单一权威实现门禁：文件变更推导只在 shared/file-changes 实现", () => {
+  const tsFiles = walkFiles(SRC_ROOT, new Set([".ts", ".tsx"]));
+  const canonical = "src/shared/file-changes.ts";
+  const hits: string[] = [];
+  for (const f of tsFiles) {
+    const rel = relative(ROOT, f).replace(/\\/gu, "/");
+    if (rel === canonical) continue;
+    const content = readFileSync(f, "utf8");
+    if (/fileActionKind\s*\?\?\s*\(\s*[\w.]+\s*===\s*"write_file"/u.test(content)) {
+      hits.push(`${rel} 手写改写动作推导，请改用 mutationAction()`);
+    }
+    if (/!FILE_MUTATE_TOOLS\.has\([\w.]+\)\)\s*continue;[\s\S]{0,200}args\.path/u.test(content)) {
+      hits.push(`${rel} 手写改写路径推导，请改用 mutatedFilePath() / collectChangedFiles()`);
+    }
+  }
+  assert.deepEqual(hits, [], `发现平行文件变更推导:\n${hits.join("\n")}`);
+});

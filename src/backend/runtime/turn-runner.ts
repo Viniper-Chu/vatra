@@ -43,6 +43,7 @@ import {
 } from "./runtime-helpers";
 import { executeRoutedRepairPass, executeWorkflowOrSingleTurn } from "./turn-modes";
 
+import { FILE_MUTATE_TOOLS } from "../../shared/tool-taxonomy";
 /** 零产出前的瞬时故障整步重试次数与退避（毫秒）。 */
 const STREAM_RETRY_LIMIT = 2;
 const STREAM_RETRY_BACKOFF_MS = [1500, 4000];
@@ -1091,7 +1092,7 @@ args: {
       const changedFileCount = (assistantMessage.toolCalls ?? []).filter(
         (tc) =>
           tc.status === "completed" &&
-          (tc.name === "write_file" || tc.name === "edit_file" || Boolean(tc.diffStat)),
+          (FILE_MUTATE_TOOLS.has(tc.name) || Boolean(tc.diffStat)),
       ).length;
       host.db.recordInteractionTelemetry({
         eventType: "turn_completed",

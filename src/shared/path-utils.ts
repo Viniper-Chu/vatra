@@ -127,24 +127,6 @@ export function safeJsonParseObj(raw: unknown): Record<string, unknown> {
   return repairAndParseToolArgs(raw).value;
 }
 
-export const HIDDEN_ORCHESTRATION_TOOLS: ReadonlySet<string> = new Set([
-  "update_steps",
-  "update_goal_state",
-  "exit_plan_mode",
-  "enter_plan_mode",
-  "ask_user_question",
-]);
-
-export const RAW_ACTION_TARGETS: ReadonlySet<string> = new Set([
-  "batch_search",
-  "batch_read",
-  "outline",
-  "multi_edit",
-  "parallel",
-  "sequential",
-  "all",
-]);
-
 const HOME_PATH_SEG_RE = new RegExp("(^|[\\s'\"`:=(])/(?:Users|home)/[^/\\s'\"`:)]+", "gu");
 
 export function shortenDisplayPath(raw: string, workspaceDir?: string | null): string {

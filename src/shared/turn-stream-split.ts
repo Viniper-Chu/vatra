@@ -1,22 +1,8 @@
-import {
-  baseFileName,
-  HIDDEN_ORCHESTRATION_TOOLS,
-  RAW_ACTION_TARGETS,
-  safeJsonParseObj,
-  shortenDisplayPath,
-} from "./path-utils";
+import { baseFileName, safeJsonParseObj, shortenDisplayPath } from "./path-utils";
 import type { AgentStepRecord, ChatMessage, ToolCallRecord } from "./protocol";
 
-const FILE_MUTATE_TOOLS = new Set(["write_file", "edit_file"]);
-const SHELL_ROLLUP_TOOLS = new Set(["run_command", "job_start", "job_list", "job_output", "job_kill"]);
-const SESSION_ROLLUP_TOOLS = new Set([
-  "list_sessions",
-  "read_session",
-  "configure_session",
-  "create_session",
-  "send_session_message",
-]);
 
+import { FILE_MUTATE_TOOLS, SEARCH_TOOLS, WEB_TOOLS, SHELL_TOOLS, SESSION_TOOLS, HIDDEN_ORCHESTRATION_TOOLS, RAW_ACTION_TARGETS } from "./tool-taxonomy";
 export interface StreamSplitResult {
   interleavedSteps: Array<{
     stepIndex: number;
@@ -376,7 +362,7 @@ function summarizeSingleAction(tc: ToolCallRecord, workspaceDir?: string | null)
   const running = tc.status === "running";
   const failedCount = tc.status === "error" || tc.isError ? 1 : 0;
 
-  if (SHELL_ROLLUP_TOOLS.has(tc.name)) {
+  if (SHELL_TOOLS.has(tc.name)) {
     return {
       text: summarizeSingleShellAction(tc, workspaceDir),
       added,
@@ -415,7 +401,7 @@ function summarizeSingleAction(tc: ToolCallRecord, workspaceDir?: string | null)
       primaryFilePath: fp || undefined,
     };
   }
-  if (tc.name === "search_text" || tc.name === "search_question_bank") {
+  if (SEARCH_TOOLS.has(tc.name)) {
     const q = tc.searchQuery || (typeof args.query === "string" ? args.query : "");
     return {
       text: `已在${displayName || "工作区"}中检索${q ? `「${q.slice(0, 24)}」` : ""}`,
@@ -437,7 +423,7 @@ function summarizeSingleAction(tc: ToolCallRecord, workspaceDir?: string | null)
       kind: "read",
     };
   }
-  if (SESSION_ROLLUP_TOOLS.has(tc.name)) {
+  if (SESSION_TOOLS.has(tc.name)) {
     const cleanTarget =
       tc.target && !tc.target.startsWith("sess_")
         ? shortenDisplayPath(tc.target, workspaceDir).slice(0, 28)
@@ -500,20 +486,20 @@ export function summarizeClaudeActionBatch(
   for (const tc of visible) {
     if (tc.status === "running") running = true;
     if (tc.status === "error" || tc.isError) failedCount += 1;
-    if (SHELL_ROLLUP_TOOLS.has(tc.name)) {
+    if (SHELL_TOOLS.has(tc.name)) {
       cmdCount += 1;
     } else if (FILE_MUTATE_TOOLS.has(tc.name) || (tc.name === "code_intelligence" && tc.riskLevel === "write")) {
       editCount += 1;
       if (!firstEditFile && tc.filePath) firstEditFile = baseFileName(tc.filePath);
     } else if (tc.name === "read_file" || tc.name === "code_intelligence") {
       readCount += 1;
-    } else if (tc.name === "search_text" || tc.name === "search_question_bank") {
+    } else if (SEARCH_TOOLS.has(tc.name)) {
       searchCount += 1;
     } else if (tc.name === "list_files") {
       listCount += 1;
     } else if (tc.name === "web_search" || tc.name === "web_fetch" || tc.name === "browser_automate") {
       webCount += 1;
-    } else if (SESSION_ROLLUP_TOOLS.has(tc.name)) {
+    } else if (SESSION_TOOLS.has(tc.name)) {
       sessionCount += 1;
     } else {
       otherCount += 1;
@@ -613,14 +599,14 @@ export function summarizeTurnActions(toolCalls: ToolCallRecord[]): string {
   let web = 0;
   let other = 0;
   for (const tc of visible) {
-    if (SHELL_ROLLUP_TOOLS.has(tc.name)) cmds += 1;
+    if (SHELL_TOOLS.has(tc.name)) cmds += 1;
     else if (FILE_MUTATE_TOOLS.has(tc.name) || (tc.name === "code_intelligence" && tc.riskLevel === "write")) {
       edits += 1;
       if (tc.filePath) editFiles.add(tc.filePath);
     } else if (tc.name === "read_file" || tc.name === "code_intelligence") {
       reads += 1;
       if (tc.filePath) readFiles.add(tc.filePath);
-    } else if (tc.name === "search_text" || tc.name === "search_question_bank") searches += 1;
+    } else if (SEARCH_TOOLS.has(tc.name)) searches += 1;
     else if (tc.name === "list_files") lists += 1;
     else if (tc.name === "web_search" || tc.name === "web_fetch" || tc.name === "browser_automate") web += 1;
     else other += 1;
@@ -667,12 +653,7 @@ export function deriveLiveStreamingVerb(message: ChatMessage): string {
     .find((tc) => tc.status === "running" && !HIDDEN_ORCHESTRATION_TOOLS.has(tc.name));
   if (runningTool) {
     if (runningTool.name === "read_file" || runningTool.name === "list_files") return "正在读取";
-    if (
-      runningTool.name === "search_text" ||
-      runningTool.name === "search_question_bank" ||
-      runningTool.name === "web_search" ||
-      runningTool.name === "web_fetch"
-    ) {
+    if (SEARCH_TOOLS.has(runningTool.name) || WEB_TOOLS.has(runningTool.name)) {
       return "正在检索";
     }
     if (
@@ -681,7 +662,7 @@ export function deriveLiveStreamingVerb(message: ChatMessage): string {
     ) {
       return "正在编辑";
     }
-    if (SHELL_ROLLUP_TOOLS.has(runningTool.name)) return "正在运行命令";
+    if (SHELL_TOOLS.has(runningTool.name)) return "正在运行命令";
     if (runningTool.name === "delegate_subagents") return "正在协同调度";
     return "正在执行";
   }

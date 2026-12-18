@@ -5,8 +5,6 @@ import {
   baseFileName,
   extractListFilesEntries,
   formatCleanToolPreview,
-  HIDDEN_ORCHESTRATION_TOOLS,
-  RAW_ACTION_TARGETS,
   safeJsonParseObj,
   shortenDisplayPath,
 } from "../../../shared/path-utils";
@@ -52,6 +50,7 @@ import {
 } from "./ToolCallsTimeline";
 import { UnifiedDiffView } from "./UnifiedDiffView";
 
+import { FILE_MUTATE_TOOLS, SEARCH_TOOLS, EXPLORATION_TOOLS, SHELL_TOOLS, SESSION_TOOLS, HIDDEN_ORCHESTRATION_TOOLS, RAW_ACTION_TARGETS } from "../../../shared/tool-taxonomy";
 export interface InterleavedTurnStreamProps {
   message: ChatMessage;
   workspaceDir?: string | null;
@@ -71,17 +70,6 @@ function formatTurnWallDuration(ms: number): string {
   }
   return formatClaudeDuration(safeMs);
 }
-
-const EXPLORATION_TOOLS = new Set(["read_file", "search_text", "list_files", "search_question_bank"]);
-const FILE_MUTATE_TOOLS = new Set(["write_file", "edit_file"]);
-const SHELL_TOOLS = new Set(["run_command", "job_start", "job_list", "job_output", "job_kill"]);
-const SESSION_MCP_TOOLS = new Set([
-  "list_sessions",
-  "read_session",
-  "configure_session",
-  "create_session",
-  "send_session_message",
-]);
 
 function isExploreTraceTool(tc: ToolCallRecord): boolean {
   if (EXPLORATION_TOOLS.has(tc.name)) return true;
@@ -112,10 +100,10 @@ function renderToolIcon(tc: ToolCallRecord): React.ReactNode {
   }
   if (tc.name === "read_file") return <ToolReadEyeIcon size={13} />;
   if (tc.name === "list_files") return <ToolDirTreeIcon size={13} />;
-  if (tc.name === "search_text" || tc.name === "search_question_bank") return <ToolSearchRadarIcon size={13} />;
+  if (SEARCH_TOOLS.has(tc.name)) return <ToolSearchRadarIcon size={13} />;
   if (tc.name === "web_search" || tc.name === "web_fetch" || tc.name === "browser_automate") return <ToolWebGlobeIcon size={13} />;
   if (tc.name === "memory_manage") return <ToolMemoryPinIcon size={13} />;
-  if (SESSION_MCP_TOOLS.has(tc.name)) return <SplitModelIcon size={13} />;
+  if (SESSION_TOOLS.has(tc.name)) return <SplitModelIcon size={13} />;
   return <ToolMcpCubeIcon size={13} />;
 }
 
@@ -136,7 +124,7 @@ function summarizeConciseError(output?: string, workspaceDir?: string | null): s
 
 function summarizeExploreBatch(items: ToolCallRecord[]): string {
   const reads = items.filter((t) => t.name === "read_file").length;
-  const searches = items.filter((t) => t.name === "search_text" || t.name === "search_question_bank").length;
+  const searches = items.filter((t) => SEARCH_TOOLS.has(t.name)).length;
   const lists = items.filter((t) => t.name === "list_files").length;
   const codeOps = items.filter((t) => t.name === "code_intelligence").length;
   const parts: string[] = [];
@@ -286,7 +274,7 @@ function iconKindForTools(items: ToolCallRecord[]): TimelineIconKind {
   if (visible.some((tc) => isFileMutateTraceTool(tc))) return "edit";
   if (visible.some((tc) => SHELL_TOOLS.has(tc.name))) return "shell";
   if (visible.some((tc) => tc.name === "web_search" || tc.name === "web_fetch" || tc.name === "browser_automate")) return "web";
-  if (visible.some((tc) => tc.name === "search_text" || tc.name === "search_question_bank")) return "search";
+  if (visible.some((tc) => SEARCH_TOOLS.has(tc.name))) return "search";
   if (visible.some((tc) => isExploreTraceTool(tc))) return "read";
   return "other";
 }
@@ -682,7 +670,7 @@ export const InterleavedTurnStream: React.FC<InterleavedTurnStreamProps> = ({
           </>
         );
       }
-      if (SESSION_MCP_TOOLS.has(tc.name)) {
+      if (SESSION_TOOLS.has(tc.name)) {
         const targetSid = tc.target?.startsWith("sess_") ? tc.target : "";
         return (
           <>
