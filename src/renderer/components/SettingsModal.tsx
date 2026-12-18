@@ -243,6 +243,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     setRepoDraft(settings.updateRepo || DEFAULT_APP_SETTINGS.updateRepo);
   }, [settings.updateRepo]);
 
+  const commitRepoDraft = () => {
+    const clean = repoDraft.trim() || DEFAULT_APP_SETTINGS.updateRepo;
+    if (clean !== settings.updateRepo) void onUpdateSettings({ updateRepo: clean });
+  };
+
   // 规划与执行自定义组合编辑态
   const [comboSelectedId, setComboSelectedId] = useState<string | "new">(
     modelCombos[0]?.id ?? "new",
@@ -680,19 +685,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         placeholder={DEFAULT_APP_SETTINGS.updateRepo}
                         value={repoDraft}
                         onChange={(e) => setRepoDraft(e.target.value)}
-                        onBlur={() => {
-                          const clean = repoDraft.trim() || DEFAULT_APP_SETTINGS.updateRepo;
-                          if (clean !== settings.updateRepo) {
-                            void onUpdateSettings({ updateRepo: clean });
-                          }
-                        }}
+                        onBlur={commitRepoDraft}
                         onKeyDown={(e) => {
-                          if (e.key === "Enter") {
-                            const clean = repoDraft.trim() || DEFAULT_APP_SETTINGS.updateRepo;
-                            if (clean !== settings.updateRepo) {
-                              void onUpdateSettings({ updateRepo: clean });
-                            }
-                          }
+                          if (e.key === "Enter") commitRepoDraft();
                         }}
                       />
                     </div>
