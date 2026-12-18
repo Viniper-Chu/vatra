@@ -1,4 +1,4 @@
-import { escapeTexSpecialChars } from "./tex-escape";
+import { escapeTexSpecialChars, sanitizeModelTexMath } from "./tex-escape";
 
 /**
  * 办公文档 PDF 排版的 Markdown 转换（纯函数）：转 HTML（中文矢量排版路径）与转简易 LaTeX（XeLaTeX 公式精排路径）。
@@ -222,7 +222,7 @@ function escapeTexText(raw: string): string {
   return parts
     .map((part) => {
       if ((part.startsWith("$$") && part.endsWith("$$")) || (part.startsWith("$") && part.endsWith("$"))) {
-        return part;
+        return sanitizeModelTexMath(part);
       }
       return escapeTexSpecialChars(part);
     })
@@ -234,7 +234,7 @@ function formatTexInline(raw: string): string {
   return parts
     .map((part) => {
       if ((part.startsWith("$$") && part.endsWith("$$")) || (part.startsWith("$") && part.endsWith("$"))) {
-        return part;
+        return sanitizeModelTexMath(part);
       }
       if (part.startsWith("`") && part.endsWith("`") && part.length >= 2) {
         const codeInner = part.slice(1, -1);
@@ -267,7 +267,8 @@ export function markdownToSimpleTex(markdown: string, title: string, subtitle: s
       out.push("\\begin{verbatim}");
       i += 1;
       while (i < lines.length && !lines[i]!.trim().startsWith("```")) {
-        out.push(lines[i]!);
+        // 代码行中的 \end{verbatim} 会提前结束逐字环境、让后续内容按 TeX 执行
+        out.push(lines[i]!.replace(/\\end\s*\{verbatim\}/gu, "\\end {verbatim}"));
         i += 1;
       }
       if (i < lines.length) i += 1;

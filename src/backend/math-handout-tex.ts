@@ -2,7 +2,7 @@ import { copyFileSync, existsSync, readFileSync } from "node:fs";
 import { extname, join, resolve } from "node:path";
 import type { MathHandoutSectionInput } from "./exam-validation";
 import { runPythonJson } from "./python-runner";
-import { escapeTexSpecialChars } from "./tex-escape";
+import { escapeTexSpecialChars, sanitizeModelTexMath } from "./tex-escape";
 
 function escapeLatexProse(plain: string): string {
   return escapeTexSpecialChars(plain).replace(/）\./gu, "）\\kern-0.32em.");
@@ -74,10 +74,10 @@ function convertInlineRichMath(raw: string, blankMm: number): string {
     }
     const mathTok = match[0]!;
     if (mathTok.startsWith("$$")) {
-      const inner = normalizeMathFragmentHyphens(mathTok.slice(2, -2).trim());
+      const inner = sanitizeModelTexMath(normalizeMathFragmentHyphens(mathTok.slice(2, -2).trim()));
       parts.push(`\n\\[\n${inner}\n\\]\n`);
     } else {
-      parts.push(normalizeMathFragmentHyphens(mathTok));
+      parts.push(sanitizeModelTexMath(normalizeMathFragmentHyphens(mathTok)));
     }
     cursor = match.index + mathTok.length;
   }
