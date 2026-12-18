@@ -41,6 +41,17 @@ export interface PendingQuestionEntry {
   abortResolve: () => void;
 }
 
+/** 一次会话运行所需的连接与密钥：单模型时三组相同，双模型时 connection 指执行模型。 */
+export interface SessionExecutionTarget {
+  session: SessionSummary;
+  connection: ConnectionConfig;
+  apiKey?: string;
+  plannerConnection: ConnectionConfig;
+  plannerApiKey?: string;
+  executorConnection: ConnectionConfig;
+  executorApiKey?: string;
+}
+
 export interface ActiveRun {
   runId: string;
   sessionId: string;

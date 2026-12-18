@@ -1,11 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { collectAncestorChain, resolveBranchView } from "../../shared/branch-tree";
-import type { ChatMessage, ConnectionConfig, SessionSummary, WorkbenchArtifact, WorkflowMode } from "../../shared/protocol";
+import type { ChatMessage, WorkbenchArtifact, WorkflowMode } from "../../shared/protocol";
 import type { VatraDatabase } from "../db";
 import type { SecretStore } from "../keychain";
 import { probeConnectionStatus } from "../local-qwen-probe";
 import { extractReferencedFiles } from "../workspace-tools";
-import { INTERRUPTED_CONTINUE_PROMPT, type ActiveRun } from "./runtime-helpers";
+import { INTERRUPTED_CONTINUE_PROMPT, type ActiveRun, type SessionExecutionTarget } from "./runtime-helpers";
 import { createChatMessage } from "../../shared/chat-message";
 
 export interface SessionBranchHost {
@@ -14,23 +14,8 @@ export interface SessionBranchHost {
   activeRuns: Map<string, ActiveRun>;
   isDisposed(): boolean;
   runningSessionIds(): ReadonlySet<string>;
-  resolveSessionExecutionTarget(sessionId: string): Promise<{
-    session: SessionSummary;
-    connection: ConnectionConfig;
-    apiKey?: string;
-    plannerConnection: ConnectionConfig;
-    plannerApiKey?: string;
-    executorConnection: ConnectionConfig;
-    executorApiKey?: string;
-  }>;
-  launchAssistantStream(args: {
-    session: SessionSummary;
-    connection: ConnectionConfig;
-    apiKey?: string;
-    plannerConnection: ConnectionConfig;
-    plannerApiKey?: string;
-    executorConnection: ConnectionConfig;
-    executorApiKey?: string;
+  resolveSessionExecutionTarget(sessionId: string): Promise<SessionExecutionTarget>;
+  launchAssistantStream(args: SessionExecutionTarget & {
     assistantMessage: ChatMessage;
     userMessageForStartEvent: ChatMessage | null;
     historyForProvider: ChatMessage[];
@@ -38,6 +23,28 @@ export interface SessionBranchHost {
     workflowMode?: WorkflowMode;
     approvedPlanArtifact?: WorkbenchArtifact;
   }): { runId: string; sessionId: string; assistantMessageId: string };
+}
+
+/** 重新生成 / 编辑重发时的流式助手占位消息（双模型会话以执行模型身份落库）。 */
+function createStreamingAssistant(target: SessionExecutionTarget, parentId: string, at: number): ChatMessage {
+  const { session, connection } = target;
+  return createChatMessage({
+    id: `msg_${randomUUID()}`,
+    sessionId: session.id,
+    parentId,
+    role: "assistant",
+    content: "",
+    reasoningRaw: "",
+    planHandoffs: [],
+    agentSteps: [],
+    connectionId: connection.id,
+    modelId: session.dualModelEnabled ? session.executorModelId : session.modelId,
+    reasoningEffort: session.dualModelEnabled ? session.executorReasoningEffort : session.reasoningEffort,
+    status: "streaming",
+    steered: false,
+    createdAt: at,
+    updatedAt: at,
+  });
 }
 
 export async function runRegenerate(
@@ -50,15 +57,7 @@ host: SessionBranchHost,
     throw new Error("当前会话正在生成中，请先停止后再重新生成。");
   }
 
-  const {
-    session,
-    connection,
-    apiKey,
-    plannerConnection,
-    plannerApiKey,
-    executorConnection,
-    executorApiKey,
-  } = await host.resolveSessionExecutionTarget(sessionId);
+  const target = await host.resolveSessionExecutionTarget(sessionId);
   const allMessages = host.db.listMessages(sessionId);
   const targetAssistant = allMessages.find((m) => m.id === assistantMessageId && m.role === "assistant");
   if (!targetAssistant || !targetAssistant.parentId) {
@@ -72,33 +71,11 @@ host: SessionBranchHost,
 
   const historyForProvider = collectAncestorChain(allMessages, parentUser.id);
   const now = Date.now();
-  const newAssistant: ChatMessage = createChatMessage({
-    id: `msg_${randomUUID()}`,
-    sessionId,
-    parentId: parentUser.id,
-    role: "assistant",
-    content: "",
-    reasoningRaw: "",
-    planHandoffs: [],
-    agentSteps: [],
-    connectionId: connection.id,
-    modelId: session.dualModelEnabled ? session.executorModelId : session.modelId,
-    reasoningEffort: session.dualModelEnabled ? session.executorReasoningEffort : session.reasoningEffort,
-    status: "streaming",
-    steered: false,
-    createdAt: now,
-    updatedAt: now,
-  });
+  const newAssistant = createStreamingAssistant(target, parentUser.id, now);
   host.db.insertMessage(newAssistant);
 
   return host.launchAssistantStream({
-    session,
-    connection,
-    apiKey,
-    plannerConnection,
-    plannerApiKey,
-    executorConnection,
-    executorApiKey,
+    ...target,
     assistantMessage: newAssistant,
     userMessageForStartEvent: null,
     historyForProvider,
@@ -120,15 +97,8 @@ host: SessionBranchHost,
     throw new Error("修改后的问题内容不能为空。");
   }
 
-  const {
-    session,
-    connection,
-    apiKey,
-    plannerConnection,
-    plannerApiKey,
-    executorConnection,
-    executorApiKey,
-  } = await host.resolveSessionExecutionTarget(sessionId);
+  const target = await host.resolveSessionExecutionTarget(sessionId);
+  const { session } = target;
   const allMessages = host.db.listMessages(sessionId);
   const originalUser = allMessages.find((m) => m.id === userMessageId && m.role === "user");
   if (!originalUser) {
@@ -156,35 +126,13 @@ host: SessionBranchHost,
     updatedAt: now,
   });
 
-  const newAssistant: ChatMessage = createChatMessage({
-    id: `msg_${randomUUID()}`,
-    sessionId,
-    parentId: newUser.id,
-    role: "assistant",
-    content: "",
-    reasoningRaw: "",
-    planHandoffs: [],
-    agentSteps: [],
-    connectionId: connection.id,
-    modelId: session.dualModelEnabled ? session.executorModelId : session.modelId,
-    reasoningEffort: session.dualModelEnabled ? session.executorReasoningEffort : session.reasoningEffort,
-    status: "streaming",
-    steered: false,
-    createdAt: now + 1,
-    updatedAt: now + 1,
-  });
+  const newAssistant = createStreamingAssistant(target, newUser.id, now + 1);
 
   host.db.insertMessage(newUser);
   host.db.insertMessage(newAssistant);
 
   return host.launchAssistantStream({
-    session,
-    connection,
-    apiKey,
-    plannerConnection,
-    plannerApiKey,
-    executorConnection,
-    executorApiKey,
+    ...target,
     assistantMessage: newAssistant,
     userMessageForStartEvent: newUser,
     historyForProvider: [...ancestors, newUser],
@@ -201,15 +149,8 @@ host: SessionBranchHost,
     throw new Error("当前会话已在运行中。");
   }
 
-  const {
-    session,
-    connection,
-    apiKey,
-    plannerConnection,
-    plannerApiKey,
-    executorConnection,
-    executorApiKey,
-  } = await host.resolveSessionExecutionTarget(sessionId);
+  const target = await host.resolveSessionExecutionTarget(sessionId);
+  const { session } = target;
   const allMessages = host.db.listMessages(sessionId);
   const branchView = resolveBranchView(allMessages, session.activeLeafId);
 
@@ -271,13 +212,7 @@ host: SessionBranchHost,
   }
 
   return host.launchAssistantStream({
-    session,
-    connection,
-    apiKey,
-    plannerConnection,
-    plannerApiKey,
-    executorConnection,
-    executorApiKey,
+    ...target,
     assistantMessage: resumedMessage,
     userMessageForStartEvent: null,
     historyForProvider,

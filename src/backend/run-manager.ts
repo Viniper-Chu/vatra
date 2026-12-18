@@ -41,6 +41,7 @@ import {
   type ApprovalDecisionPayload,
   type PendingApprovalEntry,
   type PendingQuestionEntry,
+  type SessionExecutionTarget,
 } from "./runtime/runtime-helpers";
 import {
   runTickDueAutomations,
@@ -306,7 +307,7 @@ export class RunManager {
     return { connection, apiKey };
   }
 
-  private async resolveSessionExecutionTarget(sessionId: string) {
+  private async resolveSessionExecutionTarget(sessionId: string): Promise<SessionExecutionTarget> {
     const session = this.db.getSessionSummary(sessionId, this.runningSessionIds());
     if (!session) {
       throw new Error("找不到指定会话。");
@@ -336,14 +337,7 @@ export class RunManager {
     };
   }
 
-  private launchAssistantStream(args: {
-    session: NonNullable<ReturnType<VatraDatabase["getSessionSummary"]>>;
-    connection: ConnectionConfig;
-    apiKey?: string;
-    plannerConnection?: ConnectionConfig;
-    plannerApiKey?: string;
-    executorConnection?: ConnectionConfig;
-    executorApiKey?: string;
+  private launchAssistantStream(args: SessionExecutionTarget & {
     assistantMessage: ChatMessage;
     userMessageForStartEvent: ChatMessage | null;
     historyForProvider: ChatMessage[];
@@ -407,10 +401,8 @@ export class RunManager {
     });
 
     const localPolicy = resolveLocalPolicy(connection);
-    const plannerConn = plannerConnection ?? connection;
-    const executorConn = executorConnection ?? connection;
-    const plannerLocalPolicy = resolveLocalPolicy(plannerConn);
-    const executorLocalPolicy = resolveLocalPolicy(executorConn);
+    const plannerLocalPolicy = resolveLocalPolicy(plannerConnection);
+    const executorLocalPolicy = resolveLocalPolicy(executorConnection);
 
     void this.executeRun({
       activeRun,
@@ -422,10 +414,10 @@ export class RunManager {
       modelId: session.dualModelEnabled ? session.executorModelId : session.modelId,
       reasoningEffort: session.dualModelEnabled ? session.executorReasoningEffort : session.reasoningEffort,
       localPolicy,
-      plannerConnection: plannerConn,
+      plannerConnection,
       plannerApiKey: plannerConnection !== undefined ? plannerApiKey : apiKey,
       plannerLocalPolicy,
-      executorConnection: executorConn,
+      executorConnection,
       executorApiKey: executorConnection !== undefined ? executorApiKey : apiKey,
       executorLocalPolicy,
       workflowMode: workflowMode ?? assistantMessage.workflowMode ?? session.workflowMode ?? "default",
@@ -558,15 +550,8 @@ export class RunManager {
       }
     }
 
-    const {
-      session,
-      connection,
-      apiKey,
-      plannerConnection,
-      plannerApiKey,
-      executorConnection,
-      executorApiKey,
-    } = await this.resolveSessionExecutionTarget(sessionId);
+    const target = await this.resolveSessionExecutionTarget(sessionId);
+    const { session, connection } = target;
     const effectiveWorkflow: WorkflowMode = opts?.approvedPlanArtifact
       ? "default"
       : (parsedSlash.modeOverride ?? opts?.workflowMode ?? session.workflowMode ?? "default");
@@ -610,7 +595,7 @@ export class RunManager {
       !opts?.approvedPlanArtifact &&
       session.dualModelEnabled &&
       (effectiveWorkflow === "plan" || effectiveWorkflow === "grill");
-    const assistantConnId = usePlannerIdentity ? plannerConnection.id : connection.id;
+    const assistantConnId = usePlannerIdentity ? target.plannerConnection.id : connection.id;
     const assistantModelId = usePlannerIdentity
       ? session.plannerModelId
       : session.dualModelEnabled
@@ -655,13 +640,7 @@ export class RunManager {
         : userMessage;
 
     return this.launchAssistantStream({
-      session,
-      connection,
-      apiKey,
-      plannerConnection,
-      plannerApiKey,
-      executorConnection,
-      executorApiKey,
+      ...target,
       assistantMessage,
       userMessageForStartEvent: userMessage,
       historyForProvider: [...historyBeforeNewUser, userForProvider],
