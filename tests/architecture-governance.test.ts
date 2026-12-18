@@ -362,3 +362,30 @@ test("最小公开接口门禁：导出符号必须被其它模块或测试引�
     `以下导出无任何外部引用——若已无用请删除，若仅模块内部使用请去掉 export:\n${unreferenced.join("\n")}`,
   );
 });
+
+test("样式死规则门禁：样式表中的类名必须在渲染层代码中出现", () => {
+  const rendererRoot = resolve(SRC_ROOT, "renderer");
+  const cssFiles = walkFiles(rendererRoot, new Set([".css"]));
+  const code = [
+    ...walkFiles(rendererRoot, new Set([".ts", ".tsx", ".html"])),
+    resolve(SRC_ROOT, "main", "main.ts"),
+  ]
+    .map((f) => readFileSync(f, "utf8"))
+    .join("\n");
+  // 由第三方库在运行时生成的类名（代码高亮、KaTeX/MathML）与通用状态修饰类不要求出现在源码中。
+  const externalClass = /^(?:hljs-|katex|mfrac|is-|has-)/u;
+  // 源码中以模板/拼接动态生成的类名前缀，如 `v-tone-${x}` 或 "v-tone-" + x。
+  const dynamicPrefixes = [...code.matchAll(/["'`]([a-z][\w-]*-)["'`]?\s*(?:\+|\$\{)/gu)].map((m) => m[1]);
+  const dead: string[] = [];
+  for (const f of cssFiles) {
+    const css = readFileSync(f, "utf8").replace(/\/\*[\s\S]*?\*\//gu, "");
+    const classes = new Set([...css.matchAll(/\.([a-zA-Z][\w-]*)/gu)].map((m) => m[1]));
+    for (const c of classes) {
+      if (externalClass.test(c) || dynamicPrefixes.some((p) => c.startsWith(p))) continue;
+      if (!new RegExp(`(^|[^\\w-])${c}($|[^\\w-])`, "u").test(code)) {
+        dead.push(`${relative(ROOT, f)}: .${c}`);
+      }
+    }
+  }
+  assert.deepEqual(dead, [], `样式表中存在渲染层从未使用的类名（请删除对应规则）:\n${dead.join("\n")}`);
+});

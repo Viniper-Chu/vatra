@@ -322,15 +322,6 @@
   flex-direction: column;
   gap: 10px;
 }
-.v-job-card {
-  padding: 10px 12px;
-  border-radius: 12px;
-  background: var(--bg-tool-card);
-  border: 1px solid var(--border-tool-card);
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
 .v-job-head {
   display: flex;
   align-items: center;
@@ -491,31 +482,6 @@ html[data-resolved-theme="dark"] .v-update-brand-core {
   text-align: center;
   gap: 10px;
   animation: v-update-spring-in 320ms var(--ease-spring);
-}
-.v-update-ring-wrap {
-  position: relative;
-  width: 84px;
-  height: 84px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-}
-.v-update-ring {
-  transform: rotate(-90deg);
-}
-.v-update-ring-track {
-  stroke: var(--border-hairline);
-}
-.v-update-ring-fill {
-  stroke: var(--accent);
-  stroke-linecap: round;
-  transition: stroke-dashoffset 45ms linear;
-}
-.v-update-ring-pct {
-  position: absolute;
-  font-size: 15px;
-  font-weight: 650;
-  color: var(--text-primary);
 }
 .v-update-infinity-bar {
   display: inline-flex;
@@ -805,26 +771,6 @@ html[data-resolved-theme="dark"] .v-update-brand-core {
   color: var(--accent);
   font-weight: 500;
 }
-
-/* Workbench Git status & diff rows */
-.v-git-file-list {
-  max-height: 170px;
-  overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-}
-.v-git-file-row {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 3px 6px;
-  border-radius: 6px;
-  font-size: 12px;
-}
-.v-git-file-row[data-selected="true"] {
-  background: var(--accent-soft);
-}
 .v-git-badge {
   width: 16px;
   text-align: center;
@@ -841,24 +787,6 @@ html[data-resolved-theme="dark"] .v-update-brand-core {
 .v-git-badge[data-status="untracked"] {
   color: var(--success);
 }
-.v-git-path-btn {
-  flex: 1;
-  min-width: 0;
-  border: 0;
-  background: transparent;
-  color: var(--text-primary);
-  font: inherit;
-  text-align: left;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  cursor: pointer;
-}
-.v-git-path-btn:hover {
-  color: var(--accent);
-}
-
-
 
 .v-child-setting-note { font-size: 12px; margin-top: 3px; color: var(--text-muted); }
 .v-subagent-board { min-width: 0; margin-left: 6px; }
