@@ -1,7 +1,7 @@
 import { repairAndParseToolArgs } from "../../shared/path-utils";
 import { isReadOnlyExternalMcpTool } from "../mcp-client";
 
-import { FILE_MUTATE_TOOLS } from "../../shared/tool-taxonomy";
+import { FILE_MUTATE_TOOLS, isFileEditAction } from "../../shared/tool-taxonomy";
 export const WORKSPACE_TOOL_NAMES = new Set<string>([
   "list_files",
   "search_text",
@@ -55,7 +55,7 @@ export function isMutatingToolCall(name: string, parsedArgs: Record<string, unkn
     );
   }
   if (name === "shuyanqiao_ocr_repair") return action === "ocr_and_normalize";
-  if (name === "code_intelligence") return action === "multi_edit";
+  if (name === "code_intelligence") return isFileEditAction(name, parsedArgs);
   if (name === "browser_automate") {
     // 与执行器一致：未指定 action 即 snapshot。
     const browserAction = action || "snapshot";
@@ -96,7 +96,7 @@ export function isReadOnlyToolCallSafe(name: string, argsJson: string): boolean 
   if (PARALLEL_READ_ONLY_TOOLS.has(name)) return true;
   if (name === "code_intelligence") {
     const parsed = repairAndParseToolArgs(argsJson);
-    return parsed.ok && String(parsed.value.action ?? "outline") !== "multi_edit";
+    return parsed.ok && !isFileEditAction(name, parsed.value);
   }
   return false;
 }

@@ -44,6 +44,7 @@ import {
   requestApprovalGate,
   type ToolRuntimeHost,
 } from "./tool-runtime-host";
+import { isFileEditAction } from "../../shared/tool-taxonomy";
 
 export async function executeExtendedToolCall(
   host: ToolRuntimeHost,
@@ -116,7 +117,7 @@ export async function executeExtendedToolCall(
   }
   const isExternalMcp = call.name === "mcp_call_tool";
   const isJobMutating = call.name === "job_start" || call.name === "job_kill";
-  const isCodeWrite = call.name === "code_intelligence" && String(args.action ?? "outline") === "multi_edit";
+  const isCodeWrite = call.name === "code_intelligence" && isFileEditAction(call.name, args);
   const isBrowserAction = call.name === "browser_automate";
   const browserAct = isBrowserAction ? String(args.action ?? "snapshot") : "";
   const isBrowserWriteOrEval =

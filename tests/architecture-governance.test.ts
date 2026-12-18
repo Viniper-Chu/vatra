@@ -490,9 +490,9 @@ test("工具活动分类唯一来源：改写 / 联网判定只在 shared/tool-t
     const rel = relative(ROOT, f).replace(/\\/gu, "/");
     if (rel === "src/shared/tool-taxonomy.ts") continue;
     const text = readFileSync(f, "utf8");
-    if (/name === "code_intelligence" && \w+\.riskLevel|name === "web_search" \|\| \w+\.name === "web_fetch"/u.test(text)) hits.push(rel);
+    if (/name === "code_intelligence" && \w+\.riskLevel|name === "web_search" \|\| \w+\.name === "web_fetch"|"code_intelligence"[^;\n]*(?:===|!==) "multi_edit"/u.test(text)) hits.push(rel);
   }
-  assert.deepEqual(hits, [], `请改用 isFileEditCall / isExplorationCall / WEB_TOOLS / WEB_ACTIVITY_TOOLS:\n${hits.join("\n")}`);
+  assert.deepEqual(hits, [], `请改用 isFileEditCall / isFileEditAction / isExplorationCall / WEB_TOOLS / WEB_ACTIVITY_TOOLS:\n${hits.join("\n")}`);
 });
 
 test("PDF 页面预览唯一渲染规则：get_pixmap → data URL 只在 pdf-preview-py", () => {

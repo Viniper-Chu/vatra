@@ -3,6 +3,7 @@ import { isReadOnlyExternalMcpTool } from "../mcp-client";
 import { describeSessionMcpToolCall, isSessionMcpToolName } from "../session-mcp-defs";
 import { baseFileName } from "../../shared/path-utils";
 import { isMutatingToolCall } from "./tool-policy";
+import { isFileEditAction } from "../../shared/tool-taxonomy";
 
 /** 生成或修改本地文档的扩展工具（写入时须过审批闸门）。 */
 export const DOCUMENT_WRITE_TOOLS: ReadonlySet<string> = new Set([
@@ -47,7 +48,7 @@ export function toolFileTargets(
     return { reads: [args.filePath, args.cropImagePath].flatMap(strArg), writes: [] };
   }
   if (name === "code_intelligence") {
-    return action === "multi_edit"
+    return isFileEditAction(name, args)
       ? { reads: [], writes: pathsOf(args.edits, "path") }
       : {
           reads: [...pathsOf(args.paths, "path"), ...pathsOf(args.slices, "path"), ...pathsOf(args.queries, "path")],

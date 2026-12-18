@@ -63,10 +63,17 @@ type ClassifiableCall = Pick<ToolCallRecord, "name" | "argsJson" | "diffStat" | 
  * 不看 riskLevel：敏感目标会把写入提升为 "sensitive"，按风险级别判定会漏判。
  */
 export function isFileEditCall(tc: ClassifiableCall): boolean {
-  if (FILE_MUTATE_TOOLS.has(tc.name)) return true;
-  if (tc.name !== "code_intelligence") return false;
-  if (tc.diffStat || tc.diffPatch) return true;
-  return String(repairAndParseToolArgs(tc.argsJson).value.action ?? "") === "multi_edit";
+  if (tc.name === "code_intelligence" && (tc.diffStat || tc.diffPatch)) return true;
+  return isFileEditAction(tc.name, repairAndParseToolArgs(tc.argsJson).value);
+}
+
+/**
+ * 按工具名与已解析参数判定是否改写文件——后端策略（并发、循环守卫、审批、读写目标）与前端展示共用的唯一规则。
+ * code_intelligence 只有 `multi_edit` 动作改写文件。
+ */
+export function isFileEditAction(name: string, args: Record<string, unknown>): boolean {
+  if (FILE_MUTATE_TOOLS.has(name)) return true;
+  return name === "code_intelligence" && args.action === "multi_edit";
 }
 
 /** 只读探索：读、列、检索，以及不改文件的 code_intelligence（大纲、批量读取 / 检索）。 */

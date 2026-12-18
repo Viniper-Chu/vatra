@@ -110,7 +110,7 @@ export async function executeOfficeDocumentTool(params: {
       previews?: Array<{ page: number; dataUrl: string }>;
     }>(
       `
-import sys, json, zipfile, base64
+import sys, json, zipfile
 import xml.etree.ElementTree as ET
 ${PY_PDF_PAGE_PREVIEW}
 
@@ -332,7 +332,7 @@ print(json.dumps({"ok": True}))
       previews: Array<{ page: number; dataUrl: string }>;
     }>(
       `
-import sys, json, base64, pymupdf
+import sys, json, pymupdf
 ${PY_PDF_PAGE_PREVIEW}
 payload = json.load(sys.stdin)
 doc = pymupdf.open(payload["pdf"])
@@ -653,7 +653,7 @@ print(json.dumps({"ok": True, "tableMarkdown": "\\n\\n".join(md_blocks)}))
       previews: Array<{ page: number; dataUrl: string }>;
     }>(
       `
-import sys, json, base64
+import sys, json
 from pathlib import Path
 import pymupdf
 ${PY_PDF_PAGE_PREVIEW}

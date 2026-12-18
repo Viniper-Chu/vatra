@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { ToolCallRecord } from "../src/shared/protocol";
-import { isExplorationCall, isFileEditCall, WEB_ACTIVITY_TOOLS } from "../src/shared/tool-taxonomy";
+import { isExplorationCall, isFileEditAction, isFileEditCall, WEB_ACTIVITY_TOOLS } from "../src/shared/tool-taxonomy";
 import { summarizeTurnActions } from "../src/shared/turn-stream-split";
 
 const call = (name: string, args: Record<string, unknown>, extra: Partial<ToolCallRecord> = {}): ToolCallRecord => ({
@@ -30,6 +30,9 @@ test("工具活动分类：code_intelligence 按动作语义判定改写，不�
   assert.equal(isExplorationCall(call("code_intelligence", { action: "multi_edit" })), false);
   assert.equal(isExplorationCall(call("list_files", {})), true);
   assert.equal(WEB_ACTIVITY_TOOLS.has("browser_automate"), true);
+  assert.equal(isFileEditAction("edit_file", {}), true);
+  assert.equal(isFileEditAction("code_intelligence", {}), false, "缺省动作为 outline");
+  assert.equal(isFileEditAction("code_intelligence", { action: "multi_edit" }), true);
 });
 
 test("回合摘要与分类同源：敏感级 multi_edit 计入改写", () => {

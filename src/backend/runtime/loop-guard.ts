@@ -1,6 +1,6 @@
 import { repairAndParseToolArgs } from "../../shared/path-utils";
 
-import { FILE_MUTATE_TOOLS } from "../../shared/tool-taxonomy";
+import { isFileEditAction } from "../../shared/tool-taxonomy";
 function canonicalizeValue(val: unknown): unknown {
   if (Array.isArray(val)) {
     return val.map(canonicalizeValue);
@@ -50,9 +50,7 @@ export class ToolLoopGuard {
     const sig = signatureForCall(name, rawArgsJson);
 
     if (!isError) {
-      const mutatesFiles =
-        FILE_MUTATE_TOOLS.has(name) ||
-        (name === "code_intelligence" && action === "multi_edit");
+      const mutatesFiles = isFileEditAction(name, args);
       if (mutatesFiles) {
         this.exactCounts.clear();
         this.consecutiveToolErrors.clear();

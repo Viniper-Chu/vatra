@@ -70,7 +70,7 @@ except Exception as exc:
 `;
 
 const PDF_PARSE_SCRIPT = String.raw`
-import base64, json, sys
+import json, sys
 ${PY_PDF_PAGE_PREVIEW}
 
 raw = json.load(sys.stdin)

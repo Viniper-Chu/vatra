@@ -206,7 +206,7 @@ async function inspectAndRenderPdf(
     previews: Array<{ page: number; dataUrl: string }>;
   }>(
     `
-import sys, json, base64
+import sys, json
 import pymupdf
 ${PY_PDF_PAGE_PREVIEW}
 
