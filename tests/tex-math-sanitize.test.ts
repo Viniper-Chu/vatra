@@ -40,3 +40,25 @@ test("create_pdf 与讲义的公式都经白名单；代码块不能提前结束
   const handout = markdownMathToLatex("求 $\\XeTeXpicfile \"/b.png\"$ 与 $$\\input{/c}$$");
   assert.doesNotMatch(handout, /\\XeTeXpicfile|\\input\{/u);
 });
+
+test("定界符与注释边界：任何拼法都只产生已转义正文或白名单命令", () => {
+  const danger = /\\(?:XeTeX\w+|input|special|openin|csname|scantokens|UseName|font|catcode|read|immediate|write)\b/u;
+  const payloads = [
+    "$a\\$ \\XeTeXpdffile \"/x.pdf\"$",
+    "$a % $ \\XeTeXpicfile \"/x.png\"",
+    "$\\text{$} \\input{/etc/passwd} {$}$",
+    "$\\begin{array}{>{\\XeTeXpicfile \"/x\"}c} 1 \\end{array}$",
+    "$\\operatorname{XeTeXpdffile}\\hspace{\\XeTeXpicfile}\\mbox{\\input{/x}}$",
+    "$$ \\\\ $$ \\special{x}",
+    "# 标题 $\\input{/a}$\n- 列表 $\\XeTeXpdffile \"/b\"$\n> 引用 \\input{/c}\n| $\\special{d}$ | x |",
+  ];
+  for (const md of payloads) {
+    const tex = markdownToSimpleTex(md, "\\input{/t}", "\\XeTeXpicfile", "$\\special{a}$");
+    const body = tex; // 含导言区：标题 / 副标题 / 作者同样不得注入
+    assert.doesNotMatch(body, danger, `${md}\n---\n${body}`);
+    const handout = markdownMathToLatex(md);
+    assert.doesNotMatch(handout, danger, `${md}\n---\n${handout}`);
+  }
+  assert.equal(sanitizeModelTexMath("$50\\%$"), "$50\\%$");
+  assert.equal(sanitizeModelTexMath("$50%$"), "$50\\%$");
+});

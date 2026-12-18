@@ -68,6 +68,8 @@ const SAFE_CONTROL_SYMBOLS = new Set([..."\\,;:!> {}|%$&#_()[]"]);
 export function sanitizeModelTexMath(math: string): string {
   return math
     .replace(/\^\^/gu, "^{}^")
+    // 裸 % 是 TeX 注释，会吞掉同行的结束定界符或模板右括号，改为百分号字符
+    .replace(/(^|[^\\])%/gu, "$1\\%")
     .replace(/\\(begin|end)\s*\{([^{}]*)\}|\\([A-Za-z]+)|\\([^A-Za-z])|\\$/gu, (whole, beginEnd, env, name, symbol) => {
       if (beginEnd) {
         return SAFE_MATH_ENVIRONMENTS.has(String(env).trim()) ? whole : `\\backslash\\mathrm{${beginEnd}}`;
