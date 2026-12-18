@@ -20,6 +20,7 @@ import { compactContinuationSegmentsBatch } from "./context-compactor";
 import { ToolLoopGuard } from "./loop-guard";
 import {
   resolveModelLabel,
+  compactPhaseInFlight,
   type TurnModeRuntimeContext,
 } from "./runtime-helpers";
 import {
@@ -142,24 +143,15 @@ export async function executeDualModelTurn(ctx: TurnModeRuntimeContext): Promise
       const exitCall = incomingToolCalls.find((c) => c.name === "exit_plan_mode");
       const otherPlanCalls = incomingToolCalls.filter((c) => c.name !== "exit_plan_mode");
 
-      if (otherPlanCalls.length === 0 && !exitCall && finishReason === "length" && ctx.compactInFlightIfNeeded) {
-        const cRes = await ctx.compactInFlightIfNeeded({
-          workingHistory: planHistory,
-          continuationSegments: planSegments,
-          stepUsage,
-          finishReason,
-          compactionsUsed: planCompactions,
-          stepConnection: plannerConnection,
-          stepApiKey: plannerApiKey,
-          stepModelId: plannerModelId,
-        });
-        if (cRes.compacted) {
-          planHistory = cRes.nextHistory;
-          planSegments.splice(0, planSegments.length, ...cRes.nextSegments, {
-            kind: "nudge_exchange",
-            assistantText: stepText,
-            userNudge: "上下文已自动压缩释放空间，请继续完成只读勘察或调用 exit_plan_mode 移交执行。",
-          });
+      if (otherPlanCalls.length === 0 && !exitCall && finishReason === "length") {
+        const nextHistory = await compactPhaseInFlight(
+          ctx,
+          { history: planHistory, segments: planSegments, compactionsUsed: planCompactions },
+          { stepUsage, finishReason, connection: plannerConnection, apiKey: plannerApiKey, modelId: plannerModelId },
+          { assistantText: stepText, userNudge: "上下文已自动压缩释放空间，请继续完成只读勘察或调用 exit_plan_mode 移交执行。" },
+        );
+        if (nextHistory) {
+          planHistory = nextHistory;
           planCompactions += 1;
           maybeFlush(true);
           continue;
@@ -204,20 +196,14 @@ export async function executeDualModelTurn(ctx: TurnModeRuntimeContext): Promise
         planStepsSoFar.push(nextPlanStep);
         planSegments.push({ kind: "agent_step", step: nextPlanStep });
         compactContinuationSegmentsBatch(planSegments);
-        if (ctx.compactInFlightIfNeeded && !exitCall) {
-          const cRes = await ctx.compactInFlightIfNeeded({
-            workingHistory: planHistory,
-            continuationSegments: planSegments,
-            stepUsage,
-            finishReason,
-            compactionsUsed: planCompactions,
-            stepConnection: plannerConnection,
-            stepApiKey: plannerApiKey,
-            stepModelId: plannerModelId,
-          });
-          if (cRes.compacted) {
-            planHistory = cRes.nextHistory;
-            planSegments.splice(0, planSegments.length, ...cRes.nextSegments);
+        if (!exitCall) {
+          const nextHistory = await compactPhaseInFlight(
+            ctx,
+            { history: planHistory, segments: planSegments, compactionsUsed: planCompactions },
+            { stepUsage, finishReason, connection: plannerConnection, apiKey: plannerApiKey, modelId: plannerModelId },
+          );
+          if (nextHistory) {
+            planHistory = nextHistory;
             planCompactions += 1;
           }
         }
@@ -364,26 +350,16 @@ export async function executeDualModelTurn(ctx: TurnModeRuntimeContext): Promise
 
       if (incomingToolCalls.length === 0) {
         if (
-          finishReason === "length" &&
-          ctx.compactInFlightIfNeeded
+          finishReason === "length"
         ) {
-          const cRes = await ctx.compactInFlightIfNeeded({
-            workingHistory: execHistory,
-            continuationSegments: execContinuationSegments,
-            stepUsage,
-            finishReason,
-            compactionsUsed: execCompactions,
-            stepConnection: executorConnection,
-            stepApiKey: executorApiKey,
-            stepModelId: executorModelId,
-          });
-          if (cRes.compacted) {
-            execHistory = cRes.nextHistory;
-            execContinuationSegments.splice(0, execContinuationSegments.length, ...cRes.nextSegments, {
-              kind: "nudge_exchange",
-              assistantText: stepText,
-              userNudge: "上下文已自动压缩释放空间，请紧接上一步继续完成执行与最终答复。",
-            });
+          const nextHistory = await compactPhaseInFlight(
+            ctx,
+            { history: execHistory, segments: execContinuationSegments, compactionsUsed: execCompactions },
+            { stepUsage, finishReason, connection: executorConnection, apiKey: executorApiKey, modelId: executorModelId },
+            { assistantText: stepText, userNudge: "上下文已自动压缩释放空间，请紧接上一步继续完成执行与最终答复。" },
+          );
+          if (nextHistory) {
+            execHistory = nextHistory;
             execCompactions += 1;
             maybeFlush(true);
             continue;
@@ -457,22 +433,14 @@ export async function executeDualModelTurn(ctx: TurnModeRuntimeContext): Promise
       execTransitionNudges = 0;
       execContinuationSegments.push({ kind: "agent_step", step: nextExecStep });
       compactContinuationSegmentsBatch(execContinuationSegments);
-      if (ctx.compactInFlightIfNeeded) {
-        const cRes = await ctx.compactInFlightIfNeeded({
-          workingHistory: execHistory,
-          continuationSegments: execContinuationSegments,
-          stepUsage,
-          finishReason,
-          compactionsUsed: execCompactions,
-          stepConnection: executorConnection,
-          stepApiKey: executorApiKey,
-          stepModelId: executorModelId,
-        });
-        if (cRes.compacted) {
-          execHistory = cRes.nextHistory;
-          execContinuationSegments.splice(0, execContinuationSegments.length, ...cRes.nextSegments);
-          execCompactions += 1;
-        }
+      const nextHistory = await compactPhaseInFlight(
+        ctx,
+        { history: execHistory, segments: execContinuationSegments, compactionsUsed: execCompactions },
+        { stepUsage, finishReason, connection: executorConnection, apiKey: executorApiKey, modelId: executorModelId },
+      );
+      if (nextHistory) {
+        execHistory = nextHistory;
+        execCompactions += 1;
       }
       assistantMessage.agentSteps = execStepsSoFar;
       ctx.emit({

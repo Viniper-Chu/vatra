@@ -21,6 +21,7 @@ import { isLoopbackUrl } from "../net-policy";
 import type { ToolSchemaDef } from "../providers/types";
 import type { SelfSessionOverride } from "../session-mcp";
 import type { ToolRuntimeHost } from "../tools/tool-runtime-host";
+import type { LinearContinuationSegment } from "./step-checklist";
 import { errorMessage } from "../../shared/errors";
 
 export interface ApprovalDecisionPayload {
@@ -144,7 +145,7 @@ export interface TurnModeRuntimeContext {
   streamOneStep: StreamOneStepFn;
   compactInFlightIfNeeded?: (opts: {
     workingHistory: ChatMessage[];
-    continuationSegments: Array<{ kind: "agent_step"; step: import("../../shared/protocol").AgentStepRecord } | { kind: "nudge_exchange"; assistantText: string; userNudge: string }>;
+    continuationSegments: LinearContinuationSegment[];
     originalUserMessage?: ChatMessage;
     stepUsage?: TurnUsage;
     finishReason?: string | null;
@@ -156,7 +157,7 @@ export interface TurnModeRuntimeContext {
   }) => Promise<{
     compacted: boolean;
     nextHistory: ChatMessage[];
-    nextSegments: Array<{ kind: "agent_step"; step: import("../../shared/protocol").AgentStepRecord } | { kind: "nudge_exchange"; assistantText: string; userNudge: string }>;
+    nextSegments: LinearContinuationSegment[];
   }>;
   connection: ConnectionConfig;
   apiKey?: string;
@@ -169,4 +170,41 @@ export interface TurnModeRuntimeContext {
   executorConnection: ConnectionConfig;
   executorApiKey?: string;
   executorLocalPolicy?: ResolvedLocalPolicy;
+}
+
+/**
+ * 轮内上下文压缩：压缩成功时原地替换该阶段的续写片段（可追加一条「压缩后继续」催促），返回新历史；
+ * 未压缩或运行时未提供压缩能力时返回 null。调用方负责递增本阶段压缩计数与后续流程控制。
+ */
+export async function compactPhaseInFlight(
+  ctx: Pick<TurnModeRuntimeContext, "compactInFlightIfNeeded">,
+  phase: { history: ChatMessage[]; segments: LinearContinuationSegment[]; compactionsUsed: number },
+  step: {
+    stepUsage?: TurnUsage;
+    finishReason?: string | null;
+    connection: ConnectionConfig;
+    apiKey?: string;
+    modelId: string;
+  },
+  resume?: { assistantText: string; userNudge: string },
+): Promise<ChatMessage[] | null> {
+  if (!ctx.compactInFlightIfNeeded) return null;
+  const res = await ctx.compactInFlightIfNeeded({
+    workingHistory: phase.history,
+    continuationSegments: phase.segments,
+    stepUsage: step.stepUsage,
+    finishReason: step.finishReason,
+    compactionsUsed: phase.compactionsUsed,
+    stepConnection: step.connection,
+    stepApiKey: step.apiKey,
+    stepModelId: step.modelId,
+  });
+  if (!res.compacted) return null;
+  phase.segments.splice(
+    0,
+    phase.segments.length,
+    ...res.nextSegments,
+    ...(resume ? [{ kind: "nudge_exchange" as const, ...resume }] : []),
+  );
+  return res.nextHistory;
 }

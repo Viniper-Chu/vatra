@@ -331,6 +331,18 @@ test("单一权威实现门禁：直接驱动厂商流只允许在主对话循�
   assert.deepEqual(hits, [], `发现平行的单步补全实现:\n${hits.join("\n")}`);
 });
 
+test("单一权威实现门禁：轮内压缩一律经 runtime-helpers.compactPhaseInFlight", () => {
+  const hits: string[] = [];
+  for (const f of walkFiles(resolve(SRC_ROOT, "backend", "runtime"), new Set([".ts"]))) {
+    const rel = relative(ROOT, f).replace(/\\/gu, "/");
+    if (rel === "src/backend/runtime/runtime-helpers.ts") continue;
+    if (/\bctx\.compactInFlightIfNeeded\b/u.test(readFileSync(f, "utf8"))) {
+      hits.push(`${rel} 直接调用 ctx.compactInFlightIfNeeded，请改用 compactPhaseInFlight`);
+    }
+  }
+  assert.deepEqual(hits, [], `发现平行的轮内压缩处理:\n${hits.join("\n")}`);
+});
+
 test("最小公开接口门禁：导出符号必须被其它模块或测试引用（协议契约除外）", () => {
   const srcFiles = walkFiles(SRC_ROOT, new Set([".ts", ".tsx"]));
   const testFiles = walkFiles(resolve(ROOT, "tests"), new Set([".ts"]));

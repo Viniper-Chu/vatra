@@ -134,3 +134,9 @@
 - **决策**：文件内私有 `runCollected` 返回判别联合（exit / timeout / aborted / spawn-error / stdin-error），两个公开函数只负责各自的错误文案与输出解释；已中断时不再启动子进程。对外文案与返回形状不变。
 - **护栏**：`tests/python-runner-abort.test.ts` 覆盖预中断路径。
 - **未合并**：`workspace-edit-exec` 的 Shell 执行（流式推送、进程组查杀、排空计时）与 `job-manager` 后台任务语义不同，保持独立。
+
+## ADR-022：多阶段智能体循环的公共步骤决策下沉（Round 2）
+- **背景**：`turn-modes`（默认 / 规划 / 追问 / 目标）与 `dual-model-turn`（规划 / 执行）共 6 个阶段循环，各自复制「无工具调用后的续写催促链」与「轮内上下文压缩 → 替换片段 → 可选续写催促」（12 处、每处约 20 行）。
+- **决策**：`step-checklist.pickNoToolCallNudge` 只做决策（返回催促文案与应递增的计数），`runtime-helpers.compactPhaseInFlight` 只做压缩与片段替换（返回新历史或 null）。各阶段保留自己的计数器、续写文案、`maybeFlush` 与 `continue/break` 控制流——这些是阶段语义差异，不再抽象。
+- **护栏**：`ctx.compactInFlightIfNeeded` 只允许在 `runtime-helpers.ts` 内调用（治理门禁）；催促优先级/开关/计数上限有单测。
+- **未合并**：6 个阶段循环本体（工具集、退出条件、计划发布、交接）语义不同，不合并为通用循环引擎——Deletion Test 下通用引擎会把差异变成大量配置参数，复杂度不降反升。

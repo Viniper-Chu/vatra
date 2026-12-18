@@ -23,6 +23,7 @@ import { compactContinuationSegmentsBatch } from "./context-compactor";
 import { ToolLoopGuard } from "./loop-guard";
 import {
   deriveAutoTitle,
+  compactPhaseInFlight,
   type TurnModeRuntimeContext,
 } from "./runtime-helpers";
 import {
@@ -152,28 +153,15 @@ async function runLinearReActLoop(
         }
         continue;
       }
-      if (
-        finishReason === "length" &&
-        !isForcedSummary &&
-        ctx.compactInFlightIfNeeded
-      ) {
-        const cRes = await ctx.compactInFlightIfNeeded({
-          workingHistory,
-          continuationSegments,
-          stepUsage,
-          finishReason,
-          compactionsUsed: midTurnCompactions,
-          stepConnection: connection,
-          stepApiKey: apiKey,
-          stepModelId: modelId,
-        });
-        if (cRes.compacted) {
-          workingHistory = cRes.nextHistory;
-          continuationSegments.splice(0, continuationSegments.length, ...cRes.nextSegments, {
-            kind: "nudge_exchange",
-            assistantText: stepText,
-            userNudge: "上下文已自动压缩释放空间，请紧接上一步已核对结果继续完成任务与最终答复。",
-          });
+      if (finishReason === "length" && !isForcedSummary) {
+        const nextHistory = await compactPhaseInFlight(
+          ctx,
+          { history: workingHistory, segments: continuationSegments, compactionsUsed: midTurnCompactions },
+          { stepUsage, finishReason, connection, apiKey, modelId },
+          { assistantText: stepText, userNudge: "上下文已自动压缩释放空间，请紧接上一步已核对结果继续完成任务与最终答复。" },
+        );
+        if (nextHistory) {
+          workingHistory = nextHistory;
           midTurnCompactions += 1;
           maybeFlush(true);
           continue;
@@ -247,22 +235,14 @@ async function runLinearReActLoop(
     transitionNudges = 0;
     continuationSegments.push({ kind: "agent_step", step: nextAgentStep });
     compactContinuationSegmentsBatch(continuationSegments);
-    if (ctx.compactInFlightIfNeeded) {
-      const cRes = await ctx.compactInFlightIfNeeded({
-        workingHistory,
-        continuationSegments,
-        stepUsage,
-        finishReason,
-        compactionsUsed: midTurnCompactions,
-        stepConnection: connection,
-        stepApiKey: apiKey,
-        stepModelId: modelId,
-      });
-      if (cRes.compacted) {
-        workingHistory = cRes.nextHistory;
-        continuationSegments.splice(0, continuationSegments.length, ...cRes.nextSegments);
-        midTurnCompactions += 1;
-      }
+    const nextHistory = await compactPhaseInFlight(
+      ctx,
+      { history: workingHistory, segments: continuationSegments, compactionsUsed: midTurnCompactions },
+      { stepUsage, finishReason, connection, apiKey, modelId },
+    );
+    if (nextHistory) {
+      workingHistory = nextHistory;
+      midTurnCompactions += 1;
     }
     assistantMessage.agentSteps = stepsSoFar;
     ctx.emit({
@@ -392,24 +372,15 @@ export async function executeWorkflowOrSingleTurn(
       const nonExitCalls = incomingToolCalls.filter((c) => c.name !== "exit_plan_mode");
 
       if (nonExitCalls.length === 0 && !exitCall) {
-        if (finishReason === "length" && ctx.compactInFlightIfNeeded) {
-          const cRes = await ctx.compactInFlightIfNeeded({
-            workingHistory: planHistory,
-            continuationSegments: planSegments,
-            stepUsage,
-            finishReason,
-            compactionsUsed: planCompactions,
-            stepConnection: useConn,
-            stepApiKey: useKey,
-            stepModelId: useModel,
-          });
-          if (cRes.compacted) {
-            planHistory = cRes.nextHistory;
-            planSegments.splice(0, planSegments.length, ...cRes.nextSegments, {
-              kind: "nudge_exchange",
-              assistantText: stepText,
-              userNudge: "上下文已自动压缩释放空间，请继续完成只读调研并输出完整方案。",
-            });
+        if (finishReason === "length") {
+          const nextHistory = await compactPhaseInFlight(
+            ctx,
+            { history: planHistory, segments: planSegments, compactionsUsed: planCompactions },
+            { stepUsage, finishReason, connection: useConn, apiKey: useKey, modelId: useModel },
+            { assistantText: stepText, userNudge: "上下文已自动压缩释放空间，请继续完成只读调研并输出完整方案。" },
+          );
+          if (nextHistory) {
+            planHistory = nextHistory;
             planCompactions += 1;
             maybeFlush(true);
             continue;
@@ -474,20 +445,14 @@ export async function executeWorkflowOrSingleTurn(
       stepsSoFar.push(nextPlanStep);
       planSegments.push({ kind: "agent_step", step: nextPlanStep });
       compactContinuationSegmentsBatch(planSegments);
-      if (ctx.compactInFlightIfNeeded && !exitCall && !publishedPlan) {
-        const cRes = await ctx.compactInFlightIfNeeded({
-          workingHistory: planHistory,
-          continuationSegments: planSegments,
-          stepUsage,
-          finishReason,
-          compactionsUsed: planCompactions,
-          stepConnection: useConn,
-          stepApiKey: useKey,
-          stepModelId: useModel,
-        });
-        if (cRes.compacted) {
-          planHistory = cRes.nextHistory;
-          planSegments.splice(0, planSegments.length, ...cRes.nextSegments);
+      if (!exitCall && !publishedPlan) {
+        const nextHistory = await compactPhaseInFlight(
+          ctx,
+          { history: planHistory, segments: planSegments, compactionsUsed: planCompactions },
+          { stepUsage, finishReason, connection: useConn, apiKey: useKey, modelId: useModel },
+        );
+        if (nextHistory) {
+          planHistory = nextHistory;
           planCompactions += 1;
         }
       }
@@ -596,24 +561,15 @@ export async function executeWorkflowOrSingleTurn(
       });
 
       if (incomingToolCalls.length === 0) {
-        if (finishReason === "length" && ctx.compactInFlightIfNeeded) {
-          const cRes = await ctx.compactInFlightIfNeeded({
-            workingHistory: grillHistory,
-            continuationSegments: grillSegments,
-            stepUsage,
-            finishReason,
-            compactionsUsed: grillCompactions,
-            stepConnection: useConn,
-            stepApiKey: useKey,
-            stepModelId: useModel,
-          });
-          if (cRes.compacted) {
-            grillHistory = cRes.nextHistory;
-            grillSegments.splice(0, grillSegments.length, ...cRes.nextSegments, {
-              kind: "nudge_exchange",
-              assistantText: stepText,
-              userNudge: "上下文已自动压缩释放空间，请继续澄清追问或收敛最终纪要。",
-            });
+        if (finishReason === "length") {
+          const nextHistory = await compactPhaseInFlight(
+            ctx,
+            { history: grillHistory, segments: grillSegments, compactionsUsed: grillCompactions },
+            { stepUsage, finishReason, connection: useConn, apiKey: useKey, modelId: useModel },
+            { assistantText: stepText, userNudge: "上下文已自动压缩释放空间，请继续澄清追问或收敛最终纪要。" },
+          );
+          if (nextHistory) {
+            grillHistory = nextHistory;
             grillCompactions += 1;
             maybeFlush(true);
             continue;
@@ -663,22 +619,14 @@ export async function executeWorkflowOrSingleTurn(
       stepsSoFar.push(nextGrillStep);
       grillSegments.push({ kind: "agent_step", step: nextGrillStep });
       compactContinuationSegmentsBatch(grillSegments);
-      if (ctx.compactInFlightIfNeeded) {
-        const cRes = await ctx.compactInFlightIfNeeded({
-          workingHistory: grillHistory,
-          continuationSegments: grillSegments,
-          stepUsage,
-          finishReason,
-          compactionsUsed: grillCompactions,
-          stepConnection: useConn,
-          stepApiKey: useKey,
-          stepModelId: useModel,
-        });
-        if (cRes.compacted) {
-          grillHistory = cRes.nextHistory;
-          grillSegments.splice(0, grillSegments.length, ...cRes.nextSegments);
-          grillCompactions += 1;
-        }
+      const nextHistory = await compactPhaseInFlight(
+        ctx,
+        { history: grillHistory, segments: grillSegments, compactionsUsed: grillCompactions },
+        { stepUsage, finishReason, connection: useConn, apiKey: useKey, modelId: useModel },
+      );
+      if (nextHistory) {
+        grillHistory = nextHistory;
+        grillCompactions += 1;
       }
       assistantMessage.agentSteps = stepsSoFar;
       ctx.emit({
@@ -781,26 +729,16 @@ export async function executeWorkflowOrSingleTurn(
 
         if (incomingToolCalls.length === 0) {
           if (
-            finishReason === "length" &&
-            ctx.compactInFlightIfNeeded
+            finishReason === "length"
           ) {
-            const cRes = await ctx.compactInFlightIfNeeded({
-              workingHistory: goalHistory,
-              continuationSegments: goalSegments,
-              stepUsage,
-              finishReason,
-              compactionsUsed: goalCompactions,
-              stepConnection: goalUseConn,
-              stepApiKey: goalUseKey,
-              stepModelId: goalUseModel,
-            });
-            if (cRes.compacted) {
-              goalHistory = cRes.nextHistory;
-              goalSegments.splice(0, goalSegments.length, ...cRes.nextSegments, {
-                kind: "nudge_exchange",
-                assistantText: stepText,
-                userNudge: "上下文已自动压缩释放空间，请紧接上一步继续完成目标核验与最终答复。",
-              });
+            const nextHistory = await compactPhaseInFlight(
+              ctx,
+              { history: goalHistory, segments: goalSegments, compactionsUsed: goalCompactions },
+              { stepUsage, finishReason, connection: goalUseConn, apiKey: goalUseKey, modelId: goalUseModel },
+              { assistantText: stepText, userNudge: "上下文已自动压缩释放空间，请紧接上一步继续完成目标核验与最终答复。" },
+            );
+            if (nextHistory) {
+              goalHistory = nextHistory;
               goalCompactions += 1;
               maybeFlush(true);
               continue;
@@ -856,22 +794,14 @@ export async function executeWorkflowOrSingleTurn(
         stepsSoFar.push(nextGoalStep);
         goalSegments.push({ kind: "agent_step", step: nextGoalStep });
         compactContinuationSegmentsBatch(goalSegments);
-        if (ctx.compactInFlightIfNeeded) {
-          const cRes = await ctx.compactInFlightIfNeeded({
-            workingHistory: goalHistory,
-            continuationSegments: goalSegments,
-            stepUsage,
-            finishReason,
-            compactionsUsed: goalCompactions,
-            stepConnection: goalUseConn,
-            stepApiKey: goalUseKey,
-            stepModelId: goalUseModel,
-          });
-          if (cRes.compacted) {
-            goalHistory = cRes.nextHistory;
-            goalSegments.splice(0, goalSegments.length, ...cRes.nextSegments);
-            goalCompactions += 1;
-          }
+        const nextHistory = await compactPhaseInFlight(
+          ctx,
+          { history: goalHistory, segments: goalSegments, compactionsUsed: goalCompactions },
+          { stepUsage, finishReason, connection: goalUseConn, apiKey: goalUseKey, modelId: goalUseModel },
+        );
+        if (nextHistory) {
+          goalHistory = nextHistory;
+          goalCompactions += 1;
         }
         assistantMessage.agentSteps = stepsSoFar;
         ctx.emit({
