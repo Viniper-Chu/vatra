@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { buildExtendedToolMetadata, toolFileTargets } from "../src/backend/tools/tool-metadata";
@@ -29,8 +29,9 @@ test("扩展工具文件目标：文档、代码智能、浏览器截图的读�
   assert.deepEqual(toolFileTargets("web_search", { query: "x" }, "read"), { reads: [], writes: [] });
 });
 
-test("写入目标敏感判定与 write_file 同一规则：工作区外 / 凭据路径为敏感", () => {
+test("写入目标敏感判定与 write_file 同一规则：工作区外 / 凭据路径为敏感", (t) => {
   const root = scratchPath("document-write-risk");
+  t.after(() => rmSync(root, { recursive: true, force: true }));
   mkdirSync(join(root, "handouts"), { recursive: true });
   assert.equal(isSensitiveWritePath(root, "handouts/a.docx"), false);
   assert.equal(isSensitiveWritePath(root, "../elsewhere/a.docx"), true);
@@ -92,8 +93,9 @@ test("跨会话提权判定单源：权限 / 目录参数、向更高权限会�
   );
 });
 
-test("目录检索不展开凭据文件：与 read_file 凭据规则一致", () => {
+test("目录检索不展开凭据文件：与 read_file 凭据规则一致", (t) => {
   const root = scratchPath("grep-secrets");
+  t.after(() => rmSync(root, { recursive: true, force: true }));
   mkdirSync(join(root, "src"), { recursive: true });
   writeFileSync(join(root, ".env"), "API_KEY=abc\n");
   writeFileSync(join(root, "src", "a.ts"), "const API_KEY = process.env.X;\n");
