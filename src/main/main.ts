@@ -3,6 +3,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync } from "node:fs";
 import http from "node:http";
 import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { hydrateMacGuiPath } from "../backend/macos-env";
 import { VATRA_APP_VERSION, type ChatStreamEvent, type RpcMethod, type ThemeMode } from "../shared/protocol";
 
@@ -28,9 +29,27 @@ function resolveAppIconPath(): string {
   return join(appRootDir(), "dist", "icons", "vatra-icon.png");
 }
 
+function rendererHtmlPath(): string {
+  return join(appRootDir(), "dist", "renderer", "index.html");
+}
+
+/** 主窗口只允许显示 Vatra 自身的渲染页（忽略锚点与查询串）；其余地址一律不得加载，更不得获得 RPC 桥。 */
+function isAppRendererUrl(rawUrl: string): boolean {
+  try {
+    const url = new URL(rawUrl);
+    return url.protocol === "file:" && resolve(fileURLToPath(url)) === resolve(rendererHtmlPath());
+  } catch {
+    return false;
+  }
+}
+
 function isMainFrame(event: Electron.IpcMainInvokeEvent | Electron.IpcMainEvent): boolean {
   if (!mainWindow || mainWindow.isDestroyed()) return false;
-  return event.sender === mainWindow.webContents && event.senderFrame === mainWindow.webContents.mainFrame;
+  return (
+    event.sender === mainWindow.webContents &&
+    event.senderFrame === mainWindow.webContents.mainFrame &&
+    isAppRendererUrl(event.senderFrame.url)
+  );
 }
 
 async function startBackendProcess(): Promise<BackendConnectionInfo> {
@@ -240,6 +259,16 @@ async function createMainWindow(): Promise<void> {
     },
   });
 
+  // 产物中的链接等不得把主窗口导航走：外链交给系统浏览器，其余一律拦截。
+  const blockForeignNavigation = (event: { preventDefault(): void; url: string }) => {
+    if (isAppRendererUrl(event.url)) return;
+    event.preventDefault();
+    if (/^https?:\/\//iu.test(event.url)) void shell.openExternal(event.url);
+  };
+  mainWindow.webContents.on("will-navigate", blockForeignNavigation);
+  mainWindow.webContents.on("will-frame-navigate", blockForeignNavigation);
+  mainWindow.webContents.on("will-redirect", blockForeignNavigation);
+
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https?:\/\//iu.test(url)) {
       void shell.openExternal(url);
@@ -287,8 +316,7 @@ async function createMainWindow(): Promise<void> {
     }
   });
 
-  const rendererHtml = join(appRootDir(), "dist", "renderer", "index.html");
-  await mainWindow.loadFile(rendererHtml);
+  await mainWindow.loadFile(rendererHtmlPath());
 }
 
 async function dispatchRendererShortcut(key: string, meta = true): Promise<void> {

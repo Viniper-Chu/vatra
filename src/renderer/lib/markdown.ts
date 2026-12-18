@@ -347,13 +347,16 @@ md.renderer.rules.fence = (tokens, idx) => {
   );
 };
 
-export function sanitizeSvgHtml(raw: string): string {
-  const cleaned = raw
-    .replace(/<script[\s\S]*?<\/script>/giu, "")
-    .replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/giu, "")
-    .replace(/javascript:/giu, "");
-  const match = /<svg[\s\S]*<\/svg>/iu.exec(cleaned);
-  return match ? match[0] : "";
+/**
+ * SVG 产物以图片（data URL）显示，而非内联 HTML：图片上下文中的 SVG 不执行脚本、链接不可点击、不加载外部资源，
+ * 因此无需（也不应依赖）正则清洗。无 <svg> 根元素时返回空串。
+ */
+export function svgArtifactDataUrl(raw: string): string {
+  const match = /<svg[\s\S]*<\/svg>/iu.exec(raw);
+  if (!match) return "";
+  let svg = match[0];
+  if (!/^<svg[^>]*\sxmlns\s*=/iu.test(svg)) svg = svg.replace(/^<svg/iu, '<svg xmlns="http://www.w3.org/2000/svg"');
+  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
 }
 
 export function renderMarkdownHtml(source: string, options?: RenderMarkdownOptions): string {

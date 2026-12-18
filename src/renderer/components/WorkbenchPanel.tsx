@@ -15,7 +15,7 @@ import type {
   WorkbenchTab,
   WorkspaceCheckpoint,
 } from "../../shared/protocol";
-import { renderMarkdownHtml, sanitizeSvgHtml } from "../lib/markdown";
+import { renderMarkdownHtml, svgArtifactDataUrl } from "../lib/markdown";
 import {
   CheckIcon,
   ChevronLeftIcon,
@@ -180,7 +180,7 @@ export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
       return renderMarkdownHtml(repairDraft || activePreview.content);
     }
     if (activePreview.kind === "svg") {
-      return sanitizeSvgHtml(activePreview.content);
+      return svgArtifactDataUrl(activePreview.content);
     }
     if (activePreview.kind === "latex") {
       const trimmed = activePreview.content.trim();
@@ -882,10 +882,9 @@ export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
                       );
                     })()
                   ) : activePreview.kind === "svg" ? (
-                    <div
-                      className="v-workbench-svg-frame"
-                      dangerouslySetInnerHTML={{ __html: previewRenderedHtml }}
-                    />
+                    <div className="v-workbench-svg-frame">
+                      {previewRenderedHtml ? <img src={previewRenderedHtml} alt={activePreview.title} /> : null}
+                    </div>
                   ) : (
                     <div
                       className="v-prose v-workbench-prose"

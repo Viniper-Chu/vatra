@@ -363,7 +363,7 @@ html[data-resolved-theme="dark"] .v-question-option[data-selected="true"] {
   justify-content: center;
   overflow: auto;
 }
-.v-workbench-svg-frame svg {
+.v-workbench-svg-frame img {
   max-width: 100%;
   height: auto;
 }
