@@ -14,6 +14,7 @@ import { createMemorySecretStore } from "../src/backend/keychain";
 import { dispatchRpc } from "../src/backend/rpc-router";
 import { RunManager } from "../src/backend/run-manager";
 import { scratchPath } from "./helpers/scratch-dir";
+import { waitRunTerminal } from "./helpers/run-events";
 
 const tmpRoot = scratchPath("test-stage17");
 const dbPath = join(tmpRoot, "stage17.sqlite");
@@ -25,21 +26,6 @@ let mockPort = 0;
 let db: VatraDatabase;
 let runs: RunManager;
 let ctx: { db: VatraDatabase; secrets: ReturnType<typeof createMemorySecretStore>; runs: RunManager };
-
-function waitRunTerminal(sid: string): Promise<ChatStreamEvent> {
-  return new Promise((resolveDone, rejectDone) => {
-    const off = runs.subscribe(sid, (ev: ChatStreamEvent) => {
-      if (ev.type === "run.completed" || ev.type === "run.error" || ev.type === "run.stopped") {
-        off();
-        resolveDone(ev);
-      }
-    });
-    setTimeout(() => {
-      off();
-      rejectDone(new Error("stage17 waitRunTerminal timeout"));
-    }, 30_000).unref();
-  });
-}
 
 before(async () => {
   mkdirSync(wsDir, { recursive: true });
@@ -254,7 +240,7 @@ test("3. 流式 <tool_call> 碎片零泄漏 + splitMessageForInterleaving 空白
   const off = runs.subscribe(sess.summary.id, (ev: ChatStreamEvent) => {
     if (ev.type === "text.delta") emittedDeltas.push(ev.delta);
   });
-  const donePromise = waitRunTerminal(sess.summary.id);
+  const donePromise = waitRunTerminal(runs, sess.summary.id);
   await dispatchRpc(ctx, "chat.send", {
     sessionId: sess.summary.id,
     content: "请读取 demo.txt 并回答",

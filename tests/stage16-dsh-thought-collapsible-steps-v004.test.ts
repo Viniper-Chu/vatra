@@ -16,6 +16,7 @@ import {
   type LinearContinuationSegment,
 } from "../src/backend/runtime/step-checklist";
 import { scratchPath } from "./helpers/scratch-dir";
+import { waitRunTerminal } from "./helpers/run-events";
 
 const tmpRoot = scratchPath("test-stage16");
 const dbPath = join(tmpRoot, "stage16.sqlite");
@@ -27,21 +28,6 @@ let mockPort = 0;
 let db: VatraDatabase;
 let runs: RunManager;
 let ctx: { db: VatraDatabase; secrets: ReturnType<typeof createMemorySecretStore>; runs: RunManager };
-
-function waitRunTerminal(sid: string): Promise<ChatStreamEvent> {
-  return new Promise((resolveDone, rejectDone) => {
-    const off = runs.subscribe(sid, (ev: ChatStreamEvent) => {
-      if (ev.type === "run.completed" || ev.type === "run.error" || ev.type === "run.stopped") {
-        off();
-        resolveDone(ev);
-      }
-    });
-    setTimeout(() => {
-      off();
-      rejectDone(new Error("stage16 waitRunTerminal timeout"));
-    }, 30_000).unref();
-  });
-}
 
 before(async () => {
   mkdirSync(wsDir, { recursive: true });
@@ -357,7 +343,7 @@ test("3. Qwen4 原生 <function=><parameter=> 兜底解析 + 单思考空正文�
     permissionMode: "full",
   });
 
-  const donePromise = waitRunTerminal(sess.summary.id);
+  const donePromise = waitRunTerminal(runs, sess.summary.id);
   await dispatchRpc(ctx, "chat.send", {
     sessionId: sess.summary.id,
     content: "QWEN_XML_AND_RECOVERY_TEST 请读取 sample.txt 并写出 out.txt",

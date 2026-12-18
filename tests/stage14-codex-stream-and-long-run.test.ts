@@ -15,6 +15,7 @@ import {
   MAX_MID_TURN_COMPACTIONS,
 } from "../src/backend/runtime/runtime-helpers";
 import { scratchPath } from "./helpers/scratch-dir";
+import { waitRunTerminal } from "./helpers/run-events";
 
 const tmpRoot = scratchPath("test-stage14");
 const dbPath = join(tmpRoot, "stage14.sqlite");
@@ -27,21 +28,6 @@ let db: VatraDatabase;
 let runs: RunManager;
 let ctx: { db: VatraDatabase; secrets: ReturnType<typeof createMemorySecretStore>; runs: RunManager };
 let capturedMessagesLog: Array<Array<{ role: string; content?: unknown }>> = [];
-
-function waitRunTerminal(sid: string): Promise<ChatStreamEvent> {
-  return new Promise((resolveDone, rejectDone) => {
-    const off = runs.subscribe(sid, (ev: ChatStreamEvent) => {
-      if (ev.type === "run.completed" || ev.type === "run.error" || ev.type === "run.stopped") {
-        off();
-        resolveDone(ev);
-      }
-    });
-    setTimeout(() => {
-      off();
-      rejectDone(new Error("stage14 waitRunTerminal timeout"));
-    }, 25_000).unref();
-  });
-}
 
 before(async () => {
   mkdirSync(wsDir, { recursive: true });
@@ -305,7 +291,7 @@ test("2. 单轮突破 64 步至 256 步上限，且中途动作过渡句漏发�
     permissionMode: "full",
   });
 
-  const donePromise = waitRunTerminal(sess.summary.id);
+  const donePromise = waitRunTerminal(runs, sess.summary.id, { timeoutMs: 25_000 });
   await dispatchRpc(ctx, "chat.send", {
     sessionId: sess.summary.id,
     content: "LONG_68_AND_TRANSITION_TEST 请持续核查直到全部完成",
@@ -370,11 +356,11 @@ test("3. 多轮对话输入「继续」继承前序任务路由，新会话仍�
     modelId: "mock-s14",
   });
 
-  const turn1Done = waitRunTerminal(sess.summary.id);
+  const turn1Done = waitRunTerminal(runs, sess.summary.id, { timeoutMs: 25_000 });
   await dispatchRpc(ctx, "chat.send", { sessionId: sess.summary.id, content: "DOC_FIRST_TURN 生成高三数学试卷" });
   await turn1Done;
 
-  const turn2Done = waitRunTerminal(sess.summary.id);
+  const turn2Done = waitRunTerminal(runs, sess.summary.id, { timeoutMs: 25_000 });
   await dispatchRpc(ctx, "chat.send", { sessionId: sess.summary.id, content: "继续" });
   await turn2Done;
 

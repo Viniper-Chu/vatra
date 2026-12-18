@@ -15,6 +15,7 @@ import {
   numericDerivative,
 } from "../src/renderer/lib/math-expr";
 import { scratchPath } from "./helpers/scratch-dir";
+import { waitRunTerminal } from "./helpers/run-events";
 
 const tmpRoot = scratchPath("test-stage3");
 const secrets = createMemorySecretStore();
@@ -340,26 +341,6 @@ after(async () => {
   rmSync(tmpRoot, { recursive: true, force: true });
 });
 
-async function waitRunEnd(
-  sessionId: string,
-  events: ChatStreamEvent[],
-  action: () => Promise<unknown>,
-): Promise<ChatStreamEvent> {
-  let doneResolver!: (ev: ChatStreamEvent) => void;
-  const donePromise = new Promise<ChatStreamEvent>((r) => {
-    doneResolver = r;
-  });
-  const unsub = backend.runs.subscribe(sessionId, (ev) => {
-    events.push(ev);
-    if (ev.type === "run.completed" || ev.type === "run.error" || ev.type === "run.stopped") {
-      unsub();
-      doneResolver(ev);
-    }
-  });
-  await action();
-  return donePromise;
-}
-
 test("1. 阶段 2B 到阶段 3 SQLite 无损迁移与零 eval 数学表达式解析器", async () => {
   const legacyPath = join(tmpRoot, "legacy-stage2b.db");
   const raw = new DatabaseSync(legacyPath);
@@ -490,12 +471,11 @@ test("2. Claude 式问询卡 + /grill-me 访谈澄清与右侧工作台产物发
     }
   });
 
-  const endEv = await waitRunEnd(sid, events, () =>
+  const endEv = await waitRunTerminal(backend.runs, sid, { events, timeoutMs: 120_000, action: () =>
     dispatchRpc(ctx, "chat.send", {
       sessionId: sid,
       content: "/grill-me GRILL_FLOW 设计一份高三导数专题讲义",
-    }),
-  );
+    }) });
   unsub();
 
   assert.equal(endEv.type, "run.completed");
@@ -542,12 +522,11 @@ test("3. /plan 只读规划方案产出与 plans.approve 批准后执行落地",
 
   reqLogs.length = 0;
   const planEvents: ChatStreamEvent[] = [];
-  const planEnd = await waitRunEnd(sid, planEvents, () =>
+  const planEnd = await waitRunTerminal(backend.runs, sid, { events: planEvents, timeoutMs: 120_000, action: () =>
     dispatchRpc(ctx, "chat.send", {
       sessionId: sid,
       content: "/plan PLAN_FLOW 整理导数模块写入计划",
-    }),
-  );
+    }) });
   assert.equal(planEnd.type, "run.completed");
 
   const planReq = reqLogs[0];
@@ -564,13 +543,12 @@ test("3. /plan 只读规划方案产出与 plans.approve 批准后执行落地",
 
   // 用户在右侧工作台点击「批准并开始执行」
   const execEvents: ChatStreamEvent[] = [];
-  const execEnd = await waitRunEnd(sid, execEvents, () =>
+  const execEnd = await waitRunTerminal(backend.runs, sid, { events: execEvents, timeoutMs: 120_000, action: () =>
     dispatchRpc(ctx, "plans.approve", {
       sessionId: sid,
       artifactId: planArt.id,
       note: "按方案写入文件",
-    }),
-  );
+    }) });
   assert.equal(execEnd.type, "run.completed");
   assert.ok(existsSync(join(workDir, "src", "module.ts")));
   assert.match(readFileSync(join(workDir, "src", "module.ts"), "utf8"), /derivativeNote/u);
@@ -601,12 +579,11 @@ test("4. /goal 目标清单进度条、自动多轮核验与工作台产物 CRUD
   const sid = created.summary.id;
 
   const events: ChatStreamEvent[] = [];
-  const endEv = await waitRunEnd(sid, events, () =>
+  const endEv = await waitRunTerminal(backend.runs, sid, { events, timeoutMs: 120_000, action: () =>
     dispatchRpc(ctx, "chat.send", {
       sessionId: sid,
       content: "/goal GOAL_FLOW 完成分式上下结构与全量核验",
-    }),
-  );
+    }) });
   assert.equal(endEv.type, "run.completed");
 
   const goalEvents = events.filter((e) => e.type === "goal.updated");

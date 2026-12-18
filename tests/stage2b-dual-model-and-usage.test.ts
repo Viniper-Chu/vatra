@@ -10,6 +10,7 @@ import { createMemorySecretStore } from "../src/backend/keychain";
 import { dispatchRpc } from "../src/backend/rpc-router";
 import { startVatraBackend, type StartedBackendServer } from "../src/backend/server";
 import { scratchPath } from "./helpers/scratch-dir";
+import { waitRunTerminal } from "./helpers/run-events";
 
 const tmpRoot = scratchPath("test-stage2b");
 const secrets = createMemorySecretStore();
@@ -233,26 +234,6 @@ after(async () => {
   rmSync(tmpRoot, { recursive: true, force: true });
 });
 
-async function waitRunEnd(
-  sessionId: string,
-  events: ChatStreamEvent[],
-  action: () => Promise<unknown>,
-): Promise<ChatStreamEvent> {
-  let doneResolver!: (ev: ChatStreamEvent) => void;
-  const donePromise = new Promise<ChatStreamEvent>((r) => {
-    doneResolver = r;
-  });
-  const unsub = backend.runs.subscribe(sessionId, (ev) => {
-    events.push(ev);
-    if (ev.type === "run.completed" || ev.type === "run.error" || ev.type === "run.stopped") {
-      unsub();
-      doneResolver(ev);
-    }
-  });
-  await action();
-  return donePromise;
-}
-
 test("1. 阶段 2 到阶段 2B SQLite 无损迁移与历史 Token 账本回填", () => {
   const legacyPath = join(tmpRoot, "legacy-stage2.db");
   const raw = new DatabaseSync(legacyPath);
@@ -375,12 +356,11 @@ test("2. 双模型 Plan-Execute 协同：只读勘察移交、简单问题直答
   // 子场景 A：复杂任务（规划模型只读 read_file + exit_plan_mode 移交 -> 执行模型 write_file + 生成结果）
   mockLogs.length = 0;
   const eventsA: ChatStreamEvent[] = [];
-  const endA = await waitRunEnd(created.summary.id, eventsA, () =>
+  const endA = await waitRunTerminal(backend.runs, created.summary.id, { events: eventsA, timeoutMs: 120_000, action: () =>
     dispatchRpc(ctx, "chat.send", {
       sessionId: created.summary.id,
       content: "COMPLEX_TASK 请读 spec 并写出 result.md",
-    }),
-  );
+    }) });
   assert.equal(endA.type, "run.completed");
 
   const plannerLog = mockLogs.find((l) => l.role === "planner")!;
@@ -408,12 +388,11 @@ test("2. 双模型 Plan-Execute 协同：只读勘察移交、简单问题直答
   // 子场景 B：简单寒暄（规划模型不调用 exit_plan_mode，直接完成，不调用执行模型）
   mockLogs.length = 0;
   const eventsB: ChatStreamEvent[] = [];
-  const endB = await waitRunEnd(created.summary.id, eventsB, () =>
+  const endB = await waitRunTerminal(backend.runs, created.summary.id, { events: eventsB, timeoutMs: 120_000, action: () =>
     dispatchRpc(ctx, "chat.send", {
       sessionId: created.summary.id,
       content: "SIMPLE_GREETING 你好呀",
-    }),
-  );
+    }) });
   assert.equal(endB.type, "run.completed");
   assert.equal(mockLogs.some((l) => l.role === "executor"), false, "简单问答不该多余调用执行模型");
   assert.equal(mockLogs.filter((l) => l.role === "planner").length, 1);
@@ -421,12 +400,11 @@ test("2. 双模型 Plan-Execute 协同：只读勘察移交、简单问题直答
   // 子场景 C：执行模型调用 enter_plan_mode 退回规划重审，然后重新移交执行完成
   mockLogs.length = 0;
   const eventsC: ChatStreamEvent[] = [];
-  const endC = await waitRunEnd(created.summary.id, eventsC, () =>
+  const endC = await waitRunTerminal(backend.runs, created.summary.id, { events: eventsC, timeoutMs: 120_000, action: () =>
     dispatchRpc(ctx, "chat.send", {
       sessionId: created.summary.id,
       content: "TRIGGER_REPLAN 需要根据冲突重审方案",
-    }),
-  );
+    }) });
   assert.equal(endC.type, "run.completed");
   const detailC = await dispatchRpc(ctx, "sessions.get", { sessionId: created.summary.id });
   const assistantC = detailC.messages.at(-1)!;
@@ -448,12 +426,11 @@ test("3. usage.query 按时间窗口、模型与阶段精确聚合真实 Token �
     modelId: sess.executorModelId,
     reasoningEffort: "low",
   });
-  const endSingle = await waitRunEnd(sess.id, [], () =>
+  const endSingle = await waitRunTerminal(backend.runs, sess.id, { events: [], timeoutMs: 120_000, action: () =>
     dispatchRpc(ctx, "chat.send", {
       sessionId: sess.id,
       content: "最后跑一次单模型验证",
-    }),
-  );
+    }) });
   assert.equal(endSingle.type, "run.completed");
 
   const stats7d = await dispatchRpc(ctx, "usage.query", { range: "7d" });
@@ -742,12 +719,11 @@ test("3. 混合双模型自定义组合（本机免密钥规划 + 云端密钥�
     });
 
     const events: ChatStreamEvent[] = [];
-    const terminal = await waitRunEnd(sess.summary.id, events, () =>
+    const terminal = await waitRunTerminal(backend.runs, sess.summary.id, { events, timeoutMs: 120_000, action: () =>
       dispatchRpc(ctx, "chat.send", {
         sessionId: sess.summary.id,
         content: "请简单测试混合双模协同是否成功",
-      }),
-    );
+      }) });
 
     assert.equal(terminal.type, "run.completed");
     assert.ok(localAuthHeaders.length >= 1);

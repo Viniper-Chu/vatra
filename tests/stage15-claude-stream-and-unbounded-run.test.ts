@@ -24,6 +24,7 @@ import {
   MAX_PLAN_STEPS,
 } from "../src/backend/runtime/runtime-helpers";
 import { scratchPath } from "./helpers/scratch-dir";
+import { waitRunTerminal } from "./helpers/run-events";
 
 const tmpRoot = scratchPath("test-stage15");
 const dbPath = join(tmpRoot, "stage15.sqlite");
@@ -41,21 +42,6 @@ let unboundedCompactionPrompts = 0;
 let unboundedTaskLostInRequest = false;
 let unboundedNudgeSeenCount = 0;
 let goalIterSeen = 0;
-
-function waitRunTerminal(sid: string): Promise<ChatStreamEvent> {
-  return new Promise((resolveDone, rejectDone) => {
-    const off = runs.subscribe(sid, (ev: ChatStreamEvent) => {
-      if (ev.type === "run.completed" || ev.type === "run.error" || ev.type === "run.stopped") {
-        off();
-        resolveDone(ev);
-      }
-    });
-    setTimeout(() => {
-      off();
-      rejectDone(new Error("stage15 waitRunTerminal timeout"));
-    }, 45_000).unref();
-  });
-}
 
 before(async () => {
   mkdirSync(wsDir, { recursive: true });
@@ -290,7 +276,7 @@ test("1. 解除 256 步与 12 次压缩固定天花板，305 步 + 3 次连续�
   });
 
   try {
-    const donePromise = waitRunTerminal(sess.summary.id);
+    const donePromise = waitRunTerminal(runs, sess.summary.id, { timeoutMs: 45_000 });
     await dispatchRpc(ctx, "chat.send", {
       sessionId: sess.summary.id,
       content: "UNBOUNDED_310_TEST CORE_ATTACHMENT_GOAL 连续推进至全部完成",
@@ -315,7 +301,7 @@ test("1. 解除 256 步与 12 次压缩固定天花板，305 步 + 3 次连续�
     workspaceDir: wsDir,
     permissionMode: "full",
   });
-  const goalDone = waitRunTerminal(goalSess.summary.id);
+  const goalDone = waitRunTerminal(runs, goalSess.summary.id, { timeoutMs: 45_000 });
   await dispatchRpc(ctx, "chat.send", {
     sessionId: goalSess.summary.id,
     content: "/goal GOAL_UNBOUNDED_10_ROUNDS",
