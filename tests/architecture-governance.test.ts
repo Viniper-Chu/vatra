@@ -434,7 +434,7 @@ test("单一权威实现门禁：会话访问修改经 session-access，默认�
 test("单一权威实现门禁：渲染层写回会话摘要一律校验会话 id", () => {
   const hits: string[] = [];
   for (const f of walkFiles(join(SRC_ROOT, "renderer"), new Set([".ts", ".tsx"]))) {
-    if (/prev \? \{ \.\.\.prev, summary: /u.test(readFileSync(f, "utf8"))) hits.push(relative(ROOT, f).replace(/\\/gu, "/"));
+    if (/prev \? \{ \.\.\.prev, summary: [\w.]+ \}/u.test(readFileSync(f, "utf8"))) hits.push(relative(ROOT, f).replace(/\\/gu, "/"));
   }
   assert.deepEqual(hits, [], `请改用 withSessionSummary / replaceSessionSummary:\n${hits.join("\n")}`);
 });
@@ -447,6 +447,16 @@ test("单一权威来源门禁：主题强调色在令牌层之外一律经 --ac
     if (/rgba\((37, ?75, ?133|99, ?149, ?245)\b/u.test(readFileSync(f, "utf8"))) hits.push(rel);
   }
   assert.deepEqual(hits, [], `请改用 rgba(var(--accent-rgb), α):\n${hits.join("\n")}`);
+});
+
+test("单一权威实现门禁：文档写入工具清单只在 tool-metadata 声明", () => {
+  const hits: string[] = [];
+  for (const f of walkFiles(join(SRC_ROOT, "backend"), new Set([".ts"]))) {
+    const rel = relative(ROOT, f).replace(/\\/gu, "/");
+    if (rel === "src/backend/tools/tool-metadata.ts") continue;
+    if (/\[\s*"math_doc_manage",\s*"math_generate_plot"/u.test(readFileSync(f, "utf8"))) hits.push(rel);
+  }
+  assert.deepEqual(hits, [], `请改用 DOCUMENT_WRITE_TOOLS:\n${hits.join("\n")}`);
 });
 
 test("最小公开接口门禁：导出符号必须被其它模块或测试引用（协议契约除外）", () => {

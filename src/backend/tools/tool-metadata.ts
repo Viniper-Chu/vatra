@@ -3,6 +3,24 @@ import { isReadOnlyExternalMcpTool } from "../mcp-client";
 import { describeSessionMcpToolCall, isSessionMcpToolName } from "../session-mcp-defs";
 import { baseFileName } from "../../shared/path-utils";
 
+/** 生成或修改本地文档的扩展工具（写入时须过审批闸门）。 */
+export const DOCUMENT_WRITE_TOOLS: ReadonlySet<string> = new Set([
+  "math_doc_manage",
+  "math_generate_plot",
+  "office_document_tool",
+  "shuyanqiao_ocr_repair",
+]);
+
+/** 文档工具本次调用会写入的全部路径参数（相对路径按工作区解析）。 */
+export function documentWritePaths(args: Record<string, unknown>): string[] {
+  const writeback = args.targetWriteback;
+  const writebackPath =
+    writeback && typeof writeback === "object" ? (writeback as Record<string, unknown>).path : undefined;
+  return [args.filePath, args.outputPath, args.outputDir, writebackPath]
+    .filter((v): v is string => typeof v === "string" && v.trim() !== "")
+    .map((v) => v.trim());
+}
+
 export function buildExtendedToolMetadata(
   name: ExecutableToolName,
   args: Record<string, unknown>,
@@ -76,9 +94,7 @@ export function buildExtendedToolMetadata(
                                       : `调用 MCP 工具 ${String(args.toolName ?? "")}`;
 
   const deliverablePath =
-    name === "math_doc_manage" ||
-    name === "office_document_tool" ||
-    name === "shuyanqiao_ocr_repair"
+    DOCUMENT_WRITE_TOOLS.has(name) && name !== "math_generate_plot"
       ? String(args.filePath ?? args.outputPath ?? "").trim()
       : name === "math_generate_plot"
         ? String(args.outputPath ?? args.slug ?? "").trim()

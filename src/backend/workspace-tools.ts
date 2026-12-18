@@ -466,6 +466,18 @@ function isSensitiveWriteTarget(res: ResolvedTarget): boolean {
   return isSecretTarget(res) || !res.insideWorkspace;
 }
 
+/**
+ * 按原始路径判定写入目标是否敏感（工作区外或凭据路径）：所有写文件的工具共用同一条规则，
+ * 内置 write_file / edit_file 与扩展文档工具（Office、讲义、绘图、OCR 写回）一致。无法解析时按敏感处理。
+ */
+export function isSensitiveWritePath(workspaceRoot: string, rawPath: string): boolean {
+  try {
+    return isSensitiveWriteTarget(resolveWorkspaceTarget(workspaceRoot, rawPath));
+  } catch {
+    return true;
+  }
+}
+
 function isTrustedSkillReadPath(absPath: string): boolean {
   try {
     const normalized = resolve(absPath);

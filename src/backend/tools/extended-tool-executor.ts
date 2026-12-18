@@ -25,9 +25,9 @@ import { BUILTIN_VATRA_APP_MCP_ID, isSessionMcpToolName } from "../session-mcp-d
 import { executeShuyanqiaoOcrRepair } from "../shuyanqiao-bridge";
 import { executeDelegateSubagents, type DelegateSubagentsParams } from "../subagent-runner";
 import { executeWebFetch, executeWebSearch } from "../web-tools";
-import { isHardBlockedDestructiveCommand } from "../workspace-tools";
+import { isHardBlockedDestructiveCommand, isSensitiveWritePath } from "../workspace-tools";
 import { desktopOperationIssue } from "./tool-policy";
-import { buildExtendedToolMetadata } from "./tool-metadata";
+import { buildExtendedToolMetadata, DOCUMENT_WRITE_TOOLS, documentWritePaths } from "./tool-metadata";
 import {
   finishToolCall,
   finishToolCallWithError,
@@ -72,6 +72,11 @@ export async function executeExtendedToolCall(
   const parsedArgsRes = repairAndParseToolArgs(call.argsJson);
   const args = parsedArgsRes.value;
   const record = buildExtendedToolMetadata(call.name, args, call.argsJson, call.id);
+  const isDocumentWrite = record.riskLevel === "write" && DOCUMENT_WRITE_TOOLS.has(call.name);
+  if (isDocumentWrite && documentWritePaths(args).some((p) => isSensitiveWritePath(agentWorkspaceRoot, p))) {
+    // 与 write_file 同一规则：工作区外或凭据路径的写入一律升为敏感，自动 / 敏感模式下也须人工批准。
+    record.riskLevel = "sensitive";
+  }
   if (opts.subagent) {
     record.subagentId = opts.subagent.id;
     record.title = "[" + opts.subagent.title + "] " + record.title;
@@ -98,8 +103,6 @@ export async function executeExtendedToolCall(
     return finishToolCallWithError(scope, record, "error", toolArgsParseFailureMessage(parsedArgsRes.error));
   }
 
-  const isDocumentWrite = record.riskLevel === "write" &&
-    ["math_doc_manage", "math_generate_plot", "office_document_tool", "shuyanqiao_ocr_repair"].includes(call.name);
   const desktopIssue = isExternalMcp && desktopOperationIssue(args, host.delegation?.userGoal ?? "");
   if (desktopIssue) {
     return finishToolCallWithError(scope, record, "error", desktopIssue);
