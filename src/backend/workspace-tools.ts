@@ -443,9 +443,19 @@ export function isCredentialSecretPath(rawOrRelPath: string): boolean {
   );
 }
 
-export function isSensitivePath(rawOrRelPath: string, insideWorkspace: boolean): boolean {
-  if (!insideWorkspace) return true;
-  return isCredentialSecretPath(rawOrRelPath);
+type ResolvedTarget = ReturnType<typeof resolveWorkspaceTarget>;
+
+const isSecretTarget = (res: ResolvedTarget) =>
+  isCredentialSecretPath(res.relativePath) || isCredentialSecretPath(res.absPath);
+
+/** 读取类工具的敏感判定：凭据路径，或已绑定工作区时越界且不在受信技能目录。 */
+function isSensitiveReadTarget(res: ResolvedTarget, hasBoundWorkspace: boolean): boolean {
+  return isSecretTarget(res) || (!res.insideWorkspace && hasBoundWorkspace && !isTrustedSkillReadPath(res.absPath));
+}
+
+/** 写入类工具的敏感判定：凭据路径或工作区外。 */
+function isSensitiveWriteTarget(res: ResolvedTarget): boolean {
+  return isSecretTarget(res) || !res.insideWorkspace;
 }
 
 function isTrustedSkillReadPath(absPath: string): boolean {
@@ -532,9 +542,7 @@ export function describeToolCall(
     const rawPath = String(args.path ?? ".");
     const res = resolveWorkspaceTarget(workspaceRoot, rawPath);
     const display = res.insideWorkspace ? (res.relativePath === "." ? "根目录" : res.relativePath) : res.absPath;
-    const isSecret = isCredentialSecretPath(res.relativePath) || isCredentialSecretPath(res.absPath);
-    const trusted = isTrustedSkillReadPath(res.absPath);
-    const sensitive = isSecret || (!res.insideWorkspace && !trusted && hasBoundWorkspace);
+    const sensitive = isSensitiveReadTarget(res, hasBoundWorkspace);
     return {
       title: `列出目录 ${display}`,
       target: res.insideWorkspace ? res.relativePath : res.absPath,
@@ -549,9 +557,7 @@ export function describeToolCall(
     const pattern = String(args.pattern ?? "");
     const rawPath = String(args.path ?? ".");
     const res = resolveWorkspaceTarget(workspaceRoot, rawPath);
-    const isSecret = isCredentialSecretPath(res.relativePath) || isCredentialSecretPath(res.absPath);
-    const trusted = isTrustedSkillReadPath(res.absPath);
-    const sensitive = isSecret || (!res.insideWorkspace && !trusted && hasBoundWorkspace);
+    const sensitive = isSensitiveReadTarget(res, hasBoundWorkspace);
     const display = res.insideWorkspace ? (res.relativePath === "." ? "工作区" : res.relativePath) : res.absPath;
     return {
       title: `已在 ${display} 中搜索「${pattern.slice(0, 28)}」`,
@@ -567,9 +573,7 @@ export function describeToolCall(
   if (name === "read_file") {
     const rawPath = String(args.path ?? "");
     const res = resolveWorkspaceTarget(workspaceRoot, rawPath);
-    const isSecret = isCredentialSecretPath(res.relativePath) || isCredentialSecretPath(res.absPath);
-    const trusted = isTrustedSkillReadPath(res.absPath);
-    const sensitive = isSecret || (!res.insideWorkspace && !trusted && hasBoundWorkspace);
+    const sensitive = isSensitiveReadTarget(res, hasBoundWorkspace);
     const display = res.insideWorkspace ? res.relativePath : res.absPath;
     const reqStart = Number(args.startLine);
     const reqEnd = Number(args.endLine);
@@ -596,8 +600,7 @@ export function describeToolCall(
     const rawPath = String(args.path ?? "");
     const content = String(args.content ?? "");
     const res = resolveWorkspaceTarget(workspaceRoot, rawPath);
-    const isSecret = isCredentialSecretPath(res.relativePath) || isCredentialSecretPath(res.absPath);
-    const sensitive = isSecret || !res.insideWorkspace;
+    const sensitive = isSensitiveWriteTarget(res);
     const display = res.insideWorkspace ? res.relativePath : res.absPath;
     return {
       title: `${!res.insideWorkspace ? "写入工作区外文件" : "写入文件"} ${display}`,
@@ -614,8 +617,7 @@ export function describeToolCall(
     const target = String(args.target ?? "");
     const replacement = String(args.replacement ?? "");
     const res = resolveWorkspaceTarget(workspaceRoot, rawPath);
-    const isSecret = isCredentialSecretPath(res.relativePath) || isCredentialSecretPath(res.absPath);
-    const sensitive = isSecret || !res.insideWorkspace;
+    const sensitive = isSensitiveWriteTarget(res);
     const display = res.insideWorkspace ? res.relativePath : res.absPath;
     return {
       title: `${!res.insideWorkspace ? "修改工作区外文件" : "修改文件"} ${display}`,
@@ -968,7 +970,7 @@ export function extractReferencedFiles(
     const cleanPath = rawPath.replace(/[，。！？、；：)]+$/u, "");
     if (!cleanPath) continue;
     const target = resolveWorkspaceTarget(workspaceRoot, cleanPath);
-    if (!target.insideWorkspace || isSensitivePath(target.relativePath, true)) continue;
+    if (!target.insideWorkspace || isCredentialSecretPath(target.relativePath)) continue;
     if (!existsSync(target.absPath)) continue;
     let st;
     try {

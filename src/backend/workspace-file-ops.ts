@@ -9,7 +9,6 @@ import {
   ensureDefaultAgentWorkspace,
   expandHomePath,
   isCredentialSecretPath,
-  isSensitivePath,
   resolveWorkspaceTarget,
   searchWorkspaceFiles,
 } from "./workspace-tools";
@@ -81,7 +80,7 @@ export async function handleWorkspaceFileAction(
     absPath = resolve(candidate);
     if (workspaceRoot && existsSync(workspaceRoot)) {
       const check = resolveWorkspaceTarget(workspaceRoot, absPath);
-      if (check.insideWorkspace && isSensitivePath(check.relativePath, true)) {
+      if (check.insideWorkspace && isCredentialSecretPath(check.relativePath)) {
         throw new Error(`出于安全策略，已拦截敏感路径访问：${check.relativePath}`);
       }
       absPath = check.absPath;
@@ -94,7 +93,7 @@ export async function handleWorkspaceFileAction(
     if (!check.insideWorkspace) {
       throw new Error(`目标路径超出当前工作区边界，已拦截访问：${candidate}`);
     }
-    if (isSensitivePath(check.relativePath, true)) {
+    if (isCredentialSecretPath(check.relativePath)) {
       throw new Error(`出于安全策略，已拦截敏感路径访问：${check.relativePath}`);
     }
     absPath = check.absPath;
