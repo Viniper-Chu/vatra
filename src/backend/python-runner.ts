@@ -106,6 +106,19 @@ function runCollected(
   });
 }
 
+/**
+ * XeLaTeX 的安全启动参数（所有编译唯一入口）。文档内容来自模型（Markdown 公式原样透传、讲义题干），
+ * 因此：禁用 shell escape；kpathsea 以 paranoid 模式打开读写文件——拒绝绝对路径、上级目录与点文件，
+ * 防止 `\input{/Users/…/.ssh/id_rsa}` 之类把工作区外文件读进 PDF。配图均已复制到编译目录并按文件名引用，
+ * 宏包经 kpathsea 搜索路径查找，不受影响。
+ */
+export function xelatexInvocation(texPath: string, env: NodeJS.ProcessEnv): { args: string[]; env: NodeJS.ProcessEnv } {
+  return {
+    args: ["-no-shell-escape", "-interaction=nonstopmode", "-halt-on-error", texPath],
+    env: { ...env, openin_any: "p", openout_any: "p" },
+  };
+}
+
 export async function runXelatex(
   texPath: string,
   cwd: string,
@@ -119,12 +132,8 @@ export async function runXelatex(
     ? `${binDir}:${envPath}`
     : envPath;
 
-  const res = await runCollected(bin, ["-interaction=nonstopmode", "-halt-on-error", texPath], {
-    cwd,
-    env: { ...process.env, PATH: pathWithTex },
-    timeoutMs,
-    signal,
-  });
+  const invocation = xelatexInvocation(texPath, { ...process.env, PATH: pathWithTex });
+  const res = await runCollected(bin, invocation.args, { cwd, env: invocation.env, timeoutMs, signal });
   switch (res.kind) {
     case "aborted":
       return { ok: false, stdout: "", stderr: "", error: "XeLaTeX 编译已中断。" };

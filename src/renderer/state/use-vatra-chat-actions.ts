@@ -11,6 +11,7 @@ import type {
 } from "../../shared/protocol";
 import { parseCompactCommand } from "../../shared/path-utils";
 import { callRpc } from "../lib/desktop-api";
+import { replaceSessionSummary } from "./session-stream-reducer";
 
 function readFileAsBase64(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -230,10 +231,9 @@ export function useVatraChatActions({
       sessionId: activeSession.summary.id,
       targetMessageId,
     });
-    setActiveSession(updatedDetail);
-    setSessions((prev) =>
-      prev.map((s) => (s.id === updatedDetail.summary.id ? updatedDetail.summary : s)),
-    );
+    // 请求期间用户可能已切到别的会话：只在仍是同一会话时整体替换
+    setActiveSession((prev) => (prev && prev.summary.id === updatedDetail.summary.id ? updatedDetail : prev));
+    setSessions((prev) => replaceSessionSummary(prev, updatedDetail.summary));
   };
 
   const handleResumeInterrupted = async (assistantMessageId: string) => {
