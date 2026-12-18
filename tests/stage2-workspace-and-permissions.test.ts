@@ -325,10 +325,21 @@ test("2. 四档权限网关判定矩阵与安全命令白名单", () => {
     'ls "$(id)"',
     "ls =ls",
     "ls {a,b}",
+    // 单引号包裹危险选项（第十八次审计实测）
+    "find . '-exec' sh '-c' 'id' ';'",
+    "find . -ex'ec' touch PWNED ';'",
+    "git diff '--output=/tmp/x'",
+    "rg '--pre=sh' x",
+    "rg '--pre-glob=*' --pre sh x",
+    // git branch 只允许列出
+    "git branch evil",
+    "git branch -m a b",
+    "git branch -D main",
+    "git -c core.pager=sh log",
   ]) {
     assert.equal(isSafeAutoCommand(cmd), false, cmd);
   }
-  for (const cmd of ["ls -la", "git status", "rg foo src", "python3 -m pytest -q", "find . -name '*.ts'", "ls ~/proj", "git log --oneline -5", "rg 'a b' src/x.ts"]) {
+  for (const cmd of ["ls -la", "git status", "rg foo src", "python3 -m pytest -q", "find . -name '*.ts'", "ls ~/proj", "git log --oneline -5", "rg 'a b' src/x.ts", "git branch", "git branch -a", "git branch --show-current", "npm run typecheck", "pwd"]) {
     assert.equal(isSafeAutoCommand(cmd), true, cmd);
   }
   assert.equal(needsUserApproval("auto", "command", "echo hi > out.txt"), true);

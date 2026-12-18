@@ -516,48 +516,68 @@ export function isHardBlockedDestructiveCommand(cmd: string): boolean {
   );
 }
 
+/**
+ * 把命令解析为程序实际收到的参数（argv）：只接受空白分隔的「字面词」，词内可含整段单引号（shell 不在单引号内展开），
+ * 引号在此去除。任何依赖白名单外字符的写法（串联、管道、重定向、变量 / 命令替换、zsh 的 =(…)、*(e:…:) 等）返回 null。
+ */
+function parseLiteralArgv(command: string): string[] | null {
+  const word = String.raw`(?:[A-Za-z0-9_./,:=+@%~^-]|'[^'\n\r]*')+`;
+  if (!new RegExp(String.raw`^${word}(?:[ \t]+${word})*$`, "u").test(command)) return null;
+  const argv = command.split(/[ \t]+(?=(?:[^']*'[^']*')*[^']*$)/u).map((w) => w.replace(/'/gu, ""));
+  // zsh 会把以 = 开头的未加引号词展开为命令路径
+  if (command.split(/[ \t]+/u).some((w) => w.startsWith("="))) return null;
+  return argv;
+}
+
+/** 列出 / 查看类 git 子命令；branch 仅限列出（无参数或列出选项），建、删、改名分支须审批。 */
+const GIT_READ_SUBCOMMANDS = new Set(["status", "diff", "log", "show", "rev-parse", "branch"]);
+const GIT_BRANCH_LIST_FLAGS = new Set(["-a", "--all", "-r", "--remotes", "--list", "-l", "-v", "-vv", "--verbose", "--show-current"]);
+/** 白名单命令中能写文件或执行外部程序的选项（按去引号后的参数判定，避免 '-exec' 之类绕过）。 */
+const FIND_UNSAFE_OPTIONS = new Set(["-delete", "-exec", "-execdir", "-ok", "-okdir", "-fprint", "-fprint0", "-fprintf", "-fls"]);
+const UNSAFE_LONG_OPTION_PREFIXES = ["--output", "--pre", "--ext-diff", "--textconv"];
+
 export function isSafeAutoCommand(cmd: string): boolean {
   const trimmed = cmd.trim();
   if (!trimmed || isHardBlockedDestructiveCommand(trimmed)) return false;
-  // 免审只适用于「纯字面」的单条命令：每个参数只能是普通字符，或整体包在单引号内（shell 不在单引号内做任何展开）。
-  // 采用字符白名单而非黑名单：zsh 的进程替换 =(…)、glob 限定符 *(e:…:)、参数标志 ${(e)…}、命令串联、
-  // 管道、重定向、变量展开等都依赖白名单外的字符，因而一律送审。
-  const LITERAL_WORD = String.raw`(?:[A-Za-z0-9_./,:=+@%~^-]|'[^'\n\r]*')+`;
-  if (!new RegExp(String.raw`^${LITERAL_WORD}(?:[ \t]+${LITERAL_WORD})*$`, "u").test(trimmed) || /(^|[ \t])=/u.test(trimmed)) {
-    return false;
+  const argv = parseLiteralArgv(trimmed);
+  if (!argv || argv.length === 0) return false;
+  const [program, sub] = argv;
+  const rest = argv.slice(1);
+  if (rest.some((a) => UNSAFE_LONG_OPTION_PREFIXES.some((p) => a.startsWith(p)))) return false;
+  switch (program) {
+    case "pwd":
+    case "whoami":
+      return argv.length === 1;
+    case "ls":
+    case "wc":
+    case "head":
+    case "tail":
+    case "cat":
+    case "rg":
+    case "grep":
+    case "which":
+    case "uname":
+    case "sw_vers":
+    case "date":
+    case "df":
+    case "du":
+    case "pytest":
+      return true;
+    case "find":
+      return !rest.some((a) => FIND_UNSAFE_OPTIONS.has(a));
+    case "git":
+      if (!sub || !GIT_READ_SUBCOMMANDS.has(sub)) return false;
+      return sub !== "branch" || argv.slice(2).every((a) => GIT_BRANCH_LIST_FLAGS.has(a));
+    case "npm":
+      return sub === "test" || (sub === "run" && ["typecheck", "build", "lint", "test"].includes(argv[2] ?? ""));
+    case "node":
+      return sub === "--test" || sub === "--version" || sub === "-v";
+    case "python3":
+      // python3 -c 可执行任意代码，不属于免审范围。
+      return (sub === "-m" && argv[2] === "pytest") || sub === "--version";
+    default:
+      return false;
   }
-  // 白名单命令自身能写文件或执行外部程序的参数同样送审。
-  if (/\bfind\b.*\s-(delete|exec|execdir|ok|okdir|fprint|fprint0|fprintf|fls)\b/u.test(trimmed)) {
-    return false;
-  }
-  if (/\s--(output|pre|ext-diff|textconv)(=|\s|$)/u.test(trimmed)) {
-    return false;
-  }
-  const allowedLeading = [
-    /^pwd$/u,
-    /^ls(\s|$)/u,
-    /^wc(\s|$)/u,
-    /^head(\s|$)/u,
-    /^tail(\s|$)/u,
-    /^cat(\s|$)/u,
-    /^rg(\s|$)/u,
-    /^grep(\s|$)/u,
-    /^find(\s|$)/u,
-    /^which(\s|$)/u,
-    /^uname(\s|$)/u,
-    /^sw_vers(\s|$)/u,
-    /^date(\s|$)/u,
-    /^whoami$/u,
-    /^df(\s|$)/u,
-    /^du(\s|$)/u,
-    /^git\s+(status|diff|log|branch|show|rev-parse)(\s|$)/u,
-    /^npm\s+(test|run\s+(typecheck|build|lint|test))(\s|$)/u,
-    /^node\s+(--test|--version|-v)(\s|$)/u,
-    // python3 -c 可执行任意代码，不属于免审范围。
-    /^python3\s+(-m\s+pytest|--version)(\s|$)/u,
-    /^pytest(\s|$)/u,
-  ];
-  return allowedLeading.some((re) => re.test(trimmed));
 }
 
 export function describeToolCall(
