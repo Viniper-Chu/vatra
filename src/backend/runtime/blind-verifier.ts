@@ -10,6 +10,7 @@ import { extractReferencedFiles } from "../workspace-tools";
 import { formatConnectionError, resolveModelLabel } from "./runtime-helpers";
 import { createChatMessage } from "../../shared/chat-message";
 import { collectModelStep, recordUsage, UsageTally } from "./model-step";
+import { isToolEngineEnabled } from "../tools/builtin-engines";
 
 function extractLastBoxed(text: string): string | null {
   const idx = text.lastIndexOf("\\boxed{");
@@ -163,9 +164,7 @@ host: {
   host.activeBlindVerifications.add(assistantMessageId);
   const controller = new AbortController();
   const mcpServers = host.db.listMcpServers();
-  const mathSolverOn = mcpServers.some(
-    (s) => s.builtinId === "vatra-math-solver" && s.enabled,
-  );
+  const mathSolverOn = isToolEngineEnabled(mcpServers, "math_sympy_solve");
   const blindTools = mathSolverOn ? [MATH_SYMPY_SOLVE_TOOL_DEF] : undefined;
   const blindSystemPrompt =
     "[独立盲算复核]\n你正在执行完全独立的零上下文盲算核验。上方未展示任何既有回答或中间结论，请仅根据用户原题干从零独立推导；重要导数、极值、根与积分结果建议调用 math_sympy_solve 符号验算；并在回答结尾务必用 $\\boxed{...}$ 明确给出最终结论。";
@@ -230,7 +229,8 @@ host: {
       const { text: stepText, reasoning: stepReason, calls } = collected;
       usage.addStep(collected);
 
-      const mathCalls = calls.filter((c) => c.name === "math_sympy_solve");
+      // 引擎关闭时不提供该工具，模型仍原生调用也不执行（与扩展执行器同一归属表）。
+      const mathCalls = mathSolverOn ? calls.filter((c) => c.name === "math_sympy_solve") : [];
       if (mathCalls.length === 0) break;
 
       const toolResults: AgentStepRecord["toolCalls"] = [];

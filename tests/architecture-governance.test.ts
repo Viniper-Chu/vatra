@@ -459,6 +459,21 @@ test("单一权威实现门禁：文档写入工具清单只在 tool-metadata �
   assert.deepEqual(hits, [], `请改用 DOCUMENT_WRITE_TOOLS:\n${hits.join("\n")}`);
 });
 
+test("单一权威实现门禁：内置引擎启用判定经 tools/builtin-engines，SymPy 解析前必经安全闸", () => {
+  const hits: string[] = [];
+  for (const f of walkFiles(join(SRC_ROOT, "backend"), new Set([".ts"]))) {
+    const rel = relative(ROOT, f).replace(/\\/gu, "/");
+    const text = readFileSync(f, "utf8");
+    if (rel !== "src/backend/tools/builtin-engines.ts" && /builtinId === [^&|\n]+&& s\.enabled/u.test(text)) {
+      hits.push(`${rel}：请改用 isBuiltinEngineEnabled / isToolEngineEnabled`);
+    }
+    for (const m of text.matchAll(/parse_expr\(([^,)]*)/gu)) {
+      if (!m[1]!.trim().startsWith("assert_safe_math(")) hits.push(`${rel}：parse_expr 的输入须先经 assert_safe_math`);
+    }
+  }
+  assert.deepEqual(hits, []);
+});
+
 test("最小公开接口门禁：导出符号必须被其它模块或测试引用（协议契约除外）", () => {
   const srcFiles = walkFiles(SRC_ROOT, new Set([".ts", ".tsx"]));
   const testFiles = walkFiles(resolve(ROOT, "tests"), new Set([".ts"]));

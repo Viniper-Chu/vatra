@@ -13,6 +13,7 @@ import { executeMathSympySolve } from "../math-solver";
 import type { ToolSchemaDef } from "../providers/types";
 
 import { runSingleShotCompletion, recordSingleShotUsage } from "./model-step";
+import { isToolEngineEnabled } from "../tools/builtin-engines";
 export const RUN_PROMPT_CHAIN_TOOL_DEF: ToolSchemaDef = {
   name: "run_prompt_chain",
   description:
@@ -342,7 +343,9 @@ export async function executeEvaluateAndOptimizeTool(
 
   let sympyNote: string | undefined;
   let sympyFailed = false;
-  if (sympyCheckExpr) {
+  if (sympyCheckExpr && !isToolEngineEnabled(target.db.listMcpServers(), "math_sympy_solve")) {
+    sympyNote = "数学求解引擎已在设置中关闭，跳过 SymPy 校验。";
+  } else if (sympyCheckExpr) {
     const symRes = await executeMathSympySolve(
       { operation: "simplify", expression: sympyCheckExpr },
       target.signal,

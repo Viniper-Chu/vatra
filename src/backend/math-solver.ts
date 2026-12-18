@@ -1,5 +1,6 @@
 import type { ToolSchemaDef } from "./providers/types";
 import { runPythonJson } from "./python-runner";
+import { PY_SAFE_MATH_GUARD } from "./sympy-safety";
 export const MATH_SYMPY_SOLVE_TOOL_DEF: ToolSchemaDef = {
   name: "math_sympy_solve",
   description:
@@ -79,11 +80,7 @@ domain_kind = str(raw.get("domain", "reals")).strip() or "reals"
 if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,12}", var_name):
     var_name = "x"
 
-FORBIDDEN = re.compile(r"(__|import\b|open\b|eval\b|exec\b|os\.|sys\.|subprocess|socket|lambda\b)")
-for s in (expr_str, target_str, str(raw.get("point", "")), str(raw.get("lower", "")), str(raw.get("upper", ""))):
-    if FORBIDDEN.search(s):
-        print(json.dumps({"ok": False, "error": "检测到非法关键字，拒绝执行。"}, ensure_ascii=False))
-        sys.exit(0)
+${PY_SAFE_MATH_GUARD}
 
 def normalize_math_text(s: str) -> str:
     s = s.strip()
@@ -143,10 +140,10 @@ def parse_safe(txt: str):
     if "=" in cleaned and not any(k in cleaned for k in ("<=", ">=", "==", "!=")):
         lhs, rhs = cleaned.split("=", 1)
         return sp.Eq(
-            parse_expr(lhs, local_dict=local_ns, transformations=TRANSFORMS, evaluate=True),
-            parse_expr(rhs, local_dict=local_ns, transformations=TRANSFORMS, evaluate=True),
+            parse_expr(assert_safe_math(lhs), local_dict=local_ns, transformations=TRANSFORMS, evaluate=True),
+            parse_expr(assert_safe_math(rhs), local_dict=local_ns, transformations=TRANSFORMS, evaluate=True),
         )
-    return parse_expr(cleaned, local_dict=local_ns, transformations=TRANSFORMS, evaluate=True)
+    return parse_expr(assert_safe_math(cleaned), local_dict=local_ns, transformations=TRANSFORMS, evaluate=True)
 
 try:
     obj = parse_safe(expr_str)

@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import type { ToolSchemaDef } from "./providers/types";
 import { runPythonJson } from "./python-runner";
+import { PY_SAFE_MATH_GUARD } from "./sympy-safety";
 
 export const MATH_GENERATE_PLOT_TOOL_DEF: ToolSchemaDef = {
   name: "math_generate_plot",
@@ -176,9 +177,11 @@ LOCAL_DICT = {
 def esc(s):
     return html.escape(str(s or ""), quote=True)
 
+${PY_SAFE_MATH_GUARD}
+
 def parse_sym(expr_str):
     s = str(expr_str).replace("^", "**")
-    return parse_expr(s, local_dict=LOCAL_DICT, transformations=TRANSFORMS)
+    return parse_expr(assert_safe_math(s), local_dict=LOCAL_DICT, transformations=TRANSFORMS)
 
 def pick_step(span):
     raw = max(span / 7.0, 1e-6)
