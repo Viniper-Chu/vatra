@@ -7,11 +7,11 @@ import type {
 } from "../../shared/protocol";
 import type { VatraDatabase } from "../db";
 import type { SecretStore } from "../keychain";
-import { getProtocolAdapter } from "../providers";
 import type { ActiveRun } from "./runtime-helpers";
 import type { LinearContinuationSegment } from "./step-checklist";
 import { measureMessageEffectiveTokens } from "./token-estimator";
 
+import { runSingleShotCompletion } from "./single-shot-completion";
 /**
  * 单轮长链路执行期间的滚动微压缩：在步骤数与累计工具输出/思考超过安全水位时，
  * 清理较早步骤的思考过程（仅保留最近 2 步思考）并折叠较早步骤超过阈值的工具输出（保留最近 keepRecentSteps 步完整输出）。
@@ -301,32 +301,20 @@ export async function compactMessagesInternal(db: VatraDatabase, params: {
       const timer = setTimeout(() => ctrl.abort(), 45000);
       timer.unref?.();
       try {
-        const adapter = getProtocolAdapter(connection.protocol);
-        const syntheticUser: ChatMessage = {
-          id: `compact_req_${Date.now()}`,
-          sessionId,
-          parentId: null,
-          role: "user",
-          content:
-            `请将以下历史对话与已执行工具进展浓缩成结构化上下文记忆摘要（保留核心目标、确认决策、关键公式/题号/ID/结论、真实文件路径、当前卡点与下一步待办${focusHint ? `；重点关注：${focusHint}` : ""}，1200 字以内）：\n\n` +
-            transcript,
-          thinkingSegments: [],
-          toolCalls: [],
-          status: "completed",
-          createdAt: Date.now(),
-          updatedAt: Date.now(),
-        };
-        for await (const ev of adapter.stream({
+        const result = await runSingleShotCompletion({
           connection,
           apiKey,
           modelId,
           reasoningEffort: "off",
-          messages: [syntheticUser],
-          extraSystemPrompt: "[上下文压缩助手] 只输出精炼的中文摘要正文，不寒暄，不使用工具。",
+          sessionId,
+          idPrefix: "compact_req",
+          userPrompt:
+            `请将以下历史对话与已执行工具进展浓缩成结构化上下文记忆摘要（保留核心目标、确认决策、关键公式/题号/ID/结论、真实文件路径、当前卡点与下一步待办${focusHint ? `；重点关注：${focusHint}` : ""}，1200 字以内）：\n\n` +
+            transcript,
+          systemPrompt: "[上下文压缩助手] 只输出精炼的中文摘要正文，不寒暄，不使用工具。",
           signal: ctrl.signal,
-        })) {
-          if (ev.type === "text-delta") summaryText += ev.text;
-        }
+        });
+        summaryText = result.text;
       } finally {
         clearTimeout(timer);
         signal?.removeEventListener("abort", onOuterAbort);

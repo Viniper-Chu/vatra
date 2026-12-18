@@ -1,8 +1,6 @@
-import { randomUUID } from "node:crypto";
 import type { ReasoningEffort } from "../../shared/model-presets";
 import type {
   AgentPhase,
-  ChatMessage,
   ConnectionConfig,
   MultiAgentCollaborationTrace,
   SubagentRoleId,
@@ -10,9 +8,8 @@ import type {
 } from "../../shared/protocol";
 import type { VatraDatabase } from "../db";
 import { resolveLocalPolicy } from "../local-qwen-probe";
-import { getProtocolAdapter } from "../providers";
-import { estimateTokens } from "./token-estimator";
 
+import { runSingleShotCompletion, recordSingleShotUsage } from "./single-shot-completion";
 export const ROLE_META: Record<SubagentRoleId, { label: string; guidance: string }> = {
   planner: {
     label: "规划员",
@@ -115,69 +112,34 @@ export async function runMultiAgentCrossReview(opts: {
   const completed = opts.records.filter((r) => r.status === "completed" && r.outputSummary.trim());
   if (completed.length < 2) return undefined;
 
-  const adapter = getProtocolAdapter(opts.connection.protocol);
-  const localPolicy = resolveLocalPolicy(opts.connection);
   const boardText = completed
     .map((r, i) => `${i + 1}. [${r.roleLabel}] ${r.title}\n${r.outputSummary}`)
     .join("\n\n");
 
-  const msg: ChatMessage = {
-    id: `cross_rev_${randomUUID().slice(0, 8)}`,
-    sessionId: opts.sessionId,
-    parentId: null,
-    role: "user",
-    content: `以下是多智能体协作在共享上下文中的各自交付，请执行「集成与交叉审查」：\n1) 检查各角色结论是否存在矛盾、边界遗漏或重复冗余；\n2) 提炼最终可信综合要点与待注意风险。\n\n${boardText}`,
-    thinkingSegments: [],
-    toolCalls: [],
-    status: "completed",
-    createdAt: Date.now(),
-    updatedAt: Date.now(),
-  };
-
-  let reviewText = "";
-  let reviewReason = "";
-  let usageIn = 0;
-  let usageOut = 0;
-  let usageReason = 0;
-
-  for await (const ev of adapter.stream({
+  const result = await runSingleShotCompletion({
     connection: opts.connection,
     apiKey: opts.apiKey,
     modelId: opts.modelId,
     reasoningEffort: opts.reasoningEffort ?? "low",
-    messages: [msg],
-    extraSystemPrompt:
-      "你担任多智能体团队的交叉审查员（Cross-Reviewer）。请简明精准地比对各专职智能体产出的一致性与缺失项。",
-    localPolicy,
-    signal: opts.signal,
-  })) {
-    if (opts.signal.aborted) {
-      throw new DOMException("Aborted", "AbortError");
-    }
-    if (ev.type === "text-delta") reviewText += ev.text;
-    else if (ev.type === "reasoning-delta") reviewReason += ev.text;
-    else if (ev.type === "usage") {
-      usageIn = ev.usage.inputTokens || usageIn;
-      usageOut = ev.usage.outputTokens || usageOut;
-      usageReason = ev.usage.reasoningTokens || usageReason;
-    }
-  }
-
-  opts.db.recordUsageEvent({
-    id: `ue_${randomUUID()}`,
     sessionId: opts.sessionId,
-    messageId: opts.assistantMessageId,
-    connectionId: opts.connection.id,
-    connectionName: opts.connection.name,
-    modelId: opts.modelId,
-    phase: opts.parentPhase,
-    inputTokens: usageIn,
-    outputTokens: usageOut || estimateTokens(reviewText),
-    reasoningTokens: usageReason || estimateTokens(reviewReason),
-    cacheReadTokens: 0,
-    promptMs: null,
-    tokensPerSecond: null,
+    idPrefix: "cross_rev",
+    userPrompt: `以下是多智能体协作在共享上下文中的各自交付，请执行「集成与交叉审查」：\n1) 检查各角色结论是否存在矛盾、边界遗漏或重复冗余；\n2) 提炼最终可信综合要点与待注意风险。\n\n${boardText}`,
+    systemPrompt:
+      "你担任多智能体团队的交叉审查员（Cross-Reviewer）。请简明精准地比对各专职智能体产出的一致性与缺失项。",
+    localPolicy: resolveLocalPolicy(opts.connection),
+    signal: opts.signal,
   });
+  recordSingleShotUsage(
+    opts.db,
+    {
+      sessionId: opts.sessionId,
+      messageId: opts.assistantMessageId,
+      connection: opts.connection,
+      modelId: opts.modelId,
+      phase: opts.parentPhase,
+    },
+    result,
+  );
 
-  return reviewText.trim() || undefined;
+  return result.text.trim() || undefined;
 }

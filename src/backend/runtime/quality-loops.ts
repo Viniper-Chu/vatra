@@ -1,9 +1,7 @@
-import { randomUUID } from "node:crypto";
 import type { ReasoningEffort } from "../../shared/model-presets";
 import { safeJsonParseObj } from "../../shared/path-utils";
 import type {
   AgentPhase,
-  ChatMessage,
   ConnectionConfig,
   PromptChainStageRecord,
   QualityLoopRoundRecord,
@@ -12,10 +10,9 @@ import type {
 import type { VatraDatabase } from "../db";
 import { resolveLocalPolicy } from "../local-qwen-probe";
 import { executeMathSympySolve } from "../math-solver";
-import { getProtocolAdapter } from "../providers";
 import type { ToolSchemaDef } from "../providers/types";
-import { estimateTokens } from "./token-estimator";
 
+import { runSingleShotCompletion, recordSingleShotUsage } from "./single-shot-completion";
 export const RUN_PROMPT_CHAIN_TOOL_DEF: ToolSchemaDef = {
   name: "run_prompt_chain",
   description:
@@ -110,69 +107,24 @@ async function callSingleTurnCompletion(
     (opts.useEvaluatorModel && target.evaluatorEffort ? target.evaluatorEffort : target.reasoningEffort) ??
     "low";
   const modelLabel = conn.models.find((m) => m.id === mId)?.label ?? mId;
-  const adapter = getProtocolAdapter(conn.protocol);
-  const localPolicy = resolveLocalPolicy(conn);
-
-  const msg: ChatMessage = {
-    id: `loop_${randomUUID().slice(0, 8)}`,
-    sessionId: target.sessionId,
-    parentId: null,
-    role: "user",
-    content: opts.userPrompt,
-    thinkingSegments: [],
-    toolCalls: [],
-    status: "completed",
-    createdAt: Date.now(),
-    updatedAt: Date.now(),
-  };
-
-  let text = "";
-  let reasoning = "";
-  let usageIn = 0;
-  let usageOut = 0;
-  let usageReason = 0;
-  let usageCache = 0;
-
-  for await (const ev of adapter.stream({
+  const result = await runSingleShotCompletion({
     connection: conn,
     apiKey: key,
     modelId: mId,
     reasoningEffort: effort,
-    messages: [msg],
-    extraSystemPrompt: opts.systemPrompt,
-    localPolicy,
-    signal: target.signal,
-  })) {
-    if (target.signal.aborted) {
-      throw new DOMException("Aborted", "AbortError");
-    }
-    if (ev.type === "text-delta") text += ev.text;
-    else if (ev.type === "reasoning-delta") reasoning += ev.text;
-    else if (ev.type === "usage") {
-      usageIn = ev.usage.inputTokens || usageIn;
-      usageOut = ev.usage.outputTokens || usageOut;
-      usageReason = ev.usage.reasoningTokens || usageReason;
-      usageCache = ev.usage.cacheReadTokens || usageCache;
-    }
-  }
-
-  target.db.recordUsageEvent({
-    id: `ue_${randomUUID()}`,
     sessionId: target.sessionId,
-    messageId: target.assistantMessageId,
-    connectionId: conn.id,
-    connectionName: conn.name,
-    modelId: mId,
-    phase: target.phase,
-    inputTokens: usageIn,
-    outputTokens: usageOut || estimateTokens(text),
-    reasoningTokens: usageReason || estimateTokens(reasoning),
-    cacheReadTokens: usageCache,
-    promptMs: null,
-    tokensPerSecond: null,
+    idPrefix: "loop",
+    userPrompt: opts.userPrompt,
+    systemPrompt: opts.systemPrompt,
+    localPolicy: resolveLocalPolicy(conn),
+    signal: target.signal,
   });
-
-  return { text: text.trim(), modelLabel };
+  recordSingleShotUsage(
+    target.db,
+    { sessionId: target.sessionId, messageId: target.assistantMessageId, connection: conn, modelId: mId, phase: target.phase },
+    result,
+  );
+  return { text: result.text.trim(), modelLabel };
 }
 
 function validateChainStageOutput(

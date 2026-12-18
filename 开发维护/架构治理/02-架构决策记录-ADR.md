@@ -113,3 +113,8 @@
   - `tests/helpers/host-capabilities.ts#requireHost(...)` 以产品自身的 `resolvePythonBinary` / `resolveXelatexBinary` / `resolveChromeBinary` 探测，缺依赖时 `skip` 并写明原因；依赖齐全的作者本机照常执行全部用例。
   - `.github/workflows/ci.yml` 在 macOS 上执行 `npm run verify`。
 - **约束**：新增依赖外部工具链的用例必须使用 `requireHost`，不得在缺依赖时失败。
+
+## ADR-018：无工具单步补全单源化（Round 2）
+- **背景**：上下文压缩、多智能体交叉审查、提示词链/评估优化环各自手写「合成 user 消息 → `adapter.stream` → 累积正文/思考/用量 → 记账」，用量记账字段不一致（交叉审查漏记缓存命中 token）。
+- **决策**：`src/backend/runtime/single-shot-completion.ts` 提供 `runSingleShotCompletion` 与 `recordSingleShotUsage`；三处调用方迁移。压缩仍不传本地策略、仍不记账（行为不变）；交叉审查开始记录 `cacheReadTokens`；压缩在超时中断时统一回落到确定性离线摘要。
+- **防回归**：门禁限定只有多步工具循环（`turn-runner` / `subagent-runner` / `blind-verifier`）与该模块可直接调用 `adapter.stream`。
