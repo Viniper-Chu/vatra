@@ -9,6 +9,7 @@ import type {
   WorkspaceCheckpoint,
 } from "../../shared/protocol";
 import { executeBrowserAutomateTool } from "../browser-automation";
+import { isToolEngineEnabled } from "./builtin-engines";
 import type { TurnCheckpointCollector } from "../checkpoint-store";
 import { executeCodeIntelligenceTool } from "../code-intelligence";
 import { executeMathDocManage } from "../math-doc-engine";
@@ -133,6 +134,10 @@ export async function executeExtendedToolCall(
 
   if (!parsedArgsRes.ok) {
     return finishToolCallWithError(scope, record, "error", toolArgsParseFailureMessage(parsedArgsRes.error));
+  }
+  if (!isToolEngineEnabled(host.db.listMcpServers(), call.name)) {
+    // 引擎关闭时工具不再提供；模型仍原生调用（越过提供清单）时在此拒绝，与 mcp_call_tool 路由检查一致。
+    return finishToolCallWithError(scope, record, "error", `工具「${call.name}」所属的内置引擎已在设置中关闭，无法调用。`);
   }
 
   const desktopIssue = isExternalMcp && desktopOperationIssue(args, host.delegation?.userGoal ?? "");

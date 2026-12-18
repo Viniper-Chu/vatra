@@ -21,6 +21,7 @@ import {
 import { buildMemoryContextPrompt } from "../memory-store";
 import { OFFICE_DOCUMENT_TOOL_DEF } from "../office-doc-tools";
 import type { ToolSchemaDef } from "../providers/types";
+import { isBuiltinEngineEnabled } from "./builtin-engines";
 import { SEARCH_QUESTION_BANK_TOOL_DEF } from "../question-bank";
 import {
   EVALUATE_AND_OPTIMIZE_TOOL_DEF,
@@ -99,7 +100,7 @@ export function buildAgentRuntimeContext(opts: {
     EVALUATE_AND_OPTIMIZE_TOOL_DEF,
     JOB_LIST_TOOL_DEF,
     JOB_OUTPUT_TOOL_DEF,
-    ...(mcpServers.some((s) => s.builtinId === BUILTIN_VATRA_APP_BUILTIN_ID && s.enabled)
+    ...(isBuiltinEngineEnabled(mcpServers, BUILTIN_VATRA_APP_BUILTIN_ID)
       ? SESSION_MCP_READONLY_TOOL_DEFS
       : []),
   ];
@@ -115,37 +116,29 @@ export function buildAgentRuntimeContext(opts: {
     JOB_LIST_TOOL_DEF,
     JOB_OUTPUT_TOOL_DEF,
     JOB_KILL_TOOL_DEF,
-    ...(mcpServers.some((s) => s.builtinId === BUILTIN_VATRA_APP_BUILTIN_ID && s.enabled)
+    ...(isBuiltinEngineEnabled(mcpServers, BUILTIN_VATRA_APP_BUILTIN_ID)
       ? SESSION_MCP_ALL_TOOL_DEFS
       : []),
   ];
 
-  const mathSolverOn = mcpServers.some(
-    (s) => s.builtinId === "vatra-math-solver" && s.enabled,
-  );
+  const mathSolverOn = isBuiltinEngineEnabled(mcpServers, "vatra-math-solver");
   if (mathSolverOn) {
     extraReadOnlyTools.push(MATH_SYMPY_SOLVE_TOOL_DEF);
     extraAllTools.push(MATH_SYMPY_SOLVE_TOOL_DEF, MATH_GENERATE_PLOT_TOOL_DEF);
   }
 
-  const mathDocOn = mcpServers.some(
-    (s) => s.builtinId === "vatra-math-doc" && s.enabled,
-  );
+  const mathDocOn = isBuiltinEngineEnabled(mcpServers, "vatra-math-doc");
   extraAllTools.push(OFFICE_DOCUMENT_TOOL_DEF);
   if (mathDocOn) {
     extraAllTools.push(MATH_DOC_MANAGE_TOOL_DEF);
   }
 
-  const shuyanqiaoOn = mcpServers.some(
-    (s) => s.builtinId === "vatra-shuyanqiao" && s.enabled,
-  );
+  const shuyanqiaoOn = isBuiltinEngineEnabled(mcpServers, "vatra-shuyanqiao");
   if (shuyanqiaoOn) {
     extraAllTools.push(SHUYANQIAO_OCR_REPAIR_TOOL_DEF);
   }
 
-  const questionBankOn = mcpServers.some(
-    (s) => s.builtinId === "vatra-question-bank" && s.enabled,
-  );
+  const questionBankOn = isBuiltinEngineEnabled(mcpServers, "vatra-question-bank");
   const hasSearchDirs = settings.questionBankDirs.length > 0 || Boolean(boundWorkspaceRoot);
   if (questionBankOn && hasSearchDirs) {
     extraReadOnlyTools.push(SEARCH_QUESTION_BANK_TOOL_DEF);

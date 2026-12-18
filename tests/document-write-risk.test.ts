@@ -5,6 +5,8 @@ import test from "node:test";
 import { buildExtendedToolMetadata, toolFileTargets } from "../src/backend/tools/tool-metadata";
 import { isMutatingToolCall } from "../src/backend/tools/tool-policy";
 import { sessionMcpEscalates } from "../src/backend/session-mcp-defs";
+import { isToolEngineEnabled } from "../src/backend/tools/builtin-engines";
+import type { McpServerConfig } from "../src/shared/protocol";
 import { grepWorkspace, isSensitiveReadPath, isSensitiveWritePath } from "../src/backend/workspace-tools";
 import { scratchPath } from "./helpers/scratch-dir";
 
@@ -98,4 +100,17 @@ test("目录检索不展开凭据文件：与 read_file 凭据规则一致", () 
   const hits = grepWorkspace(root, { absPath: root, insideWorkspace: true }, /API_KEY/u, { maxResults: 10, lineChars: 80 });
   assert.equal(hits.length, 1);
   assert.match(hits[0]!, /a\.ts:1:/u);
+});
+
+test("内置引擎开关单源：关闭引擎后其工具不可执行，未归属引擎的工具不受影响", () => {
+  const servers = [
+    { builtinId: "vatra-app-tools", enabled: false },
+    { builtinId: "vatra-math-solver", enabled: true },
+  ] as unknown as McpServerConfig[];
+  assert.equal(isToolEngineEnabled(servers, "send_session_message"), false);
+  assert.equal(isToolEngineEnabled(servers, "configure_session"), false);
+  assert.equal(isToolEngineEnabled(servers, "math_sympy_solve"), true);
+  assert.equal(isToolEngineEnabled(servers, "math_doc_manage"), false, "未登记即视为关闭");
+  assert.equal(isToolEngineEnabled(servers, "read_file"), true);
+  assert.equal(isToolEngineEnabled(servers, "office_document_tool"), true);
 });
