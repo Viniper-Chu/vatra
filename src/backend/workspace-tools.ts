@@ -25,6 +25,68 @@ export const WORKSPACE_SCAN_IGNORED_DIRS: ReadonlySet<string> = new Set([
   ".venv",
 ]);
 
+/**
+ * 在目标路径（文件或目录）下逐行匹配：跳过忽略目录、不可读条目、>512KB 与二进制文件，
+ * 命中格式 `路径:行号: 行内容`（工作区内为相对路径），达到 maxResults 即停。
+ */
+export function grepWorkspace(
+  workspaceRoot: string,
+  target: { absPath: string; insideWorkspace: boolean },
+  matcher: RegExp,
+  opts: { maxResults: number; lineChars: number; extFilter?: string },
+): string[] {
+  const { maxResults, lineChars, extFilter } = opts;
+  const hits: string[] = [];
+  const realRoot = realpathSync(workspaceRoot);
+  const statOrNull = (abs: string) => {
+    try {
+      return statSync(abs);
+    } catch {
+      return null;
+    }
+  };
+  const scanFile = (abs: string) => {
+    if (hits.length >= maxResults) return;
+    if (extFilter && !abs.toLowerCase().endsWith(extFilter)) return;
+    const st = statOrNull(abs);
+    if (!st || !st.isFile() || st.size > 512 * 1024) return;
+    let text = "";
+    try {
+      text = readFileSync(abs, "utf8");
+    } catch {
+      return;
+    }
+    if (text.includes("\u0000")) return;
+    const rel = target.insideWorkspace ? relative(realRoot, abs) : abs;
+    const lines = text.split(/\r?\n/u);
+    for (let i = 0; i < lines.length; i++) {
+      if (matcher.test(lines[i]!)) {
+        hits.push(`${rel}:${i + 1}: ${lines[i]!.slice(0, lineChars)}`);
+        if (hits.length >= maxResults) break;
+      }
+    }
+  };
+  const walk = (abs: string) => {
+    if (hits.length >= maxResults) return;
+    const st = statOrNull(abs);
+    if (!st) return;
+    if (st.isFile()) {
+      scanFile(abs);
+      return;
+    }
+    if (!st.isDirectory()) return;
+    for (const ent of readdirSync(abs, { withFileTypes: true })) {
+      if (hits.length >= maxResults) break;
+      if (WORKSPACE_SCAN_IGNORED_DIRS.has(ent.name)) continue;
+      const child = join(abs, ent.name);
+      if (ent.isDirectory()) walk(child);
+      else if (ent.isFile()) scanFile(child);
+    }
+  };
+  walk(target.absPath);
+  return hits;
+}
+
 /** 展开 `~` / `~/…` 为当前用户主目录；其它输入原样返回。 */
 export function expandHomePath(raw: string): string {
   if (raw === "~") return homedir();
@@ -678,50 +740,7 @@ export async function executeWorkspaceTool(args: {
       } catch {
         matcher = new RegExp(pattern.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&"), "iu");
       }
-      const hits: string[] = [];
-      const realRoot = realpathSync(workspaceRoot);
-      const scanFile = (abs: string) => {
-        if (hits.length >= maxResults) return;
-        let st;
-        try {
-          st = statSync(abs);
-        } catch {
-          return;
-        }
-        if (!st.isFile() || st.size > 512 * 1024) return;
-        let text = "";
-        try {
-          text = readFileSync(abs, "utf8");
-        } catch {
-          return;
-        }
-        if (text.includes("\u0000")) return;
-        const rel = target.insideWorkspace ? relative(realRoot, abs) : abs;
-        const lines = text.split(/\r?\n/u);
-        for (let i = 0; i < lines.length; i++) {
-          if (matcher.test(lines[i])) {
-            hits.push(`${rel}:${i + 1}: ${lines[i].slice(0, 220)}`);
-            if (hits.length >= maxResults) break;
-          }
-        }
-      };
-      const walkSearch = (abs: string) => {
-        if (hits.length >= maxResults) return;
-        const st = statSync(abs);
-        if (st.isFile()) {
-          scanFile(abs);
-          return;
-        }
-        if (!st.isDirectory()) return;
-        for (const ent of readdirSync(abs, { withFileTypes: true })) {
-          if (hits.length >= maxResults) break;
-          if (WORKSPACE_SCAN_IGNORED_DIRS.has(ent.name)) continue;
-          const child = join(abs, ent.name);
-          if (ent.isDirectory()) walkSearch(child);
-          else if (ent.isFile()) scanFile(child);
-        }
-      };
-      walkSearch(target.absPath);
+      const hits = grepWorkspace(workspaceRoot, target, matcher, { maxResults, lineChars: 220 });
       return {
         output: hits.length ? hits.join("\n") : "未找到匹配结果。",
         meta: { filePath: displayRoot },

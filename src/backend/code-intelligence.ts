@@ -1,13 +1,11 @@
-import { existsSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
-import { join, relative } from "node:path";
+import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import type { WorkspaceCheckpoint } from "../shared/protocol";
 import { buildUnifiedDiff } from "../shared/unified-diff";
 import { computeLineDelta, type TurnCheckpointCollector } from "./checkpoint-store";
 import type { ToolSchemaDef } from "./providers/types";
 import { applySmartTextEdit } from "./workspace-edit-exec";
 import { withWorkspaceWriteLock } from "./workspace-lock";
-import { resolveWorkspaceTarget, WORKSPACE_SCAN_IGNORED_DIRS } from "./workspace-tools";
-
+import { grepWorkspace, resolveWorkspaceTarget } from "./workspace-tools";
 
 function buildSchema(allowWrite: boolean): ToolSchemaDef {
   return {
@@ -172,60 +170,7 @@ function runSingleTextQuery(
     matcher = new RegExp(pattern.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&"), "iu");
   }
 
-  const hits: string[] = [];
-  const realRoot = realpathSync(workspaceRoot);
-
-  const scanFile = (abs: string) => {
-    if (hits.length >= maxResults) return;
-    if (extFilter && !abs.toLowerCase().endsWith(extFilter)) return;
-    let st;
-    try {
-      st = statSync(abs);
-    } catch {
-      return;
-    }
-    if (!st.isFile() || st.size > 512 * 1024) return;
-    let text = "";
-    try {
-      text = readFileSync(abs, "utf8");
-    } catch {
-      return;
-    }
-    if (text.includes("\u0000")) return;
-    const rel = target.insideWorkspace ? relative(realRoot, abs) : abs;
-    const lines = text.split(/\r?\n/u);
-    for (let i = 0; i < lines.length; i++) {
-      if (matcher.test(lines[i]!)) {
-        hits.push(`${rel}:${i + 1}: ${lines[i]!.slice(0, 200)}`);
-        if (hits.length >= maxResults) break;
-      }
-    }
-  };
-
-  const walk = (abs: string) => {
-    if (hits.length >= maxResults) return;
-    let st;
-    try {
-      st = statSync(abs);
-    } catch {
-      return;
-    }
-    if (st.isFile()) {
-      scanFile(abs);
-      return;
-    }
-    if (!st.isDirectory()) return;
-    for (const ent of readdirSync(abs, { withFileTypes: true })) {
-      if (hits.length >= maxResults) break;
-      if (WORKSPACE_SCAN_IGNORED_DIRS.has(ent.name)) continue;
-      const child = join(abs, ent.name);
-      if (ent.isDirectory()) walk(child);
-      else if (ent.isFile()) scanFile(child);
-    }
-  };
-
-  walk(target.absPath);
-  return hits;
+  return grepWorkspace(workspaceRoot, target, matcher, { maxResults, lineChars: 200, extFilter });
 }
 
 interface CodeIntelligenceExecResult {
