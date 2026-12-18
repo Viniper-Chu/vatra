@@ -10,6 +10,26 @@ export const REASONING_EFFORTS = [
 
 export type ReasoningEffort = (typeof REASONING_EFFORTS)[number];
 
+/**
+ * 思考档位回退的唯一规则（P-2 决定）：请求档位受支持则原样返回，否则取档位序上最接近的受支持档（距离相同取较低档）；
+ * 支持列表为空时回退 low。
+ */
+export function nearestSupportedEffort(supported: readonly ReasoningEffort[], desired: ReasoningEffort): ReasoningEffort {
+  if (supported.length === 0) return "low";
+  if (supported.includes(desired)) return desired;
+  const idx = REASONING_EFFORTS.indexOf(desired);
+  let best = supported[0]!;
+  let bestDist = Infinity;
+  for (const cand of supported) {
+    const dist = Math.abs(REASONING_EFFORTS.indexOf(cand) - idx);
+    if (dist < bestDist || (dist === bestDist && REASONING_EFFORTS.indexOf(cand) < REASONING_EFFORTS.indexOf(best))) {
+      bestDist = dist;
+      best = cand;
+    }
+  }
+  return best;
+}
+
 /** 档位名解析：`none` 视作 `off`，其余须为已知档位，否则 undefined（大小写与空白由调用方处理）。 */
 export function parseEffortName(raw: string): ReasoningEffort | undefined {
   if (raw === "none") return "off";

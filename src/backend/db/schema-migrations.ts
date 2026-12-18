@@ -669,8 +669,12 @@ export function ensureDatabaseDefaults(db: DatabaseSync): void {
       );
   }
 
+  // 办公文档工具独立于讲义引擎（P-12 决定）：引擎名、说明与工具清单不再包含办公工具，旧行就地更新。
+  const MATH_DOC_NAME = "vatra-math-doc (师生双版讲义)";
+  const MATH_DOC_DESCRIPTION = "Obsidian 排版规范自检与 XeLaTeX 师生双版 PDF（真实学生页码反填）、保留格式 DOCX 局部编辑。";
+  const MATH_DOC_TOOLS = JSON.stringify(["math_doc_manage"]);
   const hasMathDoc = db
-    .prepare("SELECT id FROM mcp_servers WHERE id = 'builtin-math-doc'")
+    .prepare("SELECT id, tool_names_json FROM mcp_servers WHERE id = 'builtin-math-doc'")
     .get();
   if (!hasMathDoc) {
     db
@@ -682,12 +686,16 @@ export function ensureDatabaseDefaults(db: DatabaseSync): void {
       `)
       .run(
         "builtin-math-doc",
-        "vatra-math-doc (师生双版讲义与办公文档)",
-        "Obsidian 排版规范自检与 XeLaTeX 师生双版 PDF（真实学生页码反填）、保留格式 DOCX 局部编辑及通用 Word/Excel/PDF 工具。",
-        JSON.stringify(["math_doc_manage", "office_document_tool"]),
+        MATH_DOC_NAME,
+        MATH_DOC_DESCRIPTION,
+        MATH_DOC_TOOLS,
         "内置排版与文档引擎就绪",
         nowMcp,
       );
+  } else if (String((hasMathDoc as { tool_names_json?: unknown }).tool_names_json ?? "").includes("office_document_tool")) {
+    db
+      .prepare("UPDATE mcp_servers SET name = ?, description = ?, tool_names_json = ?, updated_at = ? WHERE id = 'builtin-math-doc'")
+      .run(MATH_DOC_NAME, MATH_DOC_DESCRIPTION, MATH_DOC_TOOLS, nowMcp);
   }
 
   const hasShuyanqiao = db

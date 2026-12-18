@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { randomUUID } from "node:crypto";
-import { assertAllowedConnectionModels, parseEffortName, REASONING_EFFORTS, VENDOR_PRESETS, type ReasoningEffort } from "../shared/model-presets";
+import { nearestSupportedEffort, assertAllowedConnectionModels, parseEffortName, REASONING_EFFORTS, VENDOR_PRESETS, type ReasoningEffort } from "../shared/model-presets";
 import {
   DEFAULT_SESSION_TITLE,
   isOneOf,
@@ -70,23 +70,6 @@ function normalizeEffortInput(raw: unknown): ReasoningEffort | undefined {
   const low = raw.trim().toLowerCase();
   if (!low) return undefined;
   return parseEffortName(low);
-}
-
-function pickNearestEffort(supported: ReasoningEffort[], desired: ReasoningEffort): ReasoningEffort {
-  if (supported.length === 0) return "low";
-  if (supported.includes(desired)) return desired;
-  const idx = REASONING_EFFORTS.indexOf(desired);
-  let best = supported[0]!;
-  let bestDist = Infinity;
-  for (const cand of supported) {
-    const cIdx = REASONING_EFFORTS.indexOf(cand);
-    const dist = Math.abs(cIdx - idx);
-    if (dist < bestDist) {
-      bestDist = dist;
-      best = cand;
-    }
-  }
-  return best;
 }
 
 function findMatchingConnection(
@@ -177,7 +160,7 @@ function resolveModelSelectionForSession(
     );
   }
   const desiredEffort = parsedEffort ?? opts.reasoningEffort === undefined ? (parsedEffort ?? opts.fallback.reasoningEffort) : opts.fallback.reasoningEffort;
-  const finalEffort = pickNearestEffort(supported, desiredEffort);
+  const finalEffort = nearestSupportedEffort(supported, desiredEffort);
 
   return {
     connection: conn,

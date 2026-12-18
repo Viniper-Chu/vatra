@@ -277,7 +277,7 @@ interface ActionRollupSummary {
 
 export function formatClaudeDuration(ms: number): string {
   const totalSec = Math.max(1, Math.round(Math.max(0, ms) / 1000));
-  if (totalSec < 60) return `${totalSec}s`;
+  if (totalSec < 60) return `${totalSec}秒`;
   const hours = Math.floor(totalSec / 3600);
   const mins = Math.floor((totalSec % 3600) / 60);
   const secs = totalSec % 60;

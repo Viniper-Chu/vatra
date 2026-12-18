@@ -430,7 +430,7 @@ test("4. Claude 动作聚合文案、行内 Diff 统计、路径脱敏与实时�
   ]);
   assert.equal(editAndReads.text, "已更新 main.tex 并读取 2 个文件");
 
-  assert.equal(formatClaudeDuration(12_000), "12s");
+  assert.equal(formatClaudeDuration(12_000), "12秒");
   assert.equal(formatClaudeDuration(222_000), "3分42秒");
   assert.equal(formatClaudeDuration((10 * 3600 + 47 * 60 + 22) * 1000), "10小时47分22秒");
 

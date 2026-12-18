@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  nearestSupportedEffort,
   REASONING_EFFORT_LABELS,
   type ReasoningEffort,
 } from "../../shared/model-presets";
@@ -131,7 +132,7 @@ const OrchestrationModelRow: React.FC<{
   const activeModel = activeConn?.models.find((m) => m.id === modelId) ?? activeConn?.models[0];
   const supportedEfforts = activeModel?.supportedEfforts ?? ["low"];
   const currentValue = activeConn && activeModel ? `${activeConn.id}::${activeModel.id}` : "";
-  const activeEffort = supportedEfforts.includes(effort) ? effort : supportedEfforts[0];
+  const activeEffort = nearestSupportedEffort(supportedEfforts, effort);
 
   return (
     <div className="v-grouped-row" style={{ opacity: dimmed ? 0.58 : 1, transition: "opacity 160ms ease" }}>
@@ -146,9 +147,7 @@ const OrchestrationModelRow: React.FC<{
             const conn = connections.find((c) => c.id === nextCid);
             const model = conn?.models.find((m) => m.id === nextMid);
             if (!conn || !model) return;
-            const nextEffort = model.supportedEfforts.includes(effort)
-              ? effort
-              : model.supportedEfforts[0];
+            const nextEffort = nearestSupportedEffort(model.supportedEfforts, effort);
             onChange(conn.id, model.id, nextEffort);
           }}
         >

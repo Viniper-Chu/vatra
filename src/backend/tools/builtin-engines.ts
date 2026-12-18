@@ -3,7 +3,7 @@ import { isSessionMcpToolName } from "../session-mcp-defs";
 
 /**
  * 内置引擎与其工具的唯一归属表：模型可见工具（runtime-context）与执行器拒绝（extended-tool-executor）共用，
- * 关闭某引擎后其工具既不再提供、也无法经原生工具调用执行。未列出的工具不受引擎开关约束（办公文档工具见 P-12）。
+ * 关闭某引擎后其工具既不再提供、也无法经原生工具调用执行。未列出的工具不受引擎开关约束；办公文档工具 office_document_tool 有意不归属任何引擎（P-12 决定：恒可用）。
  */
 const ENGINE_OF_TOOL: Readonly<Record<string, BuiltinMcpId>> = {
   math_sympy_solve: "vatra-math-solver",

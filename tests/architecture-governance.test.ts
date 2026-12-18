@@ -611,3 +611,13 @@ test("单一权威实现门禁：本地连接判定只经 net-policy.isLocalConn
   }
   assert.deepEqual(hits, [], `发现手写本地连接口径，请改用 isLocalConnectionEndpoint:\n${hits.join("\n")}`);
 });
+
+test("单一权威实现门禁：界面耗时与 K 换算只经 shared/display-units（P-8 决定）", () => {
+  const hits: string[] = [];
+  for (const f of walkFiles(resolve(SRC_ROOT, "renderer"), new Set([".ts", ".tsx"]))) {
+    const rel = relative(ROOT, f).replace(/\\/gu, "/");
+    const content = readFileSync(f, "utf8");
+    if (/toFixed\(\d\)\}s`|\/ 1024\)\}K|\/ 1_?000\)\.toFixed\(\d\)\}K/u.test(content)) hits.push(rel);
+  }
+  assert.deepEqual(hits, [], `发现手写耗时 / K 换算，请改用 display-units:\n${hits.join("\n")}`);
+});

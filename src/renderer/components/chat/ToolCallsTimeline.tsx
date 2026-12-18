@@ -44,11 +44,6 @@ export function extractSelectionWithLatex(containerRoot: HTMLElement): { text: s
   return { text, rect };
 }
 
-export function formatDuration(ms: number): string {
-  const sec = Math.max(0.1, ms / 1000);
-  return `${sec.toFixed(1)}s`;
-}
-
 export function resolveDeliverableImageUrl(filePath: string, workspaceDir?: string | null): string {
   if (/^(data:|https?:|file:)/iu.test(filePath)) return filePath;
   const norm = filePath.replace(/\\/gu, "/");

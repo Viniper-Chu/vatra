@@ -1,4 +1,4 @@
-import { VENDOR_PRESETS, type ReasoningEffort } from "../../shared/model-presets";
+import { nearestSupportedEffort, VENDOR_PRESETS, type ReasoningEffort } from "../../shared/model-presets";
 import type { ConnectionConfig, LocalModelStatus } from "../../shared/protocol";
 import { mergeLocalPolicyIntoConnection, probeConnectionStatus } from "../local-qwen-probe";
 import type { RpcContext } from "./context";
@@ -60,9 +60,7 @@ export function resolveValidatedModelSelection(
   const modelMeta = merged.models.find((m) => m.id === chosenModelId) ?? (strict ? undefined : merged.models[0]);
   if (!modelMeta) throw new Error("所选模型未在连接中登记。");
   const desiredEffort = effort ?? fallback.reasoningEffort;
-  const validEffort = modelMeta.supportedEfforts.includes(desiredEffort)
-    ? desiredEffort
-    : modelMeta.supportedEfforts[0];
+  const validEffort = nearestSupportedEffort(modelMeta.supportedEfforts, desiredEffort);
   return {
     connectionId: merged.id,
     modelId: modelMeta.id,

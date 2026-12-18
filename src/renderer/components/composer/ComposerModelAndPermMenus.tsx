@@ -1,5 +1,6 @@
 import React, { useLayoutEffect, useState } from "react";
 import {
+  nearestSupportedEffort,
   REASONING_EFFORT_LABELS,
   type ModelDescriptor,
   type ReasoningEffort,
@@ -25,6 +26,7 @@ import {
   SplitModelIcon,
 } from "../Icons";
 import { comboDraftSelection } from "../../../shared/model-combo";
+import { formatContextWindow } from "../../../shared/display-units";
 
 interface ComposerModelAndPermMenusProps {
   connections: ConnectionConfig[];
@@ -113,8 +115,8 @@ export const ComposerModelAndPermMenus: React.FC<ComposerModelAndPermMenusProps>
   const activeSubtitle = activeCombo
     ? `${activeCombo.plannerModelId} -> ${activeCombo.executorModelId}`
     : currentConnection?.isLocal
-      ? `${currentStatus?.online ? "本机在线" : "本机未运行"}${currentModel?.contextTokens ? ` / ${Math.round(currentModel.contextTokens / 1024)}K 上下文` : ""}`
-      : `${currentConnection?.name ?? "模型连接"}${currentModel?.contextTokens ? ` / ${Math.round(currentModel.contextTokens / 1024)}K 上下文` : ""}`;
+      ? `${currentStatus?.online ? "本机在线" : "本机未运行"}${currentModel?.contextTokens ? ` / ${formatContextWindow(currentModel.contextTokens)} 上下文` : ""}`
+      : `${currentConnection?.name ?? "模型连接"}${currentModel?.contextTokens ? ` / ${formatContextWindow(currentModel.contextTokens)} 上下文` : ""}`;
 
   const visibleConnections = connections.some((c) => c.enabled)
     ? connections.filter((c) => c.enabled || c.id === modelConfig.connectionId)
@@ -265,9 +267,7 @@ export const ComposerModelAndPermMenus: React.FC<ComposerModelAndPermMenusProps>
                     className="v-popover-item v-cascade-option"
                     data-selected={selected ? "true" : "false"}
                     onClick={() => {
-                      const nextEffort = m.supportedEfforts.includes(modelConfig.reasoningEffort)
-                        ? modelConfig.reasoningEffort
-                        : m.supportedEfforts[0];
+                      const nextEffort = nearestSupportedEffort(m.supportedEfforts, modelConfig.reasoningEffort);
                       onUpdateModelConfig({
                         comboId: null,
                         dualModelEnabled: false,
@@ -286,7 +286,7 @@ export const ComposerModelAndPermMenus: React.FC<ComposerModelAndPermMenusProps>
                       </span>
                       {m.contextTokens ? (
                         <span className="v-cascade-option-sub v-tabular">
-                          {Math.round(m.contextTokens / 1024)}K 上下文
+                          {formatContextWindow(m.contextTokens)} 上下文
                         </span>
                       ) : null}
                     </span>

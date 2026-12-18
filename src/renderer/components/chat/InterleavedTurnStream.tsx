@@ -28,7 +28,6 @@ import {
   ToolReadEyeIcon,
 } from "../Icons";
 import {
-  formatDuration,
   PlanHandoffsBlock,
   TaskStepsBlock,
 } from "./ToolCallsTimeline";
@@ -36,6 +35,7 @@ import {
 import { SEARCH_TOOLS, WEB_TOOLS, WEB_ACTIVITY_TOOLS, isExplorationCall, isFileEditCall, SHELL_TOOLS, HIDDEN_ORCHESTRATION_TOOLS } from "../../../shared/tool-taxonomy";
 import { DiffCounts } from "../DiffCounts";
 import { ToolTraceRow, extractShellCommand } from "./ToolTraceRow";
+import { formatSeconds } from "../../../shared/display-units";
 interface InterleavedTurnStreamProps {
   message: ChatMessage;
   workspaceDir?: string | null;
@@ -51,7 +51,7 @@ interface InterleavedTurnStreamProps {
 function formatTurnWallDuration(ms: number): string {
   const safeMs = Math.max(0, ms);
   if (safeMs < 60_000) {
-    return formatDuration(safeMs);
+    return formatSeconds(safeMs);
   }
   return formatClaudeDuration(safeMs);
 }

@@ -447,12 +447,13 @@ export async function probeMcpServer(
         6000,
       );
       const hasPdf = Boolean(pyRes.ok && pyRes.data?.pymupdf);
-      const tools = ["math_doc_manage", "office_document_tool"];
+      // 办公文档工具独立于讲义引擎、恒可用（P-12 决定），不列入本引擎工具清单。
+      const tools = ["math_doc_manage"];
       if (!texBin) {
         return {
           ok: true,
           toolNames: tools,
-          message: `未检测到 XeLaTeX，DOCX/Office 与排版规整可用${hasPdf ? "（PyMuPDF 就绪）" : ""}`,
+          message: `未检测到 XeLaTeX，排版规整与 DOCX 局部编辑可用${hasPdf ? "（PyMuPDF 就绪）" : ""}`,
         };
       }
       return {

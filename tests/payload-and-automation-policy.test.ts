@@ -57,3 +57,32 @@ test("P-6：上下文预算统一尊重本地策略，真实窗口只收紧", as
   assert.deepEqual(contextBudgetFor(conn, "x", policy), { windowTokens: 50_000, triggerTokens: 90_000 });
   assert.deepEqual(contextBudgetFor(conn, "m", policy, 40_000), { windowTokens: 40_000, triggerTokens: 30_000 });
 });
+
+test("P-12：讲义引擎旧行就地去掉办公工具，办公工具不随引擎开关", (t) => {
+  const root = scratchPath("math-doc-migration");
+  mkdirSync(root, { recursive: true });
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const dbPath = join(root, "vatra.db");
+  const first = new VatraDatabase({ dbPath });
+  first.db
+    .prepare("UPDATE mcp_servers SET tool_names_json = ? WHERE id = 'builtin-math-doc'")
+    .run(JSON.stringify(["math_doc_manage", "office_document_tool"]));
+  first.close();
+  const reopened = new VatraDatabase({ dbPath });
+  try {
+    const row = reopened.getMcpServer("builtin-math-doc");
+    assert.deepEqual(row?.toolNames, ["math_doc_manage"]);
+    assert.ok(!row?.description.includes("Word/Excel"));
+  } finally {
+    reopened.close();
+  }
+});
+
+test("P-2：思考档位回退统一取最接近的受支持档", async () => {
+  const { nearestSupportedEffort } = await import("../src/shared/model-presets");
+  assert.equal(nearestSupportedEffort(["low", "high"], "high"), "high");
+  assert.equal(nearestSupportedEffort(["low", "medium", "high"], "max"), "high");
+  assert.equal(nearestSupportedEffort(["off", "low", "high"], "medium"), "low");
+  assert.equal(nearestSupportedEffort(["low", "high"], "off"), "low");
+  assert.equal(nearestSupportedEffort([], "high"), "low");
+});

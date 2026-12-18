@@ -11,6 +11,7 @@ import type {
 import { ArrowRightMiniIcon, CloseIcon, DownloadExportIcon, PlusIcon, RefreshIcon } from "../Icons";
 import { errorMessage } from "../../../shared/errors";
 import type { RpcParams, RpcResult } from "../../../shared/protocol";
+import { formatSeconds, formatTokenCount } from "../../../shared/display-units";
 
 export interface MemorySettingsCallbacks {
   onListMemories: (params: RpcParams<"memory.list">) => Promise<RpcResult<"memory.list">>;
@@ -299,12 +300,6 @@ const PHASE_LABELS: Record<"single" | "plan" | "execute", string> = {
   execute: "执行阶段",
 };
 
-function formatCompactTokens(val: number): string {
-  if (val >= 1_000_000) return `${(val / 1_000_000).toFixed(2)}M`;
-  if (val >= 10_000) return `${(val / 1_000).toFixed(1)}K`;
-  return val.toLocaleString();
-}
-
 export interface UsageSettingsCallbacks {
   onQueryUsage: (range: UsageRangeKey) => Promise<UsageAnalyticsSummary>;
   onQueryTelemetry?: (rangeDays?: number) => Promise<InteractionTelemetrySummary>;
@@ -401,11 +396,11 @@ export const UsageSettingsPane: React.FC<UsageSettingsPaneProps> = ({
         <div className="v-usage-card">
           <span className="v-usage-card-label">总消耗 Token</span>
           <span className="v-usage-card-val v-tabular">
-            {usageData ? formatCompactTokens(usageData.totals.totalTokens) : "--"}
+            {usageData ? formatTokenCount(usageData.totals.totalTokens) : "--"}
           </span>
           <span className="v-usage-card-sub v-tabular">
             {usageData
-              ? `入 ${formatCompactTokens(usageData.totals.inputTokens)} / 出 ${formatCompactTokens(usageData.totals.outputTokens)}`
+              ? `入 ${formatTokenCount(usageData.totals.inputTokens)} / 出 ${formatTokenCount(usageData.totals.outputTokens)}`
               : "统计中…"}
           </span>
         </div>
@@ -419,7 +414,7 @@ export const UsageSettingsPane: React.FC<UsageSettingsPaneProps> = ({
           </span>
           <span className="v-usage-card-sub v-tabular">
             {usageData
-              ? `复用 ${formatCompactTokens(usageData.totals.cacheReadTokens)}`
+              ? `复用 ${formatTokenCount(usageData.totals.cacheReadTokens)}`
               : "尚无数据"}
           </span>
         </div>
@@ -427,7 +422,7 @@ export const UsageSettingsPane: React.FC<UsageSettingsPaneProps> = ({
         <div className="v-usage-card">
           <span className="v-usage-card-label">深度思考 Token</span>
           <span className="v-usage-card-val v-tabular">
-            {usageData ? formatCompactTokens(usageData.totals.reasoningTokens) : "--"}
+            {usageData ? formatTokenCount(usageData.totals.reasoningTokens) : "--"}
           </span>
           <span className="v-usage-card-sub v-tabular">含规划与执行思考</span>
         </div>
@@ -527,7 +522,7 @@ export const UsageSettingsPane: React.FC<UsageSettingsPaneProps> = ({
                 {PHASE_LABELS[p.phase]}
               </span>
               <span className="v-tabular" style={{ fontSize: 12.5, fontWeight: 500 }}>
-                {p.requests} 次 / {formatCompactTokens(p.totalTokens)}
+                {p.requests} 次 / {formatTokenCount(p.totalTokens)}
               </span>
             </div>
           ))}
@@ -636,7 +631,7 @@ export const UsageSettingsPane: React.FC<UsageSettingsPaneProps> = ({
               <span className="v-telemetry-diag-k">平均轮次耗时</span>
               <span className="v-telemetry-diag-v">
                 {telemetryData?.avgTurnDurationMs !== null && telemetryData?.avgTurnDurationMs !== undefined
-                  ? `${(telemetryData.avgTurnDurationMs / 1000).toFixed(1)}s`
+                  ? formatSeconds(telemetryData.avgTurnDurationMs)
                   : "--"}
               </span>
             </div>

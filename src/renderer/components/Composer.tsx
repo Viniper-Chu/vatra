@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import {
+  nearestSupportedEffort,
   type ModelDescriptor,
 } from "../../shared/model-presets";
 import { parseCompactCommand } from "../../shared/path-utils";
@@ -201,9 +202,7 @@ export const Composer: React.FC<ComposerProps> = ({
   const rawEffortValue = activeCombo
     ? modelConfig.plannerReasoningEffort
     : modelConfig.reasoningEffort;
-  const activeEffortValue = supportedEfforts.includes(rawEffortValue)
-    ? rawEffortValue
-    : supportedEfforts[0];
+  const activeEffortValue = nearestSupportedEffort(supportedEfforts, rawEffortValue);
 
   useEffect(() => {
     const el = textareaRef.current;
