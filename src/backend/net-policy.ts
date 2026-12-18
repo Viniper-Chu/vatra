@@ -1,6 +1,6 @@
 import { isIP } from "node:net";
 
-export function isLoopbackHostname(rawHost: string): boolean {
+function isLoopbackHostname(rawHost: string): boolean {
   const host = rawHost.toLowerCase().replace(/^\[|\]$/gu, "");
   return (
     host === "127.0.0.1" ||
@@ -19,7 +19,7 @@ export function isLoopbackUrl(rawUrl: string): boolean {
   }
 }
 
-export function isBlockedIpv4(ip: string): boolean {
+function isBlockedIpv4(ip: string): boolean {
   const parts = ip.split(".").map((n) => Number(n));
   if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) {
     return true;

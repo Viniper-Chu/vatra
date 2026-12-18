@@ -1,5 +1,5 @@
 import { errorMessage } from "./errors";
-export const IMAGE_FILE_EXTS = [".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".svg"] as const;
+const IMAGE_FILE_EXTS = [".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".svg"] as const;
 
 export function baseFileName(filePath: string | null | undefined): string {
   if (!filePath) return "";

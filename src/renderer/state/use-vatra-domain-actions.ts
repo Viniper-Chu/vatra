@@ -36,13 +36,13 @@ import { callRpc } from "../lib/desktop-api";
 import { upsertArtifact, upsertCheckpoint, upsertSessionSummary } from "./session-stream-reducer";
 import { errorMessage } from "../../shared/errors";
 
-export interface CompactFeedbackState {
+interface CompactFeedbackState {
   busy: boolean;
   text: string;
   isError?: boolean;
 }
 
-export interface UseVatraDomainActionsParams {
+interface UseVatraDomainActionsParams {
   ready: boolean;
   mainSurface: MainSurface;
   settings: AppSettings;

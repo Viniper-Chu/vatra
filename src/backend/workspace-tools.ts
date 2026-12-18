@@ -386,7 +386,7 @@ export function isSensitivePath(rawOrRelPath: string, insideWorkspace: boolean):
   return isCredentialSecretPath(rawOrRelPath);
 }
 
-export function isTrustedSkillReadPath(absPath: string): boolean {
+function isTrustedSkillReadPath(absPath: string): boolean {
   try {
     const normalized = resolve(absPath);
     const home = homedir();

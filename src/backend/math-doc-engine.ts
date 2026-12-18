@@ -106,7 +106,7 @@ export const MATH_DOC_MANAGE_TOOL_DEF: ToolSchemaDef = {
   },
 };
 
-export interface MathHandoutCompileResult {
+interface MathHandoutCompileResult {
   ok: boolean;
   output: string;
   docBundle?: DocBundleMeta;
@@ -735,7 +735,7 @@ async function renderHandout(
   };
 }
 
-export async function runDocxSurgicalEdit(params: {
+async function runDocxSurgicalEdit(params: {
   dataDir: string;
   workspaceRoot: string;
   filePath: string;

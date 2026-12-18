@@ -13,7 +13,7 @@ import { parseCompactCommand } from "../../shared/path-utils";
 import { callRpc } from "../lib/desktop-api";
 import { readFileAsBase64 } from "./session-stream-reducer";
 
-export interface UseVatraChatActionsParams {
+interface UseVatraChatActionsParams {
   activeSession: SessionDetail | null;
   activeSessionId: string | null;
   setActiveSession: React.Dispatch<React.SetStateAction<SessionDetail | null>>;

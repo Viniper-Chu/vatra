@@ -6,7 +6,7 @@ import { FILE_MUTATE_TOOLS } from "./tool-taxonomy";
  * 「本轮 / 本会话改了哪些文件」的唯一推导实现。
  * 数据源两路：工作区检查点（权威，含逐文件增删行）与已完成的文件改写类工具调用（检查点未覆盖时兜底）。
  */
-export interface ChangedFileSummary {
+interface ChangedFileSummary {
   path: string;
   action: "created" | "modified" | "deleted";
   added: number;

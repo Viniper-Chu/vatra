@@ -3,7 +3,7 @@ import { existsSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { hydrateMacGuiPath } from "./macos-env";
 
-export interface SmartEditResult {
+interface SmartEditResult {
   ok: boolean;
   updatedText?: string;
   replacements?: number;
@@ -239,7 +239,7 @@ function buildDarwinSandboxProfile(workspaceRoot: string): string {
   return `(version 1) (allow default) (deny file-write*) (allow file-write* ${subpathRules})`;
 }
 
-export function killChildProcessGroup(childPid: number | undefined): void {
+function killChildProcessGroup(childPid: number | undefined): void {
   if (!childPid) return;
   try {
     if (process.platform !== "win32") {

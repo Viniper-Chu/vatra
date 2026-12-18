@@ -148,7 +148,7 @@ export const MATH_GENERATE_PLOT_TOOL_DEF: ToolSchemaDef = {
   },
 };
 
-export interface MathPlotResult {
+interface MathPlotResult {
   ok: boolean;
   output: string;
   svgContent?: string;

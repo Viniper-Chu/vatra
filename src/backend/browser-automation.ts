@@ -325,7 +325,7 @@ function refreshIdleTimer(state: BrowserSessionState): void {
   state.idleTimer.unref?.();
 }
 
-export function closeBrowserSession(sessionId: string): void {
+function closeBrowserSession(sessionId: string): void {
   const st = sessions.get(sessionId);
   if (!st) return;
   sessions.delete(sessionId);

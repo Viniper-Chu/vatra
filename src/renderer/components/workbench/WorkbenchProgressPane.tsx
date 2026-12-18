@@ -30,7 +30,7 @@ const PLAN_APPROVAL_LABELS: Record<string, string> = {
   completed: "已落地完成",
 };
 
-export interface WorkbenchProgressPaneProps {
+interface WorkbenchProgressPaneProps {
   floatingProgress?: boolean;
   isRunning: boolean;
   messages?: ChatMessage[];

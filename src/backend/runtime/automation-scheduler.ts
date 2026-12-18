@@ -7,7 +7,7 @@ import { isLocalConnectionEndpoint } from "../net-policy";
 import type { ActiveRun } from "./runtime-helpers";
 import { errorMessage } from "../../shared/errors";
 
-export async function pickAutomationConnection(
+async function pickAutomationConnection(
 deps: { db: VatraDatabase; secrets: SecretStore; runningSessionIds: () => ReadonlySet<string> },
 projectId: string | null): Promise<{
   connection: ConnectionConfig;

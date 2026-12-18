@@ -6,7 +6,7 @@ import type {
   WorkflowMode,
 } from "../../shared/protocol";
 
-export interface IntentRouteResult {
+interface IntentRouteResult {
   decision: TurnRouteDecision;
   guidancePrompt: string;
 }

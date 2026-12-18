@@ -444,7 +444,7 @@ function markdownToSimpleTex(markdown: string, title: string, subtitle: string, 
   ].join("\n");
 }
 
-export interface OfficeToolResult {
+interface OfficeToolResult {
   ok: boolean;
   output: string;
   docBundle?: DocBundleMeta;

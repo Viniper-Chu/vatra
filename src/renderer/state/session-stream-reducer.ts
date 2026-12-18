@@ -30,7 +30,7 @@ export function resolveDomTheme(mode: ThemeMode): "light" | "dark" {
     : "light";
 }
 
-export function upsertMessage(list: ChatMessage[], incoming: ChatMessage): ChatMessage[] {
+function upsertMessage(list: ChatMessage[], incoming: ChatMessage): ChatMessage[] {
   const idx = list.findIndex((m) => m.id === incoming.id);
   if (idx >= 0) {
     return list.map((m, i) => (i === idx ? incoming : m));
@@ -38,7 +38,7 @@ export function upsertMessage(list: ChatMessage[], incoming: ChatMessage): ChatM
   return [...list, incoming];
 }
 
-export function upsertToolCall(list: ToolCallRecord[], incoming: ToolCallRecord): ToolCallRecord[] {
+function upsertToolCall(list: ToolCallRecord[], incoming: ToolCallRecord): ToolCallRecord[] {
   const idx = list.findIndex((t) => t.id === incoming.id);
   if (idx >= 0) {
     return list.map((t, i) => (i === idx ? incoming : t));
@@ -57,7 +57,7 @@ export function upsertCheckpoint(
   return [...list, incoming];
 }
 
-export function upsertPlanHandoff(
+function upsertPlanHandoff(
   list: PlanHandoffRecord[],
   incoming: PlanHandoffRecord,
 ): PlanHandoffRecord[] {
@@ -79,7 +79,7 @@ export function upsertArtifact(
   return [incoming, ...list];
 }
 
-export function upsertBlindVerification(
+function upsertBlindVerification(
   list: BlindVerificationRecord[],
   incoming: BlindVerificationRecord,
 ): BlindVerificationRecord[] {
@@ -90,7 +90,7 @@ export function upsertBlindVerification(
   return [...list, incoming];
 }
 
-export function upsertSubagentRun(
+function upsertSubagentRun(
   list: SubagentRunRecord[],
   incoming: SubagentRunRecord,
 ): SubagentRunRecord[] {

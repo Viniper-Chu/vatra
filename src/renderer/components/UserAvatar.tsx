@@ -1,6 +1,6 @@
 import React from "react";
 
-export interface AvatarPresetOption {
+interface AvatarPresetOption {
   id: string;
   label: string;
   dataUrl: string;

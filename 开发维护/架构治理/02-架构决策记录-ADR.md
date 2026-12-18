@@ -118,3 +118,8 @@
 - **背景**：上下文压缩、多智能体交叉审查、提示词链/评估优化环各自手写「合成 user 消息 → `adapter.stream` → 累积正文/思考/用量 → 记账」，用量记账字段不一致（交叉审查漏记缓存命中 token）。
 - **决策**：`src/backend/runtime/single-shot-completion.ts` 提供 `runSingleShotCompletion` 与 `recordSingleShotUsage`；三处调用方迁移。压缩仍不传本地策略、仍不记账（行为不变）；交叉审查开始记录 `cacheReadTokens`；压缩在超时中断时统一回落到确定性离线摘要。
 - **防回归**：门禁限定只有多步工具循环（`turn-runner` / `subagent-runner` / `blind-verifier`）与该模块可直接调用 `adapter.stream`。
+
+## ADR-019：死代码清除与最小公开接口门禁（Round 2）
+- **背景**：多轮 UI 迭代后，旧时间线组件（`ToolCallsBlock`、`ThinkingBlock`）、整套 `AgentPatternTrace` 视图与 `CheckpointDiffModal` 已无任何挂载点却仍保留；另有约 90 个仅在本文件内部使用的符号被 `export`，使模块公开面远大于真实契约，Agent 难以判断哪些是可依赖接口。
+- **决策**：删除全部零引用声明（含级联失效的私有辅助与导入），并将仅内部使用的符号去掉 `export`。`src/shared/protocol/**` 作为前后端契约词汇表整体保留导出。
+- **防回归**：`architecture-governance` 新增「最小公开接口门禁」：任何导出符号必须在其它源文件或测试中被引用，否则失败并提示「删除或去掉 export」。

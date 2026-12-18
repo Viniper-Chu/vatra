@@ -19,7 +19,7 @@ import type {
 import { PlusIcon } from "../Icons";
 import { errorMessage } from "../../../shared/errors";
 
-export interface ConnectionEditorPaneProps {
+interface ConnectionEditorPaneProps {
   open: boolean;
   connections: ConnectionConfig[];
   onSaveConnection: (input: ConnectionSaveInput) => Promise<ConnectionConfig>;

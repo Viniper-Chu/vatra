@@ -267,7 +267,7 @@ export function splitMessageForInterleaving(message: ChatMessage): StreamSplitRe
   };
 }
 
-export interface ActionRollupSummary {
+interface ActionRollupSummary {
   text: string;
   added: number;
   removed: number;

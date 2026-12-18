@@ -19,7 +19,7 @@ import {
 } from "./Icons";
 import { CodexUpdatePill } from "./UpdateControl";
 
-export interface TopbarWorkspaceControlProps {
+interface TopbarWorkspaceControlProps {
   mainSurface: MainSurface;
   sidebarCollapsed: boolean;
   hasVisibleMessages: boolean;

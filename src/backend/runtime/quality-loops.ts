@@ -73,7 +73,7 @@ export const EVALUATE_AND_OPTIMIZE_TOOL_DEF: ToolSchemaDef = {
   },
 };
 
-export interface ModelLoopTarget {
+interface ModelLoopTarget {
   db: VatraDatabase;
   sessionId: string;
   assistantMessageId: string;

@@ -10,7 +10,7 @@ import { RunManager } from "./run-manager";
 import { handleSessionMcpJsonRpc } from "./session-mcp";
 import { errorMessage } from "../shared/errors";
 
-export interface BackendServerOptions {
+interface BackendServerOptions {
   dataDir?: string;
   dbPath?: string;
   secrets?: SecretStore;

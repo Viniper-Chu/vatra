@@ -10,7 +10,7 @@ import { HoverScrollLabel } from "../HoverScrollLabel";
 import { UnifiedDiffView } from "./UnifiedDiffView";
 
 import { collectChangedFiles } from "../../../shared/file-changes";
-export interface TurnChangesReviewBarProps {
+interface TurnChangesReviewBarProps {
   message: ChatMessage;
   messageCheckpoints: WorkspaceCheckpoint[];
   isRunning?: boolean;

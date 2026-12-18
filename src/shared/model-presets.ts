@@ -50,12 +50,12 @@ export function modelSupportsVision(modelId: string, modelMeta?: ModelDescriptor
   );
 }
 
-export const DISALLOWED_DEEPSEEK_AGENT_MODELS = new Set(["deepseek-chat", "deepseek-reasoner"]);
+const DISALLOWED_DEEPSEEK_AGENT_MODELS = new Set(["deepseek-chat", "deepseek-reasoner"]);
 
-export const DEEPSEEK_DISALLOWED_MODEL_ERROR =
+const DEEPSEEK_DISALLOWED_MODEL_ERROR =
   "Vatra 为 Agent 模式，不支持加入 deepseek-chat / deepseek-reasoner 对话兼容模型，请改用 deepseek-flash 或 deepseek-v4-pro。";
 
-export function isDeepSeekOfficialTarget(presetId?: string, baseUrl?: string): boolean {
+function isDeepSeekOfficialTarget(presetId?: string, baseUrl?: string): boolean {
   return presetId === "deepseek" || isOfficialDeepSeekUrl(baseUrl);
 }
 
@@ -89,7 +89,7 @@ export function assertAllowedConnectionModels(
   }
 }
 
-export interface VendorPreset {
+interface VendorPreset {
   id: VendorPresetId;
   displayName: string;
   protocol: ProviderProtocol;

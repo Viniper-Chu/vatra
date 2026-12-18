@@ -1,7 +1,7 @@
 import React, { useMemo } from "react";
 import { buildUnifiedDiff, parseUnifiedDiffPatch, type UnifiedDiffLine } from "../../../shared/unified-diff";
 
-export interface UnifiedDiffViewProps {
+interface UnifiedDiffViewProps {
   diffPatch?: string;
   beforeText?: string;
   afterText?: string;

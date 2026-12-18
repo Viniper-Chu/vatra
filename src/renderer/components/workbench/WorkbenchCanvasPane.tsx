@@ -4,7 +4,7 @@ import { compileMathExpression, findLevelCrossings, numericDerivative } from "..
 import { HoverScrollLabel } from "../HoverScrollLabel";
 import { MathCurveIcon } from "../Icons";
 
-export interface WorkbenchCanvasPaneProps {
+interface WorkbenchCanvasPaneProps {
   open: boolean;
   active: boolean;
   hasSession: boolean;

@@ -4,7 +4,7 @@ import { basename, join, relative, resolve } from "node:path";
 import type { DiscoveredSkillItem } from "../shared/protocol";
 import type { VatraDatabase } from "./db";
 
-export function parseSkillFrontmatter(raw: string, fallbackName: string): { name: string; description: string } {
+function parseSkillFrontmatter(raw: string, fallbackName: string): { name: string; description: string } {
   const match = /^---\s*\n([\s\S]*?)\n---/u.exec(raw);
   if (!match) {
     return { name: fallbackName, description: "扩展技能说明" };

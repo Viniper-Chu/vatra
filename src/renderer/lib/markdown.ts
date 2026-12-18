@@ -155,7 +155,7 @@ const ZOOM_SVG =
 const FOLDER_SVG =
   '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4.2a2 2 0 0 1 1.56.75L12 7.3h7a2 2 0 0 1 2 2v8.2a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z"/></svg>';
 
-export interface RenderMarkdownOptions {
+interface RenderMarkdownOptions {
   workspaceDir?: string | null;
 }
 

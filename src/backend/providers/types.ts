@@ -142,13 +142,13 @@ export function trimBaseUrl(url: string): string {
   return url.trim().replace(/\/+$/u, "");
 }
 
-export interface MultimodalImagePart {
+interface MultimodalImagePart {
   mimeType: string;
   base64Data: string;
   dataUrl: string;
 }
 
-export interface MultimodalUserPayload {
+interface MultimodalUserPayload {
   text: string;
   images: MultimodalImagePart[];
 }

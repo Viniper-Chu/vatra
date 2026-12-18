@@ -55,7 +55,7 @@ export const SHUYANQIAO_OCR_REPAIR_TOOL_DEF: ToolSchemaDef = {
   },
 };
 
-export interface ShuyanqiaoHealthResult {
+interface ShuyanqiaoHealthResult {
   online: boolean;
   endpointUrl: string;
   model?: string;

@@ -7,7 +7,7 @@ import { DEFAULT_SHUYANQIAO_ENDPOINT, probeShuyanqiaoHealth } from "./shuyanqiao
 import { BUILTIN_VATRA_APP_BUILTIN_ID, SESSION_MCP_ALL_TOOL_DEFS } from "./session-mcp-defs";
 import { errorMessage } from "../shared/errors";
 
-export interface McpToolSchemaSummary {
+interface McpToolSchemaSummary {
   name: string;
   description?: string;
   inputSchema?: Record<string, unknown>;
@@ -542,7 +542,7 @@ export async function probeMcpServer(
   };
 }
 
-export async function inspectExternalMcpSchema(
+async function inspectExternalMcpSchema(
   server: McpServerConfig,
   toolName: string,
   signal?: AbortSignal,

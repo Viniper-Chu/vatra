@@ -63,7 +63,7 @@ function sleepAbortable(ms: number, signal: AbortSignal): Promise<void> {
   });
 }
 
-export interface TurnRunnerHost {
+interface TurnRunnerHost {
 db: VatraDatabase;
 toolHost: ToolRuntimeHost;
 activeRuns: Map<string, ActiveRun>;

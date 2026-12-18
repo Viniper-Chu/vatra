@@ -44,7 +44,7 @@ interface ToolCallDiffEntry {
   diffPatch?: string;
 }
 
-export interface WorkbenchDiffPaneProps {
+interface WorkbenchDiffPaneProps {
   isRunning: boolean;
   messages?: ChatMessage[];
   checkpoints: WorkspaceCheckpoint[];
@@ -668,7 +668,7 @@ export const WorkbenchDiffPane: React.FC<WorkbenchDiffPaneProps> = ({
   );
 };
 
-export interface WorkbenchJobsPaneProps {
+interface WorkbenchJobsPaneProps {
   backgroundJobs: BackgroundJobItem[];
   currentSessionId: string | null;
   onRefreshJobs?: () => Promise<void>;

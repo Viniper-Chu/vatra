@@ -3,7 +3,7 @@ import { extname, join, resolve } from "node:path";
 import type { MathHandoutSectionInput } from "./exam-validation";
 import { runPythonJson } from "./python-runner";
 
-export function escapeLatexProse(plain: string): string {
+function escapeLatexProse(plain: string): string {
   return plain
     .replace(/\\/gu, "\\textbackslash{}")
     .replace(/([%$&#_{}])/gu, "\\$1")
@@ -12,7 +12,7 @@ export function escapeLatexProse(plain: string): string {
     .replace(/）\./gu, "）\\kern-0.32em.");
 }
 
-export function measureFillBlankMm(answer: string): number {
+function measureFillBlankMm(answer: string): number {
   let plain = answer.trim();
   const hasFrac = /\\(?:d?frac)\b/u.test(plain);
   const cjkCount = (plain.match(/[\u4e00-\u9fff]/gu) ?? []).length;

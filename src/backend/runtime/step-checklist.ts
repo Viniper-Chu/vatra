@@ -203,7 +203,7 @@ export function extractInitialStepsFromPlanText(planText: string): TaskStepItem[
   }));
 }
 
-export function buildChecklistProgressNote(steps?: TaskStepItem[]): string {
+function buildChecklistProgressNote(steps?: TaskStepItem[]): string {
   if (!steps || steps.length === 0) return "";
   const doneCount = steps.filter((s) => s.status === "done" || s.status === "skipped").length;
   const current = steps.find((s) => s.status === "in_progress") ?? steps.find((s) => s.status === "pending");

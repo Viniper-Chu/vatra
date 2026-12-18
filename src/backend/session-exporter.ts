@@ -6,7 +6,7 @@ import type { VatraDatabase } from "./db";
 import { executeOfficeDocumentTool } from "./office-doc-tools";
 import { ensureDefaultAgentWorkspace } from "./workspace-tools";
 
-export interface SessionExportContext {
+interface SessionExportContext {
   db: VatraDatabase;
   runs: {
     runningSessionIds(): ReadonlySet<string>;

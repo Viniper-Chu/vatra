@@ -10,7 +10,7 @@ import { estimateTokens } from "./token-estimator";
  * 「单条提示 → 无工具单步补全」的唯一实现（上下文压缩、多智能体交叉审查、提示词链 / 评估优化环共用）。
  * 封装：合成用户消息、驱动厂商流、累积正文/思考/用量、中途中断即抛 AbortError。
  */
-export interface SingleShotRequest {
+interface SingleShotRequest {
   connection: ConnectionConfig;
   apiKey?: string;
   modelId: string;
@@ -24,7 +24,7 @@ export interface SingleShotRequest {
   signal: AbortSignal;
 }
 
-export interface SingleShotResult {
+interface SingleShotResult {
   text: string;
   reasoning: string;
   /** 厂商回报的用量；未回报的项为 0（记账时由 recordSingleShotUsage 估算补齐）。 */

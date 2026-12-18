@@ -37,7 +37,7 @@ let cachedFile:
   | { path: string; mtimeNs: bigint; size: bigint; raw: string }
   | undefined;
 
-export function normalizeOrigin(rawUrl: string): string | undefined {
+function normalizeOrigin(rawUrl: string): string | undefined {
   try {
     return new URL(rawUrl).origin;
   } catch {

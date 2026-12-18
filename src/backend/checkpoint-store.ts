@@ -88,7 +88,7 @@ export function computeLineDelta(
   };
 }
 
-export function buildPlainCheckpointLabel(
+function buildPlainCheckpointLabel(
   snapshots: StoredFileSnapshot[],
   syncPrefix?: string,
 ): string {

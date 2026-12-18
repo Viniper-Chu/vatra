@@ -8,7 +8,7 @@ export interface BranchSiblingInfo {
   siblingIds: string[];
 }
 
-export interface ResolvedBranchView {
+interface ResolvedBranchView {
   visibleMessages: ChatMessage[];
   branchByMessageId: Record<string, BranchSiblingInfo>;
   effectiveLeafId: string | null;

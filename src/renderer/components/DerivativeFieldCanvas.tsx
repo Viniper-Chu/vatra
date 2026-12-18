@@ -49,7 +49,7 @@ const INFLECTION_X = bisect(ddfn, 0.2, 2.0);
 const EXTREMA_X = [bisect(dfn, X_MIN, INFLECTION_X), bisect(dfn, INFLECTION_X, X_MAX)];
 const BRANCHES = [X_MIN, EXTREMA_X[0], EXTREMA_X[1], X_MAX];
 
-export function intersections(level: number): number[] {
+function intersections(level: number): number[] {
   const roots: number[] = [];
   const pushUnique = (x: number) => {
     if (!roots.some((r) => Math.abs(r - x) < 1e-6)) roots.push(x);

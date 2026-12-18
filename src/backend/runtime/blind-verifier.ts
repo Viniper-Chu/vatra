@@ -20,7 +20,7 @@ import { extractReferencedFiles } from "../workspace-tools";
 import { estimateTokens } from "./token-estimator";
 import { formatConnectionError, resolveModelLabel } from "./runtime-helpers";
 
-export function extractLastBoxed(text: string): string | null {
+function extractLastBoxed(text: string): string | null {
   const idx = text.lastIndexOf("\\boxed{");
   if (idx < 0) return null;
   let depth = 0;
@@ -36,7 +36,7 @@ export function extractLastBoxed(text: string): string | null {
   return null;
 }
 
-export function extractConclusionCandidate(text: string): string | null {
+function extractConclusionCandidate(text: string): string | null {
   const boxed = extractLastBoxed(text);
   if (boxed) return boxed;
 
@@ -60,7 +60,7 @@ export function extractConclusionCandidate(text: string): string | null {
   return null;
 }
 
-export function normalizeComparableAnswer(raw: string): string {
+function normalizeComparableAnswer(raw: string): string {
   return raw
     .replace(/\$+/gu, "")
     .replace(/\\(left|right|mathrm|text|displaystyle)/gu, "")

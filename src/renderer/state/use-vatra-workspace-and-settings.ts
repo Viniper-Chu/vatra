@@ -20,7 +20,7 @@ import { callRpc, pickProjectDirectory, setDesktopTheme } from "../lib/desktop-a
 import { resolveDomTheme, upsertCheckpoint } from "./session-stream-reducer";
 import { errorMessage } from "../../shared/errors";
 
-export interface UseVatraWorkspaceAndSettingsParams {
+interface UseVatraWorkspaceAndSettingsParams {
   ready: boolean;
   settings: AppSettings;
   setSettings: React.Dispatch<React.SetStateAction<AppSettings>>;
@@ -471,7 +471,7 @@ export function useVatraWorkspaceAndSettings({
   };
 }
 
-export interface UseVatraDomAndGlobalShortcutsParams {
+interface UseVatraDomAndGlobalShortcutsParams {
   settings: AppSettings;
   workspaceMenuOpen: boolean;
   workspaceMenuRef: React.RefObject<HTMLDivElement | null>;

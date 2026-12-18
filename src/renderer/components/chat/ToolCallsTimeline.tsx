@@ -1,6 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import type { BranchSiblingInfo } from "../../../shared/branch-tree";
-import { fileExtBadge, isImagePath } from "../../../shared/path-utils";
 import type {
   ApprovalDecision,
   PendingToolApproval,
@@ -9,21 +8,7 @@ import type {
   WorkspaceCheckpoint,
 } from "../../../shared/protocol";
 import { renderMarkdownHtml } from "../../lib/markdown";
-import {
-  ArrowRightMiniIcon,
-  AsymmetricInfinityMark,
-  ChevronIcon,
-  ChevronLeftIcon,
-  ChevronRightIcon,
-  FileTextIcon,
-  HistoryUndoIcon,
-  ImageFileIcon,
-  ShieldIcon,
-  SplitModelIcon,
-  StepCheckIcon,
-  StepDashedCircleIcon,
-  StepFailedCircleIcon,
-} from "../Icons";
+import { ArrowRightMiniIcon, AsymmetricInfinityMark, ChevronIcon, ChevronLeftIcon, ChevronRightIcon, HistoryUndoIcon, ShieldIcon, SplitModelIcon, StepCheckIcon, StepDashedCircleIcon, StepFailedCircleIcon } from "../Icons";
 // 从用户划选的 Range 中精准提取含 KaTeX 原始 LaTeX 的文本，避免双层 MathML 重复
 export function extractSelectionWithLatex(containerRoot: HTMLElement): { text: string; rect: DOMRect } | null {
   const sel = window.getSelection();
@@ -74,18 +59,6 @@ export function resolveDeliverableImageUrl(filePath: string, workspaceDir?: stri
   }
   return filePath;
 }
-
-export function useLiveElapsedMs(startedAt: number | null): number | null {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    if (startedAt === null) return;
-    const id = window.setInterval(() => setNow(Date.now()), 120);
-    return () => window.clearInterval(id);
-  }, [startedAt]);
-  if (startedAt === null) return null;
-  return Math.max(0, now - startedAt);
-}
-
 export const BranchSwitcher: React.FC<{
   info: BranchSiblingInfo;
   disabled?: boolean;
@@ -118,7 +91,7 @@ export const BranchSwitcher: React.FC<{
   </span>
 );
 
-export const LivePreviewBox: React.FC<{
+const LivePreviewBox: React.FC<{
   text: string;
   label?: string;
   markdown?: boolean;
@@ -232,50 +205,6 @@ export const PlanHandoffsBlock: React.FC<{
     </div>
   );
 };
-
-export const FileTypeGlyph: React.FC<{ filePath: string }> = ({ filePath }) => {
-  const ext = fileExtBadge(filePath).toLowerCase();
-  if (ext === "tsx" || ext === "jsx") {
-    return (
-      <span className="v-trace-ext-pill" data-tone="react" aria-hidden="true">
-        TSX
-      </span>
-    );
-  }
-  if (ext === "ts" || ext === "js" || ext === "mjs" || ext === "cjs") {
-    return (
-      <span className="v-trace-ext-pill" data-tone="ts" aria-hidden="true">
-        {ext.toUpperCase()}
-      </span>
-    );
-  }
-  if (ext === "css" || ext === "scss") {
-    return (
-      <span className="v-trace-ext-pill" data-tone="css" aria-hidden="true">
-        {ext.toUpperCase()}
-      </span>
-    );
-  }
-  if (ext === "tex") {
-    return (
-      <span className="v-trace-ext-pill" data-tone="tex" aria-hidden="true">
-        TEX
-      </span>
-    );
-  }
-  if (ext === "py") {
-    return (
-      <span className="v-trace-ext-pill" data-tone="py" aria-hidden="true">
-        PY
-      </span>
-    );
-  }
-  if (isImagePath(filePath)) {
-    return <ImageFileIcon size={12} />;
-  }
-  return <FileTextIcon size={12} />;
-};
-
 function formatCrossStepDependencies(
   dependsOn: string[] | undefined,
   stepIdx: number,

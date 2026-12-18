@@ -25,7 +25,7 @@ import {
   SplitModelIcon,
 } from "../Icons";
 
-export interface ComposerModelAndPermMenusProps {
+interface ComposerModelAndPermMenusProps {
   connections: ConnectionConfig[];
   modelCombos: ModelCombo[];
   modelStatuses: Record<string, LocalModelStatus>;

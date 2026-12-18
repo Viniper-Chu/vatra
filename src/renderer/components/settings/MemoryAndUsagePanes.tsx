@@ -11,7 +11,7 @@ import type {
 import { ArrowRightMiniIcon, CloseIcon, DownloadExportIcon, PlusIcon, RefreshIcon } from "../Icons";
 import { errorMessage } from "../../../shared/errors";
 
-export interface MemorySettingsCallbacks {
+interface MemorySettingsCallbacks {
   onListMemories: (params: { workspaceDir?: string | null; projectId?: string | null }) => Promise<{
     globalEntries: MemoryEntryItem[];
     projectEntries: MemoryEntryItem[];
@@ -45,7 +45,7 @@ export interface MemorySettingsCallbacks {
   }>;
 }
 
-export interface MemorySettingsPaneProps extends MemorySettingsCallbacks {
+interface MemorySettingsPaneProps extends MemorySettingsCallbacks {
   open: boolean;
   active: boolean;
   workspaceDir?: string | null;
@@ -332,7 +332,7 @@ function formatCompactTokens(val: number): string {
   return val.toLocaleString();
 }
 
-export interface UsageSettingsPaneProps {
+interface UsageSettingsPaneProps {
   open: boolean;
   active: boolean;
   onQueryUsage: (range: UsageRangeKey) => Promise<UsageAnalyticsSummary>;

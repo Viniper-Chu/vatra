@@ -1,13 +1,13 @@
 export type TypographyMode = "text" | "formula" | "table";
 
-export interface TypographyNormalizeResult {
+interface TypographyNormalizeResult {
   text: string;
   changed: boolean;
   counts: Record<string, number>;
   warnings: string[];
 }
 
-export interface StudentLeakAuditResult {
+interface StudentLeakAuditResult {
   ok: boolean;
   leaks: string[];
 }

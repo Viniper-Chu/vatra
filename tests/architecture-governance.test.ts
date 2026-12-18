@@ -332,3 +332,33 @@ test("单一权威实现门禁：直接驱动厂商流只允许在多步智能�
   }
   assert.deepEqual(hits, [], `发现平行的单步补全实现:\n${hits.join("\n")}`);
 });
+
+test("最小公开接口门禁：导出符号必须被其它模块或测试引用（协议契约除外）", () => {
+  const srcFiles = walkFiles(SRC_ROOT, new Set([".ts", ".tsx"]));
+  const testFiles = walkFiles(resolve(ROOT, "tests"), new Set([".ts"]));
+  const contents = new Map<string, string>([...srcFiles, ...testFiles].map((f) => [f, readFileSync(f, "utf8")]));
+  const exportRe =
+    /^export\s+(?:declare\s+)?(?:async\s+)?(?:function\*?|const|let|class|interface|type|enum)\s+([A-Za-z_$][\w$]*)/gmu;
+  const unreferenced: string[] = [];
+  for (const file of srcFiles) {
+    const rel = relative(ROOT, file).replace(/\\/gu, "/");
+    if (rel.startsWith("src/shared/protocol/") || rel === "src/shared/protocol.ts") continue;
+    for (const m of contents.get(file)!.matchAll(exportRe)) {
+      const name = m[1];
+      const ref = new RegExp(`\\b${name.replace(/\$/gu, "\\$")}\\b`, "u");
+      let used = false;
+      for (const [other, text] of contents) {
+        if (other !== file && ref.test(text)) {
+          used = true;
+          break;
+        }
+      }
+      if (!used) unreferenced.push(`${rel}: ${name}`);
+    }
+  }
+  assert.deepEqual(
+    unreferenced,
+    [],
+    `以下导出无任何外部引用——若已无用请删除，若仅模块内部使用请去掉 export:\n${unreferenced.join("\n")}`,
+  );
+});

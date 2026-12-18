@@ -125,7 +125,7 @@ function tokenize(raw: string): Token[] {
   return expanded;
 }
 
-export type CompiledMathFn = (x: number, param?: number, paramName?: string) => number;
+type CompiledMathFn = (x: number, param?: number, paramName?: string) => number;
 
 export function compileMathExpression(raw: string): {
   fn: CompiledMathFn | null;

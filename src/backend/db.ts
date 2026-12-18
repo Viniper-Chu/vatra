@@ -81,11 +81,11 @@ import {
   upsertCheckpointSql,
 } from "./db/usage-and-checkpoints";
 
-export interface VatraDatabaseOptions {
+interface VatraDatabaseOptions {
   dbPath: string;
 }
 
-export interface InterruptedBootRecord {
+interface InterruptedBootRecord {
   sessionId: string;
   assistantMessageId: string;
 }

@@ -17,7 +17,7 @@ import {
   PinIcon,
 } from "../Icons";
 
-export interface DragVisualSummary {
+interface DragVisualSummary {
   kind: "session" | "project";
   id: string;
   dropTarget:
@@ -81,7 +81,7 @@ export function renderProjectGlyph(kind: ProjectIconKind, collapsed: boolean): R
 }
 
 
-export interface SessionItemRowProps {
+interface SessionItemRowProps {
   session: SessionSummary;
   nowTick: number;
   mainSurface: MainSurface;
@@ -327,7 +327,7 @@ export const SessionItemRow: React.FC<SessionItemRowProps> = ({
 
 };
 
-export interface ProjectCreateFormProps {
+interface ProjectCreateFormProps {
   newProjectName: string;
   newProjectFolder: string | null;
   newProjectIconKind: ProjectIconKind;

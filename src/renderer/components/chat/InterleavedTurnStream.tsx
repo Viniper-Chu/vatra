@@ -51,7 +51,7 @@ import {
 import { UnifiedDiffView } from "./UnifiedDiffView";
 
 import { FILE_MUTATE_TOOLS, SEARCH_TOOLS, EXPLORATION_TOOLS, SHELL_TOOLS, SESSION_TOOLS, HIDDEN_ORCHESTRATION_TOOLS, RAW_ACTION_TARGETS } from "../../../shared/tool-taxonomy";
-export interface InterleavedTurnStreamProps {
+interface InterleavedTurnStreamProps {
   message: ChatMessage;
   workspaceDir?: string | null;
   userImageCount?: number;

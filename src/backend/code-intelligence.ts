@@ -228,7 +228,7 @@ function runSingleTextQuery(
   return hits;
 }
 
-export interface CodeIntelligenceExecResult {
+interface CodeIntelligenceExecResult {
   output: string;
   isError?: boolean;
   checkpointUpdate?: { checkpoint: WorkspaceCheckpoint; isNew: boolean };

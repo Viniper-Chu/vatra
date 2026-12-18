@@ -92,7 +92,7 @@ export function formatConnectionError(
   return raw;
 }
 
-export interface StreamOneStepFn {
+interface StreamOneStepFn {
   (opts: {
     phase: AgentPhase;
     stepConnection: ConnectionConfig;

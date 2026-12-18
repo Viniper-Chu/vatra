@@ -2,7 +2,7 @@ import { isMutatingToolCall } from "../tools/tool-policy";
 import type { ChatMessage, WorkbenchArtifact } from "../../shared/protocol";
 import { safeJsonParseObj } from "../../shared/path-utils";
 
-export function chosenScope(message?: ChatMessage): string {
+function chosenScope(message?: ChatMessage): string {
   return (message?.questionRecords ?? []).flatMap(record => record.skipped ? [] :
     record.answers.map(answer => {
       const question = record.questions.find(q => q.id === answer.questionId);

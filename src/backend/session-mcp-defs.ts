@@ -5,7 +5,7 @@ export const BUILTIN_VATRA_APP_MCP_ID = "builtin-vatra-app";
 export const BUILTIN_VATRA_APP_BUILTIN_ID = "vatra-app-tools";
 export const MAX_CROSS_SESSION_DEPTH = 3;
 
-export const SESSION_MCP_TOOL_NAMES = new Set<string>([
+const SESSION_MCP_TOOL_NAMES = new Set<string>([
   "list_sessions",
   "read_session",
   "configure_session",
@@ -35,7 +35,7 @@ export function isSessionMcpToolName(name: string): boolean {
   return SESSION_MCP_TOOL_NAMES.has(normalizeSessionMcpToolName(name));
 }
 
-export const LIST_SESSIONS_TOOL_DEF: ToolSchemaDef = {
+const LIST_SESSIONS_TOOL_DEF: ToolSchemaDef = {
   name: "list_sessions",
   description:
     "列出 Vatra 当前所有会话及其运行状态、绑定目录、当前模型与思考程度（reasoningEffort），并附带可用模型连接与组合清单，便于跨会话协同或调整配置。",
@@ -50,7 +50,7 @@ export const LIST_SESSIONS_TOOL_DEF: ToolSchemaDef = {
   },
 };
 
-export const READ_SESSION_TOOL_DEF: ToolSchemaDef = {
+const READ_SESSION_TOOL_DEF: ToolSchemaDef = {
   name: "read_session",
   description:
     "只读查看 Vatra 指定会话（或 'self'）的元数据、当前模型配置及最近活动分支的消息记录。",
@@ -64,7 +64,7 @@ export const READ_SESSION_TOOL_DEF: ToolSchemaDef = {
   },
 };
 
-export const CONFIGURE_SESSION_TOOL_DEF: ToolSchemaDef = {
+const CONFIGURE_SESSION_TOOL_DEF: ToolSchemaDef = {
   name: "configure_session",
   description:
     "配置当前会话（sessionId 传 'self' 或省略）或其他 Vatra 会话的标题、模型连接（connectionId/modelId）、思考程度（reasoningEffort: off/minimal/low/medium/high/xhigh/max）、双模组合（comboId）或工作流模式；修改当前会话模型/思考程度会同步持久化并在本轮后续步骤立即生效。",
@@ -89,7 +89,7 @@ export const CONFIGURE_SESSION_TOOL_DEF: ToolSchemaDef = {
   },
 };
 
-export const CREATE_SESSION_TOOL_DEF: ToolSchemaDef = {
+const CREATE_SESSION_TOOL_DEF: ToolSchemaDef = {
   name: "create_session",
   description:
     "对标 Codex create_thread：在 Vatra 中新建一个独立会话（可选从现有会话分叉 forkFromSessionId 或携带 handoffSummary），可指定专属模型与思考程度，并可选立即发送首条任务指令（initialMessage）同步等待结果或后台异步运行。",
@@ -114,7 +114,7 @@ export const CREATE_SESSION_TOOL_DEF: ToolSchemaDef = {
   },
 };
 
-export const SEND_SESSION_MESSAGE_TOOL_DEF: ToolSchemaDef = {
+const SEND_SESSION_MESSAGE_TOOL_DEF: ToolSchemaDef = {
   name: "send_session_message",
   description:
     "对标 Codex send_message_to_thread：向另一个 Vatra 会话发送消息并触发执行；支持在发送前动态设置目标会话的模型与思考程度（connectionId/modelId/reasoningEffort），并可选择等待对方回答（wait: true）或后台异步派发（wait: false）。",

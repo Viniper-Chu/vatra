@@ -5,7 +5,7 @@ export interface UnifiedDiffLine {
   text: string;
 }
 
-export interface UnifiedDiffResult {
+interface UnifiedDiffResult {
   lines: UnifiedDiffLine[];
   added: number;
   removed: number;

@@ -13,7 +13,7 @@ import {
 } from "../Icons";
 import { BranchSwitcher } from "./ToolCallsTimeline";
 
-export interface AssistantTurnFooterProps {
+interface AssistantTurnFooterProps {
   message: ChatMessage;
   branchInfo?: BranchSiblingInfo;
   hasFileModifications: boolean;
