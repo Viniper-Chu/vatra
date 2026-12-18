@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { assertAllowedConnectionModels, parseEffortName, REASONING_EFFORTS, VENDOR_PRESETS, type ReasoningEffort } from "../shared/model-presets";
 import {
@@ -779,6 +780,10 @@ export async function executeSessionMcpToolCall(
           : typeof args.workspaceDir === "string" && args.workspaceDir.trim()
             ? args.workspaceDir.trim()
             : (callerSummary?.workspaceDir ?? null);
+
+      if (typeof args.workspaceDir === "string" && workspaceDir && !existsSync(workspaceDir)) {
+        throw new Error("指定的本地目录不存在，请重新选择。");
+      }
 
       const newId = `sess_${randomUUID()}`;
       const title =

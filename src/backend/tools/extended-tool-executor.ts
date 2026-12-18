@@ -1,4 +1,5 @@
 import { repairAndParseToolArgs } from "../../shared/path-utils";
+import { PERMISSION_MODES } from "../../shared/protocol";
 import type {
   AgentStepRecord,
   ArtifactKind,
@@ -83,7 +84,18 @@ export async function executeExtendedToolCall(
       record.riskLevel = "sensitive";
     }
   }
+  if (call.name === "send_session_message" && record.riskLevel === "write") {
+    // 向权限更高的会话发指令等同借道提权：须人工批准（与经 mcp_call_tool 调用一致）。
+    const running = host.runningSessionIds();
+    const rank = (id: string) => {
+      const mode = host.db.getSessionSummary(id, running)?.permissionMode;
+      return mode ? PERMISSION_MODES.indexOf(mode) : PERMISSION_MODES.length;
+    };
+    if (rank(String(args.sessionId ?? "").trim()) > rank(sessionId)) record.riskLevel = "sensitive";
+  }
   const isSensitiveTarget = record.riskLevel === "sensitive";
+  // 跨会话工具的常规操作（自调模型、同级或更低权限会话间通信）保持直通；提权类操作已在上方升为 sensitive 并过闸门。
+  const isSessionMcpWrite = isSessionMcpToolName(call.name) && isSensitiveTarget;
   if (opts.subagent) {
     record.subagentId = opts.subagent.id;
     record.title = "[" + opts.subagent.title + "] " + record.title;
@@ -126,7 +138,9 @@ export async function executeExtendedToolCall(
       : isBrowserWriteOrEval && browserAct !== "evaluate"
         ? "write"
         : "command";
-    const previewText = isSensitiveTarget && !isDocumentWrite && !isCodeWrite && !isBrowserWriteOrEval
+    const previewText = isSessionMcpWrite
+      ? `${record.title}\n参数：\n${JSON.stringify(args, null, 2).slice(0, 600)}`
+      : isSensitiveTarget && !isDocumentWrite && !isCodeWrite && !isBrowserWriteOrEval
       ? `${record.title}\n涉及工作区外或凭据路径：${record.target || ""}`
       : isDocumentWrite ? record.title + "\n" + (args.outputDir || args.outputPath || record.target || agentWorkspaceRoot) : isJobMutating
       ? call.name === "job_start"
@@ -145,7 +159,9 @@ export async function executeExtendedToolCall(
       commandText: jobCmd,
       approvalCategory: approvalCat,
       previewText,
-      denyMessage: isDocumentWrite ? "用户拒绝生成或修改文档。" : isSensitiveTarget && !isCodeWrite && !isBrowserWriteOrEval
+      denyMessage: isDocumentWrite ? "用户拒绝生成或修改文档。" : isSessionMcpWrite
+        ? "用户拒绝跨会话操作。"
+        : isSensitiveTarget && !isCodeWrite && !isBrowserWriteOrEval
         ? "用户拒绝访问工作区外或凭据路径。"
         : isJobMutating
         ? "用户拒绝执行后台进程管理操作。"

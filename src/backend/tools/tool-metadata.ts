@@ -42,7 +42,10 @@ export function toolFileTargets(
   if (name === "code_intelligence") {
     return action === "multi_edit"
       ? { reads: [], writes: pathsOf(args.edits, "path") }
-      : { reads: [...pathsOf(args.paths, "path"), ...pathsOf(args.slices, "path")], writes: [] };
+      : {
+          reads: [...pathsOf(args.paths, "path"), ...pathsOf(args.slices, "path"), ...pathsOf(args.queries, "path")],
+          writes: [],
+        };
   }
   if (name === "browser_automate" && action === "screenshot") {
     return { reads: [], writes: strArg(args.outputPath) };

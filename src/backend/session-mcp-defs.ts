@@ -160,7 +160,7 @@ export const SESSION_MCP_ALL_TOOL_DEFS: ToolSchemaDef[] = [
 export function describeSessionMcpToolCall(
   rawName: string,
   args: Record<string, unknown>,
-): { title: string; target: string; riskLevel: "read" | "write" } {
+): { title: string; target: string; riskLevel: "read" | "write" | "sensitive" } {
   const name = normalizeSessionMcpToolName(rawName);
   if (name === "list_sessions") {
     return {
@@ -186,7 +186,8 @@ export function describeSessionMcpToolCall(
     return {
       title: `调整会话配置（${sid === "self" ? "当前会话" : sid.slice(0, 16)}${parts.length ? ` · ${parts.join(" / ")}` : ""}）`,
       target: sid,
-      riskLevel: "write",
+      // 改权限或工作目录等同提权 / 换访问范围：任何非完全访问模式都须人工批准。
+      riskLevel: args.permissionMode !== undefined || args.workspaceDir !== undefined ? "sensitive" : "write",
     };
   }
   if (name === "create_session") {
@@ -194,7 +195,7 @@ export function describeSessionMcpToolCall(
     return {
       title: `新建并配置会话「${title.slice(0, 28)}」`,
       target: title,
-      riskLevel: "write",
+      riskLevel: typeof args.workspaceDir === "string" && args.workspaceDir.trim() ? "sensitive" : "write",
     };
   }
   const sid = String(args.sessionId ?? "").trim();

@@ -84,6 +84,8 @@ export function grepWorkspace(
       if (hits.length >= maxResults) break;
       if (WORKSPACE_SCAN_IGNORED_DIRS.has(ent.name)) continue;
       const child = join(abs, ent.name);
+      // 目录检索不展开凭据文件内容：与 read_file 的凭据规则一致，需看内容时须显式读取并经审批。
+      if (isCredentialSecretPath(relative(target.absPath, child))) continue;
       if (ent.isDirectory()) walk(child);
       else if (ent.isFile()) scanFile(child);
     }

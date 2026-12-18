@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { buildExtendedToolMetadata, toolFileTargets } from "../src/backend/tools/tool-metadata";
 import { isMutatingToolCall } from "../src/backend/tools/tool-policy";
-import { isSensitiveReadPath, isSensitiveWritePath } from "../src/backend/workspace-tools";
+import { describeSessionMcpToolCall } from "../src/backend/session-mcp-defs";
+import { grepWorkspace, isSensitiveReadPath, isSensitiveWritePath } from "../src/backend/workspace-tools";
 import { scratchPath } from "./helpers/scratch-dir";
 
 test("扩展工具文件目标：文档、代码智能、浏览器截图的读写路径全部收集", () => {
@@ -58,4 +59,26 @@ test("变更判定单源：扩展工具的风险级别与只读阶段拦截一�
     const record = buildExtendedToolMetadata(name as never, args, JSON.stringify(args), "c1");
     assert.equal(record.riskLevel !== "read", isMutatingToolCall(name, args), `${name} ${JSON.stringify(args)}`);
   }
+});
+
+test("跨会话工具：改权限 / 工作目录或在新目录建会话升为敏感，常规自调模型保持普通写入", () => {
+  assert.equal(describeSessionMcpToolCall("configure_session", { modelId: "m" }).riskLevel, "write");
+  assert.equal(describeSessionMcpToolCall("configure_session", { permissionMode: "auto" }).riskLevel, "sensitive");
+  assert.equal(describeSessionMcpToolCall("configure_session", { workspaceDir: "/x" }).riskLevel, "sensitive");
+  assert.equal(describeSessionMcpToolCall("create_session", { title: "t" }).riskLevel, "write");
+  assert.equal(describeSessionMcpToolCall("create_session", { workspaceDir: "/x" }).riskLevel, "sensitive");
+  assert.deepEqual(
+    toolFileTargets("code_intelligence", { action: "batch_search", queries: [{ pattern: ".", path: "~/.aws" }] }, "read").reads,
+    ["~/.aws"],
+  );
+});
+
+test("目录检索不展开凭据文件：与 read_file 凭据规则一致", () => {
+  const root = scratchPath("grep-secrets");
+  mkdirSync(join(root, "src"), { recursive: true });
+  writeFileSync(join(root, ".env"), "API_KEY=abc\n");
+  writeFileSync(join(root, "src", "a.ts"), "const API_KEY = process.env.X;\n");
+  const hits = grepWorkspace(root, { absPath: root, insideWorkspace: true }, /API_KEY/u, { maxResults: 10, lineChars: 80 });
+  assert.equal(hits.length, 1);
+  assert.match(hits[0]!, /a\.ts:1:/u);
 });
