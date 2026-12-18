@@ -19,12 +19,16 @@ import type {
 import { PlusIcon } from "../Icons";
 import { errorMessage } from "../../../shared/errors";
 
-interface ConnectionEditorPaneProps {
-  open: boolean;
-  connections: ConnectionConfig[];
+/** 连接编辑回调：设置弹窗原样透传，类型以此为唯一来源。 */
+export interface ConnectionEditorCallbacks {
   onSaveConnection: (input: ConnectionSaveInput) => Promise<ConnectionConfig>;
   onDeleteConnection: (id: string) => Promise<void>;
   onTestConnection: (params: { id?: string; draft?: ConnectionSaveInput }) => Promise<ConnectionTestResult>;
+}
+
+interface ConnectionEditorPaneProps extends ConnectionEditorCallbacks {
+  open: boolean;
+  connections: ConnectionConfig[];
 }
 
 export const ConnectionEditorPane: React.FC<ConnectionEditorPaneProps> = ({

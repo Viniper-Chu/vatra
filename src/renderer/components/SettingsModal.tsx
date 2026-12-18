@@ -15,9 +15,6 @@ import {
   type ChatFontScale,
   type ChatWidthMode,
   type ConnectionConfig,
-  type ConnectionSaveInput,
-  type ConnectionTestResult,
-  type InteractionTelemetrySummary,
   type ModelCombo,
   type ModelComboSaveInput,
   type MotionPreference,
@@ -25,14 +22,15 @@ import {
   type ReplyFontFamily,
   type SettingsTab,
   type ThemeMode,
-  type UsageAnalyticsSummary,
-  type UsageRangeKey,
-  type RpcParams,
-  type RpcResult,
 } from "../../shared/protocol";
 import { FullAccessConfirmModal } from "./FullAccessConfirmModal";
-import { ConnectionEditorPane } from "./settings/ConnectionEditorPane";
-import { MemorySettingsPane, UsageSettingsPane } from "./settings/MemoryAndUsagePanes";
+import { ConnectionEditorPane, type ConnectionEditorCallbacks } from "./settings/ConnectionEditorPane";
+import {
+  MemorySettingsPane,
+  UsageSettingsPane,
+  type MemorySettingsCallbacks,
+  type UsageSettingsCallbacks,
+} from "./settings/MemoryAndUsagePanes";
 import {
   AVATAR_PRESETS,
   resizeImageFileToAvatarDataUrl,
@@ -58,7 +56,7 @@ import {
 } from "./Icons";
 import { errorMessage } from "../../shared/errors";
 
-interface SettingsModalProps {
+interface SettingsModalProps extends ConnectionEditorCallbacks, MemorySettingsCallbacks, UsageSettingsCallbacks {
   open: boolean;
   initialTab?: SettingsTab;
   settings: AppSettings;
@@ -72,14 +70,6 @@ interface SettingsModalProps {
   onUpdateSettings: (patch: Partial<AppSettings>) => Promise<void>;
   onSaveCombo: (input: ModelComboSaveInput) => Promise<ModelCombo>;
   onDeleteCombo: (id: string) => Promise<void>;
-  onSaveConnection: (input: ConnectionSaveInput) => Promise<ConnectionConfig>;
-  onDeleteConnection: (id: string) => Promise<void>;
-  onTestConnection: (params: { id?: string; draft?: ConnectionSaveInput }) => Promise<ConnectionTestResult>;
-  onQueryUsage: (range: UsageRangeKey) => Promise<UsageAnalyticsSummary>;
-  onQueryTelemetry?: (rangeDays?: number) => Promise<InteractionTelemetrySummary>;
-  onListMemories: (params: RpcParams<"memory.list">) => Promise<RpcResult<"memory.list">>;
-  onSaveMemory: (params: RpcParams<"memory.save">) => Promise<RpcResult<"memory.save">>;
-  onDeleteMemory: (params: RpcParams<"memory.delete">) => Promise<RpcResult<"memory.delete">>;
   updateInfo?: AppUpdateCheckResult | null;
   updateChecking?: boolean;
   onCheckUpdate?: (opts?: { openModal?: boolean }) => Promise<void>;

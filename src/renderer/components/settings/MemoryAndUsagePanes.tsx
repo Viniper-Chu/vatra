@@ -12,7 +12,7 @@ import { ArrowRightMiniIcon, CloseIcon, DownloadExportIcon, PlusIcon, RefreshIco
 import { errorMessage } from "../../../shared/errors";
 import type { RpcParams, RpcResult } from "../../../shared/protocol";
 
-interface MemorySettingsCallbacks {
+export interface MemorySettingsCallbacks {
   onListMemories: (params: RpcParams<"memory.list">) => Promise<RpcResult<"memory.list">>;
   onSaveMemory: (params: RpcParams<"memory.save">) => Promise<RpcResult<"memory.save">>;
   onDeleteMemory: (params: RpcParams<"memory.delete">) => Promise<RpcResult<"memory.delete">>;
@@ -305,11 +305,14 @@ function formatCompactTokens(val: number): string {
   return val.toLocaleString();
 }
 
-interface UsageSettingsPaneProps {
-  open: boolean;
-  active: boolean;
+export interface UsageSettingsCallbacks {
   onQueryUsage: (range: UsageRangeKey) => Promise<UsageAnalyticsSummary>;
   onQueryTelemetry?: (rangeDays?: number) => Promise<InteractionTelemetrySummary>;
+}
+
+interface UsageSettingsPaneProps extends UsageSettingsCallbacks {
+  open: boolean;
+  active: boolean;
 }
 
 export const UsageSettingsPane: React.FC<UsageSettingsPaneProps> = ({
