@@ -218,7 +218,7 @@ function buildChecklistProgressNote(steps?: TaskStepItem[]): string {
   return `\n\n[分步表单进度提醒：${parts.join(" | ")} — 完成本步或转入下一步时请调用 update_steps 更新表单状态]`;
 }
 
-export function buildIncompleteStepsNudgePrompt(steps: TaskStepItem[]): string {
+function buildIncompleteStepsNudgePrompt(steps: TaskStepItem[]): string {
   const pending = steps.filter((s) => s.status === "pending" || s.status === "in_progress");
   const pendingNames = pending
     .slice(0, 5)
@@ -324,7 +324,7 @@ export function looksLikeMidActionTransition(stepText: string): boolean {
   );
 }
 
-export function shouldNudgeMidActionTransition(opts: {
+function shouldNudgeMidActionTransition(opts: {
   isForcedSummary: boolean;
   stepsSoFar: AgentStepRecord[];
   nudgesUsed: number;
@@ -377,6 +377,67 @@ export function shouldNudgeIncompleteSteps(opts: {
   if (!hasInProgress) return false;
   const txt = opts.stepText?.trim() ?? "";
   return !txt || looksLikeMidActionTransition(txt);
+}
+
+/**
+ * 本步无工具调用时的续写催促决策（截断工具调用 → 未完成步骤 → 半途过渡 → 只想不答），按优先级取第一条。
+ * 返回 null 表示本轮可正常收尾；`counter` 指明调用方应递增哪个催促计数。
+ */
+export function pickNoToolCallNudge(opts: {
+  finishReason?: string | null;
+  isForcedSummary: boolean;
+  enableStepNudges: boolean;
+  stepsSoFar: AgentStepRecord[];
+  taskSteps?: TaskStepItem[];
+  stepText: string;
+  stepReasoning: string;
+  hasPendingInteraction: boolean;
+  forceCheckSteps: boolean;
+  incompleteStepNudges: number;
+  transitionNudges: number;
+}): { prompt: string; counter: "incompleteSteps" | "transition" } | null {
+  const { isForcedSummary, stepsSoFar, stepText, hasPendingInteraction } = opts;
+  if (opts.finishReason === "truncated_tool_call" && !isForcedSummary && opts.transitionNudges < 3) {
+    return { prompt: TRUNCATED_TOOL_CALL_NUDGE_PROMPT, counter: "transition" };
+  }
+  if (!opts.enableStepNudges) return null;
+  if (
+    opts.taskSteps &&
+    shouldNudgeIncompleteSteps({
+      isForcedSummary,
+      stepsSoFar,
+      nudgesUsed: opts.incompleteStepNudges,
+      taskSteps: opts.taskSteps,
+      hasPendingInteraction,
+      forceCheckSteps: opts.forceCheckSteps,
+      stepText,
+    })
+  ) {
+    return { prompt: buildIncompleteStepsNudgePrompt(opts.taskSteps), counter: "incompleteSteps" };
+  }
+  if (
+    shouldNudgeMidActionTransition({
+      isForcedSummary,
+      stepsSoFar,
+      nudgesUsed: opts.transitionNudges,
+      stepText,
+      hasPendingInteraction,
+    })
+  ) {
+    return { prompt: MID_ACTION_TRANSITION_NUDGE_PROMPT, counter: "transition" };
+  }
+  if (
+    shouldNudgeEmptyAfterReasoning({
+      isForcedSummary,
+      nudgesUsed: opts.transitionNudges,
+      stepText,
+      stepReasoning: opts.stepReasoning,
+      hasPendingInteraction,
+    })
+  ) {
+    return { prompt: EMPTY_AFTER_REASONING_NUDGE_PROMPT, counter: "transition" };
+  }
+  return null;
 }
 
 export async function runIncomingToolBatch<TCall extends { id: string; name: string; argsJson: string }>(

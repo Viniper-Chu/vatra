@@ -26,17 +26,11 @@ import {
   type TurnModeRuntimeContext,
 } from "./runtime-helpers";
 import {
-  buildIncompleteStepsNudgePrompt,
   buildLinearContinuationMessages,
-  EMPTY_AFTER_REASONING_NUDGE_PROMPT,
   extractInitialStepsFromPlanText,
   FORCED_STEP_LIMIT_NOTICE,
-  MID_ACTION_TRANSITION_NUDGE_PROMPT,
   runIncomingToolBatch,
-  shouldNudgeEmptyAfterReasoning,
-  shouldNudgeIncompleteSteps,
-  shouldNudgeMidActionTransition,
-  TRUNCATED_TOOL_CALL_NUDGE_PROMPT,
+  pickNoToolCallNudge,
   type LinearContinuationSegment,
 } from "./step-checklist";
 
@@ -185,75 +179,23 @@ async function runLinearReActLoop(
           continue;
         }
       }
-      if (finishReason === "truncated_tool_call" && !isForcedSummary && transitionNudges < 3) {
-        transitionNudges += 1;
-        continuationSegments.push({
-          kind: "nudge_exchange",
-          assistantText: stepText,
-          userNudge: TRUNCATED_TOOL_CALL_NUDGE_PROMPT,
-        });
-        maybeFlush(true);
-        continue;
-      }
-      const hasRemainingPending =
-        opts.enableStepNudge &&
-        shouldNudgeIncompleteSteps({
-          isForcedSummary,
-          stepsSoFar,
-          nudgesUsed: incompleteStepNudges,
-          taskSteps: assistantMessage.taskSteps,
-          hasPendingInteraction:
-            ctx.pendingApprovals.has(sessionId) || ctx.pendingQuestions.has(sessionId),
-          forceCheckSteps: Boolean(ctx.inheritedPendingSteps),
-          stepText,
-        });
-      if (hasRemainingPending && assistantMessage.taskSteps) {
-        incompleteStepNudges += 1;
-        continuationSegments.push({
-          kind: "nudge_exchange",
-          assistantText: stepText,
-          userNudge: buildIncompleteStepsNudgePrompt(assistantMessage.taskSteps),
-        });
-        maybeFlush(true);
-        continue;
-      }
-      if (
-        opts.enableStepNudge &&
-        shouldNudgeMidActionTransition({
-          isForcedSummary,
-          stepsSoFar,
-          nudgesUsed: transitionNudges,
-          stepText,
-          hasPendingInteraction:
-            ctx.pendingApprovals.has(sessionId) || ctx.pendingQuestions.has(sessionId),
-        })
-      ) {
-        transitionNudges += 1;
-        continuationSegments.push({
-          kind: "nudge_exchange",
-          assistantText: stepText,
-          userNudge: MID_ACTION_TRANSITION_NUDGE_PROMPT,
-        });
-        maybeFlush(true);
-        continue;
-      }
-      if (
-        opts.enableStepNudge &&
-        shouldNudgeEmptyAfterReasoning({
-          isForcedSummary,
-          nudgesUsed: transitionNudges,
-          stepText,
-          stepReasoning,
-          hasPendingInteraction:
-            ctx.pendingApprovals.has(sessionId) || ctx.pendingQuestions.has(sessionId),
-        })
-      ) {
-        transitionNudges += 1;
-        continuationSegments.push({
-          kind: "nudge_exchange",
-          assistantText: stepText,
-          userNudge: EMPTY_AFTER_REASONING_NUDGE_PROMPT,
-        });
+      const nudge = pickNoToolCallNudge({
+        finishReason,
+        isForcedSummary,
+        enableStepNudges: Boolean(opts.enableStepNudge),
+        stepsSoFar,
+        taskSteps: assistantMessage.taskSteps,
+        stepText,
+        stepReasoning,
+        hasPendingInteraction: ctx.pendingApprovals.has(sessionId) || ctx.pendingQuestions.has(sessionId),
+        forceCheckSteps: Boolean(ctx.inheritedPendingSteps),
+        incompleteStepNudges,
+        transitionNudges,
+      });
+      if (nudge) {
+        if (nudge.counter === "incompleteSteps") incompleteStepNudges += 1;
+        else transitionNudges += 1;
+        continuationSegments.push({ kind: "nudge_exchange", assistantText: stepText, userNudge: nudge.prompt });
         maybeFlush(true);
         continue;
       }
