@@ -662,10 +662,8 @@ export class RunManager {
     return { stopped: true };
   }
 
-  stopRun(sessionId: string): { stopped: boolean } {
-    const active = this.activeRuns.get(sessionId);
-    if (!active) return { stopped: false };
-    active.steerRequested = false;
+  /** 中止运行前收回待决交互：待审批按拒绝结算，待答问询直接放行中断。 */
+  private cancelPendingInteractions(sessionId: string): void {
     const pending = this.pendingApprovals.get(sessionId);
     if (pending) {
       this.pendingApprovals.delete(sessionId);
@@ -676,6 +674,13 @@ export class RunManager {
       this.pendingQuestions.delete(sessionId);
       qPending.abortResolve();
     }
+  }
+
+  stopRun(sessionId: string): { stopped: boolean } {
+    const active = this.activeRuns.get(sessionId);
+    if (!active) return { stopped: false };
+    active.steerRequested = false;
+    this.cancelPendingInteractions(sessionId);
     active.controller.abort();
     return { stopped: true };
   }
@@ -745,16 +750,7 @@ export class RunManager {
     let parentLeafId: string | null | undefined;
     if (active) {
       active.steerRequested = true;
-      const pending = this.pendingApprovals.get(sessionId);
-      if (pending) {
-        this.pendingApprovals.delete(sessionId);
-        pending.resolve({ decision: "deny" });
-      }
-      const qPending = this.pendingQuestions.get(sessionId);
-      if (qPending) {
-        this.pendingQuestions.delete(sessionId);
-        qPending.abortResolve();
-      }
+      this.cancelPendingInteractions(sessionId);
       active.controller.abort();
       await active.donePromise;
       parentLeafId = active.assistantMessageId;

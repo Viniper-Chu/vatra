@@ -32,6 +32,7 @@ import {
   finishToolCall,
   finishToolCallWithError,
   mutatePatternTrace,
+  publishWorkbenchArtifact,
   toolArgsParseFailureMessage,
   requestApprovalGate,
   type ToolRuntimeHost,
@@ -64,30 +65,22 @@ function executePublishArtifact(
       ? (raw.mathSpec as MathCanvasSpec)
       : undefined;
 
-  const artifact = host.db.upsertArtifact({
-    ...(typeof raw.id === "string" && raw.id.trim() ? { id: raw.id.trim() } : {}),
-    sessionId,
-    messageId: assistantMessage.id,
-    kind,
-    title,
-    content,
-    meta: {
-      ...(awaitApproval ? { approvalStatus: "awaiting_approval" } : {}),
-      ...(mathSpec ? { mathSpec } : {}),
+  const { artifact, attached } = publishWorkbenchArtifact(
+    host,
+    { sessionId, assistantMessage },
+    {
+      ...(typeof raw.id === "string" && raw.id.trim() ? { id: raw.id.trim() } : {}),
+      kind,
+      title,
+      content,
+      meta: {
+        ...(awaitApproval ? { approvalStatus: "awaiting_approval" } : {}),
+        ...(mathSpec ? { mathSpec } : {}),
+      },
     },
-  });
-  const prevIds = assistantMessage.artifactIds ?? [];
-  if (!prevIds.includes(artifact.id)) {
-    assistantMessage.artifactIds = [...prevIds, artifact.id];
-    maybeFlush(true);
-  }
-  host.emit({
-    type: "artifact.upserted",
-    sessionId,
-    messageId: assistantMessage.id,
-    artifact,
-  });
-  onPublished?.(artifact);
+    onPublished,
+  );
+  if (attached) maybeFlush(true);
   return {
     id: call.id,
     name: "publish_artifact",

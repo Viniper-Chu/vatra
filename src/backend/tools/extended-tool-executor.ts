@@ -32,6 +32,7 @@ import {
   finishToolCall,
   finishToolCallWithError,
   mutatePatternTrace,
+  publishWorkbenchArtifact,
   toolArgsParseFailureMessage,
   requestApprovalGate,
   type ToolRuntimeHost,
@@ -149,25 +150,7 @@ export async function executeExtendedToolCall(
     content: string;
     meta?: Record<string, unknown>;
   }) => {
-    const artifact = host.db.upsertArtifact({
-      sessionId,
-      messageId: assistantMessage.id,
-      kind: input.kind,
-      title: input.title,
-      content: input.content,
-      meta: input.meta,
-    });
-    const prevIds = assistantMessage.artifactIds ?? [];
-    if (!prevIds.includes(artifact.id)) {
-      assistantMessage.artifactIds = [...prevIds, artifact.id];
-    }
-    host.emit({
-      type: "artifact.upserted",
-      sessionId,
-      messageId: assistantMessage.id,
-      artifact,
-    });
-    onPublished?.(artifact);
+    publishWorkbenchArtifact(host, scope, input, onPublished);
   };
 
   let execRes: {

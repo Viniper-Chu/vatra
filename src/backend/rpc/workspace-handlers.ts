@@ -4,7 +4,15 @@ import { searchLocalQuestionBank } from "../question-bank";
 import { applyShuyanqiaoRepair, normalizeWithShuyanqiao } from "../shuyanqiao-bridge";
 import { transcribeOfflineWavBase64 } from "../voice-transcribe";
 import { handleWorkspaceFileAction, handleWorkspaceSearchFiles } from "../workspace-file-ops";
-import type { RpcHandlerTable } from "./context";
+import type { RpcContext, RpcHandlerTable } from "./context";
+
+/** Git 操作根目录：优先会话生效的工作区，其次调用方显式传入的目录。 */
+function gitRootFor(ctx: RpcContext, p: { sessionId?: string | null; workspaceDir?: string | null }): string | null | undefined {
+  const sessDir = p.sessionId
+    ? ctx.db.getSessionSummary(p.sessionId, ctx.runs.runningSessionIds())?.effectiveWorkspaceDir
+    : null;
+  return sessDir ?? p.workspaceDir;
+}
 
 export const workspaceHandlers = {
   "attachments.ingest": async (ctx, p) => {
@@ -60,24 +68,18 @@ export const workspaceHandlers = {
   },
 
   "git.status": (ctx, params) => {
-    const runningIds = ctx.runs.runningSessionIds();
     const p = params ?? {};
-    const sessDir = p.sessionId ? ctx.db.getSessionSummary(p.sessionId, runningIds)?.effectiveWorkspaceDir : null;
-    return inspectGitStatus(sessDir ?? p.workspaceDir ?? null);
+    return inspectGitStatus(gitRootFor(ctx, p) ?? null);
   },
 
   "git.diff": (ctx, p) => {
-    const runningIds = ctx.runs.runningSessionIds();
-    const sessDir = p.sessionId ? ctx.db.getSessionSummary(p.sessionId, runningIds)?.effectiveWorkspaceDir : null;
-    const root = sessDir ?? p.workspaceDir;
+    const root = gitRootFor(ctx, p);
     if (!root) throw new Error("当前会话尚未绑定本地 Git 目录。");
     return inspectGitFileDiff(root, p.relativePath);
   },
 
   "git.commit": (ctx, p) => {
-    const runningIds = ctx.runs.runningSessionIds();
-    const sessDir = p.sessionId ? ctx.db.getSessionSummary(p.sessionId, runningIds)?.effectiveWorkspaceDir : null;
-    const root = sessDir ?? p.workspaceDir;
+    const root = gitRootFor(ctx, p);
     if (!root) throw new Error("当前会话尚未绑定本地 Git 目录。");
     return commitGitChanges({ workspaceRoot: root, message: p.message, paths: p.paths });
   },

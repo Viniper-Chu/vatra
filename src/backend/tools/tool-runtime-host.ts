@@ -6,6 +6,7 @@ import type {
   SessionSummary,
   ToolCallRecord,
   TurnPatternTrace,
+  WorkbenchArtifact,
   WorkspaceCheckpoint,
 } from "../../shared/protocol";
 import type { ProviderStreamOptions } from "../providers/types";
@@ -85,6 +86,26 @@ export function finishToolCallWithError(
     toolCall: { ...record },
   });
   return { id: record.id, name: record.name, argsJson: record.argsJson, output, isError: true };
+}
+
+/**
+ * 落库一份工作台产物、挂到当前助手消息并推送 artifact.upserted。
+ * 返回产物与「是否为本消息新挂接」（调用方据此决定是否立即持久化消息）。
+ */
+export function publishWorkbenchArtifact(
+  host: Pick<ToolRuntimeHost, "db" | "emit">,
+  scope: { sessionId: string; assistantMessage: ChatMessage },
+  input: Omit<Parameters<VatraDatabase["upsertArtifact"]>[0], "sessionId" | "messageId">,
+  onPublished?: (artifact: WorkbenchArtifact) => void,
+): { artifact: WorkbenchArtifact; attached: boolean } {
+  const { sessionId, assistantMessage } = scope;
+  const artifact = host.db.upsertArtifact({ ...input, sessionId, messageId: assistantMessage.id });
+  const prevIds = assistantMessage.artifactIds ?? [];
+  const attached = !prevIds.includes(artifact.id);
+  if (attached) assistantMessage.artifactIds = [...prevIds, artifact.id];
+  host.emit({ type: "artifact.upserted", sessionId, messageId: assistantMessage.id, artifact });
+  onPublished?.(artifact);
+  return { artifact, attached };
 }
 
 /** 以执行结果结束一次工具调用：合并文件元数据与检查点、推送事件，并返回交给模型的结果。 */
