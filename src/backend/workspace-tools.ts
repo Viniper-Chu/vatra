@@ -524,8 +524,8 @@ function parseLiteralArgv(command: string): string[] | null {
   const word = String.raw`(?:[A-Za-z0-9_./,:=+@%~^-]|'[^'\n\r]*')+`;
   if (!new RegExp(String.raw`^${word}(?:[ \t]+${word})*$`, "u").test(command)) return null;
   const argv = command.split(/[ \t]+(?=(?:[^']*'[^']*')*[^']*$)/u).map((w) => w.replace(/'/gu, ""));
-  // zsh 会把以 = 开头的未加引号词展开为命令路径
-  if (command.split(/[ \t]+/u).some((w) => w.startsWith("="))) return null;
+  // zsh 会把以 = 开头的词展开为命令路径（前置空引号 ''= 同样展开），按去引号后的参数判定
+  if (argv.some((a) => a.startsWith("="))) return null;
   return argv;
 }
 
@@ -558,11 +558,13 @@ export function isSafeAutoCommand(cmd: string): boolean {
     case "which":
     case "uname":
     case "sw_vers":
-    case "date":
     case "df":
     case "du":
     case "pytest":
       return true;
+    case "date":
+      // 只读：不得设置系统时间
+      return !rest.some((a) => a === "-s" || a.startsWith("--set") || /^-[A-Za-z]*s/u.test(a));
     case "find":
       return !rest.some((a) => FIND_UNSAFE_OPTIONS.has(a));
     case "git":

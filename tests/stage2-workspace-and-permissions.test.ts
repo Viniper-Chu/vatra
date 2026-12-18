@@ -336,10 +336,12 @@ test("2. 四档权限网关判定矩阵与安全命令白名单", () => {
     "git branch -m a b",
     "git branch -D main",
     "git -c core.pager=sh log",
+    "ls ''=ls",
+    "date -s 2020-01-01",
   ]) {
     assert.equal(isSafeAutoCommand(cmd), false, cmd);
   }
-  for (const cmd of ["ls -la", "git status", "rg foo src", "python3 -m pytest -q", "find . -name '*.ts'", "ls ~/proj", "git log --oneline -5", "rg 'a b' src/x.ts", "git branch", "git branch -a", "git branch --show-current", "npm run typecheck", "pwd"]) {
+  for (const cmd of ["ls -la", "git status", "rg foo src", "python3 -m pytest -q", "find . -name '*.ts'", "ls ~/proj", "git log --oneline -5", "rg 'a b' src/x.ts", "git branch", "git branch -a", "git branch --show-current", "npm run typecheck", "pwd", "date", "date +%Y-%m-%d"]) {
     assert.equal(isSafeAutoCommand(cmd), true, cmd);
   }
   assert.equal(needsUserApproval("auto", "command", "echo hi > out.txt"), true);
