@@ -363,6 +363,17 @@ test("单一权威来源门禁：测试临时目录一律经 tests/helpers/scrat
   assert.deepEqual(hits, [], `请改用 SCRATCH_ROOT / scratchPath:\n${hits.join("\n")}`);
 });
 
+test("单一权威实现门禁：RPC 层读取会话并判空一律经 requireSessionSummary", () => {
+  const hits: string[] = [];
+  const handRolled = /getSessionSummary\([^)]*\);\s*if \(!\w+\)\s*throw new Error\("会话不存在。"\)/u;
+  for (const f of walkFiles(join(SRC_ROOT, "backend", "rpc"), new Set([".ts"]))) {
+    const rel = relative(ROOT, f).replace(/\\/gu, "/");
+    if (rel === "src/backend/rpc/context.ts") continue;
+    if (handRolled.test(readFileSync(f, "utf8"))) hits.push(rel);
+  }
+  assert.deepEqual(hits, [], `请改用 rpc/context.requireSessionSummary:\n${hits.join("\n")}`);
+});
+
 test("最小公开接口门禁：导出符号必须被其它模块或测试引用（协议契约除外）", () => {
   const srcFiles = walkFiles(SRC_ROOT, new Set([".ts", ".tsx"]));
   const testFiles = walkFiles(resolve(ROOT, "tests"), new Set([".ts"]));

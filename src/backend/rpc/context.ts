@@ -1,4 +1,4 @@
-import type { RpcMethod, VatraRpcMap } from "../../shared/protocol";
+import type { RpcMethod, SessionSummary, VatraRpcMap } from "../../shared/protocol";
 import type { VatraDatabase } from "../db";
 import type { SecretStore } from "../keychain";
 import type { RunManager } from "../run-manager";
@@ -18,3 +18,14 @@ export type RpcHandler<M extends RpcMethod> = (
 
 /** 契约 `RPC_METHODS` 中每个方法恰好一个处理器：漏写或多写都是编译错误。 */
 export type RpcHandlerTable = { [M in RpcMethod]: RpcHandler<M> };
+
+/** 读取会话摘要，不存在即抛出统一的「会话不存在」错误（RPC 层唯一写法）。 */
+export function requireSessionSummary(
+  ctx: RpcContext,
+  sessionId: string,
+  runningIds: ReadonlySet<string> = ctx.runs.runningSessionIds(),
+): SessionSummary {
+  const summary = ctx.db.getSessionSummary(sessionId, runningIds);
+  if (!summary) throw new Error("会话不存在。");
+  return summary;
+}

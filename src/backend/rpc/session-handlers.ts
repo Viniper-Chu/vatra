@@ -4,7 +4,7 @@ import type { ProjectIconKind } from "../../shared/protocol";
 import { previewCheckpoint, restoreCheckpoint } from "../checkpoint-store";
 import { exportSessionMarkdown, exportSessionPdf } from "../session-exporter";
 import { cleanupSandboxWorktree, enableSandbox, inspectSandbox, resolveSandbox } from "../worktree-sandbox";
-import type { RpcHandlerTable } from "./context";
+import { requireSessionSummary, type RpcHandlerTable } from "./context";
 import {
   pickDefaultSelection,
   resolveAllLocalStatuses,
@@ -166,8 +166,7 @@ export const sessionHandlers = {
 
   "sessions.updateModel": (ctx, p) => {
     const runningIds = ctx.runs.runningSessionIds();
-    const existing = ctx.db.getSessionSummary(p.sessionId, runningIds);
-    if (!existing) throw new Error("会话不存在。");
+    const existing = requireSessionSummary(ctx, p.sessionId, runningIds);
 
     const patch: Parameters<typeof ctx.db.updateSessionModel>[1] = {};
     if (p.comboId !== undefined) {
@@ -250,8 +249,7 @@ export const sessionHandlers = {
 
   "sessions.updateAccess": (ctx, p) => {
     const runningIds = ctx.runs.runningSessionIds();
-    const current = ctx.db.getSessionSummary(p.sessionId, runningIds);
-    if (!current) throw new Error("会话不存在。");
+    const current = requireSessionSummary(ctx, p.sessionId, runningIds);
     if (p.workspaceDir !== undefined && current.sandboxPath) {
       throw new Error("当前会话正处于安全副本沙盒中，请先同步或丢弃副本后再更换目录。");
     }
@@ -307,8 +305,7 @@ export const sessionHandlers = {
 
   "artifacts.save": (ctx, p) => {
     const runningIds = ctx.runs.runningSessionIds();
-    const existingSession = ctx.db.getSessionSummary(p.sessionId, runningIds);
-    if (!existingSession) throw new Error("会话不存在。");
+    requireSessionSummary(ctx, p.sessionId, runningIds);
     const artifact = ctx.db.upsertArtifact({
       id: p.id,
       sessionId: p.sessionId,
@@ -331,8 +328,7 @@ export const sessionHandlers = {
 
   "artifacts.delete": (ctx, p) => {
     const runningIds = ctx.runs.runningSessionIds();
-    const existingSession = ctx.db.getSessionSummary(p.sessionId, runningIds);
-    if (!existingSession) throw new Error("会话不存在。");
+    requireSessionSummary(ctx, p.sessionId, runningIds);
     ctx.db.deleteArtifact(p.sessionId, p.artifactId);
     const artifacts = ctx.db.listArtifacts(p.sessionId);
     const summary = ctx.db.getSessionSummary(p.sessionId, runningIds)!;
@@ -344,8 +340,7 @@ export const sessionHandlers = {
     if (ctx.runs.isRunning(p.sessionId)) {
       throw new Error("当前会话正在生成中，请先停止后再开启安全副本沙盒。");
     }
-    const session = ctx.db.getSessionSummary(p.sessionId, runningIds);
-    if (!session) throw new Error("会话不存在。");
+    const session = requireSessionSummary(ctx, p.sessionId, runningIds);
     if (session.sandboxPath) {
       throw new Error("当前会话已处于安全副本沙盒中。");
     }
@@ -369,8 +364,7 @@ export const sessionHandlers = {
 
   "sandbox.inspect": async (ctx, p) => {
     const runningIds = ctx.runs.runningSessionIds();
-    const session = ctx.db.getSessionSummary(p.sessionId, runningIds);
-    if (!session) throw new Error("会话不存在。");
+    const session = requireSessionSummary(ctx, p.sessionId, runningIds);
     return (await inspectSandbox({
       sandboxPath: session.sandboxPath,
       baseDir: session.sandboxBaseDir,
@@ -383,8 +377,7 @@ export const sessionHandlers = {
     if (ctx.runs.isRunning(p.sessionId)) {
       throw new Error("当前会话正在生成中，请先停止后再同步或丢弃副本。");
     }
-    const session = ctx.db.getSessionSummary(p.sessionId, runningIds);
-    if (!session) throw new Error("会话不存在。");
+    const session = requireSessionSummary(ctx, p.sessionId, runningIds);
     const resolved = await resolveSandbox({
       action: p.action,
       session,
