@@ -49,6 +49,9 @@ quad qquad enspace thinspace hspace hfill phantom hphantom vphantom
 langle rangle lfloor rfloor lceil rceil lbrace rbrace vert Vert lvert rvert lVert rVert backslash
 circledcirc degree celsius percent
 not ldotp cdotp colon
+mathrel mathbin mathop mathord mathpunct complement subsetneqq supsetneqq nsupseteq nsubset nsupset
+nRightarrow nLeftarrow nLeftrightarrow nrightarrow nleftarrow nleq ngeq nless ngtr leqq geqq lneq gneq lneqq gneqq
+hline cline bot top frown smile overparen wideparen tag notag xlongequal intercal nolimits
 `.split(/\s+/u).filter(Boolean),
 );
 
@@ -68,8 +71,8 @@ const SAFE_CONTROL_SYMBOLS = new Set([..."\\,;:!> {}|%$&#_()[]"]);
 export function sanitizeModelTexMath(math: string): string {
   return math
     .replace(/\^\^/gu, "^{}^")
-    // 裸 % 是 TeX 注释，会吞掉同行的结束定界符或模板右括号，改为百分号字符
-    .replace(/(^|[^\\])%/gu, "$1\\%")
+    // 裸 % 是 TeX 注释，会吞掉同行的结束定界符或模板右括号，改为百分号字符（成对扫描，\\% 与 \% 各自正确识别）
+    .replace(/\\[\s\S]|%/gu, (m) => (m === "%" ? "\\%" : m))
     .replace(/\\(begin|end)\s*\{([^{}]*)\}|\\([A-Za-z]+)|\\([^A-Za-z])|\\$/gu, (whole, beginEnd, env, name, symbol) => {
       if (beginEnd) {
         return SAFE_MATH_ENVIRONMENTS.has(String(env).trim()) ? whole : `\\backslash\\mathrm{${beginEnd}}`;

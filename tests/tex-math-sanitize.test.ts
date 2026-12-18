@@ -61,4 +61,24 @@ test("定界符与注释边界：任何拼法都只产生已转义正文或白�
   }
   assert.equal(sanitizeModelTexMath("$50\\%$"), "$50\\%$");
   assert.equal(sanitizeModelTexMath("$50%$"), "$50\\%$");
+  assert.equal(sanitizeModelTexMath("$a%%b$"), "$a\\%\\%b$");
+  assert.equal(sanitizeModelTexMath("$a\\\\%b$"), "$a\\\\\\%b$", "\\\\ 换行后紧跟的 % 同样转义");
+});
+
+test("白名单覆盖本应用排版规则与高中常用写法（第二十九次审计）", async () => {
+  const { normalizeMathTypography } = await import("../src/backend/math-typography");
+  const normalized = normalizeMathTypography("已知 $AB\\parallel CD$，$a∥b$。").text;
+  const handout = markdownMathToLatex(normalized);
+  assert.doesNotMatch(handout, /\\backslash\\mathrm/u, `排版规则产出的命令必须在白名单内：${handout}`);
+  for (const m of [
+    "$AB\\mathrel{/\\!/}CD$",
+    "$\\complement_U A$",
+    "$A\\subsetneqq B\\supsetneqq C$",
+    "$p\\nRightarrow q$",
+    "$\\begin{array}{c|c}\\hline X & P\\\\ \\hline\\end{array}$",
+    "$a\\bot b,\\ \\overparen{AB}$",
+    "$a\\xlongequal{\\text{定义}}b$",
+  ]) {
+    assert.equal(sanitizeModelTexMath(m), m, m);
+  }
 });

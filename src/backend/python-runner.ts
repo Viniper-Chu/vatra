@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { errorMessage } from "../shared/errors";
 import { userPythonBinDirs, userTexliveBinDirs } from "./macos-env";
 
@@ -107,14 +107,22 @@ function runCollected(
 }
 
 /**
- * XeLaTeX 的安全启动参数（所有编译唯一入口）。文档内容来自模型（Markdown 公式原样透传、讲义题干），
- * 因此：禁用 shell escape；kpathsea 以 paranoid 模式打开读写文件——拒绝绝对路径、上级目录与点文件，
- * 防止 `\input{/Users/…/.ssh/id_rsa}` 之类把工作区外文件读进 PDF。配图均已复制到编译目录并按文件名引用，
- * 宏包经 kpathsea 搜索路径查找，不受影响。
+ * XeLaTeX 的启动参数（所有编译唯一入口）。文档内容来自模型，因此禁用 shell escape，并让 kpathsea 以 paranoid 模式
+ * 打开读写文件（TeX Live 2025 及更早版本据此拒绝绝对路径、上级目录与点文件的 `\input` / `\openin`；
+ * TeX Live 2026 起读取不再受 openin_any 约束）。真正的读取防线是模型公式的命令白名单（tex-escape.sanitizeModelTexMath），
+ * 它同时挡住 `\XeTeXpdffile` / `\XeTeXpicfile` 等不经 openin_any 检查的原语。
+ * 主文件按文件名传入（编译目录即其所在目录）：paranoid 模式下绝对路径的主文件同样会被拒绝。
  */
-export function xelatexInvocation(texPath: string, env: NodeJS.ProcessEnv): { args: string[]; env: NodeJS.ProcessEnv } {
+export function xelatexInvocation(
+  texPath: string,
+  cwd: string,
+  env: NodeJS.ProcessEnv,
+): { args: string[]; env: NodeJS.ProcessEnv } {
+  if (dirname(resolve(texPath)) !== resolve(cwd)) {
+    throw new Error("XeLaTeX 主文件必须位于编译目录内。");
+  }
   return {
-    args: ["-no-shell-escape", "-interaction=nonstopmode", "-halt-on-error", texPath],
+    args: ["-no-shell-escape", "-interaction=nonstopmode", "-halt-on-error", basename(texPath)],
     env: { ...env, openin_any: "p", openout_any: "p" },
   };
 }
@@ -132,7 +140,7 @@ export async function runXelatex(
     ? `${binDir}:${envPath}`
     : envPath;
 
-  const invocation = xelatexInvocation(texPath, { ...process.env, PATH: pathWithTex });
+  const invocation = xelatexInvocation(texPath, cwd, { ...process.env, PATH: pathWithTex });
   const res = await runCollected(bin, invocation.args, { cwd, env: invocation.env, timeoutMs, signal });
   switch (res.kind) {
     case "aborted":
