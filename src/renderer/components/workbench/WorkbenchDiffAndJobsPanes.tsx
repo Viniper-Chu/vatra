@@ -44,13 +44,8 @@ interface ToolCallDiffEntry {
   diffPatch?: string;
 }
 
-interface WorkbenchDiffPaneProps {
-  isRunning: boolean;
-  messages?: ChatMessage[];
-  checkpoints: WorkspaceCheckpoint[];
-  diffDetail: CheckpointDetail | null;
-  sandboxInfo: SandboxStatusDetail | null;
-  workspaceDir?: string | null;
+/** 工作台 Git 面板的状态与操作（面板容器原样透传给 Diff 面板）。 */
+export interface WorkbenchGitProps {
   gitStatus?: GitWorkspaceStatus | null;
   gitDiffText?: string;
   gitSelectedPath?: string | null;
@@ -60,6 +55,15 @@ interface WorkbenchDiffPaneProps {
     message: string,
     paths?: string[],
   ) => Promise<{ ok: boolean; commitHash: string; summary: string }>;
+}
+
+interface WorkbenchDiffPaneProps extends WorkbenchGitProps {
+  isRunning: boolean;
+  messages?: ChatMessage[];
+  checkpoints: WorkspaceCheckpoint[];
+  diffDetail: CheckpointDetail | null;
+  sandboxInfo: SandboxStatusDetail | null;
+  workspaceDir?: string | null;
   onPreviewCheckpoint: (checkpointId: string) => Promise<void>;
   onRestoreCheckpoint: (checkpointId: string) => Promise<void>;
   onFileAction?: (filePath: string, action: "preview" | "open" | "reveal") => Promise<void>;

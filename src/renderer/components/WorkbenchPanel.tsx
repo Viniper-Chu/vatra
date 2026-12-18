@@ -4,7 +4,6 @@ import type {
   BackgroundJobItem,
   ChatMessage,
   CheckpointDetail,
-  GitWorkspaceStatus,
   OcrRepairTargetWriteback,
   PlanHandoffRecord,
   SandboxStatusDetail,
@@ -36,7 +35,7 @@ import {
 import { openContextMenu, type ContextMenuItem } from "./ContextMenu";
 import { HoverScrollLabel } from "./HoverScrollLabel";
 import { WorkbenchCanvasPane } from "./workbench/WorkbenchCanvasPane";
-import { WorkbenchDiffPane, WorkbenchJobsPane } from "./workbench/WorkbenchDiffAndJobsPanes";
+import { WorkbenchDiffPane, WorkbenchJobsPane, type WorkbenchGitProps } from "./workbench/WorkbenchDiffAndJobsPanes";
 import { WorkbenchProgressPane } from "./workbench/WorkbenchProgressPane";
 import { errorMessage } from "../../shared/errors";
 
@@ -60,7 +59,7 @@ const TYPOGRAPHY_RULE_LABELS: Record<string, string> = {
   prose_solid_period: "题号实心句点",
 };
 
-interface WorkbenchPanelProps {
+interface WorkbenchPanelProps extends WorkbenchGitProps {
   open: boolean;
   progressOpen?: boolean;
   width: number;
@@ -107,15 +106,6 @@ interface WorkbenchPanelProps {
     repairedText: string;
     targetWriteback?: OcrRepairTargetWriteback;
   }) => Promise<{ ok: boolean; writtenTarget?: string }>;
-  gitStatus?: GitWorkspaceStatus | null;
-  gitDiffText?: string;
-  gitSelectedPath?: string | null;
-  onRefreshGitStatus?: () => Promise<void>;
-  onSelectGitFileDiff?: (relativePath: string) => Promise<void>;
-  onCommitGitChanges?: (
-    message: string,
-    paths?: string[],
-  ) => Promise<{ ok: boolean; commitHash: string; summary: string }>;
   onQuotePlanToComposer: (text: string) => void;
 }
 
@@ -191,7 +181,6 @@ export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
   const activeCanvasArtifact =
     canvasArtifacts.find((a) => a.id === selectedArtifactId) ?? canvasArtifacts[0] ?? null;
 
-
   // 渲染预览 HTML
   const previewRenderedHtml = useMemo(() => {
     if (!activePreview) return "";
@@ -242,8 +231,6 @@ export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
       setRepairNotice(null);
     }
   }, [activePreview?.id]);
-
-
 
   const startResize = (e: React.MouseEvent<HTMLDivElement>) => {
     e.preventDefault();
