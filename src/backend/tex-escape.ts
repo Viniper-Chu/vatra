@@ -52,6 +52,7 @@ not ldotp cdotp colon
 mathrel mathbin mathop mathord mathpunct complement subsetneqq supsetneqq nsupseteq nsubset nsupset
 nRightarrow nLeftarrow nLeftrightarrow nrightarrow nleftarrow nleq ngeq nless ngtr leqq geqq lneq gneq lneqq gneqq
 hline cline bot top frown smile overparen wideparen tag notag xlongequal intercal nolimits
+Longleftrightarrow longleftrightarrow backsim rm bf it textcircled pmb bigtriangleup bigtriangledown nleqslant ngeqslant multicolumn mkern
 `.split(/\s+/u).filter(Boolean),
 );
 

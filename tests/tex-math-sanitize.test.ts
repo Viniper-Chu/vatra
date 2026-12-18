@@ -78,6 +78,8 @@ test("白名单覆盖本应用排版规则与高中常用写法（第二十九�
     "$\\begin{array}{c|c}\\hline X & P\\\\ \\hline\\end{array}$",
     "$a\\bot b,\\ \\overparen{AB}$",
     "$a\\xlongequal{\\text{定义}}b$",
+    "$p\\Longleftrightarrow q,\\ \\triangle ABC\\backsim\\triangle DEF,\\ {\\rm e}^x$",
+    "$\\begin{array}{|c|c|}\\hline \\multicolumn{2}{|c|}{X}\\\\ \\hline\\end{array}\\mkern2mu\\textcircled{1}$",
   ]) {
     assert.equal(sanitizeModelTexMath(m), m, m);
   }
