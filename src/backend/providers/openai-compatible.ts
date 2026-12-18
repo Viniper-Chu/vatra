@@ -24,6 +24,7 @@ import {
   type ProviderDeltaEvent,
   type ProviderStreamOptions,
 } from "./types";
+import { errorMessage } from "../../shared/errors";
 
 interface OpenAIChunk {
   choices?: Array<{
@@ -324,7 +325,7 @@ export const openAICompatibleAdapter: ProtocolAdapter = {
       );
     } catch (error) {
       if (isLocal && !connection.requiresApiKey) {
-        const raw = error instanceof Error ? error.message : String(error);
+        const raw = errorMessage(error);
         const causeCode = (error as { cause?: { code?: string } } | undefined)?.cause?.code;
         if (causeCode === "ECONNREFUSED" || /ECONNREFUSED|fetch failed/iu.test(raw)) {
           let host = trimBaseUrl(connection.baseUrl);
@@ -512,7 +513,7 @@ export const openAICompatibleAdapter: ProtocolAdapter = {
       return { ok: false, latencyMs, message: await readHttpErrorText(res) };
     } catch (error) {
       const latencyMs = Date.now() - start;
-      const msg = error instanceof Error && error.name === "AbortError" ? "连接超时（> 5s）" : (error instanceof Error ? error.message : "无法连接");
+      const msg = error instanceof Error && error.name === "AbortError" ? "连接超时（> 5s）" : (errorMessage(error, "无法连接"));
       return { ok: false, latencyMs, message: msg };
     } finally {
       clearTimeout(timer);

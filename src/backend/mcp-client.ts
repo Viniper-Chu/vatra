@@ -5,6 +5,7 @@ import type { ToolSchemaDef } from "./providers/types";
 import { resolveXelatexBinary, runPythonJson } from "./python-runner";
 import { DEFAULT_SHUYANQIAO_ENDPOINT, probeShuyanqiaoHealth } from "./shuyanqiao-bridge";
 import { BUILTIN_VATRA_APP_BUILTIN_ID, SESSION_MCP_ALL_TOOL_DEFS } from "./session-mcp-defs";
+import { errorMessage } from "../shared/errors";
 
 export interface McpToolSchemaSummary {
   name: string;
@@ -406,7 +407,7 @@ async function runHttpJsonRpc(
     const parsed = JSON.parse(text) as JsonRpcResponse;
     return { ok: true, response: parsed };
   } catch (err) {
-    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    return { ok: false, error: errorMessage(err) };
   } finally {
     clearTimeout(timer);
     signal?.removeEventListener("abort", onAbort);
@@ -501,7 +502,7 @@ export async function probeMcpServer(
       return {
         ok: false,
         toolNames: [],
-        message: err instanceof Error ? err.message : "stdio MCP 探测失败。",
+        message: errorMessage(err, "stdio MCP 探测失败。"),
       };
     }
   }
@@ -581,7 +582,7 @@ export async function inspectExternalMcpSchema(
       return { output: `请直接查看内置工具定义（${server.name}）。`, isError: true };
     }
   } catch (err) {
-    return { output: err instanceof Error ? err.message : String(err), isError: true };
+    return { output: errorMessage(err), isError: true };
   }
 
   const targetName = toolName.trim();
@@ -626,7 +627,7 @@ export async function callExternalMcpTool(
       return await stdioSessionPool.callTool(server, toolName, toolArgs, signal);
     } catch (err) {
       return {
-        output: err instanceof Error ? err.message : "MCP stdio 调用失败。",
+        output: errorMessage(err, "MCP stdio 调用失败。"),
         isError: true,
       };
     }

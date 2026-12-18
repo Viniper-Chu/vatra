@@ -16,6 +16,7 @@ import {
   SearchGlassIcon,
   SlashCommandIcon,
 } from "./Icons";
+import { errorMessage } from "../../shared/errors";
 
 interface ExtensionsViewProps {
   skills: DiscoveredSkillItem[];
@@ -243,7 +244,7 @@ export const ExtensionsView: React.FC<ExtensionsViewProps> = ({
       setNewSkillBody("");
       setNotice(`已写入技能文件：${savedPath}`);
     } catch (err) {
-      setNotice(err instanceof Error ? err.message : String(err));
+      setNotice(errorMessage(err));
     } finally {
       setBusyKey(null);
     }
@@ -285,7 +286,7 @@ export const ExtensionsView: React.FC<ExtensionsViewProps> = ({
       setMcpDesc("");
       await onProbeMcp(saved.id);
     } catch (err) {
-      setNotice(err instanceof Error ? err.message : String(err));
+      setNotice(errorMessage(err));
     } finally {
       setBusyKey(null);
     }
@@ -305,7 +306,7 @@ export const ExtensionsView: React.FC<ExtensionsViewProps> = ({
       setRuleDirty(false);
       setNotice(`已保存项目规则文件：${filePath}`);
     } catch (err) {
-      setNotice(err instanceof Error ? err.message : String(err));
+      setNotice(errorMessage(err));
     } finally {
       setBusyKey(null);
     }
@@ -355,7 +356,7 @@ export const ExtensionsView: React.FC<ExtensionsViewProps> = ({
       setCmdBody("");
       setNotice("已保存自定义斜杠指令模板，可直接在输入框输入 / 调用。");
     } catch (err) {
-      setNotice(err instanceof Error ? err.message : String(err));
+      setNotice(errorMessage(err));
     } finally {
       setBusyKey(null);
     }
@@ -375,7 +376,7 @@ export const ExtensionsView: React.FC<ExtensionsViewProps> = ({
       });
       setNotice(`已添加 MCP 服务「${preset.name}」，可点击「测试探测」确认本机环境可用。`);
     } catch (err) {
-      setNotice(err instanceof Error ? err.message : String(err));
+      setNotice(errorMessage(err));
     } finally {
       setBusyKey(null);
     }
@@ -391,7 +392,7 @@ export const ExtensionsView: React.FC<ExtensionsViewProps> = ({
       setQbSearchedDirs(res.searchedDirs);
       setQbSearched(true);
     } catch (err) {
-      setNotice(err instanceof Error ? err.message : String(err));
+      setNotice(errorMessage(err));
     } finally {
       setBusyKey(null);
     }

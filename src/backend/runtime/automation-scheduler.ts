@@ -5,6 +5,7 @@ import { computeNextAutomationRun } from "../db/row-mappers";
 import type { SecretStore } from "../keychain";
 import { isLocalConnectionEndpoint } from "../net-policy";
 import type { ActiveRun } from "./runtime-helpers";
+import { errorMessage } from "../../shared/errors";
 
 export async function pickAutomationConnection(
 deps: { db: VatraDatabase; secrets: SecretStore; runningSessionIds: () => ReadonlySet<string> },
@@ -160,7 +161,7 @@ host: AutomationSchedulerHost,
     }
   } catch (err) {
     const completedAt = Date.now();
-    const errMsg = err instanceof Error ? err.message : String(err);
+    const errMsg = errorMessage(err);
     host.db.updateAutomationRun(runId, {
       status: "error",
       summary: errMsg,

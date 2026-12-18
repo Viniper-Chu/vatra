@@ -236,3 +236,18 @@ test("代码行数上限（TS/TSX <= 1250、CSS <= 1500）、Vatra 品牌归一�
 
   assert.deepEqual(legacyHits, [], `违反清零门禁:\n${legacyHits.join("\n")}`);
 });
+
+test("单一权威实现门禁：错误文案归一只经 shared/errors.errorMessage", () => {
+  const tsFiles = walkFiles(SRC_ROOT, new Set([".ts", ".tsx"]));
+  const canonical = "src/shared/errors.ts";
+  const hits: string[] = [];
+  for (const f of tsFiles) {
+    const rel = relative(ROOT, f).replace(/\\/gu, "/");
+    if (rel === canonical) continue;
+    const content = readFileSync(f, "utf8");
+    if (/instanceof\s+Error\s*\?\s*[A-Za-z_$][\w$]*\.message\b/u.test(content)) {
+      hits.push(`${rel} 手写 "x instanceof Error ? x.message : ..."，请改用 errorMessage()`);
+    }
+  }
+  assert.deepEqual(hits, [], `发现平行错误文案实现:\n${hits.join("\n")}`);
+});

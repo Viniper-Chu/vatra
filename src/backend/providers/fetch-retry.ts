@@ -1,3 +1,4 @@
+import { errorMessage } from "../../shared/errors";
 const RETRYABLE_HTTP_STATUS = new Set([408, 429, 500, 502, 503, 504]);
 const TRANSIENT_NETWORK_RE = /ECONNRESET|ETIMEDOUT|EAI_AGAIN|ENOTFOUND|UND_ERR_SOCKET|fetch failed|socket hang up/iu;
 
@@ -95,7 +96,7 @@ export async function fetchWithTransientRetry(
       if (error instanceof Error && error.name === "AbortError") {
         throw error;
       }
-      const msg = error instanceof Error ? error.message : String(error);
+      const msg = errorMessage(error);
       const causeCode = (error as { cause?: { code?: string } } | undefined)?.cause?.code ?? "";
       if (isLocal && hasConnRefused(error)) {
         throw error;

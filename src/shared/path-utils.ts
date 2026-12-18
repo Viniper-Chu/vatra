@@ -1,3 +1,4 @@
+import { errorMessage } from "./errors";
 export const IMAGE_FILE_EXTS = [".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".svg"] as const;
 
 export function baseFileName(filePath: string | null | undefined): string {
@@ -116,7 +117,7 @@ export function repairAndParseToolArgs(raw: unknown): {
       }
       return { ok: false, value: {}, repaired: false, error: "修复后参数仍非 JSON 对象" };
     } catch {
-      const msg = firstErr instanceof Error ? firstErr.message : String(firstErr);
+      const msg = errorMessage(firstErr);
       return { ok: false, value: {}, repaired: false, error: msg };
     }
   }

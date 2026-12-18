@@ -23,6 +23,7 @@ import {
   TerminalIcon,
 } from "../Icons";
 import { UnifiedDiffView } from "../chat/UnifiedDiffView";
+import { errorMessage } from "../../../shared/errors";
 
 type DiffScope = "git" | "checkpoints" | "sandbox";
 
@@ -183,7 +184,7 @@ export const WorkbenchDiffPane: React.FC<WorkbenchDiffPaneProps> = ({
       setGitNotice({ text: `已提交 ${res.commitHash.slice(0, 7)}: ${res.summary}` });
     } catch (err) {
       setGitNotice({
-        text: err instanceof Error ? err.message : String(err),
+        text: errorMessage(err),
         isError: true,
       });
     } finally {

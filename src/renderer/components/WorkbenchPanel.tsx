@@ -39,6 +39,7 @@ import { HoverScrollLabel } from "./HoverScrollLabel";
 import { WorkbenchCanvasPane } from "./workbench/WorkbenchCanvasPane";
 import { WorkbenchDiffPane, WorkbenchJobsPane } from "./workbench/WorkbenchDiffAndJobsPanes";
 import { WorkbenchProgressPane } from "./workbench/WorkbenchProgressPane";
+import { errorMessage } from "../../shared/errors";
 
 const TYPOGRAPHY_RULE_LABELS: Record<string, string> = {
   upright_log_operator: "直立对数算子",
@@ -823,7 +824,7 @@ export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
                                       });
                                     } catch (err) {
                                       setRepairNotice({
-                                        text: err instanceof Error ? err.message : "规整失败",
+                                        text: errorMessage(err, "规整失败"),
                                         isError: true,
                                       });
                                     } finally {
@@ -871,7 +872,7 @@ export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
                                       });
                                     } catch (err) {
                                       setRepairNotice({
-                                        text: err instanceof Error ? err.message : "写回失败",
+                                        text: errorMessage(err, "写回失败"),
                                         isError: true,
                                       });
                                     } finally {

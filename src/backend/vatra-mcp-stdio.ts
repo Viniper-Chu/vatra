@@ -4,6 +4,7 @@ import * as readline from "node:readline";
 import { defaultDataDir, VatraDatabase } from "./db";
 import { createMacKeychainStore } from "./keychain";
 import { handleSessionMcpJsonRpc, type SessionMcpHost } from "./session-mcp";
+import { errorMessage } from "../shared/errors";
 
 interface RuntimeEndpointRecord {
   port: number;
@@ -172,7 +173,7 @@ async function runStdioServer(): Promise<void> {
 
   rl.on("line", (line) => {
     chain = chain.then(() => processLine(line)).catch((err) => {
-      const message = err instanceof Error ? err.message : String(err);
+      const message = errorMessage(err);
       process.stdout.write(
         `${JSON.stringify({
           jsonrpc: "2.0",

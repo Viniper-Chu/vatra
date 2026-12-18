@@ -1,5 +1,6 @@
 import { isBlockedPrivateUrl } from "./net-policy";
 import type { ToolSchemaDef } from "./providers/types";
+import { errorMessage } from "../shared/errors";
 
 export const WEB_SEARCH_TOOL_DEF: ToolSchemaDef = {
   name: "web_search",
@@ -243,7 +244,7 @@ export async function executeWebFetch(
     };
   } catch (err) {
     return {
-      output: `抓取页面异常：${err instanceof Error ? err.message : String(err)}`,
+      output: `抓取页面异常：${errorMessage(err)}`,
       isError: true,
     };
   } finally {

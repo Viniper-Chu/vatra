@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import type { ProjectSummary } from "../../shared/protocol";
 import { CloseIcon, FolderIcon } from "./Icons";
+import { errorMessage } from "../../shared/errors";
 
 interface ProjectSettingsModalProps {
   project: ProjectSummary | null;
@@ -50,7 +51,7 @@ export const ProjectSettingsModal: React.FC<ProjectSettingsModalProps> = ({
       });
       onClose();
     } catch (err) {
-      setErrorText(err instanceof Error ? err.message : String(err));
+      setErrorText(errorMessage(err));
     } finally {
       setSaving(false);
     }

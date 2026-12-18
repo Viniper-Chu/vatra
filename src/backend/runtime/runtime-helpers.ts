@@ -21,6 +21,7 @@ import { isLoopbackUrl } from "../net-policy";
 import type { ToolSchemaDef } from "../providers/types";
 import type { SelfSessionOverride } from "../session-mcp";
 import type { ToolRuntimeHost } from "../tools/tool-runtime-host";
+import { errorMessage } from "../../shared/errors";
 
 export interface ApprovalDecisionPayload {
   decision: ApprovalDecision | "timeout";
@@ -73,7 +74,7 @@ export function formatConnectionError(
   error: unknown,
   connection: NonNullable<ReturnType<VatraDatabase["getConnection"]>>,
 ): string {
-  const raw = error instanceof Error ? error.message : String(error);
+  const raw = errorMessage(error);
   const causeCode = (error as { cause?: { code?: string } } | undefined)?.cause?.code;
   const isLocal = connection.isLocal || (!connection.requiresApiKey && isLoopbackUrl(connection.baseUrl));
   if (

@@ -13,6 +13,7 @@ import { buildUnifiedDiff } from "../shared/unified-diff";
 import type { ToolSchemaDef } from "./providers/types";
 import { applySmartTextEdit, executeShellCommandInWorkspace } from "./workspace-edit-exec";
 import { withWorkspaceWriteLock } from "./workspace-lock";
+import { errorMessage } from "../shared/errors";
 
 const IGNORED_DIRS = new Set([".git", "node_modules", "dist", ".next", "__pycache__", ".venv"]);
 
@@ -860,7 +861,7 @@ export async function executeWorkspaceTool(args: {
     return { output: `未知工具：${String(name)}`, isError: true };
   } catch (err) {
     return {
-      output: err instanceof Error ? err.message : String(err),
+      output: errorMessage(err),
       isError: true,
     };
   }

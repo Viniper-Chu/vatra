@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { existsSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import { errorMessage } from "../shared/errors";
 
 let cachedPythonBin: string | null = null;
 let cachedXelatexBin: string | null | undefined;
@@ -234,7 +235,7 @@ export async function runPythonJson<TRes = Record<string, unknown>>(
       child.stdin?.write(JSON.stringify(payload));
       child.stdin?.end();
     } catch (err) {
-      finish({ ok: false, error: err instanceof Error ? err.message : String(err) });
+      finish({ ok: false, error: errorMessage(err) });
     }
   });
 }

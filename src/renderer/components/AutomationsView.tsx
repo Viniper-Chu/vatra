@@ -7,6 +7,7 @@ import type {
   ProjectSummary,
 } from "../../shared/protocol";
 import { AsymmetricInfinityMark, AutomationClockIcon, FolderIcon, PlusIcon } from "./Icons";
+import { errorMessage } from "../../shared/errors";
 
 interface AutomationsViewProps {
   automations: AutomationItem[];
@@ -112,7 +113,7 @@ export const AutomationsView: React.FC<AutomationsViewProps> = ({
       setCreating(false);
       setEditingId(null);
     } catch (err) {
-      setErrorText(err instanceof Error ? err.message : String(err));
+      setErrorText(errorMessage(err));
     } finally {
       setSaving(false);
     }
@@ -125,7 +126,7 @@ export const AutomationsView: React.FC<AutomationsViewProps> = ({
       await onRunNow(id);
       setSubTab("inbox");
     } catch (err) {
-      setErrorText(err instanceof Error ? err.message : String(err));
+      setErrorText(errorMessage(err));
     } finally {
       setRunningId(null);
     }

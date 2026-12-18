@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { VoiceTranscribeResult } from "../../../shared/protocol";
 import { startWavRecording, type WavRecorderSession } from "../../lib/wav-recorder";
+import { errorMessage } from "../../../shared/errors";
 
 export function useVoiceInput(opts: {
   draftText: string;
@@ -52,7 +53,7 @@ export function useVoiceInput(opts: {
         setVoiceElapsedSec((sec) => sec + 1);
       }, 1000);
     } catch (err) {
-      setVoiceError(err instanceof Error ? err.message : String(err));
+      setVoiceError(errorMessage(err));
     }
   };
 
@@ -76,7 +77,7 @@ export function useVoiceInput(opts: {
       }
     } catch (err) {
       recorderRef.current = null;
-      setVoiceError(err instanceof Error ? err.message : String(err));
+      setVoiceError(errorMessage(err));
     } finally {
       setVoiceBusy(false);
     }

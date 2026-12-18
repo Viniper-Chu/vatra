@@ -31,6 +31,7 @@ import {
 } from "./runtime/multi-agent-board";
 import { estimateTokens } from "./runtime/token-estimator";
 import { isMutatingToolCall } from "./tools/tool-policy";
+import { errorMessage } from "../shared/errors";
 
 const CHILD_TOOLS = new Set<AgentToolName>([
   "list_files", "search_text", "read_file", "write_file", "edit_file", "run_command",
@@ -485,9 +486,7 @@ export async function executeDelegateSubagents(
       if (current?.status === "running") current.status = "error";
       spec.record.outputSummary = aborted
         ? "子智能体运行已中断。"
-        : error instanceof Error
-          ? error.message
-          : String(error);
+        : errorMessage(error);
       spec.record.completedAt = Date.now();
       emitRecord(spec.record);
     }

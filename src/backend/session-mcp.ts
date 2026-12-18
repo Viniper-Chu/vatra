@@ -18,6 +18,7 @@ import {
   SESSION_MCP_ALL_TOOL_DEFS,
   normalizeSessionMcpToolName,
 } from "./session-mcp-defs";
+import { errorMessage } from "../shared/errors";
 
 export interface SelfSessionOverride {
   connection: ConnectionConfig;
@@ -916,7 +917,7 @@ export async function executeSessionMcpToolCall(
   } catch (err) {
     return {
       isError: true,
-      output: err instanceof Error ? err.message : String(err),
+      output: errorMessage(err),
     };
   }
 }

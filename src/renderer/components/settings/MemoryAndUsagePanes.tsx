@@ -9,6 +9,7 @@ import type {
   UsageRangeKey,
 } from "../../../shared/protocol";
 import { ArrowRightMiniIcon, CloseIcon, DownloadExportIcon, PlusIcon, RefreshIcon } from "../Icons";
+import { errorMessage } from "../../../shared/errors";
 
 export interface MemorySettingsCallbacks {
   onListMemories: (params: { workspaceDir?: string | null; projectId?: string | null }) => Promise<{
@@ -296,7 +297,7 @@ export const MemorySettingsPane: React.FC<MemorySettingsPaneProps> = ({
                   setMemSlug(res.entry.slug);
                   setMemNotice(`已写入 ${res.entry.slug}.md 并更新 MEMORY.md`);
                 } catch (err) {
-                  setMemNotice(err instanceof Error ? err.message : "保存失败");
+                  setMemNotice(errorMessage(err, "保存失败"));
                 } finally {
                   setMemSaving(false);
                 }

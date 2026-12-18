@@ -9,6 +9,7 @@ import type {
   MemoryTurnTrace,
 } from "../shared/protocol";
 import type { ToolSchemaDef } from "./providers/types";
+import { errorMessage } from "../shared/errors";
 
 const MEMORY_INDEX_MAX_LINES = 200;
 
@@ -620,7 +621,7 @@ export function executeMemoryManageTool(params: {
     return { output: `不支持的 memory_manage 操作：${action}`, isError: true };
   } catch (err) {
     return {
-      output: err instanceof Error ? err.message : String(err),
+      output: errorMessage(err),
       isError: true,
     };
   }

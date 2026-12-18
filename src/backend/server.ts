@@ -8,6 +8,7 @@ import { createMacKeychainStore, type SecretStore } from "./keychain";
 import { dispatchRpc } from "./rpc-router";
 import { RunManager } from "./run-manager";
 import { handleSessionMcpJsonRpc } from "./session-mcp";
+import { errorMessage } from "../shared/errors";
 
 export interface BackendServerOptions {
   dataDir?: string;
@@ -93,7 +94,7 @@ export async function startVatraBackend(options: BackendServerOptions = {}): Pro
         res.writeHead(200, { "Content-Type": "application/json" });
         res.end(JSON.stringify({ ok: true, result }));
       } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
+        const message = errorMessage(error);
         res.writeHead(400, { "Content-Type": "application/json" });
         res.end(JSON.stringify({ ok: false, error: message }));
       }
@@ -126,7 +127,7 @@ export async function startVatraBackend(options: BackendServerOptions = {}): Pro
           res.end(JSON.stringify(mcpRes.body));
         }
       } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
+        const message = errorMessage(error);
         res.writeHead(400, { "Content-Type": "application/json" });
         res.end(
           JSON.stringify({

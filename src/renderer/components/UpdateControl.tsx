@@ -12,6 +12,7 @@ import {
   StepDoneCircleIcon,
   VatraMark,
 } from "./Icons";
+import { errorMessage } from "../../shared/errors";
 
 export const CodexUpdatePill: React.FC<{
   updateInfo: AppUpdateCheckResult | null;
@@ -84,7 +85,7 @@ export const UpdateModalAndAnimation: React.FC<{
       if (!res.ok) setErrorText(res.message);
     } catch (err) {
       setPhase("error");
-      setErrorText(err instanceof Error ? err.message : String(err));
+      setErrorText(errorMessage(err));
     }
   };
 

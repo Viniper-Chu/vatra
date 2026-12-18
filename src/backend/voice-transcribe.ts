@@ -4,6 +4,7 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { resolvePythonBinary } from "./python-runner";
+import { errorMessage } from "../shared/errors";
 
 const execFileAsync = promisify(execFile);
 
@@ -142,7 +143,7 @@ export async function transcribeOfflineWavBase64(wavBase64: string): Promise<{
       ok: false,
       transcript: "",
       engine: "local-whisper-base",
-      error: err instanceof Error ? err.message : String(err),
+      error: errorMessage(err),
     };
   } finally {
     rmSync(workDir, { recursive: true, force: true });

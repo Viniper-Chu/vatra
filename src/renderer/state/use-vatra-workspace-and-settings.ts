@@ -18,6 +18,7 @@ import type {
 } from "../../shared/protocol";
 import { callRpc, pickProjectDirectory, setDesktopTheme } from "../lib/desktop-api";
 import { resolveDomTheme, upsertCheckpoint } from "./session-stream-reducer";
+import { errorMessage } from "../../shared/errors";
 
 export interface UseVatraWorkspaceAndSettingsParams {
   ready: boolean;
@@ -388,7 +389,7 @@ export function useVatraWorkspaceAndSettings({
       setActiveSession((prev) => (prev ? { ...prev, summary: res.summary } : null));
       setSandboxInfo(res.sandbox);
     } catch (err) {
-      setSandboxError(err instanceof Error ? err.message : String(err));
+      setSandboxError(errorMessage(err));
     } finally {
       setSandboxBusy(false);
     }
@@ -418,7 +419,7 @@ export function useVatraWorkspaceAndSettings({
       setSandboxInfo(null);
       setWorkspaceMenuOpen(false);
     } catch (err) {
-      setSandboxError(err instanceof Error ? err.message : String(err));
+      setSandboxError(errorMessage(err));
     } finally {
       setSandboxBusy(false);
     }
@@ -438,7 +439,7 @@ export function useVatraWorkspaceAndSettings({
         const info = await callRpc("sandbox.inspect", { sessionId: summary.id });
         setSandboxInfo(info);
       } catch (err) {
-        setSandboxError(err instanceof Error ? err.message : String(err));
+        setSandboxError(errorMessage(err));
       }
     }
   };

@@ -1,3 +1,4 @@
+import { errorMessage } from "../../shared/errors";
 // 零 eval 确定性初等数学表达式解析器与导数 / 求根工具
 
 type Token =
@@ -136,7 +137,7 @@ export function compileMathExpression(raw: string): {
   try {
     tokens = tokenize(source);
   } catch (err) {
-    return { fn: null, error: err instanceof Error ? err.message : String(err) };
+    return { fn: null, error: errorMessage(err) };
   }
   if (tokens.length === 0) return { fn: null, error: "表达式为空" };
 
@@ -261,7 +262,7 @@ export function compileMathExpression(raw: string): {
     }
     return { fn, error: null };
   } catch (err) {
-    return { fn: null, error: err instanceof Error ? err.message : String(err) };
+    return { fn: null, error: errorMessage(err) };
   }
 }
 

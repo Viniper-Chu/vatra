@@ -57,6 +57,7 @@ import {
   SunLightIcon,
   VatraMark,
 } from "./Icons";
+import { errorMessage } from "../../shared/errors";
 
 interface SettingsModalProps {
   open: boolean;
@@ -363,7 +364,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       setComboNotice("已保存并同步对应会话");
       setComboConfirmDelete(false);
     } catch (err) {
-      setComboError(err instanceof Error ? err.message : "保存失败");
+      setComboError(errorMessage(err, "保存失败"));
     } finally {
       setComboSaving(false);
     }
@@ -493,7 +494,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                               const dataUrl = await resizeImageFileToAvatarDataUrl(file);
                               await onUpdateSettings({ userAvatarDataUrl: dataUrl });
                             } catch (err) {
-                              setAvatarError(err instanceof Error ? err.message : "上传头像失败");
+                              setAvatarError(errorMessage(err, "上传头像失败"));
                             } finally {
                               setAvatarBusy(false);
                             }

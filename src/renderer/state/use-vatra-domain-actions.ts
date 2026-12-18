@@ -34,6 +34,7 @@ import type {
 } from "../../shared/protocol";
 import { callRpc } from "../lib/desktop-api";
 import { upsertArtifact, upsertCheckpoint, upsertSessionSummary } from "./session-stream-reducer";
+import { errorMessage } from "../../shared/errors";
 
 export interface CompactFeedbackState {
   busy: boolean;
@@ -344,7 +345,7 @@ export function useVatraDomainActions({
       );
     } catch (err) {
       showCompactNotice(
-        { busy: false, text: err instanceof Error ? err.message : "上下文压缩失败", isError: true },
+        { busy: false, text: errorMessage(err, "上下文压缩失败"), isError: true },
         5200,
       );
     }

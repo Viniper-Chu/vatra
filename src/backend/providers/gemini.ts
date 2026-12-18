@@ -22,6 +22,7 @@ import {
   type ProviderDeltaEvent,
   type ProviderStreamOptions,
 } from "./types";
+import { errorMessage } from "../../shared/errors";
 
 type GeminiPart = (
   | { text: string }
@@ -334,7 +335,7 @@ export const geminiAdapter: ProtocolAdapter = {
       return { ok: false, latencyMs, message: await readHttpErrorText(res) };
     } catch (error) {
       const latencyMs = Date.now() - start;
-      return { ok: false, latencyMs, message: error instanceof Error ? error.message : "无法连接" };
+      return { ok: false, latencyMs, message: errorMessage(error, "无法连接") };
     } finally {
       clearTimeout(timer);
     }

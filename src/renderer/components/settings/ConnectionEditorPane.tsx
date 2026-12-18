@@ -17,6 +17,7 @@ import type {
   ConnectionTestResult,
 } from "../../../shared/protocol";
 import { PlusIcon } from "../Icons";
+import { errorMessage } from "../../../shared/errors";
 
 export interface ConnectionEditorPaneProps {
   open: boolean;
@@ -156,7 +157,7 @@ export const ConnectionEditorPane: React.FC<ConnectionEditorPaneProps> = ({
       }
       setTestResult({ ok: true, latencyMs: 0, message: "连接配置已保存" });
     } catch (err) {
-      setErrorText(err instanceof Error ? err.message : String(err));
+      setErrorText(errorMessage(err));
     } finally {
       setSaving(false);
     }
@@ -171,7 +172,7 @@ export const ConnectionEditorPane: React.FC<ConnectionEditorPaneProps> = ({
       loadFromConnection(saved);
       setTestResult({ ok: true, latencyMs: 0, message: "已从 macOS 钥匙串清除密钥" });
     } catch (err) {
-      setErrorText(err instanceof Error ? err.message : String(err));
+      setErrorText(errorMessage(err));
     } finally {
       setSaving(false);
     }
@@ -191,7 +192,7 @@ export const ConnectionEditorPane: React.FC<ConnectionEditorPaneProps> = ({
       const res = await onTestConnection({ id: existing?.id, draft });
       setTestResult(res.ok && draft.apiKey ? { ...res, message: res.message + "。请点击保存以使用新密钥。" } : res);
     } catch (err) {
-      setTestResult({ ok: false, latencyMs: 0, message: err instanceof Error ? err.message : String(err) });
+      setTestResult({ ok: false, latencyMs: 0, message: errorMessage(err) });
     } finally {
       setTesting(false);
     }
@@ -206,7 +207,7 @@ export const ConnectionEditorPane: React.FC<ConnectionEditorPaneProps> = ({
       if (next) loadFromConnection(next);
       else startNewWithPreset("deepseek");
     } catch (err) {
-      setErrorText(err instanceof Error ? err.message : String(err));
+      setErrorText(errorMessage(err));
     }
   };
 
