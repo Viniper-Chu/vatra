@@ -6,6 +6,9 @@ import type { ToolSchemaDef } from "./providers/types";
 import { applySmartTextEdit } from "./workspace-edit-exec";
 import { withWorkspaceWriteLock } from "./workspace-lock";
 import { grepWorkspace, resolveWorkspaceTarget } from "./workspace-tools";
+import { clampIntArg, type IntArgSpec } from "./tools/int-arg";
+
+const BATCH_SEARCH_RESULTS_ARG = { def: 20, min: 1, max: 50 } satisfies IntArgSpec;
 
 function buildSchema(allowWrite: boolean): ToolSchemaDef {
   return {
@@ -152,7 +155,7 @@ function runSingleTextQuery(
 ): string[] {
   const pattern = String(q.pattern ?? "");
   if (!pattern) return ["(跳过空检索词)"];
-  const maxResults = Math.min(50, Math.max(1, Number(q.maxResults ?? 20) || 20));
+  const maxResults = clampIntArg(q.maxResults, BATCH_SEARCH_RESULTS_ARG);
   const target = resolveWorkspaceTarget(workspaceRoot, String(q.path ?? "."));
   if (!existsSync(target.absPath)) {
     return [`路径不存在：${target.displayPath}`];

@@ -1,6 +1,10 @@
 import { isBlockedPrivateUrl } from "./net-policy";
 import type { ToolSchemaDef } from "./providers/types";
 import { errorMessage } from "../shared/errors";
+import { clampIntArg, type IntArgSpec } from "./tools/int-arg";
+
+const SEARCH_RESULTS_ARG = { def: 6, min: 1, max: 12 } satisfies IntArgSpec;
+const FETCH_CHARS_ARG = { def: 18000, min: 1000, max: 48000 } satisfies IntArgSpec;
 
 export const WEB_SEARCH_TOOL_DEF: ToolSchemaDef = {
   name: "web_search",
@@ -10,7 +14,7 @@ export const WEB_SEARCH_TOOL_DEF: ToolSchemaDef = {
     type: "object",
     properties: {
       query: { type: "string", description: "检索关键词" },
-      maxResults: { type: "integer", description: "返回条数上限（默认 6，最多 12）" },
+      maxResults: { type: "integer", description: `返回条数上限（默认 ${SEARCH_RESULTS_ARG.def}，最多 ${SEARCH_RESULTS_ARG.max}）` },
     },
     required: ["query"],
   },
@@ -23,7 +27,7 @@ export const WEB_FETCH_TOOL_DEF: ToolSchemaDef = {
     type: "object",
     properties: {
       url: { type: "string", description: "完整 http:// 或 https:// 地址" },
-      maxChars: { type: "integer", description: "返回最大字符数（默认 18000，上限 48000）" },
+      maxChars: { type: "integer", description: `返回最大字符数（默认 ${FETCH_CHARS_ARG.def}，上限 ${FETCH_CHARS_ARG.max}）` },
     },
     required: ["url"],
   },
@@ -129,7 +133,7 @@ export async function executeWebSearch(
 ): Promise<{ output: string; isError?: boolean }> {
   const query = String(args.query ?? "").trim().replace(/\s+/gu, " ");
   if (!query) return { output: "搜索关键词 query 不能为空。", isError: true };
-  const limit = Math.min(12, Math.max(1, Math.floor(Number(args.maxResults) || 6)));
+  const limit = clampIntArg(args.maxResults, SEARCH_RESULTS_ARG);
   const reasons: string[] = [];
   const deadline = AbortSignal.timeout(16000);
   const attempts = [
@@ -189,7 +193,7 @@ export async function executeWebFetch(
     return { output: "仅允许抓取公网 http:// 或 https:// 页面。", isError: true };
   }
 
-  const maxChars = Math.min(48000, Math.max(1000, Number(args.maxChars ?? 18000) || 18000));
+  const maxChars = clampIntArg(args.maxChars, FETCH_CHARS_ARG);
   const timerCtrl = new AbortController();
   if (signal.aborted) timerCtrl.abort();
   const onAbort = () => timerCtrl.abort();

@@ -406,6 +406,16 @@ test("单一权威来源门禁：Token 估算与上下文预算常量只在 shar
   assert.deepEqual(hits, [], `请改用 shared/token-estimator 的估算函数与预算常量:\n${hits.join("\n")}`);
 });
 
+test("单一权威实现门禁：工具整数参数夹取一律经 tools/int-arg.clampIntArg", () => {
+  const hits: string[] = [];
+  for (const f of walkFiles(join(SRC_ROOT, "backend"), new Set([".ts"]))) {
+    const rel = relative(ROOT, f).replace(/\\/gu, "/");
+    if (rel.startsWith("src/backend/db/")) continue;
+    if (/Math\.min\([^;]*Math\.max\([^;]*Number\([^;]*\?\?/u.test(readFileSync(f, "utf8"))) hits.push(rel);
+  }
+  assert.deepEqual(hits, [], `请用 IntArgSpec + clampIntArg，让 schema 描述与夹取共用一份规格:\n${hits.join("\n")}`);
+});
+
 test("最小公开接口门禁：导出符号必须被其它模块或测试引用（协议契约除外）", () => {
   const srcFiles = walkFiles(SRC_ROOT, new Set([".ts", ".tsx"]));
   const testFiles = walkFiles(resolve(ROOT, "tests"), new Set([".ts"]));

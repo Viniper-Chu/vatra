@@ -16,12 +16,16 @@ import type { VatraDatabase } from "./db";
 import type { SecretStore } from "./keychain";
 import { mergeLocalPolicyIntoConnection, resolveLocalPolicy, type ResolvedLocalPolicy } from "./local-qwen-probe";
 import {
+  LIST_SESSIONS_LIMIT_ARG,
+  READ_MESSAGES_LIMIT_ARG,
+  SESSION_WAIT_TIMEOUT_ARG,
   MAX_CROSS_SESSION_DEPTH,
   SESSION_MCP_ALL_TOOL_DEFS,
   normalizeSessionMcpToolName,
 } from "./session-mcp-defs";
 import { errorMessage } from "../shared/errors";
 import { comboDualSelection } from "../shared/model-combo";
+import { clampIntArg } from "./tools/int-arg";
 
 export interface SelfSessionOverride {
   connection: ConnectionConfig;
@@ -645,7 +649,7 @@ export async function executeSessionMcpToolCall(
     if (tool === "list_sessions") {
       const q = typeof args.query === "string" ? args.query.trim().toLowerCase() : "";
       const projectId = typeof args.projectId === "string" ? args.projectId.trim() : "";
-      const limit = Math.min(80, Math.max(1, Number(args.limit ?? 25) || 25));
+      const limit = clampIntArg(args.limit, LIST_SESSIONS_LIMIT_ARG);
       const all = host.db.listSessions(runningIds);
       const filtered = all
         .filter((s) => (!projectId || s.projectId === projectId))
@@ -691,7 +695,7 @@ export async function executeSessionMcpToolCall(
       if (!detail) {
         return { isError: true, output: `找不到指定会话：${sid}` };
       }
-      const limit = Math.min(80, Math.max(1, Number(args.limit ?? 20) || 20));
+      const limit = clampIntArg(args.limit, READ_MESSAGES_LIMIT_ARG);
       const recentMessages = detail.messages.slice(-limit).map((m) => ({
         id: m.id,
         role: m.role,
@@ -822,7 +826,7 @@ export async function executeSessionMcpToolCall(
         .join("\n\n");
 
       if (combinedInitial) {
-        const timeoutMs = Math.min(600_000, Math.max(1000, Number(args.timeoutMs ?? 180_000) || 180_000));
+        const timeoutMs = clampIntArg(args.timeoutMs, SESSION_WAIT_TIMEOUT_ARG);
         const wait = args.wait !== false;
         const dispatchRes = await dispatchAndOptionallyWait(host, {
           targetSessionId: created.id,
@@ -881,7 +885,7 @@ export async function executeSessionMcpToolCall(
         });
       }
 
-      const timeoutMs = Math.min(600_000, Math.max(1000, Number(args.timeoutMs ?? 180_000) || 180_000));
+      const timeoutMs = clampIntArg(args.timeoutMs, SESSION_WAIT_TIMEOUT_ARG);
       const wait = args.wait !== false;
       return await dispatchAndOptionallyWait(host, {
         targetSessionId: targetId,

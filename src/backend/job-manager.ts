@@ -5,6 +5,9 @@ import type { BackgroundJobItem } from "../shared/protocol";
 import { hydrateMacGuiPath } from "./macos-env";
 import type { ToolSchemaDef } from "./providers/types";
 import { isHardBlockedDestructiveCommand, resolveWorkspaceTarget } from "./workspace-tools";
+import { clampIntArg, type IntArgSpec } from "./tools/int-arg";
+
+const JOB_TAIL_CHARS_ARG = { def: 4000, min: 200, max: 32000 } satisfies IntArgSpec;
 
 const MAX_ACTIVE_JOBS = 8;
 const MAX_OUTPUT_CHARS = 64 * 1024;
@@ -41,7 +44,7 @@ export const JOB_OUTPUT_TOOL_DEF: ToolSchemaDef = {
     type: "object",
     properties: {
       jobId: { type: "string", description: "由 job_start 返回的后台任务 ID" },
-      tailChars: { type: "integer", description: "可选返回末尾字符数（默认 4000，上限 32000）" },
+      tailChars: { type: "integer", description: `可选返回末尾字符数（默认 ${JOB_TAIL_CHARS_ARG.def}，上限 ${JOB_TAIL_CHARS_ARG.max}）` },
     },
     required: ["jobId"],
   },
@@ -229,12 +232,12 @@ export class BackgroundJobManager {
     };
   }
 
-  getJobOutput(jobId: string, tailChars = 4000): { ok: boolean; job?: BackgroundJobItem; output: string } {
+  getJobOutput(jobId: string, tailChars?: number): { ok: boolean; job?: BackgroundJobItem; output: string } {
     const entry = this.jobs.get(jobId.trim());
     if (!entry) {
       return { ok: false, output: `未找到后台进程 ID：${jobId}` };
     }
-    const clamped = Math.max(200, Math.min(32000, Number(tailChars) || 4000));
+    const clamped = clampIntArg(tailChars, JOB_TAIL_CHARS_ARG);
     const tail = entry.item.outputTail.slice(-clamped);
     return {
       ok: true,

@@ -1,5 +1,10 @@
 import { REASONING_EFFORTS } from "../shared/model-presets";
 import type { ToolSchemaDef } from "./providers/types";
+import type { IntArgSpec } from "./tools/int-arg";
+
+export const LIST_SESSIONS_LIMIT_ARG = { def: 25, min: 1, max: 80 } satisfies IntArgSpec;
+export const READ_MESSAGES_LIMIT_ARG = { def: 20, min: 1, max: 80 } satisfies IntArgSpec;
+export const SESSION_WAIT_TIMEOUT_ARG = { def: 180_000, min: 1000, max: 600_000 } satisfies IntArgSpec;
 
 export const BUILTIN_VATRA_APP_MCP_ID = "builtin-vatra-app";
 export const BUILTIN_VATRA_APP_BUILTIN_ID = "vatra-app-tools";
@@ -45,7 +50,7 @@ const LIST_SESSIONS_TOOL_DEF: ToolSchemaDef = {
       query: { type: "string", description: "按会话标题或 ID 模糊过滤（可选）" },
       projectId: { type: "string", description: "仅筛选指定项目 ID 下的会话（可选）" },
       includeModels: { type: "boolean", description: "是否附带可用模型连接与双模组合清单（默认 true）" },
-      limit: { type: "integer", description: "最多返回会话条数（默认 25，上限 80）" },
+      limit: { type: "integer", description: `最多返回会话条数（默认 ${LIST_SESSIONS_LIMIT_ARG.def}，上限 ${LIST_SESSIONS_LIMIT_ARG.max}）` },
     },
   },
 };
@@ -58,7 +63,7 @@ const READ_SESSION_TOOL_DEF: ToolSchemaDef = {
     type: "object",
     properties: {
       sessionId: { type: "string", description: "目标会话 ID（支持传 'self' 表示当前会话）" },
-      limit: { type: "integer", description: "返回最近消息条数（默认 20，上限 80）" },
+      limit: { type: "integer", description: `返回最近消息条数（默认 ${READ_MESSAGES_LIMIT_ARG.def}，上限 ${READ_MESSAGES_LIMIT_ARG.max}）` },
     },
     required: ["sessionId"],
   },
@@ -109,7 +114,7 @@ const CREATE_SESSION_TOOL_DEF: ToolSchemaDef = {
       handoffSummary: { type: "string", description: "可选：附带的任务交接上下文摘要" },
       initialMessage: { type: "string", description: "可选：创建后立即发送给该会话的首条消息" },
       wait: { type: "boolean", description: "当提供 initialMessage 时，是否等待其完成并返回回复（默认 true；false 则后台流式运行）" },
-      timeoutMs: { type: "integer", description: "等待超时毫秒数（默认 180000，最大 600000）" },
+      timeoutMs: { type: "integer", description: `等待超时毫秒数（默认 ${SESSION_WAIT_TIMEOUT_ARG.def}，最大 ${SESSION_WAIT_TIMEOUT_ARG.max}）` },
     },
   },
 };
@@ -133,7 +138,7 @@ const SEND_SESSION_MESSAGE_TOOL_DEF: ToolSchemaDef = {
         description: "当目标会话正在生成时的处理策略：wait 等待空闲后发送（默认）、queue 加入排队、steer 中断并引导、error 直接返回忙态",
       },
       wait: { type: "boolean", description: "是否等待本次运行完成并返回对方回复（默认 true）" },
-      timeoutMs: { type: "integer", description: "等待超时毫秒数（默认 180000，最大 600000）" },
+      timeoutMs: { type: "integer", description: `等待超时毫秒数（默认 ${SESSION_WAIT_TIMEOUT_ARG.def}，最大 ${SESSION_WAIT_TIMEOUT_ARG.max}）` },
     },
     required: ["sessionId", "message"],
   },

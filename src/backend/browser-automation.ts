@@ -5,6 +5,9 @@ import { join } from "node:path";
 import { isBlockedPrivateUrl } from "./net-policy";
 import type { ToolSchemaDef } from "./providers/types";
 import { resolveWorkspaceTarget } from "./workspace-tools";
+import { clampIntArg, type IntArgSpec } from "./tools/int-arg";
+
+const BROWSER_WAIT_ARG = { def: 300, min: 0, max: 10000 } satisfies IntArgSpec;
 
 export const BROWSER_AUTOMATE_TOOL_DEF: ToolSchemaDef = {
   name: "browser_automate",
@@ -29,7 +32,7 @@ export const BROWSER_AUTOMATE_TOOL_DEF: ToolSchemaDef = {
       expression: { type: "string", description: "evaluate 用：在页面上下文执行并返回的 JS 表达式" },
       fullPage: { type: "boolean", description: "screenshot 用：是否截取整页" },
       outputPath: { type: "string", description: "screenshot 用：可选截图 PNG 保存路径" },
-      waitMs: { type: "integer", description: "动作后额外等待毫秒数（0-10000）" },
+      waitMs: { type: "integer", description: `动作后额外等待毫秒数（${BROWSER_WAIT_ARG.min}-${BROWSER_WAIT_ARG.max}）` },
     },
     required: ["action"],
   },
@@ -431,7 +434,7 @@ export async function executeBrowserAutomateTool(opts: {
   const st = await launchSessionBrowser(sessionId, signal);
   const runTask = st.tailLock.then(async () => {
     refreshIdleTimer(st);
-    const waitMs = Math.min(10000, Math.max(0, Number(args.waitMs ?? 300) || 300));
+    const waitMs = clampIntArg(args.waitMs, BROWSER_WAIT_ARG);
 
     if (action === "navigate") {
       const rawUrl = String(args.url ?? "").trim();

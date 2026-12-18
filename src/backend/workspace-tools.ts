@@ -14,6 +14,11 @@ import type { ToolSchemaDef } from "./providers/types";
 import { applySmartTextEdit, executeShellCommandInWorkspace } from "./workspace-edit-exec";
 import { withWorkspaceWriteLock } from "./workspace-lock";
 import { errorMessage } from "../shared/errors";
+import { clampIntArg, type IntArgSpec } from "./tools/int-arg";
+
+const LIST_DEPTH_ARG = { def: 3, min: 1, max: 6 } satisfies IntArgSpec;
+const SEARCH_RESULTS_ARG = { def: 40, min: 1, max: 80 } satisfies IntArgSpec;
+const COMMAND_TIMEOUT_ARG = { def: 60000, min: 1000, max: 180000 } satisfies IntArgSpec;
 
 /** 递归扫描工作区（列目录、全文检索、代码智能、题库）时统一跳过的依赖与构建目录。 */
 export const WORKSPACE_SCAN_IGNORED_DIRS: ReadonlySet<string> = new Set([
@@ -102,7 +107,7 @@ export const WORKSPACE_TOOL_DEFS: ToolSchemaDef[] = [
       type: "object",
       properties: {
         path: { type: "string", description: "相对工作目录的子路径，或本机绝对/~/路径，留空表示当前工作目录" },
-        maxDepth: { type: "integer", description: "最大遍历深度，默认 3，最大 6" },
+        maxDepth: { type: "integer", description: `最大遍历深度，默认 ${LIST_DEPTH_ARG.def}，最大 ${LIST_DEPTH_ARG.max}` },
       },
     },
   },
@@ -114,7 +119,7 @@ export const WORKSPACE_TOOL_DEFS: ToolSchemaDef[] = [
       properties: {
         pattern: { type: "string", description: "要搜索的关键词或正则" },
         path: { type: "string", description: "限定搜索的子目录或文件路径（可选）" },
-        maxResults: { type: "integer", description: "最大匹配条数，默认 40" },
+        maxResults: { type: "integer", description: `最大匹配条数，默认 ${SEARCH_RESULTS_ARG.def}` },
       },
       required: ["pattern"],
     },
@@ -165,7 +170,7 @@ export const WORKSPACE_TOOL_DEFS: ToolSchemaDef[] = [
       type: "object",
       properties: {
         command: { type: "string", description: "要执行的 zsh 命令" },
-        timeoutMs: { type: "integer", description: "超时毫秒数（默认 60000，上限 180000）" },
+        timeoutMs: { type: "integer", description: `超时毫秒数（默认 ${COMMAND_TIMEOUT_ARG.def}，上限 ${COMMAND_TIMEOUT_ARG.max}）` },
         sandbox: { type: "boolean", description: "是否在 macOS 沙盒中限制写入仅限当前工作区及临时目录（默认 false）" },
       },
       required: ["command"],
@@ -693,7 +698,7 @@ export async function executeWorkspaceTool(args: {
   try {
     if (name === "list_files") {
       const rawPath = String(parsedArgs.path ?? ".");
-      const maxDepth = Math.min(6, Math.max(1, Number(parsedArgs.maxDepth ?? 3) || 3));
+      const maxDepth = clampIntArg(parsedArgs.maxDepth, LIST_DEPTH_ARG);
       const target = resolveWorkspaceTarget(workspaceRoot, rawPath);
       const displayRoot = target.insideWorkspace ? (target.relativePath === "." ? "根目录" : target.relativePath) : target.absPath;
       if (!existsSync(target.absPath)) {
@@ -732,7 +737,7 @@ export async function executeWorkspaceTool(args: {
     if (name === "search_text") {
       const pattern = String(parsedArgs.pattern ?? "");
       if (!pattern) return { output: "请提供搜索关键词 pattern。", isError: true };
-      const maxResults = Math.min(80, Math.max(1, Number(parsedArgs.maxResults ?? 40) || 40));
+      const maxResults = clampIntArg(parsedArgs.maxResults, SEARCH_RESULTS_ARG);
       const rawPath = String(parsedArgs.path ?? ".");
       const target = resolveWorkspaceTarget(workspaceRoot, rawPath);
       const displayRoot = target.displayPath;
@@ -887,7 +892,7 @@ export async function executeWorkspaceTool(args: {
       if (isHardBlockedDestructiveCommand(command)) {
         return { output: "系统安全策略拦截：禁止执行高危系统级破坏命令。", isError: true };
       }
-      const timeoutMs = Math.min(180000, Math.max(1000, Number(parsedArgs.timeoutMs ?? 60000) || 60000));
+      const timeoutMs = clampIntArg(parsedArgs.timeoutMs, COMMAND_TIMEOUT_ARG);
       const useSandbox = Boolean(parsedArgs.sandbox);
       return await executeShellCommandInWorkspace(workspaceRoot, command, timeoutMs, signal, useSandbox);
     }

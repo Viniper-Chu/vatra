@@ -4,6 +4,9 @@ import { DatabaseSync } from "node:sqlite";
 import type { QuestionBankHit } from "../shared/protocol";
 import type { ToolSchemaDef } from "./providers/types";
 import { WORKSPACE_SCAN_IGNORED_DIRS } from "./workspace-tools";
+import { clampIntArg, type IntArgSpec } from "./tools/int-arg";
+
+const QUESTION_HITS_ARG = { def: 8, min: 1, max: 20 } satisfies IntArgSpec;
 
 export const SEARCH_QUESTION_BANK_TOOL_DEF: ToolSchemaDef = {
   name: "search_question_bank",
@@ -18,7 +21,7 @@ export const SEARCH_QUESTION_BANK_TOOL_DEF: ToolSchemaDef = {
       },
       limit: {
         type: "integer",
-        description: "返回最多命中条数，默认 8，最大 20",
+        description: `返回最多命中条数，默认 ${QUESTION_HITS_ARG.def}，最大 ${QUESTION_HITS_ARG.max}`,
       },
     },
     required: ["query"],
@@ -319,7 +322,7 @@ export function searchLocalQuestionBank(params: {
   limit?: number;
 }): { hits: QuestionBankHit[]; searchedDirs: string[] } {
   const trimmed = params.query.trim();
-  const limit = Math.min(20, Math.max(1, params.limit ?? 8));
+  const limit = clampIntArg(params.limit, QUESTION_HITS_ARG);
   const validDirs = [...new Set(params.dirs.filter((d) => Boolean(d && existsSync(d))))];
   if (!trimmed || validDirs.length === 0) {
     return { hits: [], searchedDirs: validDirs };
