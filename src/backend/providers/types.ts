@@ -8,7 +8,7 @@ import type {
   TurnUsage,
 } from "../../shared/protocol";
 import type { ResolvedLocalPolicy } from "../local-qwen-probe";
-import { isLoopbackUrl } from "../net-policy";
+import { isLoopbackUrl, trimBaseUrl } from "../net-policy";
 import { errorMessage } from "../../shared/errors";
 
 export interface ToolSchemaDef {
@@ -167,9 +167,6 @@ export const EMPTY_TURN_USAGE: TurnUsage = Object.freeze({
   tokensPerSecond: null,
 }) as TurnUsage;
 
-export function trimBaseUrl(url: string): string {
-  return url.trim().replace(/\/+$/u, "");
-}
 
 interface MultimodalImagePart {
   mimeType: string;

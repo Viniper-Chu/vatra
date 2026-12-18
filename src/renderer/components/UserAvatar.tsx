@@ -1,4 +1,5 @@
 import React from "react";
+import { MAX_AVATAR_DATA_URL_CHARS } from "../../shared/protocol";
 
 interface AvatarPresetOption {
   id: string;
@@ -76,7 +77,7 @@ export async function resizeImageFileToAvatarDataUrl(file: File): Promise<string
     ctx.drawImage(img, sx, sy, side, side, 0, 0, size, size);
     const webp = canvas.toDataURL("image/webp", 0.88);
     const out = webp.startsWith("data:image/webp") ? webp : canvas.toDataURL("image/png");
-    if (out.length > 480_000) {
+    if (out.length > MAX_AVATAR_DATA_URL_CHARS) {
       throw new Error("处理后的头像数据超出存储限制，请换用更简洁的图片。");
     }
     return out;

@@ -442,12 +442,15 @@ export function normalizeMotionPreference(value: unknown): MotionPreference {
   return value === "on" || value === "off" ? value : "system";
 }
 
+/** 用户头像 data URL 的存储上限（字符数）：渲染层压缩后校验与持久化归一共用。 */
+export const MAX_AVATAR_DATA_URL_CHARS = 512_000;
+
 const SAFE_AVATAR_DATA_URL_RE = /^data:image\/(?:png|jpeg|jpg|webp|gif|svg\+xml);base64,[a-z0-9+/=\s]+$/iu;
 
 export function normalizeUserAvatarDataUrl(value: unknown): string | null {
   if (typeof value !== "string") return null;
   const trimmed = value.trim();
-  if (!trimmed || trimmed.length > 512_000) return null;
+  if (!trimmed || trimmed.length > MAX_AVATAR_DATA_URL_CHARS) return null;
   if (!SAFE_AVATAR_DATA_URL_RE.test(trimmed)) return null;
   return trimmed;
 }

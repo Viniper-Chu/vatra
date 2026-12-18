@@ -232,7 +232,7 @@ export class BackgroundJobManager {
     };
   }
 
-  getJobOutput(jobId: string, tailChars?: number): { ok: boolean; job?: BackgroundJobItem; output: string } {
+  getJobOutput(jobId: string, tailChars?: unknown): { ok: boolean; job?: BackgroundJobItem; output: string } {
     const entry = this.jobs.get(jobId.trim());
     if (!entry) {
       return { ok: false, output: `未找到后台进程 ID：${jobId}` };

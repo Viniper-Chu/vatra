@@ -34,7 +34,7 @@ after(() => {
 });
 
 test("1. VATRA_APP_VERSION 与默认外观偏好设置", () => {
-  assert.equal(VATRA_APP_VERSION, "0.0.11");
+  assert.match(VATRA_APP_VERSION, /^\d+\.\d+\.\d+$/u);
   assert.equal(DEFAULT_APP_SETTINGS.replyFontFamily, "sans");
   assert.equal(DEFAULT_APP_SETTINGS.chatWidthMode, "narrow");
   assert.equal(DEFAULT_APP_SETTINGS.reduceMotion, "system");

@@ -6,8 +6,13 @@ import type {
   ConnectionTestResult,
   TurnUsage,
 } from "../../shared/protocol";
-import { DEFAULT_NON_THINKING_SAMPLING, resolveLocalPolicy, type ResolvedLocalPolicy } from "../local-qwen-probe";
-import { isLoopbackUrl } from "../net-policy";
+import {
+  DEFAULT_NON_THINKING_SAMPLING,
+  LOCAL_AUTH_PLACEHOLDER,
+  resolveLocalPolicy,
+  type ResolvedLocalPolicy,
+} from "../local-qwen-probe";
+import { isLoopbackUrl, trimBaseUrl } from "../net-policy";
 import { fetchWithTransientRetry } from "./fetch-retry";
 import { readSseFrames } from "./sse-reader";
 import {
@@ -18,7 +23,6 @@ import {
   formatDeepSeekAuthDiagnostic,
   readHttpErrorText,
   resolveModelSupportsVision,
-  trimBaseUrl,
   composeSystemPrompt,
   type ProtocolAdapter,
   type ProviderDeltaEvent,
@@ -301,7 +305,7 @@ export const openAICompatibleAdapter: ProtocolAdapter = {
     if (apiKey && (connection.requiresApiKey || !isLocal)) {
       headers.Authorization = `Bearer ${apiKey}`;
     } else if (isLocal) {
-      headers.Authorization = `Bearer ${localPolicy?.authPlaceholder ?? "local-qwen-only"}`;
+      headers.Authorization = `Bearer ${localPolicy?.authPlaceholder ?? LOCAL_AUTH_PLACEHOLDER}`;
     }
 
     const url = `${trimBaseUrl(connection.baseUrl)}/chat/completions`;
@@ -474,7 +478,7 @@ export const openAICompatibleAdapter: ProtocolAdapter = {
       headers.Authorization = `Bearer ${apiKey}`;
     } else if (isLocal) {
       const policy = resolveLocalPolicy(connection);
-      headers.Authorization = `Bearer ${policy?.authPlaceholder ?? "local-qwen-only"}`;
+      headers.Authorization = `Bearer ${policy?.authPlaceholder ?? LOCAL_AUTH_PLACEHOLDER}`;
     }
 
     return probeModelsEndpoint(connection, headers, async (res, latencyMs) => {

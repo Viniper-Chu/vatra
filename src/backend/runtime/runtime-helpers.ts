@@ -17,7 +17,7 @@ import type {
 import type { TurnCheckpointCollector } from "../checkpoint-store";
 import type { VatraDatabase } from "../db";
 import type { ResolvedLocalPolicy } from "../local-qwen-probe";
-import { isLoopbackUrl } from "../net-policy";
+import { isLocalConnectionEndpoint } from "../net-policy";
 import type { ToolSchemaDef } from "../providers/types";
 import type { SelfSessionOverride } from "../session-mcp";
 import type { ToolRuntimeHost } from "../tools/tool-runtime-host";
@@ -88,7 +88,7 @@ export function formatConnectionError(
 ): string {
   const raw = errorMessage(error);
   const causeCode = (error as { cause?: { code?: string } } | undefined)?.cause?.code;
-  const isLocal = connection.isLocal || (!connection.requiresApiKey && isLoopbackUrl(connection.baseUrl));
+  const isLocal = isLocalConnectionEndpoint(connection);
   if (
     isLocal &&
     (causeCode === "ECONNREFUSED" || /ECONNREFUSED|fetch failed/iu.test(raw))

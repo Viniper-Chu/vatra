@@ -386,7 +386,7 @@ export async function executeExtendedToolCall(
     const list = host.jobs.listJobs(args.allSessions ? undefined : sessionId);
     execRes = { output: JSON.stringify(list, null, 2) };
   } else if (call.name === "job_output") {
-    const jr = host.jobs.getJobOutput(String(args.jobId ?? ""), Number(args.tailChars ?? 4000));
+    const jr = host.jobs.getJobOutput(String(args.jobId ?? ""), args.tailChars);
     execRes = { output: jr.output, isError: !jr.ok };
   } else if (call.name === "job_kill") {
     const jr = await host.jobs.killJob(String(args.jobId ?? ""));

@@ -37,9 +37,8 @@ function walkFiles(dir: string, exts: RegExp, out: string[] = []): string[] {
 test("1. 版本一致性、源码行数与零中点门禁", () => {
   const readSrc = (rel: string) => readFileSync(join(process.cwd(), rel), "utf8");
   const pkg = JSON.parse(readSrc("package.json")) as { version: string };
-  assert.equal(pkg.version, "0.0.11");
-  assert.equal(VATRA_APP_VERSION, "0.0.11");
-  assert.ok(readSrc("scripts/prepare-release.mjs").includes('expectedVersion = "0.0.11"'));
+  assert.equal(VATRA_APP_VERSION, pkg.version);
+  assert.ok(readSrc("scripts/prepare-release.mjs").includes("const expectedVersion = String(pkg.version);"));
 
   for (const file of walkFiles(join(process.cwd(), "src"), /\.(?:tsx?|css)$/u)) {
     const content = readFileSync(file, "utf8");

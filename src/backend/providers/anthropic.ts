@@ -17,7 +17,6 @@ import {
   ProviderStreamError,
   readHttpErrorText,
   resolveModelSupportsVision,
-  trimBaseUrl,
   usableReplay,
   composeSystemPrompt,
   type ProtocolAdapter,
@@ -25,6 +24,7 @@ import {
   type ProviderStreamOptions,
   probeModelsEndpoint,
 } from "./types";
+import { trimBaseUrl } from "../net-policy";
 
 type CacheControlMarker = { type: "ephemeral" };
 

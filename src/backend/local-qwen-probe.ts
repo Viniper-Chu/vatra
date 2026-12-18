@@ -4,7 +4,10 @@ import { join } from "node:path";
 import { compactionTriggerFor, DEFAULT_CONTEXT_WINDOW_TOKENS } from "../shared/token-estimator";
 import { parseEffortName, REASONING_EFFORTS, type ReasoningEffort } from "../shared/model-presets";
 import type { ConnectionConfig, LocalModelStatus } from "../shared/protocol";
-import { isLoopbackUrl } from "./net-policy";
+import { isLoopbackUrl, trimBaseUrl } from "./net-policy";
+
+/** 本地服务不校验密钥时发送的占位 Bearer 值（本地策略未声明时使用）。 */
+export const LOCAL_AUTH_PLACEHOLDER = "local-qwen-only";
 
 /** 本地模型关闭思考时的默认采样参数（本地策略未声明时使用）。 */
 export const DEFAULT_NON_THINKING_SAMPLING = { temperature: 0.6, top_p: 0.8, top_k: 20 };
@@ -100,7 +103,7 @@ export function resolveLocalPolicy(connection: ConnectionConfig): ResolvedLocalP
     defaultEffort: "low",
     effortWireInTemplate: true,
     preserveReasoningHistory: true,
-    authPlaceholder: "local-qwen-only",
+    authPlaceholder: LOCAL_AUTH_PLACEHOLDER,
     parallelToolCalls: false,
     nonThinkingSampling: DEFAULT_NON_THINKING_SAMPLING,
   };
@@ -155,7 +158,7 @@ export function resolveLocalPolicy(connection: ConnectionConfig): ResolvedLocalP
       typeof cfg.authentication.value === "string" &&
       cfg.authentication.value.trim()
         ? cfg.authentication.value.trim()
-        : "local-qwen-only";
+        : LOCAL_AUTH_PLACEHOLDER;
 
     const contextTokens =
       Number.isInteger(cfg.context_tokens) && cfg.context_tokens > 0
@@ -250,7 +253,7 @@ export async function probeConnectionStatus(connection: ConnectionConfig): Promi
   // 只读状态探测，严禁执行任何启动、重启或休眠命令
   const probeUrls = [
     `${origin}/health`,
-    `${connection.baseUrl.replace(/\/+$/u, "")}/models`,
+    `${trimBaseUrl(connection.baseUrl)}/models`,
   ];
 
   const headers: Record<string, string> = {};

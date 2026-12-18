@@ -2,10 +2,10 @@ import { connectionKeyIssue } from "../shared/model-presets";
 import type { ConnectionConfig, ConnectionSaveInput } from "../shared/protocol";
 import type { VatraDatabase } from "./db";
 import type { SecretStore } from "./keychain";
+import { trimBaseUrl } from "./net-policy";
 
 export function sameKeyTarget(saved: ConnectionConfig, draft: Pick<ConnectionConfig, "protocol" | "baseUrl">): boolean {
-  const normalize = (url: string) => url.trim().replace(/\/+$/u, "");
-  return saved.protocol === draft.protocol && normalize(saved.baseUrl) === normalize(draft.baseUrl);
+  return saved.protocol === draft.protocol && trimBaseUrl(saved.baseUrl) === trimBaseUrl(draft.baseUrl);
 }
 
 const saving = new Set<string>();

@@ -99,3 +99,8 @@ export function assertSafeExternalFetchUrl(
   }
   return parsed;
 }
+
+/** 连接 base URL 的规范形式：去首尾空白与末尾斜杠（拼接路径、比较连接目标均以此为准）。 */
+export function trimBaseUrl(url: string): string {
+  return url.trim().replace(/\/+$/u, "");
+}
