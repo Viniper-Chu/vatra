@@ -16,6 +16,24 @@ _UNSAFE_MATH_NAMES = {
     "subprocess", "socket", "init_printing", "preview", "plot",
 }
 
+# 白名单兜底：凡能解析到 SymPy 命名空间或 Python 内建对象的名字，必须是下列数学函数 / 常量；
+# 其余未知名字会被 parse_expr 当作普通符号，不触达任何对象。
+import builtins as _builtins_mod
+try:
+    import sympy as _sympy_mod  # 工作脚本在此之前已导入 sympy；仅脱离工作脚本单测时可能缺失
+    _RESOLVABLE_NAMES = set(dir(_sympy_mod)) | set(dir(_builtins_mod))
+except ImportError:
+    _RESOLVABLE_NAMES = set(dir(_builtins_mod))
+_ALLOWED_MATH_NAMES = {
+    "sin", "cos", "tan", "cot", "sec", "csc", "asin", "acos", "atan", "atan2", "acot",
+    "sinh", "cosh", "tanh", "asinh", "acosh", "atanh", "exp", "log", "ln", "sqrt", "root", "cbrt",
+    "Abs", "abs", "sign", "floor", "ceiling", "factorial", "binomial", "gamma", "Min", "Max", "min", "max",
+    "pi", "E", "I", "oo", "zoo", "nan", "Eq", "Ne", "Lt", "Le", "Gt", "Ge", "Rational", "Integer", "Float",
+    "Piecewise", "True", "False", "And", "Or", "Not", "Mod", "gcd", "lcm", "re", "im", "arg", "conjugate",
+    "diff", "integrate", "limit", "Sum", "Product", "Derivative", "Integral", "Limit",
+    "simplify", "expand", "factor", "Interval", "Union", "pow", "round",
+}
+
 _MATH_SYMBOLS_TO_ASCII = {
     "π": "pi", "×": "*", "·": "*", "÷": "/", "−": "-", "≤": "<=", "≥": ">=", "≠": "!=", "√": "sqrt", "∞": "oo",
 }
@@ -31,7 +49,7 @@ def assert_safe_math(text):
     if len(s) > 2000 or _UNSAFE_MATH_TEXT.search(s):
         raise ValueError("表达式含不允许的字符或结构，已拒绝执行。")
     for name in re.findall(r"[A-Za-z_][A-Za-z0-9_]*", s):
-        if name in _UNSAFE_MATH_NAMES:
+        if name in _UNSAFE_MATH_NAMES or (name in _RESOLVABLE_NAMES and name not in _ALLOWED_MATH_NAMES):
             raise ValueError("表达式含不允许的名称「" + name + "」，已拒绝执行。")
     return s
 `;
