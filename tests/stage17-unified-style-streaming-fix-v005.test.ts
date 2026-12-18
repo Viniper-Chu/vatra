@@ -279,7 +279,9 @@ test("4. v0.0.5 统一无框 Ghost 样式、防提前显框去重与禁用 U+00B
   const streamCss = readFileSync(join(process.cwd(), "src", "renderer", "styles", "06-turn-review-telemetry.css"), "utf8");
   const streamTsx = readFileSync(join(process.cwd(), "src", "renderer", "components", "chat", "InterleavedTurnStream.tsx"), "utf8");
   const reviewTsx = readFileSync(join(process.cwd(), "src", "renderer", "components", "chat", "TurnChangesReviewBar.tsx"), "utf8");
-  const listTsx = readFileSync(join(process.cwd(), "src", "renderer", "components", "MessageList.tsx"), "utf8");
+  const listTsx =
+    readFileSync(join(process.cwd(), "src", "renderer", "components", "MessageList.tsx"), "utf8") +
+    readFileSync(join(process.cwd(), "src", "renderer", "components", "chat", "AssistantMessageItem.tsx"), "utf8");
   const footerTsx = readFileSync(join(process.cwd(), "src", "renderer", "components", "chat", "AssistantTurnFooter.tsx"), "utf8");
   const sbItemTsx = readFileSync(join(process.cwd(), "src", "renderer", "components", "sidebar", "SidebarSubcomponents.tsx"), "utf8");
 

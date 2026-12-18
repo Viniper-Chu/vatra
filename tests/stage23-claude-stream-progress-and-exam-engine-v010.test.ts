@@ -373,7 +373,7 @@ test("5. v0.0.10 Claude 悬浮进度卡与对话流分层渲染静态契约", ()
   const wb = readSrc("src/renderer/components/WorkbenchPanel.tsx");
   const pane = readSrc("src/renderer/components/workbench/WorkbenchProgressPane.tsx");
   const stream = readSrc("src/renderer/components/chat/InterleavedTurnStream.tsx");
-  const msgList = readSrc("src/renderer/components/MessageList.tsx");
+  const msgList = readSrc("src/renderer/components/chat/AssistantMessageItem.tsx");
   const wbCss = readSrc("src/renderer/styles/04-workbench-plan-ocr.css");
   const streamCss = readSrc("src/renderer/styles/06-turn-review-telemetry.css");
 
