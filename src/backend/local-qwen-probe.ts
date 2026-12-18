@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { REASONING_EFFORTS, type ReasoningEffort } from "../shared/model-presets";
+import { parseEffortName, REASONING_EFFORTS, type ReasoningEffort } from "../shared/model-presets";
 import type { ConnectionConfig, LocalModelStatus } from "../shared/protocol";
 import { isLoopbackUrl } from "./net-policy";
 
@@ -78,14 +78,6 @@ function readProfileFileIfPresent(): string | undefined {
   return undefined;
 }
 
-function normalizeEffortName(raw: string): ReasoningEffort | undefined {
-  if (raw === "none") return "off";
-  if ((REASONING_EFFORTS as readonly string[]).includes(raw)) {
-    return raw as ReasoningEffort;
-  }
-  return undefined;
-}
-
 export function resolveLocalPolicy(connection: ConnectionConfig): ResolvedLocalPolicy | undefined {
   if (!isLoopbackUrl(connection.baseUrl)) return undefined;
   const connOrigin = normalizeOrigin(connection.baseUrl);
@@ -125,7 +117,7 @@ export function resolveLocalPolicy(connection: ConnectionConfig): ResolvedLocalP
     const filtered = rawEfforts.filter((lvl) => !Object.hasOwn(aliases, lvl) || aliases[lvl] === lvl);
     const normalizedSet = new Set<ReasoningEffort>();
     for (const item of filtered) {
-      const eff = normalizeEffortName(String(item));
+      const eff = parseEffortName(String(item));
       if (eff) normalizedSet.add(eff);
     }
     const supportedEfforts =
@@ -134,7 +126,7 @@ export function resolveLocalPolicy(connection: ConnectionConfig): ResolvedLocalP
         : fallback.supportedEfforts;
 
     const rawDefault = typeof control.default === "string" ? String(control.default) : "low";
-    const resolvedDefault = normalizeEffortName(String(aliases[rawDefault] ?? rawDefault)) ?? "low";
+    const resolvedDefault = parseEffortName(String(aliases[rawDefault] ?? rawDefault)) ?? "low";
 
     const sampling = cfg.thinking_sampling && typeof cfg.thinking_sampling === "object"
       ? {

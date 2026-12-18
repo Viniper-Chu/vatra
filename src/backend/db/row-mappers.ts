@@ -1,6 +1,12 @@
 import { REASONING_EFFORTS, type ModelDescriptor, type ProviderProtocol, type ReasoningEffort, type VendorPresetId } from "../../shared/model-presets";
 import { safeJsonParse } from "../../shared/path-utils";
 import {
+  ARTIFACT_KINDS,
+  CHAT_FONT_SCALES,
+  isOneOf,
+  PROJECT_ICON_KINDS,
+  SIDEBAR_SORT_MODES,
+  WORKFLOW_MODES,
   DEFAULT_APP_SETTINGS,
   SIDEBAR_WIDTH_RANGE,
   PERMISSION_MODES,
@@ -60,53 +66,31 @@ export function normalizeSidebarWidth(raw: unknown): number {
 }
 
 export function normalizeFontScale(raw: unknown): ChatFontScale {
-  if (raw === "compact" || raw === "comfortable" || raw === "default") return raw;
-  return "default";
+  return isOneOf(CHAT_FONT_SCALES, raw) ? raw : "default";
 }
 
 export function normalizeWorkflowMode(raw: unknown): WorkflowMode {
-  if (raw === "plan" || raw === "goal" || raw === "grill" || raw === "default") return raw;
-  return "default";
+  return isOneOf(WORKFLOW_MODES, raw) ? raw : "default";
 }
 
 export function normalizeArtifactKind(raw: unknown): ArtifactKind {
-  if (
-    raw === "markdown" ||
-    raw === "latex" ||
-    raw === "math-canvas" ||
-    raw === "svg" ||
-    raw === "plan" ||
-    raw === "image" ||
-    raw === "doc-bundle" ||
-    raw === "ocr-repair"
-  ) {
-    return raw;
-  }
-  return "markdown";
+  return isOneOf(ARTIFACT_KINDS, raw) ? raw : "markdown";
 }
 
 export function normalizeProjectIconKind(raw: unknown): ProjectIconKind {
-  if (raw === "math" || raw === "code" || raw === "book" || raw === "folder") return raw;
-  return "folder";
+  return isOneOf(PROJECT_ICON_KINDS, raw) ? raw : "folder";
 }
 
 export function normalizeSortMode(raw: unknown): SidebarSortMode {
-  if (raw === "time" || raw === "manual" || raw === "project") return raw;
-  return "project";
+  return isOneOf(SIDEBAR_SORT_MODES, raw) ? raw : "project";
 }
 
 export function normalizePermissionMode(raw: unknown): PermissionMode {
-  if (typeof raw === "string" && (PERMISSION_MODES as readonly string[]).includes(raw)) {
-    return raw as PermissionMode;
-  }
-  return "ask";
+  return isOneOf(PERMISSION_MODES, raw) ? raw : "ask";
 }
 
 export function normalizeEffort(raw: unknown, fallback: ReasoningEffort): ReasoningEffort {
-  if (typeof raw === "string" && (REASONING_EFFORTS as readonly string[]).includes(raw)) {
-    return raw as ReasoningEffort;
-  }
-  return fallback;
+  return isOneOf(REASONING_EFFORTS, raw) ? raw : fallback;
 }
 
 function pad2(n: number): string {

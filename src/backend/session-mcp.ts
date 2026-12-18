@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
-import { assertAllowedConnectionModels, REASONING_EFFORTS, VENDOR_PRESETS, type ReasoningEffort } from "../shared/model-presets";
+import { assertAllowedConnectionModels, parseEffortName, REASONING_EFFORTS, VENDOR_PRESETS, type ReasoningEffort } from "../shared/model-presets";
 import {
+  isOneOf,
+  WORKFLOW_MODES,
   VATRA_APP_VERSION,
   type ChatMessage,
   type ChatStreamEvent,
@@ -59,11 +61,7 @@ function normalizeEffortInput(raw: unknown): ReasoningEffort | undefined {
   if (typeof raw !== "string") return undefined;
   const low = raw.trim().toLowerCase();
   if (!low) return undefined;
-  if (low === "none") return "off";
-  if ((REASONING_EFFORTS as readonly string[]).includes(low)) {
-    return low as ReasoningEffort;
-  }
-  return undefined;
+  return parseEffortName(low);
 }
 
 function pickNearestEffort(supported: ReasoningEffort[], desired: ReasoningEffort): ReasoningEffort {
@@ -326,7 +324,7 @@ async function applySessionConfiguration(
 
   if (typeof args.workflowMode === "string") {
     const rawMode = args.workflowMode.trim();
-    if (rawMode === "default" || rawMode === "plan" || rawMode === "goal" || rawMode === "grill") {
+    if (isOneOf(WORKFLOW_MODES, rawMode)) {
       const updatedWf = host.db.updateSessionWorkflow(
         targetSessionId,
         { workflowMode: rawMode },
@@ -804,7 +802,7 @@ export async function executeSessionMcpToolCall(
 
       if (typeof args.workflowMode === "string") {
         const wf = args.workflowMode.trim();
-        if (wf === "default" || wf === "plan" || wf === "goal" || wf === "grill") {
+        if (isOneOf(WORKFLOW_MODES, wf)) {
           created = host.db.updateSessionWorkflow(created.id, { workflowMode: wf }, runningIds) ?? created;
         }
       }

@@ -374,6 +374,17 @@ test("单一权威实现门禁：RPC 层读取会话并判空一律经 requireSe
   assert.deepEqual(hits, [], `请改用 rpc/context.requireSessionSummary:\n${hits.join("\n")}`);
 });
 
+test("单一权威实现门禁：枚举成员判定一律经 isOneOf / parseEffortName", () => {
+  const owners = new Set(["src/shared/protocol/domain-types.ts", "src/shared/model-presets.ts"]);
+  const hits: string[] = [];
+  for (const f of walkFiles(SRC_ROOT, new Set([".ts", ".tsx"]))) {
+    const rel = relative(ROOT, f).replace(/\\/gu, "/");
+    if (owners.has(rel)) continue;
+    if (/as readonly string\[\]\)\.includes\(/u.test(readFileSync(f, "utf8"))) hits.push(rel);
+  }
+  assert.deepEqual(hits, [], `请改用 isOneOf(枚举表, 值):\n${hits.join("\n")}`);
+});
+
 test("最小公开接口门禁：导出符号必须被其它模块或测试引用（协议契约除外）", () => {
   const srcFiles = walkFiles(SRC_ROOT, new Set([".ts", ".tsx"]));
   const testFiles = walkFiles(resolve(ROOT, "tests"), new Set([".ts"]));

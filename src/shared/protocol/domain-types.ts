@@ -8,13 +8,22 @@ import type {
 export const VATRA_APP_VERSION = "0.0.11";
 
 export type ThemeMode = "light" | "dark" | "system";
-export type ChatFontScale = "compact" | "default" | "comfortable";
+/** 取值是否属于给定枚举表（各枚举类型以 `as const` 表为唯一来源，归一函数一律经此判定）。 */
+export function isOneOf<T extends string>(values: readonly T[], raw: unknown): raw is T {
+  return typeof raw === "string" && (values as readonly string[]).includes(raw);
+}
+
+export const CHAT_FONT_SCALES = ["compact", "default", "comfortable"] as const;
+export type ChatFontScale = (typeof CHAT_FONT_SCALES)[number];
 export type ReplyFontFamily = "sans" | "serif";
 export type ChatWidthMode = "narrow" | "wide";
 export type MotionPreference = "system" | "on" | "off";
-export type SidebarSortMode = "project" | "time" | "manual";
-export type ProjectIconKind = "folder" | "math" | "code" | "book";
-export type WorkflowMode = "default" | "plan" | "goal" | "grill";
+export const SIDEBAR_SORT_MODES = ["project", "time", "manual"] as const;
+export type SidebarSortMode = (typeof SIDEBAR_SORT_MODES)[number];
+export const PROJECT_ICON_KINDS = ["folder", "math", "code", "book"] as const;
+export type ProjectIconKind = (typeof PROJECT_ICON_KINDS)[number];
+export const WORKFLOW_MODES = ["default", "plan", "goal", "grill"] as const;
+export type WorkflowMode = (typeof WORKFLOW_MODES)[number];
 
 export const PERMISSION_MODES = ["ask", "sensitive", "auto", "full"] as const;
 export type PermissionMode = (typeof PERMISSION_MODES)[number];
@@ -166,15 +175,17 @@ export interface TaskStepItem {
   note?: string;
 }
 
-export type ArtifactKind =
-  | "markdown"
-  | "latex"
-  | "math-canvas"
-  | "svg"
-  | "plan"
-  | "image"
-  | "doc-bundle"
-  | "ocr-repair";
+export const ARTIFACT_KINDS = [
+  "markdown",
+  "latex",
+  "math-canvas",
+  "svg",
+  "plan",
+  "image",
+  "doc-bundle",
+  "ocr-repair",
+] as const;
+export type ArtifactKind = (typeof ARTIFACT_KINDS)[number];
 
 export interface DocBundlePagePreview {
   page: number;

@@ -10,6 +10,12 @@ export const REASONING_EFFORTS = [
 
 export type ReasoningEffort = (typeof REASONING_EFFORTS)[number];
 
+/** 档位名解析：`none` 视作 `off`，其余须为已知档位，否则 undefined（大小写与空白由调用方处理）。 */
+export function parseEffortName(raw: string): ReasoningEffort | undefined {
+  if (raw === "none") return "off";
+  return (REASONING_EFFORTS as readonly string[]).includes(raw) ? (raw as ReasoningEffort) : undefined;
+}
+
 export const REASONING_EFFORT_LABELS: Record<ReasoningEffort, string> = {
   off: "关",
   minimal: "极低",
