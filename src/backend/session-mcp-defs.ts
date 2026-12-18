@@ -1,4 +1,5 @@
 import { REASONING_EFFORTS } from "../shared/model-presets";
+import { PERMISSION_MODES, type PermissionMode } from "../shared/protocol";
 import type { ToolSchemaDef } from "./providers/types";
 import type { IntArgSpec } from "./tools/int-arg";
 
@@ -160,7 +161,7 @@ export const SESSION_MCP_ALL_TOOL_DEFS: ToolSchemaDef[] = [
 export function describeSessionMcpToolCall(
   rawName: string,
   args: Record<string, unknown>,
-): { title: string; target: string; riskLevel: "read" | "write" | "sensitive" } {
+): { title: string; target: string; riskLevel: "read" | "write" } {
   const name = normalizeSessionMcpToolName(rawName);
   if (name === "list_sessions") {
     return {
@@ -186,8 +187,7 @@ export function describeSessionMcpToolCall(
     return {
       title: `调整会话配置（${sid === "self" ? "当前会话" : sid.slice(0, 16)}${parts.length ? ` · ${parts.join(" / ")}` : ""}）`,
       target: sid,
-      // 改权限或工作目录等同提权 / 换访问范围：任何非完全访问模式都须人工批准。
-      riskLevel: args.permissionMode !== undefined || args.workspaceDir !== undefined ? "sensitive" : "write",
+      riskLevel: "write",
     };
   }
   if (name === "create_session") {
@@ -195,7 +195,7 @@ export function describeSessionMcpToolCall(
     return {
       title: `新建并配置会话「${title.slice(0, 28)}」`,
       target: title,
-      riskLevel: typeof args.workspaceDir === "string" && args.workspaceDir.trim() ? "sensitive" : "write",
+      riskLevel: "write",
     };
   }
   const sid = String(args.sessionId ?? "").trim();
@@ -205,4 +205,28 @@ export function describeSessionMcpToolCall(
     target: msgPreview || sid,
     riskLevel: "write",
   };
+}
+
+/**
+ * 跨会话工具调用是否属于提权 / 越出访问范围（无论直接调用还是经 mcp_call_tool 调用都用此判定，命中即须人工批准）：
+ * 任一工具携带 permissionMode / workspaceDir（send_session_message 也会套用这些配置）；
+ * 向权限更高（或未知）的会话发消息；处于安全副本沙盒中的会话新建会话（新会话会落在真实目录）。
+ */
+export function sessionMcpEscalates(
+  lookup: (sessionId: string) => { permissionMode: PermissionMode; sandboxPath?: string | null } | undefined,
+  callerSessionId: string,
+  rawName: string,
+  args: Record<string, unknown>,
+): boolean {
+  const name = normalizeSessionMcpToolName(rawName);
+  if (name !== "configure_session" && name !== "create_session" && name !== "send_session_message") return false;
+  if (args.permissionMode !== undefined || args.workspaceDir !== undefined) return true;
+  const caller = lookup(callerSessionId);
+  if (name === "create_session") return Boolean(caller?.sandboxPath);
+  if (name === "send_session_message") {
+    const rank = (s: { permissionMode: PermissionMode } | undefined) =>
+      s ? PERMISSION_MODES.indexOf(s.permissionMode) : PERMISSION_MODES.length;
+    return rank(lookup(String(args.sessionId ?? "").trim())) > rank(caller);
+  }
+  return false;
 }

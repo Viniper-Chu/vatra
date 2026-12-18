@@ -4,7 +4,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { buildExtendedToolMetadata, toolFileTargets } from "../src/backend/tools/tool-metadata";
 import { isMutatingToolCall } from "../src/backend/tools/tool-policy";
-import { describeSessionMcpToolCall } from "../src/backend/session-mcp-defs";
+import { sessionMcpEscalates } from "../src/backend/session-mcp-defs";
 import { grepWorkspace, isSensitiveReadPath, isSensitiveWritePath } from "../src/backend/workspace-tools";
 import { scratchPath } from "./helpers/scratch-dir";
 
@@ -61,12 +61,28 @@ test("变更判定单源：扩展工具的风险级别与只读阶段拦截一�
   }
 });
 
-test("跨会话工具：改权限 / 工作目录或在新目录建会话升为敏感，常规自调模型保持普通写入", () => {
-  assert.equal(describeSessionMcpToolCall("configure_session", { modelId: "m" }).riskLevel, "write");
-  assert.equal(describeSessionMcpToolCall("configure_session", { permissionMode: "auto" }).riskLevel, "sensitive");
-  assert.equal(describeSessionMcpToolCall("configure_session", { workspaceDir: "/x" }).riskLevel, "sensitive");
-  assert.equal(describeSessionMcpToolCall("create_session", { title: "t" }).riskLevel, "write");
-  assert.equal(describeSessionMcpToolCall("create_session", { workspaceDir: "/x" }).riskLevel, "sensitive");
+test("跨会话提权判定单源：权限 / 目录参数、向更高权限会话发消息、沙盒中新建会话", () => {
+  const sessions: Record<string, { permissionMode: "ask" | "auto" | "full"; sandboxPath?: string | null }> = {
+    low: { permissionMode: "ask" },
+    peer: { permissionMode: "ask" },
+    high: { permissionMode: "full" },
+    boxed: { permissionMode: "auto", sandboxPath: "/tmp/sbx" },
+  };
+  const lookup = (id: string) => sessions[id];
+  assert.equal(sessionMcpEscalates(lookup, "low", "configure_session", { modelId: "m" }), false, "自调模型保持直通");
+  assert.equal(sessionMcpEscalates(lookup, "low", "configure_session", { permissionMode: "auto" }), true);
+  assert.equal(sessionMcpEscalates(lookup, "low", "configure_session", { workspaceDir: "/x" }), true);
+  assert.equal(sessionMcpEscalates(lookup, "low", "send_session_message", { sessionId: "peer", message: "hi" }), false);
+  assert.equal(
+    sessionMcpEscalates(lookup, "low", "send_session_message", { sessionId: "peer", modelId: "m", workspaceDir: "/x" }),
+    true,
+    "发消息时附带的访问配置同样拦截",
+  );
+  assert.equal(sessionMcpEscalates(lookup, "low", "send_session_message", { sessionId: "high", message: "hi" }), true);
+  assert.equal(sessionMcpEscalates(lookup, "low", "send_session_message", { sessionId: "nope", message: "hi" }), true);
+  assert.equal(sessionMcpEscalates(lookup, "low", "create_session", { title: "t" }), false);
+  assert.equal(sessionMcpEscalates(lookup, "boxed", "create_session", { title: "t" }), true, "沙盒会话新建会话会落到真实目录");
+  assert.equal(sessionMcpEscalates(lookup, "low", "list_sessions", { workspaceDir: "/x" }), false);
   assert.deepEqual(
     toolFileTargets("code_intelligence", { action: "batch_search", queries: [{ pattern: ".", path: "~/.aws" }] }, "read").reads,
     ["~/.aws"],
