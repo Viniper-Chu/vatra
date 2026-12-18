@@ -317,10 +317,18 @@ test("2. 四档权限网关判定矩阵与安全命令白名单", () => {
     "git diff --output=/tmp/x",
     "rg --pre sh x",
     "find . -fprint /tmp/x",
+    // zsh 展开执行代码（第十七次审计实测）
+    "ls =(touch pwned)",
+    "ls *(e:'touch pwned':)",
+    "cat ${(e):-'\\$\\(id\\)'}",
+    "ls $HOME",
+    'ls "$(id)"',
+    "ls =ls",
+    "ls {a,b}",
   ]) {
     assert.equal(isSafeAutoCommand(cmd), false, cmd);
   }
-  for (const cmd of ["ls -la", "git status", "rg foo src", "python3 -m pytest -q", "find . -name '*.ts'"]) {
+  for (const cmd of ["ls -la", "git status", "rg foo src", "python3 -m pytest -q", "find . -name '*.ts'", "ls ~/proj", "git log --oneline -5", "rg 'a b' src/x.ts"]) {
     assert.equal(isSafeAutoCommand(cmd), true, cmd);
   }
   assert.equal(needsUserApproval("auto", "command", "echo hi > out.txt"), true);

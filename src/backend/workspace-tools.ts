@@ -519,8 +519,11 @@ export function isHardBlockedDestructiveCommand(cmd: string): boolean {
 export function isSafeAutoCommand(cmd: string): boolean {
   const trimmed = cmd.trim();
   if (!trimmed || isHardBlockedDestructiveCommand(trimmed)) return false;
-  // 免审只适用于单条命令：任何命令串联、管道、换行、重定向、命令替换都可在白名单前缀后接任意命令，一律送审。
-  if (/[|;&<>`\n\r]|\$\(/u.test(trimmed)) {
+  // 免审只适用于「纯字面」的单条命令：每个参数只能是普通字符，或整体包在单引号内（shell 不在单引号内做任何展开）。
+  // 采用字符白名单而非黑名单：zsh 的进程替换 =(…)、glob 限定符 *(e:…:)、参数标志 ${(e)…}、命令串联、
+  // 管道、重定向、变量展开等都依赖白名单外的字符，因而一律送审。
+  const LITERAL_WORD = String.raw`(?:[A-Za-z0-9_./,:=+@%~^-]|'[^'\n\r]*')+`;
+  if (!new RegExp(String.raw`^${LITERAL_WORD}(?:[ \t]+${LITERAL_WORD})*$`, "u").test(trimmed) || /(^|[ \t])=/u.test(trimmed)) {
     return false;
   }
   // 白名单命令自身能写文件或执行外部程序的参数同样送审。
