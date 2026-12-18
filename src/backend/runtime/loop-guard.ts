@@ -1,6 +1,6 @@
 import { repairAndParseToolArgs } from "../../shared/path-utils";
 
-import { isFileEditAction } from "../../shared/tool-taxonomy";
+import { isFileEditAction, toolAction } from "../../shared/tool-taxonomy";
 function canonicalizeValue(val: unknown): unknown {
   if (Array.isArray(val)) {
     return val.map(canonicalizeValue);
@@ -46,7 +46,7 @@ export class ToolLoopGuard {
   recordAfterCall(name: string, rawArgsJson: string, isError: boolean, output: string): string {
     const parsed = repairAndParseToolArgs(rawArgsJson);
     const args = parsed.ok ? parsed.value : {};
-    const action = typeof args.action === "string" ? args.action : "";
+    const action = toolAction(name, args);
     const sig = signatureForCall(name, rawArgsJson);
 
     if (!isError) {

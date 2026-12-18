@@ -15,6 +15,7 @@ import { buildHandoutTexBody, buildTexPreamble, markdownMathToLatex, prepareFigu
 import type { ToolSchemaDef } from "./providers/types";
 import { runPythonJson, runXelatex } from "./python-runner";
 import { PY_PDF_PAGE_PREVIEW } from "./pdf-preview-py";
+import { toolAction } from "../shared/tool-taxonomy";
 
 export { markdownMathToLatex };
 
@@ -866,7 +867,7 @@ export async function executeMathDocManage(params: {
   args: Record<string, unknown>;
   signal?: AbortSignal;
 }): Promise<MathHandoutCompileResult> {
-  const action = String(params.args.action ?? "lint_typography");
+  const action = toolAction("math_doc_manage", params.args);
   if (action === "lint_typography") {
     const mode = (params.args.mode as TypographyMode) || "text";
     let input = typeof params.args.text === "string" ? params.args.text : "";

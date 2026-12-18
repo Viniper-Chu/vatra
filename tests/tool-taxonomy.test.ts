@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { ToolCallRecord } from "../src/shared/protocol";
-import { isExplorationCall, isFileEditAction, isFileEditCall, WEB_ACTIVITY_TOOLS } from "../src/shared/tool-taxonomy";
+import { isExplorationCall, isFileEditAction, isFileEditCall, toolAction, WEB_ACTIVITY_TOOLS } from "../src/shared/tool-taxonomy";
 import { fileEditVerb, summarizeClaudeActionBatch, summarizeTurnActions } from "../src/shared/turn-stream-split";
 
 const call = (name: string, args: Record<string, unknown>, extra: Partial<ToolCallRecord> = {}): ToolCallRecord => ({
@@ -49,4 +49,25 @@ test("改写动词唯一来源：单行与单项归组一致", () => {
   assert.equal(fileEditVerb({ name: "write_file", status: "running" }), "正在写入");
   assert.equal(fileEditVerb({ name: "write_file", status: "completed", fileActionKind: "created" }), "已新建");
   assert.match(summarizeClaudeActionBatch([edit]).text, /^已编辑 /u);
+});
+
+test("action 解析与执行器一致：数组、首尾空白、缺省动作都不能让判定与执行分叉", async () => {
+  const { isMutatingToolCall, isReadOnlyToolCallSafe } = await import("../src/backend/tools/tool-policy");
+  const { toolFileTargets } = await import("../src/backend/tools/tool-metadata");
+  for (const action of [["multi_edit"], " multi_edit", "multi_edit\n"]) {
+    const args = { action, edits: [{ path: "~/.zshrc" }] };
+    assert.equal(toolAction("code_intelligence", args), "multi_edit");
+    assert.equal(isFileEditAction("code_intelligence", args), true);
+    assert.equal(isMutatingToolCall("code_intelligence", args), true);
+    assert.equal(isReadOnlyToolCallSafe("code_intelligence", JSON.stringify(args)), false);
+    assert.deepEqual(toolFileTargets("code_intelligence", args, "write").writes, ["~/.zshrc"]);
+  }
+  assert.equal(isMutatingToolCall("memory_manage", { action: " save" }), true);
+  assert.equal(isMutatingToolCall("browser_automate", { action: " click" }), true);
+  assert.equal(isMutatingToolCall("browser_automate", {}), false, "缺省 snapshot");
+  assert.equal(isMutatingToolCall("math_doc_manage", {}), false, "缺省 lint_typography");
+  assert.deepEqual(
+    toolFileTargets("browser_automate", { action: " screenshot", outputPath: "/tmp/s.png" }, "write").writes,
+    ["/tmp/s.png"],
+  );
 });

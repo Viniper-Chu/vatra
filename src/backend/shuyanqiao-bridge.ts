@@ -10,6 +10,7 @@ import { isLoopbackUrl } from "./net-policy";
 import type { ToolSchemaDef } from "./providers/types";
 import { resolveWorkspaceTarget } from "./workspace-tools";
 import { isInsideRealRoot } from "./real-path";
+import { toolAction } from "../shared/tool-taxonomy";
 
 export const DEFAULT_SHUYANQIAO_ENDPOINT = "http://127.0.0.1:18765";
 
@@ -289,7 +290,7 @@ export async function executeShuyanqiaoOcrRepair(params: {
     /\/+$/u,
     "",
   );
-  const action = String(params.args.action ?? "health");
+  const action = toolAction("shuyanqiao_ocr_repair", params.args);
 
   if (action === "health") {
     const h = await probeShuyanqiaoHealth(base, params.signal);

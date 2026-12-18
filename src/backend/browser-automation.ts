@@ -6,6 +6,7 @@ import { isBlockedPrivateUrl } from "./net-policy";
 import type { ToolSchemaDef } from "./providers/types";
 import { resolveWorkspaceTarget } from "./workspace-tools";
 import { clampIntArg, type IntArgSpec } from "./tools/int-arg";
+import { toolAction } from "../shared/tool-taxonomy";
 
 const BROWSER_WAIT_ARG = { def: 300, min: 0, max: 10000 } satisfies IntArgSpec;
 
@@ -425,7 +426,7 @@ export async function executeBrowserAutomateTool(opts: {
   signal: AbortSignal;
 }): Promise<{ output: string; isError?: boolean; screenshotPath?: string }> {
   const { sessionId, workspaceRoot, excludedLocalPorts, args, signal } = opts;
-  const action = String(args.action ?? "snapshot").trim();
+  const action = toolAction("browser_automate", args);
   if (action === "close") {
     closeBrowserSession(sessionId);
     return { output: "已关闭当前会话的无头 Chrome 实例并清理临时配置目录。" };

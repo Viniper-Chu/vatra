@@ -73,7 +73,26 @@ export function isFileEditCall(tc: ClassifiableCall): boolean {
  */
 export function isFileEditAction(name: string, args: Record<string, unknown>): boolean {
   if (FILE_MUTATE_TOOLS.has(name)) return true;
-  return name === "code_intelligence" && args.action === "multi_edit";
+  return name === "code_intelligence" && toolAction(name, args) === "multi_edit";
+}
+
+/** 各工具未传 action 时执行的默认动作（与执行器一致）。 */
+const DEFAULT_TOOL_ACTION: Partial<Record<AgentToolName, string>> = {
+  code_intelligence: "outline",
+  browser_automate: "snapshot",
+  memory_manage: "list",
+  shuyanqiao_ocr_repair: "health",
+  office_document_tool: "inspect",
+  math_doc_manage: "lint_typography",
+};
+
+/**
+ * 工具 action 参数的唯一解析：缺省取该工具默认动作，转字符串并去首尾空白。
+ * 执行器分发与所有策略判定（审批、只读、并发、读写目标）必须用同一解析，
+ * 否则 `" multi_edit"`、`["multi_edit"]` 之类写法会让判定与实际执行分叉。
+ */
+export function toolAction(name: string, args: Record<string, unknown>): string {
+  return String(args.action ?? DEFAULT_TOOL_ACTION[name as AgentToolName] ?? "").trim();
 }
 
 /** 只读探索：读、列、检索，以及不改文件的 code_intelligence（大纲、批量读取 / 检索）。 */

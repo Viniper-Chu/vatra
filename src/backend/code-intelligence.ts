@@ -7,6 +7,7 @@ import { applySmartTextEdit } from "./workspace-edit-exec";
 import { withWorkspaceWriteLock } from "./workspace-lock";
 import { grepWorkspace, resolveWorkspaceTarget } from "./workspace-tools";
 import { clampIntArg, type IntArgSpec } from "./tools/int-arg";
+import { toolAction } from "../shared/tool-taxonomy";
 
 const BATCH_SEARCH_RESULTS_ARG = { def: 20, min: 1, max: 50 } satisfies IntArgSpec;
 
@@ -196,7 +197,7 @@ export async function executeCodeIntelligenceTool(opts: {
   signal: AbortSignal;
 }): Promise<CodeIntelligenceExecResult> {
   const { workspaceRoot, args, collector, signal } = opts;
-  const action = String(args.action ?? "outline").trim();
+  const action = toolAction("code_intelligence", args);
 
   if (action === "outline") {
     const rawPaths = Array.isArray(args.paths) ? args.paths.map((p) => String(p ?? "").trim()).filter(Boolean).slice(0, 20) : [];

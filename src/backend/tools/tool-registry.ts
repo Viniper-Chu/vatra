@@ -37,6 +37,7 @@ import {
   requestApprovalGate,
   type ToolRuntimeHost,
 } from "./tool-runtime-host";
+import { toolAction } from "../../shared/tool-taxonomy";
 
 function executePublishArtifact(
   host: ToolRuntimeHost,
@@ -360,7 +361,7 @@ export async function executeRegisteredToolCall(
   }
   if (call.name === "memory_manage") {
     const memArgs = safeJsonParseObj(call.argsJson);
-    const memAction = String(memArgs.action ?? "list");
+    const memAction = toolAction("memory_manage", memArgs);
     if (readOnlyWorkspace && isMutatingToolCall(call.name, memArgs)) {
       return {
         id: call.id,
@@ -435,7 +436,7 @@ export async function executeRegisteredToolCall(
     if (readOnlyWorkspace) {
       const parsedArgs = safeJsonParseObj(call.argsJson);
       if (isMutatingToolCall(call.name, parsedArgs)) {
-        const parsedAction = String(parsedArgs.action ?? "");
+        const parsedAction = toolAction(call.name, parsedArgs);
         return {
           id: call.id,
           name: call.name,

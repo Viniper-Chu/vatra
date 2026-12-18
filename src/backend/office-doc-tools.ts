@@ -7,6 +7,7 @@ import { resolveXelatexBinary, runPythonJson, runXelatex } from "./python-runner
 import { resolveWorkspaceTarget } from "./workspace-tools";
 import { PY_PDF_PAGE_PREVIEW } from "./pdf-preview-py";
 import { markdownToPdfHtml, markdownToSimpleTex } from "./office-markdown";
+import { toolAction } from "../shared/tool-taxonomy";
 
 export const OFFICE_DOCUMENT_TOOL_DEF: ToolSchemaDef = {
   name: "office_document_tool",
@@ -87,7 +88,7 @@ export async function executeOfficeDocumentTool(params: {
   signal?: AbortSignal;
 }): Promise<OfficeToolResult> {
   const { workspaceRoot, args, signal } = params;
-  const action = String(params.args.action ?? "inspect");
+  const action = toolAction("office_document_tool", params.args);
 
   if (action === "inspect" || action === "read_xlsx") {
     const fp = String(args.filePath ?? "").trim();

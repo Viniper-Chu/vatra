@@ -505,6 +505,15 @@ test("PDF 页面预览唯一渲染规则：get_pixmap → data URL 只在 pdf-pr
   assert.deepEqual(hits, [], `请嵌入 PY_PDF_PAGE_PREVIEW 并调用 page_preview_data_url / pixmap_data_url:\n${hits.join("\n")}`);
 });
 
+test("工具 action 唯一解析：后端不得手写 args.action 的缺省 / 转换", () => {
+  const hits: string[] = [];
+  for (const f of walkFiles(join(SRC_ROOT, "backend"), new Set([".ts"]))) {
+    const text = readFileSync(f, "utf8");
+    if (/String\(\s*[\w.]*\.action\b|\.action === "string"/u.test(text)) hits.push(relative(ROOT, f).replace(/\\/gu, "/"));
+  }
+  assert.deepEqual(hits, [], `请改用 shared/tool-taxonomy 的 toolAction(name, args):\n${hits.join("\n")}`);
+});
+
 test("最小公开接口门禁：导出符号必须被其它模块或测试引用（协议契约除外）", () => {
   const srcFiles = walkFiles(SRC_ROOT, new Set([".ts", ".tsx"]));
   const testFiles = walkFiles(resolve(ROOT, "tests"), new Set([".ts"]));

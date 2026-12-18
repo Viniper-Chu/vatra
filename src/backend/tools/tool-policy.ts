@@ -1,7 +1,7 @@
 import { repairAndParseToolArgs } from "../../shared/path-utils";
 import { isReadOnlyExternalMcpTool } from "../mcp-client";
 
-import { FILE_MUTATE_TOOLS, isFileEditAction } from "../../shared/tool-taxonomy";
+import { FILE_MUTATE_TOOLS, isFileEditAction, toolAction } from "../../shared/tool-taxonomy";
 export const WORKSPACE_TOOL_NAMES = new Set<string>([
   "list_files",
   "search_text",
@@ -42,7 +42,7 @@ export const EXTENDED_TOOL_NAMES = new Set<string>([
  */
 export function isMutatingToolCall(name: string, parsedArgs: Record<string, unknown>): boolean {
   if (FILE_MUTATE_TOOLS.has(name) || name === "run_command") return true;
-  const action = String(parsedArgs.action ?? "");
+  const action = toolAction(name, parsedArgs);
   if (name === "memory_manage") return action === "save" || action === "delete";
   if (name === "math_generate_plot") return true;
   if (name === "math_doc_manage") return action !== "lint_typography" || Boolean(parsedArgs.applyFix);
@@ -57,9 +57,7 @@ export function isMutatingToolCall(name: string, parsedArgs: Record<string, unkn
   if (name === "shuyanqiao_ocr_repair") return action === "ocr_and_normalize";
   if (name === "code_intelligence") return isFileEditAction(name, parsedArgs);
   if (name === "browser_automate") {
-    // 与执行器一致：未指定 action 即 snapshot。
-    const browserAction = action || "snapshot";
-    return browserAction !== "snapshot" && browserAction !== "close";
+    return action !== "snapshot" && action !== "close";
   }
   if (name === "mcp_call_tool") {
     return !isReadOnlyExternalMcpTool(

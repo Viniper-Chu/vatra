@@ -3,7 +3,7 @@ import { isReadOnlyExternalMcpTool } from "../mcp-client";
 import { describeSessionMcpToolCall, isSessionMcpToolName } from "../session-mcp-defs";
 import { baseFileName } from "../../shared/path-utils";
 import { isMutatingToolCall } from "./tool-policy";
-import { isFileEditAction } from "../../shared/tool-taxonomy";
+import { isFileEditAction, toolAction } from "../../shared/tool-taxonomy";
 
 /** 生成或修改本地文档的扩展工具（写入时须过审批闸门）。 */
 export const DOCUMENT_WRITE_TOOLS: ReadonlySet<string> = new Set([
@@ -35,7 +35,7 @@ export function toolFileTargets(
   args: Record<string, unknown>,
   riskLevel: ToolCallRecord["riskLevel"],
 ): { reads: string[]; writes: string[] } {
-  const action = String(args.action ?? "");
+  const action = toolAction(name, args);
   if (DOCUMENT_WRITE_TOOLS.has(name)) {
     if (riskLevel === "write") {
       const wb = args.targetWriteback;
@@ -83,7 +83,7 @@ export function buildExtendedToolMetadata(
 
   const isExternalMcp = name === "mcp_call_tool";
   const isJobMutating = name === "job_start" || name === "job_kill";
-  const actionTag = String(args.action ?? "");
+  const actionTag = toolAction(name, args);
   const externalInspectSchema = isExternalMcp && Boolean(args.inspectSchema);
   const externalMcpRiskLevel: "read" | "command" =
     isExternalMcp && isReadOnlyExternalMcpTool(String(args.toolName ?? ""), externalInspectSchema)

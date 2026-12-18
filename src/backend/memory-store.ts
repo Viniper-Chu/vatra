@@ -10,6 +10,7 @@ import type {
 } from "../shared/protocol";
 import type { ToolSchemaDef } from "./providers/types";
 import { errorMessage } from "../shared/errors";
+import { toolAction } from "../shared/tool-taxonomy";
 
 const MEMORY_INDEX_MAX_LINES = 200;
 
@@ -509,7 +510,7 @@ export function executeMemoryManageTool(params: {
   isError?: boolean;
   savedTrace?: MemoryTurnTrace["saved"][number];
 } {
-  const action = String(params.args.action ?? "list");
+  const action = toolAction("memory_manage", params.args);
   const scope: MemoryScope = params.args.scope === "project" ? "project" : "global";
 
   try {
