@@ -2,6 +2,26 @@ import { existsSync, readdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, join } from "node:path";
 
+/** 用户级 TeX Live（~/.local/share/texlive/<年份>）的 bin 目录，新年份优先；目录不存在或不可读时为空。 */
+export function userTexliveBinDirs(): string[] {
+  const home = homedir();
+  if (!home) return [];
+  const texliveRoot = join(home, ".local", "share", "texlive");
+  if (!existsSync(texliveRoot)) return [];
+  try {
+    const years = readdirSync(texliveRoot)
+      .filter((d) => /^\d{4}$/u.test(d))
+      .sort()
+      .reverse();
+    return years.flatMap((yr) => [
+      join(texliveRoot, yr, "bin", "universal-darwin"),
+      join(texliveRoot, yr, "bin", "aarch64-darwin"),
+    ]);
+  } catch {
+    return [];
+  }
+}
+
 /**
  * 在 macOS Finder / Dock GUI 拉起应用时，系统默认仅提供极简 PATH（缺少 Homebrew、TeXLive 与本地 Python）。
  * 动态检测常用工具目录并将存在且尚未包含的目录前置到 PATH（零硬编码私人用户名目录）。
@@ -18,21 +38,7 @@ export function hydrateMacGuiPath(baseEnv: NodeJS.ProcessEnv = process.env): str
   if (home) {
     candidates.push(join(home, ".local", "share", "python-default-3.14", "bin"));
     candidates.push(join(home, ".local", "bin"));
-    const texliveRoot = join(home, ".local", "share", "texlive");
-    if (existsSync(texliveRoot)) {
-      try {
-        const years = readdirSync(texliveRoot)
-          .filter((d) => /^\d{4}$/u.test(d))
-          .sort()
-          .reverse();
-        for (const yr of years) {
-          candidates.push(join(texliveRoot, yr, "bin", "universal-darwin"));
-          candidates.push(join(texliveRoot, yr, "bin", "aarch64-darwin"));
-        }
-      } catch {
-        // 忽略不可读目录
-      }
-    }
+    candidates.push(...userTexliveBinDirs());
   }
 
   candidates.push(

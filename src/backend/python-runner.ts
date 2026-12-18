@@ -1,8 +1,9 @@
 import { spawn } from "node:child_process";
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { errorMessage } from "../shared/errors";
+import { userTexliveBinDirs } from "./macos-env";
 
 let cachedPythonBin: string | null = null;
 let cachedXelatexBin: string | null | undefined;
@@ -34,25 +35,7 @@ export function resolvePythonBinary(): string {
 
 export function resolveXelatexBinary(): string | null {
   if (cachedXelatexBin !== undefined) return cachedXelatexBin;
-  const home = homedir();
-  const candidates: string[] = [];
-  if (home) {
-    const texliveRoot = join(home, ".local", "share", "texlive");
-    if (existsSync(texliveRoot)) {
-      try {
-        const years = readdirSync(texliveRoot)
-          .filter((d) => /^\d{4}$/u.test(d))
-          .sort()
-          .reverse();
-        for (const yr of years) {
-          candidates.push(join(texliveRoot, yr, "bin", "universal-darwin", "xelatex"));
-          candidates.push(join(texliveRoot, yr, "bin", "aarch64-darwin", "xelatex"));
-        }
-      } catch {
-        // ignore unreadable texlive root
-      }
-    }
-  }
+  const candidates = userTexliveBinDirs().map((dir) => join(dir, "xelatex"));
   candidates.push(
     "/Library/TeX/texbin/xelatex",
     "/opt/homebrew/bin/xelatex",

@@ -234,19 +234,21 @@ export async function probeConnectionStatus(connection: ConnectionConfig): Promi
     };
   }
 
+  const localStatus = (online: boolean, message: string): LocalModelStatus => ({
+    connectionId: connection.id,
+    isLocal: true,
+    online,
+    modelDisplay: policy?.modelDisplay ?? connection.name,
+    contextTokens: policy?.contextTokens,
+    outputLimit: policy?.outputLimit,
+    supportedEfforts: policy?.supportedEfforts,
+    defaultEffort: policy?.defaultEffort,
+    checkedAt,
+    message,
+  });
+
   if (!connection.enabled) {
-    return {
-      connectionId: connection.id,
-      isLocal: true,
-      online: false,
-      modelDisplay: policy?.modelDisplay ?? connection.name,
-      contextTokens: policy?.contextTokens,
-      outputLimit: policy?.outputLimit,
-      supportedEfforts: policy?.supportedEfforts,
-      defaultEffort: policy?.defaultEffort,
-      checkedAt,
-      message: "本机可选预设（默认未激活，可在模型连接一键启用）",
-    };
+    return localStatus(false, "本机可选预设（默认未激活，可在模型连接一键启用）");
   }
 
   // 只读状态探测，严禁执行任何启动、重启或休眠命令
@@ -267,48 +269,15 @@ export async function probeConnectionStatus(connection: ConnectionConfig): Promi
       const res = await fetch(url, { method: "GET", headers, signal: controller.signal });
       clearTimeout(timer);
       if (res.ok) {
-        return {
-          connectionId: connection.id,
-          isLocal: true,
-          online: true,
-          modelDisplay: policy?.modelDisplay ?? connection.name,
-          contextTokens: policy?.contextTokens,
-          outputLimit: policy?.outputLimit,
-          supportedEfforts: policy?.supportedEfforts,
-          defaultEffort: policy?.defaultEffort,
-          checkedAt,
-          message: `本地模型在线（${origin}）`,
-        };
+        return localStatus(true, `本地模型在线（${origin}）`);
       }
       if (res.status === 503) {
-        return {
-          connectionId: connection.id,
-          isLocal: true,
-          online: false,
-          modelDisplay: policy?.modelDisplay ?? connection.name,
-          contextTokens: policy?.contextTokens,
-          outputLimit: policy?.outputLimit,
-          supportedEfforts: policy?.supportedEfforts,
-          defaultEffort: policy?.defaultEffort,
-          checkedAt,
-          message: "本地模型正在加载或休眠中（请在外部确认运行状态）",
-        };
+        return localStatus(false, "本地模型正在加载或休眠中（请在外部确认运行状态）");
       }
     } catch {
       clearTimeout(timer);
     }
   }
 
-  return {
-    connectionId: connection.id,
-    isLocal: true,
-    online: false,
-    modelDisplay: policy?.modelDisplay ?? connection.name,
-    contextTokens: policy?.contextTokens,
-    outputLimit: policy?.outputLimit,
-    supportedEfforts: policy?.supportedEfforts,
-    defaultEffort: policy?.defaultEffort,
-    checkedAt,
-    message: `本地模型未在外部运行（${origin}）`,
-  };
+  return localStatus(false, `本地模型未在外部运行（${origin}）`);
 }
