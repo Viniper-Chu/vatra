@@ -8,6 +8,7 @@ import { dispatchRpc } from "../src/backend/rpc-router";
 import { startVatraBackend, type StartedBackendServer } from "../src/backend/server";
 import { expandCustomSlashCommand } from "../src/backend/slash-commands-store";
 
+import { requireHost } from "./helpers/host-capabilities";
 const tmpRoot = join(process.cwd(), "开发维护", "运行残留", `test-stage9-${Date.now()}`);
 const dataDir = join(tmpRoot, "data");
 const workspaceDir = join(tmpRoot, "workspace");
@@ -37,7 +38,7 @@ after(async () => {
   rmSync(tmpRoot, { recursive: true, force: true });
 });
 
-test("Stage 9：全文检索、XeLaTeX PDF 导出、离线语音、Git  Diff/Commit 与自定义斜杠指令", async () => {
+test("Stage 9：全文检索、XeLaTeX PDF 导出、离线语音、Git  Diff/Commit 与自定义斜杠指令", { skip: requireHost("pymupdf", "xelatex") }, async () => {
   const ctx = { db: backend.db, secrets, runs: backend.runs };
 
   // 1. 创建工作区会话并写入消息，验证 sessions.search 标题与正文命中

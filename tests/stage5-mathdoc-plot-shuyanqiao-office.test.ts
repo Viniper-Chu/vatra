@@ -18,6 +18,7 @@ import { RunManager } from "../src/backend/run-manager";
 import { probeShuyanqiaoHealth } from "../src/backend/shuyanqiao-bridge";
 import { executeWebFetch } from "../src/backend/web-tools";
 
+import { requireHost } from "./helpers/host-capabilities";
 const tmpRoot = join(process.cwd(), "开发维护", "运行残留", `test-stage5-${Date.now()}`);
 const wsDir = join(tmpRoot, "workspace");
 const dbPath = join(tmpRoot, "vatra-stage5.db");
@@ -351,7 +352,7 @@ test("1. 阶段 4 遗留风险加固：web_fetch SSRF、MEMORY.md 防撞与只�
   assert.equal(afterMemList.globalEntries.some((e) => e.slug === "blocked-in-plan"), false);
 });
 
-test("2. vatra-math-doc 排版自检、XeLaTeX 师生双版真实页码反填、零泄露校验与 DOCX 保留格式修改", async () => {
+test("2. vatra-math-doc 排版自检、XeLaTeX 师生双版真实页码反填、零泄露校验与 DOCX 保留格式修改", { skip: requireHost("pymupdf", "xelatex") }, async () => {
   const sampleRaw = "15. (13分) 已知函数满足 $2ln x + x/2$ 且直线 $l_1 \\parallel l_2$，其取值。\n（  ）\nA. $1/2$";
   const lint = normalizeMathTypography(sampleRaw, "text");
   assert.equal(lint.changed, true);
@@ -504,7 +505,7 @@ print(json.dumps({"ok": True, "xml": raw}))
   assert.ok(checkDocx.data!.xml.includes("b"), "加粗 w:b 样式必须完整保留");
 });
 
-test("3. math_generate_plot SymPy 2D 导数切线空心点与 3D 棱去重投影", async () => {
+test("3. math_generate_plot SymPy 2D 导数切线空心点与 3D 棱去重投影", { skip: requireHost("sympy") }, async () => {
   const plot2d = await executeMathGeneratePlot({
     workspaceRoot: wsDir,
     args: {
@@ -561,7 +562,7 @@ test("3. math_generate_plot SymPy 2D 导数切线空心点与 3D 棱去重投影
   assert.ok(plot3d.tikzPath && existsSync(plot3d.tikzPath));
 });
 
-test("4. vatra-shuyanqiao 代理免疫直连 18765、OCR 对照规整与文件/SQLite 写回", async () => {
+test("4. vatra-shuyanqiao 代理免疫直连 18765、OCR 对照规整与文件/SQLite 写回", { skip: requireHost("sympy") }, async () => {
   const prevHttpProxy = process.env.HTTP_PROXY;
   const prevHttpsProxy = process.env.HTTPS_PROXY;
   process.env.HTTP_PROXY = "http://127.0.0.1:9";

@@ -15,6 +15,7 @@ import { dispatchRpc } from "../src/backend/rpc-router";
 import type { RpcContext } from "../src/backend/rpc/context";
 import { RunManager } from "../src/backend/run-manager";
 
+import { requireHost } from "./helpers/host-capabilities";
 const tmpRoot = join(process.cwd(), "开发维护", "运行残留", `test-stage4-${Date.now()}`);
 const wsDir = join(tmpRoot, "workspace");
 const qbDir = join(tmpRoot, "question-bank");
@@ -375,7 +376,7 @@ after(async () => {
   }
 });
 
-test("1. Skills 启停、工作区规则读写与内置/HTTP MCP 探测", async () => {
+test("1. Skills 启停、工作区规则读写与内置/HTTP MCP 探测", { skip: requireHost("pymupdf") }, async () => {
   const extInit = await dispatchRpc(ctx, "extensions.list", { workspaceDir: wsDir });
   assert.ok(extInit.skills.some((s) => s.name === "apple-design"));
   assert.ok(extInit.mcpServers.some((m) => m.id === "builtin-math-solver" && m.enabled));
@@ -446,7 +447,7 @@ test("1. Skills 启停、工作区规则读写与内置/HTTP MCP 探测", async 
   );
 });
 
-test("2. vatra-math-solver (Python 3.14 + SymPy 1.14) 符号运算与安全沙箱", async () => {
+test("2. vatra-math-solver (Python 3.14 + SymPy 1.14) 符号运算与安全沙箱", { skip: requireHost("sympy") }, async () => {
   const deriv = await executeMathSympySolve({
     operation: "derivative",
     expression: "2*ln(x) + exp(x) - 7*x + 4",
@@ -489,7 +490,7 @@ test("2. vatra-math-solver (Python 3.14 + SymPy 1.14) 符号运算与安全沙�
   assert.equal(blocked.isError, true);
 });
 
-test("3. 多模态附件解析 (PNG / PDF / DOCX-OfficeMath) 与三大协议载荷序列化", async () => {
+test("3. 多模态附件解析 (PNG / PDF / DOCX-OfficeMath) 与三大协议载荷序列化", { skip: requireHost("pymupdf") }, async () => {
   const pyBin = resolvePythonBinary();
   const sampleOut = execFileSync(
     pyBin,
@@ -628,7 +629,7 @@ test("4. 本机数学题库 CPU 查重检索（SQLite + TeX visual 标记 + 相�
   assert.equal(texHit?.visual, true);
 });
 
-test("5. 运行时注入能力清单与单会话零上下文一键独立盲算复核 (diverged & matched)", async () => {
+test("5. 运行时注入能力清单与单会话零上下文一键独立盲算复核 (diverged & matched)", { skip: requireHost("sympy") }, async () => {
   const { connection } = await dispatchRpc(ctx, "connections.save", {
     name: "Mock Stage4",
     presetId: "openai",

@@ -105,3 +105,11 @@
   - `src/shared/tool-taxonomy.ts`：`FILE_MUTATE / SEARCH / EXPLORATION / WEB / SHELL / SESSION / HIDDEN_ORCHESTRATION_TOOLS` 与 `RAW_ACTION_TARGETS`，成员以 `AgentToolName` 约束（拼错即编译失败）。只表达「类别」；单一工具的专属渲染仍直接比较名称，不强行归类（避免合并语义不同的概念，如含/不含联网的检索）。
   - `src/shared/file-changes.ts`：`mutatedFilePath` / `mutationAction` / `collectChangedFiles`，复审栏、进度卡、工作台计数、交付卡片去重统一调用；`WorkbenchDiffPane` 的「检查点未覆盖的工具调用逐条累加」是不同语义，只复用前两个原语。
 - **防回归**：治理门禁拒绝在别处重新定义上述集合、手写改写动作/路径推导；`tests/shared-file-changes.test.ts` 固化合并语义。
+
+## ADR-017：测试入口与宿主依赖门控（Round 2）
+- **背景**：`npm test` 先跑完整 `build`（vite + 依赖 swift/iconutil 的图标生成），非 macOS 主机无法运行测试；编译产物目录从不清理，删除或改名的测试仍会以陈旧 JS 执行；15 项用例依赖 pymupdf / SymPy / XeLaTeX / Chrome，缺依赖时直接失败，使「全绿」不可作为门禁。
+- **决策**：
+  - `scripts/run-tests.mjs` 为唯一测试入口：清理 → `tsc` 后端 + 测试 → `node --test`；渲染层由 `typecheck` 覆盖，完整构建由 `npm run verify` 串联。
+  - `tests/helpers/host-capabilities.ts#requireHost(...)` 以产品自身的 `resolvePythonBinary` / `resolveXelatexBinary` / `resolveChromeBinary` 探测，缺依赖时 `skip` 并写明原因；依赖齐全的作者本机照常执行全部用例。
+  - `.github/workflows/ci.yml` 在 macOS 上执行 `npm run verify`。
+- **约束**：新增依赖外部工具链的用例必须使用 `requireHost`，不得在缺依赖时失败。

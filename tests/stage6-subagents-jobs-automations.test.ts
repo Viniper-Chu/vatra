@@ -12,6 +12,7 @@ import { dispatchRpc } from "../src/backend/rpc-router";
 import type { RpcContext } from "../src/backend/rpc/context";
 import { RunManager } from "../src/backend/run-manager";
 
+import { requireHost } from "./helpers/host-capabilities";
 const tmpRoot = join(process.cwd(), "开发维护", "运行残留", `test-stage6-${Date.now()}`);
 const wsDir = join(tmpRoot, "workspace");
 const projDir = join(tmpRoot, "auto-project");
@@ -527,7 +528,7 @@ test("1. 阶段 6 SQLite 旧库无损迁移与自动化周期推演、收件箱�
   }
 });
 
-test("2. delegate_subagents 云端并行 vs 本地单槽串行、/plan 只读隔离与 coder 检查点捕获", async () => {
+test("2. delegate_subagents 云端并行 vs 本地单槽串行、/plan 只读隔离与 coder 检查点捕获", { skip: requireHost("sympy") }, async () => {
   const { connection: cloudConn } = await dispatchRpc(ctx, "connections.save", {
     name: "Mock S6 Cloud",
     presetId: "openai",

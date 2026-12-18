@@ -1,0 +1,22 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  verify:
+    # 图标生成依赖 /usr/bin/swift 与 iconutil，构建门禁在 macOS 上运行。
+    runs-on: macos-latest
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      # typecheck（三套 tsconfig）→ 单元/契约/架构门禁测试（缺外部工具链的用例自动 skip）→ 完整构建
+      - run: npm run verify

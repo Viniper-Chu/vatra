@@ -9,6 +9,7 @@ import { normalizeMathTypography } from "../src/backend/math-typography";
 import { runPythonJson } from "../src/backend/python-runner";
 import { VATRA_APP_VERSION } from "../src/shared/protocol";
 
+import { requireHost } from "./helpers/host-capabilities";
 const tmpRoot = join(process.cwd(), "开发维护", "运行残留", `test-stage23-${Date.now()}`);
 
 before(() => {
@@ -49,7 +50,7 @@ test("1. 版本一致性、源码行数与零中点门禁", () => {
   }
 });
 
-test("2. solid_3d 整数下标 faces、非共线投影择优、矢量化虚线与打印字号", async () => {
+test("2. solid_3d 整数下标 faces、非共线投影择优、矢量化虚线与打印字号", { skip: requireHost("sympy") }, async () => {
   const res = await executeMathGeneratePlot({
     workspaceRoot: tmpRoot,
     args: {
@@ -152,7 +153,7 @@ print(json.dumps({"ok": True, "pngDark": png_dark, "pngWhite": png_white, "pdfDa
   assert.ok(pyCheck.data!.pdfDark > 15 && pyCheck.data!.pdfWhite > 15, `矢量 PDF 虚线应黑白交替 (${JSON.stringify(pyCheck.data)})`);
 });
 
-test("3. XeLaTeX 编译期实测选项列宽切换、Page1 无重复页眉、boldsymbol 与双版隔离", async () => {
+test("3. XeLaTeX 编译期实测选项列宽切换、Page1 无重复页眉、boldsymbol 与双版隔离", { skip: requireHost("sympy", "pymupdf", "xelatex") }, async () => {
   const sections: MathHandoutSectionInput[] = [
     {
       title: "一、选择题",

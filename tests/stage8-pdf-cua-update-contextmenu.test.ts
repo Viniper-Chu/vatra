@@ -21,6 +21,7 @@ import type { RpcContext } from "../src/backend/rpc/context";
 import { RunManager } from "../src/backend/run-manager";
 import { compareSemver } from "../src/backend/updater";
 
+import { requireHost } from "./helpers/host-capabilities";
 const tmpRoot = join(process.cwd(), "开发维护", "运行残留", `test-stage8-${Date.now()}`);
 const wsDir = join(tmpRoot, "workspace");
 const dbPath = join(tmpRoot, "vatra-stage8.db");
@@ -44,7 +45,7 @@ after(() => {
   rmSync(tmpRoot, { recursive: true, force: true });
 });
 
-test("1. 原生 create_pdf 与 create_pptx 生成、预览渲染及 inspect 结构校验", async () => {
+test("1. 原生 create_pdf 与 create_pptx 生成、预览渲染及 inspect 结构校验", { skip: requireHost("pymupdf") }, async () => {
   const pdfOut = join(wsDir, "docs", "vatra-demo.pdf");
   const pdfRes = await executeOfficeDocumentTool({
     workspaceRoot: wsDir,

@@ -14,6 +14,7 @@ import { executeWebSearch, parseSearchHits } from "../src/backend/web-tools";
 import type { ChatMessage, ChatStreamEvent, ConnectionSaveInput } from "../src/shared/protocol";
 import { splitMessageForInterleaving } from "../src/shared/turn-stream-split";
 
+import { requireHost } from "./helpers/host-capabilities";
 const work = join(process.cwd(), "开发维护", "运行残留");
 mkdirSync(work, { recursive: true });
 const setup = () => {
@@ -146,7 +147,7 @@ test("真实 RunManager 截断空转推理，重试关闭思考，保留风格�
   assert.equal(efforts.length,4);
 });
 
-test("按指定卷型核验 19 题及分值，兼容自定义题量，真实双版编译和失败保护", async t => {
+test("按指定卷型核验 19 题及分值，兼容自定义题量，真实双版编译和失败保护", { skip: requireHost("xelatex") }, async t => {
   const ctx = setup();
   t.after(ctx.cleanup);
   let n = 0;

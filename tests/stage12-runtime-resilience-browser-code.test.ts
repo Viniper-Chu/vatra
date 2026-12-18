@@ -19,6 +19,7 @@ import { ToolLoopGuard } from "../src/backend/runtime/loop-guard";
 import { applySmartTextEdit, executeShellCommandInWorkspace } from "../src/backend/workspace-edit-exec";
 import { withWorkspaceWriteLock } from "../src/backend/workspace-lock";
 
+import { requireHost } from "./helpers/host-capabilities";
 const tmpRoot = join(process.cwd(), "开发维护", "运行残留", `test-stage12-${Date.now()}`);
 const wsDir = join(tmpRoot, "workspace");
 const outsideDir = join(tmpRoot, "outside-sandbox");
@@ -330,7 +331,7 @@ test("4. code_intelligence 大纲/批量读写搜/原子回滚 multi_edit 与 wi
   assert.deepEqual(timeline, ["s1", "e1", "s2", "e2"]);
 });
 
-test("5. browser_automate 端口防环绕、无头 Chrome CDP 交互、console.error 捕获与截图", async () => {
+test("5. browser_automate 端口防环绕、无头 Chrome CDP 交互、console.error 捕获与截图", { skip: requireHost("chrome") }, async () => {
   const html = `<!doctype html><html><body>
     <input id="name-in" placeholder="输入姓名" />
     <button id="go-btn">提交</button>

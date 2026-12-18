@@ -18,7 +18,8 @@ import {
   resolveLocalHrefTarget,
 } from "../src/renderer/lib/markdown";
 
-test("1. 含空格本机路径、#L/:line 锚点解析与多页 PDF 预览渲染", async () => {
+import { requireHost } from "./helpers/host-capabilities";
+test("1. 含空格本机路径、#L/:line 锚点解析与多页 PDF 预览渲染", { skip: requireHost("pymupdf") }, async () => {
   const spacePath = "/tmp/Vatra Space Dir/Application Support/test note.md#L12-L20";
   const normalized = normalizeMarkdownLocalLinks(`请查看 [测试文件](${spacePath}) 与 [源码](src/App.tsx:42)`);
   assert.ok(

@@ -181,7 +181,7 @@ interface BrowserSessionState {
 
 const sessions = new Map<string, BrowserSessionState>();
 
-function resolveChromeBinary(): string | null {
+export function resolveChromeBinary(): string | null {
   const candidates = [
     process.env.VATRA_CHROME_PATH?.trim() || "",
     "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
