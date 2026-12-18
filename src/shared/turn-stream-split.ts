@@ -152,6 +152,14 @@ export function splitMessageForInterleaving(message: ChatMessage): StreamSplitRe
     (message.planHandoffs?.length ?? 0) > 0 ||
     (message.subagentRuns?.length ?? 0) > 0;
 
+  /** 无可交错步骤时：工具调用全部作为尾部列表，正文整体作为结论。 */
+  const flatSplit = () => ({
+    interleavedSteps: [],
+    trailingToolCalls: visibleToolCalls,
+    concludingMarkdown: stripStreamingToolCallMarkup(message.content),
+    hasProcessContent: hasThinking || visibleToolCalls.length > 0 || hasAuxiliaryBlocks,
+  });
+
   if (rawSteps.length === 0) {
     if (message.status === "streaming" && visibleToolCalls.length > 0) {
       const liveNar = stripStreamingToolCallMarkup(message.content.trim());
@@ -168,12 +176,7 @@ export function splitMessageForInterleaving(message: ChatMessage): StreamSplitRe
         hasProcessContent: true,
       };
     }
-    return {
-      interleavedSteps: [],
-      trailingToolCalls: visibleToolCalls,
-      concludingMarkdown: stripStreamingToolCallMarkup(message.content),
-      hasProcessContent: hasThinking || visibleToolCalls.length > 0 || hasAuxiliaryBlocks,
-    };
+    return flatSplit();
   }
 
   let lastToolStepIdx = -1;
@@ -184,12 +187,7 @@ export function splitMessageForInterleaving(message: ChatMessage): StreamSplitRe
   }
 
   if (lastToolStepIdx < 0) {
-    return {
-      interleavedSteps: [],
-      trailingToolCalls: visibleToolCalls,
-      concludingMarkdown: stripStreamingToolCallMarkup(message.content),
-      hasProcessContent: hasThinking || visibleToolCalls.length > 0 || hasAuxiliaryBlocks,
-    };
+    return flatSplit();
   }
 
   const intermediateSteps = rawSteps.slice(0, lastToolStepIdx + 1);
