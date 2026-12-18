@@ -44,6 +44,7 @@ import {
   getModelComboSql,
   insertAutomationRunSql,
   isAutomationSessionSql,
+  markUnattendedSessionSql,
   listAutomationRunsSql,
   listAutomationsSql,
   listDisabledSkillPathsSql,
@@ -207,6 +208,9 @@ export class VatraDatabase {
   }
   deleteAutomation(id: string): void {
     deleteAutomationSql(this.db, id);
+  }
+  markUnattendedSession(sessionId: string): void {
+    markUnattendedSessionSql(this.db, sessionId);
   }
   isAutomationSession(sessionId: string): boolean {
     return isAutomationSessionSql(this.db, sessionId);

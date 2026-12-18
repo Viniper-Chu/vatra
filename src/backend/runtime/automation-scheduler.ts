@@ -100,6 +100,7 @@ host: AutomationSchedulerHost,
     workspaceDir: proj?.folderPath ?? null,
     permissionMode: "auto",
   });
+  host.db.markUnattendedSession(session.id);
 
   const runId = `arun_${randomUUID().slice(0, 8)}`;
   const initialRun: AutomationRunItem = {

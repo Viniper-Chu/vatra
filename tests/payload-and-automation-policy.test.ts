@@ -33,6 +33,15 @@ test("P-14：定时自动化创建的会话可被识别为无人值守", (t) => 
     });
     assert.equal(db.isAutomationSession(auto.id), true);
     assert.equal(db.isAutomationSession(manual.id), false);
+    // 标记与运行记录解耦：运行中删除自动化 / 运行记录后仍为无人值守
+    const marked = db.createSession({ id: "s_marked", title: "k", connectionId: "c", modelId: "m", reasoningEffort: "low" });
+    db.markUnattendedSession(marked.id);
+    db.insertAutomationRun({
+      id: "ar_2", automationId: "a_2", automationName: "x", sessionId: marked.id, projectId: null,
+      status: "running", summary: "", unread: true, startedAt: Date.now(),
+    });
+    db.deleteAutomationRun("ar_2");
+    assert.equal(db.isAutomationSession(marked.id), true);
   } finally {
     db.close();
   }

@@ -226,9 +226,17 @@ export function listAutomationRunsSql(db: DatabaseSync, limit = 60): AutomationR
   return rows.map(rowToAutomationRun);
 }
 
-/** 会话是否由定时自动化创建（无人值守）。 */
+/** 标记会话为无人值守（定时自动化创建）；运行记录或自动化被删除后标记仍保留。 */
+export function markUnattendedSessionSql(db: DatabaseSync, sessionId: string): void {
+  db.prepare("INSERT OR IGNORE INTO unattended_sessions (session_id) VALUES (?)").run(sessionId);
+}
+
+/** 会话是否由定时自动化创建（无人值守）；兼容标记表出现前的历史运行记录。 */
 export function isAutomationSessionSql(db: DatabaseSync, sessionId: string): boolean {
-  return Boolean(db.prepare("SELECT 1 FROM automation_runs WHERE session_id = ? LIMIT 1").get(sessionId));
+  return Boolean(
+    db.prepare("SELECT 1 FROM unattended_sessions WHERE session_id = ?").get(sessionId) ??
+      db.prepare("SELECT 1 FROM automation_runs WHERE session_id = ? LIMIT 1").get(sessionId),
+  );
 }
 
 export function insertAutomationRunSql(db: DatabaseSync, run: AutomationRunItem): AutomationRunItem {

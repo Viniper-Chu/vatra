@@ -101,6 +101,11 @@ export function migrateSchema(db: DatabaseSync, interruptedOnBoot: Array<{ sessi
       completed_at INTEGER
     );
 
+    -- 无人值守（定时自动化创建）会话的持久标记，与运行记录的删除解耦（P-14）
+    CREATE TABLE IF NOT EXISTS unattended_sessions (
+      session_id TEXT PRIMARY KEY
+    );
+
     CREATE TABLE IF NOT EXISTS connections (
       id TEXT PRIMARY KEY,
       name TEXT NOT NULL,
