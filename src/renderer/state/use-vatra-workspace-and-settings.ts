@@ -1,24 +1,27 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type React from "react";
 import type { ReasoningEffort } from "../../shared/model-presets";
-import type {
-  AppSettings,
-  AppUpdateCheckResult,
-  DraftModelConfig,
-  ModelCombo,
-  PermissionMode,
-  ProjectIconKind,
-  ProjectSummary,
-  SandboxStatusDetail,
-  SessionDetail,
-  SessionSummary,
-  SettingsTab,
-  SidebarSortMode,
-  ThemeMode,
+import {
+  DEFAULT_APP_SETTINGS,
+  SIDEBAR_WIDTH_RANGE,
+  type AppSettings,
+  type AppUpdateCheckResult,
+  type DraftModelConfig,
+  type ModelCombo,
+  type PermissionMode,
+  type ProjectIconKind,
+  type ProjectSummary,
+  type SandboxStatusDetail,
+  type SessionDetail,
+  type SessionSummary,
+  type SettingsTab,
+  type SidebarSortMode,
+  type ThemeMode,
 } from "../../shared/protocol";
 import { callRpc, pickProjectDirectory, setDesktopTheme } from "../lib/desktop-api";
 import { upsertCheckpoint } from "./session-stream-reducer";
 import { errorMessage } from "../../shared/errors";
+import { beginColumnDrag } from "../lib/column-drag";
 
 function resolveDomTheme(mode: ThemeMode): "light" | "dark" {
   if (mode === "light" || mode === "dark") return mode;
@@ -93,45 +96,36 @@ export function useVatraWorkspaceAndSettings({
 
   const handleStartSidebarResize = (e: React.MouseEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
-    e.preventDefault();
-    const startX = e.clientX;
-    const startWidth = settings.sidebarWidth || 248;
-    let latestWidth = startWidth;
-    setSidebarDragWidth(startWidth);
-    document.body.setAttribute("data-col-resizing", "true");
-
-    const onMove = (ev: MouseEvent) => {
-      const maxAllowed = Math.max(
-        204,
-        Math.min(380, window.innerWidth - (workbenchOpen ? workbenchWidth + 340 : 420)),
-      );
-      const next = Math.round(Math.min(maxAllowed, Math.max(204, startWidth + (ev.clientX - startX))));
-      latestWidth = next;
-      setSidebarDragWidth(next);
-    };
-
-    const onUp = () => {
-      window.removeEventListener("mousemove", onMove);
-      window.removeEventListener("mouseup", onUp);
-      document.body.removeAttribute("data-col-resizing");
-      if (latestWidth !== (settings.sidebarWidth || 248)) {
-        setSettings((prev) => ({ ...prev, sidebarWidth: latestWidth }));
-      }
-      setSidebarDragWidth(null);
-      if (latestWidth !== (settings.sidebarWidth || 248)) {
-        void handleUpdateSettings({ sidebarWidth: latestWidth });
-      }
-    };
-
-    window.addEventListener("mousemove", onMove);
-    window.addEventListener("mouseup", onUp);
+    const savedWidth = settings.sidebarWidth || DEFAULT_APP_SETTINGS.sidebarWidth;
+    let latestWidth = savedWidth;
+    setSidebarDragWidth(savedWidth);
+    beginColumnDrag(
+      e,
+      (dx) => {
+        const { min, max } = SIDEBAR_WIDTH_RANGE;
+        const maxAllowed = Math.max(min, Math.min(max, window.innerWidth - (workbenchOpen ? workbenchWidth + 340 : 420)));
+        latestWidth = Math.round(Math.min(maxAllowed, Math.max(min, savedWidth + dx)));
+        setSidebarDragWidth(latestWidth);
+      },
+      () => {
+        if (latestWidth !== savedWidth) {
+          setSettings((prev) => ({ ...prev, sidebarWidth: latestWidth }));
+        }
+        setSidebarDragWidth(null);
+        if (latestWidth !== savedWidth) {
+          void handleUpdateSettings({ sidebarWidth: latestWidth });
+        }
+      },
+    );
   };
 
   const handleResetSidebarWidth = () => {
-    if ((settings.sidebarWidth || 248) !== 248) {
-      void handleUpdateSettings({ sidebarWidth: 248 });
+    const defaultWidth = DEFAULT_APP_SETTINGS.sidebarWidth;
+    if ((settings.sidebarWidth || defaultWidth) !== defaultWidth) {
+      void handleUpdateSettings({ sidebarWidth: defaultWidth });
     }
   };
+
 
   const handleChangeSortMode = async (mode: SidebarSortMode) => {
     setSettings((prev) => ({ ...prev, sidebarSortMode: mode }));

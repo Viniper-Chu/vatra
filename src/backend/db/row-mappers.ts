@@ -1,6 +1,8 @@
 import { REASONING_EFFORTS, type ModelDescriptor, type ProviderProtocol, type ReasoningEffort, type VendorPresetId } from "../../shared/model-presets";
 import { safeJsonParse } from "../../shared/path-utils";
 import {
+  DEFAULT_APP_SETTINGS,
+  SIDEBAR_WIDTH_RANGE,
   PERMISSION_MODES,
   type AgentStepRecord,
   type ArtifactKind,
@@ -52,9 +54,9 @@ export interface StoredFileSnapshot {
 export function normalizeSidebarWidth(raw: unknown): number {
   const num = typeof raw === "number" ? raw : Number(raw);
   if (Number.isFinite(num) && num > 0) {
-    return Math.round(Math.min(380, Math.max(204, num)));
+    return Math.round(Math.min(SIDEBAR_WIDTH_RANGE.max, Math.max(SIDEBAR_WIDTH_RANGE.min, num)));
   }
-  return 248;
+  return DEFAULT_APP_SETTINGS.sidebarWidth;
 }
 
 export function normalizeFontScale(raw: unknown): ChatFontScale {

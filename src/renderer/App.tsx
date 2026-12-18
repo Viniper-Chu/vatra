@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { resolveBranchView } from "../shared/branch-tree";
 import {
   DEFAULT_APP_SETTINGS,
+  SIDEBAR_WIDTH_RANGE,
   type AppSettings,
   AutomationItem,
   AutomationRunItem,
@@ -141,7 +142,7 @@ export const App: React.FC = () => {
     if (workbenchOpen) setProgressOpen(false);
   }, [workbenchOpen]);
   const [sidebarDragWidth, setSidebarDragWidth] = useState<number | null>(null);
-  const effectiveSidebarWidth = sidebarDragWidth ?? (settings.sidebarWidth || 248);
+  const effectiveSidebarWidth = sidebarDragWidth ?? (settings.sidebarWidth || DEFAULT_APP_SETTINGS.sidebarWidth);
   const [selectedArtifactId, setSelectedArtifactId] = useState<string | null>(null);
 
   const [workspaceMenuOpen, setWorkspaceMenuOpen] = useState(false);
@@ -642,8 +643,8 @@ export const App: React.FC = () => {
             role="separator"
             aria-orientation="vertical"
             aria-label="拖拽调整左侧栏宽度（双击恢复默认）"
-            aria-valuemin={204}
-            aria-valuemax={380}
+            aria-valuemin={SIDEBAR_WIDTH_RANGE.min}
+            aria-valuemax={SIDEBAR_WIDTH_RANGE.max}
             aria-valuenow={effectiveSidebarWidth}
             tabIndex={0}
             className="v-sidebar-resizer v-no-drag"
@@ -654,10 +655,10 @@ export const App: React.FC = () => {
             onKeyDown={(e) => {
               if (e.key === "ArrowLeft") {
                 e.preventDefault();
-                void handleUpdateSettings({ sidebarWidth: Math.max(204, effectiveSidebarWidth - 12) });
+                void handleUpdateSettings({ sidebarWidth: Math.max(SIDEBAR_WIDTH_RANGE.min, effectiveSidebarWidth - 12) });
               } else if (e.key === "ArrowRight") {
                 e.preventDefault();
-                void handleUpdateSettings({ sidebarWidth: Math.min(380, effectiveSidebarWidth + 12) });
+                void handleUpdateSettings({ sidebarWidth: Math.min(SIDEBAR_WIDTH_RANGE.max, effectiveSidebarWidth + 12) });
               } else if (e.key === "Enter") {
                 e.preventDefault();
                 handleResetSidebarWidth();

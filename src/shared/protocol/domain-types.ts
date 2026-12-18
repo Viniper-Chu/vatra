@@ -467,6 +467,9 @@ export interface AppSettings {
   updateRepo: string;
 }
 
+/** 侧栏宽度允许范围（像素）：持久化归一与拖拽夹取共用。 */
+export const SIDEBAR_WIDTH_RANGE = { min: 204, max: 380 } as const;
+
 export const DEFAULT_APP_SETTINGS: AppSettings = {
   themeMode: "system",
   fontScale: "default",

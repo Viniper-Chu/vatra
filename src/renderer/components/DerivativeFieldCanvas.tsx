@@ -1,5 +1,6 @@
 import React, { useEffect, useRef } from "react";
 import katex from "katex";
+import { isColumnDragActive } from "../lib/column-drag";
 
 // 高中导数压轴超越复合函数：f(x) = 2 ln x + e^x − 7x + 4, x ∈ [0.05, 2.66]
 const X_MIN = 0.05;
@@ -352,7 +353,7 @@ export const DerivativeFieldCanvas: React.FC<DerivativeFieldCanvasProps> = ({ sl
     };
 
     const onPointerMove = (e: PointerEvent) => {
-      if (!width || e.pointerType === "touch" || document.body.hasAttribute("data-col-resizing") || e.buttons !== 0) {
+      if (!width || e.pointerType === "touch" || isColumnDragActive() || e.buttons !== 0) {
         return;
       }
       const targetEl = e.target as HTMLElement | null;
@@ -374,7 +375,7 @@ export const DerivativeFieldCanvas: React.FC<DerivativeFieldCanvasProps> = ({ sl
     };
 
     const onPointerDown = (e: PointerEvent) => {
-      if (e.pointerType !== "touch" || !width || document.body.hasAttribute("data-col-resizing")) return;
+      if (e.pointerType !== "touch" || !width || isColumnDragActive()) return;
       const targetEl = e.target as HTMLElement | null;
       if (targetEl?.closest("button, input, a, .v-composer-shell")) return;
       const rect = canvas.getBoundingClientRect();

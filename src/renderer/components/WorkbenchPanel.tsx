@@ -6,6 +6,7 @@ import type {
   CheckpointDetail,
   OcrRepairTargetWriteback,
   PlanHandoffRecord,
+  RpcResult,
   SandboxStatusDetail,
   SessionGoalState,
   TaskStepItem,
@@ -40,7 +41,7 @@ import { WorkbenchProgressPane } from "./workbench/WorkbenchProgressPane";
 import { errorMessage } from "../../shared/errors";
 
 import { collectChangedFiles } from "../../shared/file-changes";
-import type { RpcResult } from "../../shared/protocol";
+import { beginColumnDrag } from "../lib/column-drag";
 const TYPOGRAPHY_RULE_LABELS: Record<string, string> = {
   upright_log_operator: "直立对数算子",
   glued_factor_log: "粘连对数修正",
@@ -233,21 +234,9 @@ export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
   }, [activePreview?.id]);
 
   const startResize = (e: React.MouseEvent<HTMLDivElement>) => {
-    e.preventDefault();
-    const startX = e.clientX;
     const startWidth = width;
-    document.body.setAttribute("data-col-resizing", "true");
-    const onMove = (ev: MouseEvent) => {
-      const next = Math.min(620, Math.max(340, startWidth + (startX - ev.clientX)));
-      onResizeWidth(next);
-    };
-    const onUp = () => {
-      window.removeEventListener("mousemove", onMove);
-      window.removeEventListener("mouseup", onUp);
-      document.body.removeAttribute("data-col-resizing");
-    };
-    window.addEventListener("mousemove", onMove);
-    window.addEventListener("mouseup", onUp);
+    // 面板在右侧：向左拖动（dx < 0）为加宽
+    beginColumnDrag(e, (dx) => onResizeWidth(Math.min(620, Math.max(340, startWidth - dx))));
   };
 
   const checkpointFileCount = useMemo(
