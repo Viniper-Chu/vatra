@@ -19,7 +19,7 @@ import { TurnCheckpointCollector } from "../checkpoint-store";
 import type { VatraDatabase } from "../db";
 import type { ResolvedLocalPolicy } from "../local-qwen-probe";
 import { getProtocolAdapter } from "../providers";
-import { isRetryableStreamError } from "../providers/types";
+import { isRetryableStreamError, STREAM_RETRY_LIMIT, waitBeforeStreamRetry } from "../providers/types";
 import { buildAgentRuntimeContext } from "../tools/runtime-context";
 import type { ToolRuntimeHost } from "../tools/tool-runtime-host";
 import { ensureDefaultAgentWorkspace, extractReferencedFiles } from "../workspace-tools";
@@ -46,23 +46,6 @@ import { executeRoutedRepairPass, executeWorkflowOrSingleTurn } from "./turn-mod
 import { FILE_MUTATE_TOOLS } from "../../shared/tool-taxonomy";
 import { createChatMessage } from "../../shared/chat-message";
 /** 零产出前的瞬时故障整步重试次数与退避（毫秒）。 */
-const STREAM_RETRY_LIMIT = 2;
-const STREAM_RETRY_BACKOFF_MS = [1500, 4000];
-
-function sleepAbortable(ms: number, signal: AbortSignal): Promise<void> {
-  if (signal.aborted) return Promise.reject(new DOMException("Aborted", "AbortError"));
-  return new Promise((resolve, reject) => {
-    const onAbort = () => {
-      clearTimeout(timer);
-      reject(new DOMException("Aborted", "AbortError"));
-    };
-    const timer = setTimeout(() => {
-      signal.removeEventListener("abort", onAbort);
-      resolve();
-    }, ms);
-    signal.addEventListener("abort", onAbort, { once: true });
-  });
-}
 
 interface TurnRunnerHost {
 db: VatraDatabase;
@@ -653,7 +636,7 @@ args: {
       } catch (error) {
         if (overrun || controller.signal.aborted) throw error;
         if (producedOutput || attempt >= STREAM_RETRY_LIMIT || !isRetryableStreamError(error)) throw error;
-        await sleepAbortable(STREAM_RETRY_BACKOFF_MS[attempt] ?? 4000, controller.signal);
+        await waitBeforeStreamRetry(attempt, controller.signal);
       }
     }
 

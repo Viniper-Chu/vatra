@@ -52,6 +52,27 @@ export function isRetryableStreamError(error: unknown): boolean {
   return RETRYABLE_STREAM_ERROR_RE.test(msg);
 }
 
+/** 「零产出前」瞬时流错误的整步重试上限（不含首次尝试）与逐次退避。 */
+export const STREAM_RETRY_LIMIT = 2;
+const STREAM_RETRY_BACKOFF_MS = [1500, 4000];
+
+/** 按第 attempt 次失败退避等待；等待期间中断立即以 AbortError 结束。 */
+export function waitBeforeStreamRetry(attempt: number, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) return Promise.reject(new DOMException("Aborted", "AbortError"));
+  const ms = STREAM_RETRY_BACKOFF_MS[attempt] ?? 4000;
+  return new Promise((resolve, reject) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(new DOMException("Aborted", "AbortError"));
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
 /** 解析流内错误帧的人类可读描述；不是错误帧时返回 null。 */
 export function describeInlineStreamError(payload: unknown): { message: string; retryable: boolean } | null {
   if (!payload || typeof payload !== "object") return null;

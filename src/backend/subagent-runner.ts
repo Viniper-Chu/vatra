@@ -6,7 +6,7 @@ import type { AgentPhase, AgentStepRecord, AgentToolName, ChatMessage, Connectio
 import type { VatraDatabase } from "./db";
 import { type ResolvedLocalPolicy } from "./local-qwen-probe";
 import { isLocalConnectionEndpoint } from "./net-policy";
-import { isRetryableStreamError, type ToolSchemaDef } from "./providers/types";
+import { isRetryableStreamError, STREAM_RETRY_LIMIT, waitBeforeStreamRetry, type ToolSchemaDef } from "./providers/types";
 import { compactInFlightSteps } from "./runtime/context-compactor";
 import { canChangeFiles, needsFileChange, reportsMissingTools } from "./runtime/plan-execution";
 import { ToolLoopGuard } from "./runtime/loop-guard";
@@ -316,9 +316,8 @@ export async function executeDelegateSubagents(
             });
             break;
           } catch (error) {
-            if (signal.aborted || attempt >= 2 || !isRetryableStreamError(error)) throw error;
-            await new Promise((r) => setTimeout(r, attempt === 0 ? 1500 : 4000));
-            signal.throwIfAborted();
+            if (signal.aborted || attempt >= STREAM_RETRY_LIMIT || !isRetryableStreamError(error)) throw error;
+            await waitBeforeStreamRetry(attempt, signal);
           }
         }
         const { text: stepText, reasoning: stepReason, calls, replay: stepReplay } = collected;
