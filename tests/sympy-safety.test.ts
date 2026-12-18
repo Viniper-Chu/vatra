@@ -23,6 +23,11 @@ test("SymPy 安全闸：拒绝归一化后拼出的代码执行载荷，放行�
     "(lambda: 1)",
     "a[0]",
     "exec(y)",
+    // 全角绕过：Python 按 NFKC 把全角 ＿＿ / ｘ 解析为 __ / x
+    "ｘ.＿＿class＿＿",
+    "ｘ.ｄｉｆｆ.＿＿globals＿＿",
+    "ｓｙｍｐｉｆｙ(ｙ)",
+    "x + \u00e9",
   ];
   const benign = [
     "x**2+3*x-4",
@@ -33,6 +38,7 @@ test("SymPy 安全闸：拒绝归一化后拼出的代码执行载荷，放行�
     "Abs(x-1) <= 2",
     "integrate(x**2, (x, 0, 1))",
     "Piecewise((x, x > 0), (0, True))",
+    "π × x ≤ √(2)",
   ];
   assert.deepEqual(verdicts(attacks), attacks.map(() => false));
   assert.deepEqual(verdicts(benign), benign.map(() => true));
