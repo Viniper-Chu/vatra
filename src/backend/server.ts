@@ -9,6 +9,12 @@ import { dispatchRpc } from "./rpc-router";
 import { RunManager } from "./run-manager";
 import { handleSessionMcpJsonRpc } from "./session-mcp";
 import { errorMessage } from "../shared/errors";
+import {
+  CROSS_SESSION_DEPTH_HEADER,
+  runtimeEndpointPath,
+  SESSION_ID_HEADER,
+  type RuntimeEndpointRecord,
+} from "./runtime-endpoint";
 
 interface BackendServerOptions {
   dataDir?: string;
@@ -107,10 +113,10 @@ export async function startVatraBackend(options: BackendServerOptions = {}): Pro
           method?: string;
           params?: Record<string, unknown>;
         };
-        const callerHeader = req.headers["x-vatra-session-id"];
+        const callerHeader = req.headers[SESSION_ID_HEADER];
         const callerSessionId =
           typeof callerHeader === "string" && callerHeader.trim() ? callerHeader.trim() : undefined;
-        const depthHeader = req.headers["x-vatra-cross-session-depth"];
+        const depthHeader = req.headers[CROSS_SESSION_DEPTH_HEADER];
         const parsedDepth = typeof depthHeader === "string" ? Number(depthHeader) : NaN;
         const mcpRes = await handleSessionMcpJsonRpc(runs.sessionMcpHost, parsed, {
           callerSessionId,
@@ -152,7 +158,7 @@ export async function startVatraBackend(options: BackendServerOptions = {}): Pro
   }
   runs.setExcludedLocalPorts([addr.port]);
 
-  const endpointFile = join(dataDir, "runtime-endpoint.json");
+  const endpointFile = runtimeEndpointPath(dataDir);
   try {
     mkdirSync(dataDir, { recursive: true });
     writeFileSync(
@@ -165,7 +171,7 @@ export async function startVatraBackend(options: BackendServerOptions = {}): Pro
           mcpUrl: `http://127.0.0.1:${addr.port}/api/mcp`,
           dataDir,
           updatedAt: Date.now(),
-        },
+        } satisfies RuntimeEndpointRecord,
         null,
         2,
       ),

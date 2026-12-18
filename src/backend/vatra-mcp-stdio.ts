@@ -1,39 +1,10 @@
-import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import * as readline from "node:readline";
 import { resolveDataDir, VatraDatabase } from "./db";
 import { createMacKeychainStore } from "./keychain";
 import { handleSessionMcpJsonRpc, type SessionMcpHost } from "./session-mcp";
 import { errorMessage } from "../shared/errors";
-
-interface RuntimeEndpointRecord {
-  port: number;
-  pid?: number;
-  token: string;
-  mcpUrl: string;
-  dataDir?: string;
-  updatedAt?: number;
-}
-
-function readLiveRuntimeEndpoint(dataDir: string): RuntimeEndpointRecord | null {
-  const endpointPath = join(dataDir, "runtime-endpoint.json");
-  if (!existsSync(endpointPath)) return null;
-  try {
-    const parsed = JSON.parse(readFileSync(endpointPath, "utf8")) as RuntimeEndpointRecord;
-    if (
-      parsed &&
-      typeof parsed.mcpUrl === "string" &&
-      parsed.mcpUrl.startsWith("http://127.0.0.1:") &&
-      typeof parsed.token === "string" &&
-      parsed.token.length > 0
-    ) {
-      return parsed;
-    }
-  } catch {
-    return null;
-  }
-  return null;
-}
+import { readLiveRuntimeEndpoint, SESSION_ID_HEADER } from "./runtime-endpoint";
 
 async function tryProxyToLiveBackend(
   dataDir: string,
@@ -48,7 +19,7 @@ async function tryProxyToLiveBackend(
     };
     const callerSid = process.env.VATRA_SESSION_ID?.trim();
     if (callerSid) {
-      headers["x-vatra-session-id"] = callerSid;
+      headers[SESSION_ID_HEADER] = callerSid;
     }
     let timeoutMs = 5000;
     try {
