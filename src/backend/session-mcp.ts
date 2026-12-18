@@ -19,6 +19,7 @@ import {
   normalizeSessionMcpToolName,
 } from "./session-mcp-defs";
 import { errorMessage } from "../shared/errors";
+import { comboDualSelection } from "../shared/model-combo";
 
 export interface SelfSessionOverride {
   connection: ConnectionConfig;
@@ -268,14 +269,7 @@ async function applySessionConfiguration(
           host.db.getModelCombo(comboQ) ??
           host.db.listModelCombos().find((c) => c.name.toLowerCase().includes(comboQ.toLowerCase()));
         if (!combo) throw new Error(`未找到双模组合：${comboQ}`);
-        modelPatch.comboId = combo.id;
-        modelPatch.dualModelEnabled = true;
-        modelPatch.plannerConnectionId = combo.plannerConnectionId;
-        modelPatch.plannerModelId = combo.plannerModelId;
-        modelPatch.plannerReasoningEffort = combo.plannerEffort;
-        modelPatch.executorConnectionId = combo.executorConnectionId;
-        modelPatch.executorModelId = combo.executorModelId;
-        modelPatch.executorReasoningEffort = combo.executorEffort;
+        Object.assign(modelPatch, comboDualSelection(combo));
       }
     }
 

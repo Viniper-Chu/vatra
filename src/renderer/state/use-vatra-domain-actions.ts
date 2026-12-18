@@ -35,6 +35,7 @@ import type {
 import { callRpc } from "../lib/desktop-api";
 import { upsertArtifact, upsertCheckpoint, upsertSessionSummary } from "./session-stream-reducer";
 import { errorMessage } from "../../shared/errors";
+import { comboDraftSelection } from "../../shared/model-combo";
 
 interface CompactFeedbackState {
   busy: boolean;
@@ -523,37 +524,11 @@ export function useVatraDomainActions({
       if (updatedActive) {
         setActiveSession((prev) => (prev ? { ...prev, summary: updatedActive } : null));
         if (updatedActive.comboId === res.combo.id) {
-          setDraftSelection((prev) => ({
-            ...prev,
-            comboId: res.combo.id,
-            dualModelEnabled: true,
-            connectionId: res.combo.plannerConnectionId,
-            modelId: res.combo.plannerModelId,
-            reasoningEffort: res.combo.plannerEffort,
-            plannerConnectionId: res.combo.plannerConnectionId,
-            plannerModelId: res.combo.plannerModelId,
-            plannerReasoningEffort: res.combo.plannerEffort,
-            executorConnectionId: res.combo.executorConnectionId,
-            executorModelId: res.combo.executorModelId,
-            executorReasoningEffort: res.combo.executorEffort,
-          }));
+          setDraftSelection((prev) => ({ ...prev, ...comboDraftSelection(res.combo) }));
         }
       }
     } else if (draftSelection.comboId === res.combo.id || input.setAsDefault) {
-      setDraftSelection((prev) => ({
-        ...prev,
-        comboId: res.combo.id,
-        dualModelEnabled: true,
-        connectionId: res.combo.plannerConnectionId,
-        modelId: res.combo.plannerModelId,
-        reasoningEffort: res.combo.plannerEffort,
-        plannerConnectionId: res.combo.plannerConnectionId,
-        plannerModelId: res.combo.plannerModelId,
-        plannerReasoningEffort: res.combo.plannerEffort,
-        executorConnectionId: res.combo.executorConnectionId,
-        executorModelId: res.combo.executorModelId,
-        executorReasoningEffort: res.combo.executorEffort,
-      }));
+      setDraftSelection((prev) => ({ ...prev, ...comboDraftSelection(res.combo) }));
     }
     return res.combo;
   };

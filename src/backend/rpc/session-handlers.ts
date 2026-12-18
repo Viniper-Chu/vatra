@@ -10,6 +10,7 @@ import {
   resolveAllLocalStatuses,
   resolveValidatedModelSelection,
 } from "./model-selection";
+import { comboDualSelection } from "../../shared/model-combo";
 
 export const sessionHandlers = {
   "projects.create": (ctx, p) => {
@@ -176,14 +177,7 @@ export const sessionHandlers = {
       } else {
         const combo = ctx.db.getModelCombo(p.comboId);
         if (!combo) throw new Error("所选模型组合不存在或已被删除。");
-        patch.comboId = combo.id;
-        patch.dualModelEnabled = true;
-        patch.plannerConnectionId = combo.plannerConnectionId;
-        patch.plannerModelId = combo.plannerModelId;
-        patch.plannerReasoningEffort = combo.plannerEffort;
-        patch.executorConnectionId = combo.executorConnectionId;
-        patch.executorModelId = combo.executorModelId;
-        patch.executorReasoningEffort = combo.executorEffort;
+        Object.assign(patch, comboDualSelection(combo));
       }
     }
     if (p.dualModelEnabled !== undefined) {

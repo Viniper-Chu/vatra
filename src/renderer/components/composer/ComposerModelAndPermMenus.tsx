@@ -24,6 +24,7 @@ import {
   ShieldIcon,
   SplitModelIcon,
 } from "../Icons";
+import { comboDraftSelection } from "../../../shared/model-combo";
 
 interface ComposerModelAndPermMenusProps {
   connections: ConnectionConfig[];
@@ -210,19 +211,7 @@ export const ComposerModelAndPermMenus: React.FC<ComposerModelAndPermMenusProps>
                   className="v-popover-item v-cascade-option"
                   data-selected={selected ? "true" : "false"}
                   onClick={() => {
-                    onUpdateModelConfig({
-                      comboId: combo.id,
-                      dualModelEnabled: true,
-                      connectionId: combo.plannerConnectionId,
-                      modelId: combo.plannerModelId,
-                      reasoningEffort: combo.plannerEffort,
-                      plannerConnectionId: combo.plannerConnectionId,
-                      plannerModelId: combo.plannerModelId,
-                      plannerReasoningEffort: combo.plannerEffort,
-                      executorConnectionId: combo.executorConnectionId,
-                      executorModelId: combo.executorModelId,
-                      executorReasoningEffort: combo.executorEffort,
-                    });
+                    onUpdateModelConfig(comboDraftSelection(combo));
                     setModelMenuOpen(false);
                   }}
                 >
