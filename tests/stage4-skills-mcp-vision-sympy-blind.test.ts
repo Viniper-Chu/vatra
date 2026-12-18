@@ -11,7 +11,8 @@ import { createMemorySecretStore } from "../src/backend/keychain";
 import { executeMathSympySolve } from "../src/backend/math-solver";
 import { extractMultimodalPayload } from "../src/backend/providers/types";
 import { resolvePythonBinary } from "../src/backend/python-runner";
-import { dispatchRpc, type RpcContext } from "../src/backend/rpc-router";
+import { dispatchRpc } from "../src/backend/rpc-router";
+import type { RpcContext } from "../src/backend/rpc/context";
 import { RunManager } from "../src/backend/run-manager";
 
 const tmpRoot = join(process.cwd(), "开发维护", "运行残留", `test-stage4-${Date.now()}`);

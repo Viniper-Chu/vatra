@@ -85,3 +85,16 @@
 1. GitHub 仓库 `Viniper-Chu/vatra` 可见性：`Public`（推荐，支持免令牌更新检测）vs `Private`。
 2. 本机默认连接预设（`18080` Qwen4 / `18765` 数研桥）面向 GitHub 外部用户的初始呈现方式。
 3. 正式退役 `/Applications/Viniper.app` 与旧 `/Applications/Vatre.app` 预览包（保留用户数据目录）、重签覆盖安装 `/Applications/Vatra.app v0.0.1` 及推送发布 GitHub `v0.0.1` Release 的最终确认。
+
+## ADR-014：错误文案单一实现（Round 2）
+- **决策**：`src/shared/errors.ts#errorMessage(err, fallback?)` 是 `catch` 值 → 展示文案的唯一实现；手写 `x instanceof Error ? x.message : …` 由治理门禁拒绝。
+- **Deletion Test**：删除该函数会让 50 处调用方各自复制同一三元表达式（且 fallback 语义不一），复杂性扩散，故保留。
+
+## ADR-015：RPC 路由由巨型 switch 改为类型完备的领域处理表（Round 2）
+- **背景**：`rpc-router.ts` 为 1,232 行、81 个 `case` 的单一 switch，每个分支各带 `params as …` 与 `as VatraRpcMap[M]["result"]` 两处强转（共约 160 处），类型系统无法校验单个处理器的入参/返回与契约一致；新增方法须改动巨石文件，多 Agent 并行开发必冲突。
+- **决策**：
+  - `src/backend/rpc/context.ts` 定义 `RpcContext`、`RpcHandler<M>` 与 `RpcHandlerTable = { [M in RpcMethod]: RpcHandler<M> }`；
+  - 处理器按领域分布在 `rpc/config|session|chat|extension|workspace-handlers.ts`（`satisfies Partial<RpcHandlerTable>` 获得逐方法上下文类型），共用的模型选择校验在 `rpc/model-selection.ts`；
+  - `rpc-router.ts` 仅是组合根：合并为 `RPC_HANDLERS: RpcHandlerTable`（漏写即编译错误）、启动时断言领域表无重复键、`dispatchRpc` 查表分发。对外 `dispatchRpc` 签名不变。
+- **结果**：0 处结果强转；契约一致性由类型系统 + `parity-contract` 运行时比对 `Object.keys(RPC_HANDLERS)` 与 `RPC_METHODS` 双重保证（替换原先的源码文本 `case "x":` 匹配）。
+- **新增 RPC 的唯一路径**：`rpc-contract.ts` 声明 → 对应领域 `rpc/*-handlers.ts` 实现 → 前端 `callRpc`。

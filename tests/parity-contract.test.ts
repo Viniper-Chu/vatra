@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
+import { RPC_HANDLERS } from "../src/backend/rpc-router";
 import { RPC_METHODS } from "../src/shared/protocol";
 
 function readAllFiles(dir: string, extFilter: string[]): Array<{ path: string; content: string }> {
@@ -20,7 +21,6 @@ function readAllFiles(dir: string, extFilter: string[]): Array<{ path: string; c
 
 test("前后端 1:1 双向契约与安全/视觉规范边界", () => {
   const root = process.cwd();
-  const routerSource = readFileSync(join(root, "src", "backend", "rpc-router.ts"), "utf8");
   const preloadSource = readFileSync(join(root, "src", "main", "preload.ts"), "utf8");
   const desktopApiSource = readFileSync(join(root, "src", "renderer", "lib", "desktop-api.ts"), "utf8");
   const rendererFiles = readAllFiles(join(root, "src", "renderer"), [".ts", ".tsx"]);
@@ -28,11 +28,12 @@ test("前后端 1:1 双向契约与安全/视觉规范边界", () => {
   const rendererAll = rendererFiles.map((f) => f.content).join("\n");
 
   // 1. 每个共享 RPC 方法在后端路由与前端 UI 中均必须有 1:1 对应实现与调用
+  assert.deepEqual(
+    Object.keys(RPC_HANDLERS).sort(),
+    [...RPC_METHODS].sort(),
+    "后端 RPC_HANDLERS 必须与契约 RPC_METHODS 一一对应",
+  );
   for (const method of RPC_METHODS) {
-    assert.ok(
-      routerSource.includes(`case "${method}":`),
-      `后端 rpc-router.ts 缺少对 ${method} 的处理`,
-    );
     assert.ok(
       rendererAll.includes(`"${method}"`),
       `前端渲染层没有任何地方调用 RPC 方法 ${method}`,

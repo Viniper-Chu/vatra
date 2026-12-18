@@ -8,7 +8,8 @@ import type { ChatStreamEvent } from "../src/shared/protocol";
 import { VatraDatabase } from "../src/backend/db";
 import { computeNextAutomationRun } from "../src/backend/db/row-mappers";
 import { createMemorySecretStore } from "../src/backend/keychain";
-import { dispatchRpc, type RpcContext } from "../src/backend/rpc-router";
+import { dispatchRpc } from "../src/backend/rpc-router";
+import type { RpcContext } from "../src/backend/rpc/context";
 import { RunManager } from "../src/backend/run-manager";
 
 const tmpRoot = join(process.cwd(), "开发维护", "运行残留", `test-stage6-${Date.now()}`);

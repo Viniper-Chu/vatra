@@ -12,7 +12,8 @@ import {
 import { VatraDatabase } from "../src/backend/db";
 import { createMemorySecretStore } from "../src/backend/keychain";
 import { readSseFrames } from "../src/backend/providers/sse-reader";
-import { dispatchRpc, type RpcContext } from "../src/backend/rpc-router";
+import { dispatchRpc } from "../src/backend/rpc-router";
+import type { RpcContext } from "../src/backend/rpc/context";
 import { RunManager } from "../src/backend/run-manager";
 import { compactInFlightSteps } from "../src/backend/runtime/context-compactor";
 import { estimateMessageContextTokens } from "../src/backend/runtime/token-estimator";

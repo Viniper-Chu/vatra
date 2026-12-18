@@ -16,7 +16,8 @@ import {
   probeMcpServer,
 } from "../src/backend/mcp-client";
 import { executeOfficeDocumentTool } from "../src/backend/office-doc-tools";
-import { dispatchRpc, type RpcContext } from "../src/backend/rpc-router";
+import { dispatchRpc } from "../src/backend/rpc-router";
+import type { RpcContext } from "../src/backend/rpc/context";
 import { RunManager } from "../src/backend/run-manager";
 import { compareSemver } from "../src/backend/updater";
 
