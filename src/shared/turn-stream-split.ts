@@ -352,6 +352,18 @@ function summarizeSingleShellAction(
   return `${verb} ${label}${failed && !running ? "（未通过）" : ""}`;
 }
 
+/** 单个改写调用的动词：过程流单行、单项归组与实时动词共用。 */
+export function fileEditVerb(tc: Pick<ToolCallRecord, "name" | "status" | "fileActionKind">): string {
+  if (tc.status === "running") return tc.name === "write_file" ? "正在写入" : "正在编辑";
+  if (tc.fileActionKind === "created") return "已新建";
+  return tc.name === "write_file" ? "已更新" : "已编辑";
+}
+
+/** 单个 read_file 调用的动词：过程流单行与单项归组共用。 */
+export function fileReadVerb(running: boolean, failed: boolean): string {
+  return running ? "正在读取" : failed ? "未读取" : "已读取";
+}
+
 function summarizeSingleAction(tc: ToolCallRecord, workspaceDir?: string | null): ActionRollupSummary {
   const args = safeJsonParseObj(tc.argsJson);
   const fp = tc.filePath || (typeof args.path === "string" ? args.path : "");
@@ -371,7 +383,7 @@ function summarizeSingleAction(tc: ToolCallRecord, workspaceDir?: string | null)
     };
   }
   if (tc.name === "read_file") {
-    const verb = running ? "正在读取" : failedCount ? "未读取" : "已读取";
+    const verb = fileReadVerb(running, failedCount > 0);
     const rangeTag = tc.lineRange && !failedCount ? ` #${tc.lineRange}` : "";
     return {
       text: `${verb} ${displayName || "文件"}${rangeTag}`,
@@ -384,11 +396,7 @@ function summarizeSingleAction(tc: ToolCallRecord, workspaceDir?: string | null)
     };
   }
   if (isFileEditCall(tc)) {
-    const verb = running
-      ? "正在更新"
-      : tc.fileActionKind === "created"
-        ? "已新建"
-        : "已更新";
+    const verb = fileEditVerb(tc);
     return {
       text: `${verb} ${displayName || tc.target || "文件"}`,
       added,
@@ -655,7 +663,7 @@ export function deriveLiveStreamingVerb(message: ChatMessage): string {
       return "正在检索";
     }
     if (isFileEditCall(runningTool)) {
-      return "正在编辑";
+      return fileEditVerb(runningTool);
     }
     if (SHELL_TOOLS.has(runningTool.name)) return "正在运行命令";
     if (runningTool.name === "delegate_subagents") return "正在协同调度";

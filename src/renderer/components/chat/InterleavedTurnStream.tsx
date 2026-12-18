@@ -18,6 +18,8 @@ import {
   summarizeClaudeActionBatch,
   summarizeTurnActions,
   type StreamSplitResult,
+  fileEditVerb,
+  fileReadVerb,
 } from "../../../shared/turn-stream-split";
 import { renderMarkdownHtml } from "../../lib/markdown";
 import { openContextMenu, type ContextMenuItem } from "../ContextMenu";
@@ -490,16 +492,7 @@ export const InterleavedTurnStream: React.FC<InterleavedTurnStreamProps> = ({
     if (isFileEdit) {
       const hasDiffContent = Boolean(tc.diffPatch || tc.output?.trim());
       const expanded = Boolean(expandedToolIds[tc.id]);
-      const verb =
-        tc.status === "running"
-          ? tc.name === "write_file"
-            ? "正在写入"
-            : "正在编辑"
-          : tc.fileActionKind === "created"
-            ? "已新建"
-            : tc.name === "write_file"
-              ? "已更新"
-              : "已编辑";
+      const verb = fileEditVerb(tc);
 
       return (
         <div key={tc.id} className="v-edit-trace-item" onContextMenu={(e) => openRowMenu(e, tc)}>
@@ -572,7 +565,7 @@ export const InterleavedTurnStream: React.FC<InterleavedTurnStreamProps> = ({
         return (
           <>
             <span className="v-trace-verb">
-              {tc.status === "running" ? "正在读取" : isRowError ? "未读取" : "已读取"}
+              {fileReadVerb(tc.status === "running", isRowError)}
             </span>
             {canJumpFile && !isRowError ? (
               <button

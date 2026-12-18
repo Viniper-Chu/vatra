@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { ToolCallRecord } from "../src/shared/protocol";
 import { isExplorationCall, isFileEditAction, isFileEditCall, WEB_ACTIVITY_TOOLS } from "../src/shared/tool-taxonomy";
-import { summarizeTurnActions } from "../src/shared/turn-stream-split";
+import { fileEditVerb, summarizeClaudeActionBatch, summarizeTurnActions } from "../src/shared/turn-stream-split";
 
 const call = (name: string, args: Record<string, unknown>, extra: Partial<ToolCallRecord> = {}): ToolCallRecord => ({
   id: `${name}-${JSON.stringify(args)}`,
@@ -40,4 +40,13 @@ test("回合摘要与分类同源：敏感级 multi_edit 计入改写", () => {
     call("code_intelligence", { action: "multi_edit" }, { riskLevel: "sensitive", filePath: "a.ts" }),
   ]);
   assert.doesNotMatch(summary, /读/u, summary);
+});
+
+test("改写动词唯一来源：单行与单项归组一致", () => {
+  const edit = call("edit_file", { path: "a.ts" }, { filePath: "a.ts", riskLevel: "write" });
+  assert.equal(fileEditVerb(edit), "已编辑");
+  assert.equal(fileEditVerb({ ...edit, status: "running" }), "正在编辑");
+  assert.equal(fileEditVerb({ name: "write_file", status: "running" }), "正在写入");
+  assert.equal(fileEditVerb({ name: "write_file", status: "completed", fileActionKind: "created" }), "已新建");
+  assert.match(summarizeClaudeActionBatch([edit]).text, /^已编辑 /u);
 });
