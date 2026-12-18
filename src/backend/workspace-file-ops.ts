@@ -1,13 +1,13 @@
 import { spawn } from "node:child_process";
 import { existsSync, statSync } from "node:fs";
-import { homedir } from "node:os";
-import { basename, extname, isAbsolute, join, resolve } from "node:path";
+import { basename, extname, isAbsolute, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { VatraRpcMap } from "../shared/protocol";
 import { previewWorkspaceOrLocalFile } from "./attachment-parser";
 import type { VatraDatabase } from "./db";
 import {
   ensureDefaultAgentWorkspace,
+  expandHomePath,
   isCredentialSecretPath,
   isSensitivePath,
   resolveWorkspaceTarget,
@@ -67,12 +67,8 @@ export async function handleWorkspaceFileAction(
     throw new Error("文件路径不能为空。");
   }
 
-  let candidate = rawInput;
-  if (candidate === "~") {
-    candidate = homedir();
-  } else if (candidate.startsWith("~/")) {
-    candidate = join(homedir(), candidate.slice(2));
-  } else if (rawInput.startsWith("file://")) {
+  let candidate = expandHomePath(rawInput);
+  if (rawInput.startsWith("file://")) {
     try {
       candidate = fileURLToPath(rawInput);
     } catch {

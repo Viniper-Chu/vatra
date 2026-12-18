@@ -293,3 +293,22 @@ test("单一权威实现门禁：文件变更推导只在 shared/file-changes �
   }
   assert.deepEqual(hits, [], `发现平行文件变更推导:\n${hits.join("\n")}`);
 });
+
+test("单一权威实现门禁：数据目录、~ 展开与工作区扫描忽略目录各只有一处实现", () => {
+  const tsFiles = walkFiles(SRC_ROOT, new Set([".ts", ".tsx"]));
+  const hits: string[] = [];
+  for (const f of tsFiles) {
+    const rel = relative(ROOT, f).replace(/\\/gu, "/");
+    const content = readFileSync(f, "utf8");
+    if (rel !== "src/backend/db.ts" && rel !== "src/main/main.ts" && /process\.env\.VATRA_DATA_DIR/u.test(content)) {
+      hits.push(`${rel} 直接读取 VATRA_DATA_DIR，请改用 db.resolveDataDir()`);
+    }
+    if (rel.startsWith("src/backend/") && rel !== "src/backend/workspace-tools.ts") {
+      if (/startsWith\(\s*"~\/"\s*\)/u.test(content)) hits.push(`${rel} 手写 ~ 展开，请改用 expandHomePath()`);
+      if (/new Set\(\[[^\]]*"node_modules"[^\]]*\]\)/u.test(content)) {
+        hits.push(`${rel} 自定义扫描忽略目录，请改用 WORKSPACE_SCAN_IGNORED_DIRS`);
+      }
+    }
+  }
+  assert.deepEqual(hits, [], `发现平行基础设施实现:\n${hits.join("\n")}`);
+});

@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import * as readline from "node:readline";
-import { defaultDataDir, VatraDatabase } from "./db";
+import { resolveDataDir, VatraDatabase } from "./db";
 import { createMacKeychainStore } from "./keychain";
 import { handleSessionMcpJsonRpc, type SessionMcpHost } from "./session-mcp";
 import { errorMessage } from "../shared/errors";
@@ -13,11 +13,6 @@ interface RuntimeEndpointRecord {
   mcpUrl: string;
   dataDir?: string;
   updatedAt?: number;
-}
-
-function resolveVatraDataDir(): string {
-  const envDir = process.env.VATRA_DATA_DIR?.trim();
-  return envDir || defaultDataDir("Vatra");
 }
 
 function readLiveRuntimeEndpoint(dataDir: string): RuntimeEndpointRecord | null {
@@ -112,7 +107,7 @@ function createOfflineSessionHost(db: VatraDatabase): SessionMcpHost {
 }
 
 async function runStdioServer(): Promise<void> {
-  const dataDir = resolveVatraDataDir();
+  const dataDir = resolveDataDir();
   let offlineDb: VatraDatabase | null = null;
   let offlineHost: SessionMcpHost | null = null;
 

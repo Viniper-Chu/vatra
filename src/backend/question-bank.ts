@@ -3,6 +3,7 @@ import { extname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { QuestionBankHit } from "../shared/protocol";
 import type { ToolSchemaDef } from "./providers/types";
+import { WORKSPACE_SCAN_IGNORED_DIRS } from "./workspace-tools";
 
 export const SEARCH_QUESTION_BANK_TOOL_DEF: ToolSchemaDef = {
   name: "search_question_bank",
@@ -24,7 +25,6 @@ export const SEARCH_QUESTION_BANK_TOOL_DEF: ToolSchemaDef = {
   },
 };
 
-const IGNORED_DIRS = new Set([".git", "node_modules", "dist", "__pycache__", ".venv"]);
 const VISUAL_RE = /\\includegraphics|tikzpicture|<img\b|!\[[^\]]*\]|如图|见图|下图|右图/iu;
 
 function normalizeMathForSimilarity(raw: string): string {
@@ -104,7 +104,7 @@ function collectCandidateFiles(dirs: string[]): string[] {
       }
       for (const ent of entries) {
         if (out.length >= 400) break;
-        if (IGNORED_DIRS.has(ent.name) || ent.name.startsWith(".")) continue;
+        if (WORKSPACE_SCAN_IGNORED_DIRS.has(ent.name) || ent.name.startsWith(".")) continue;
         const abs = join(dir, ent.name);
         if (ent.isDirectory()) {
           walk(abs, depth + 1);

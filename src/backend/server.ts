@@ -3,7 +3,7 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import { join } from "node:path";
 import { RPC_METHODS, type ChatStreamEvent, type RpcMethod } from "../shared/protocol";
-import { defaultDataDir, VatraDatabase } from "./db";
+import { resolveDataDir, VatraDatabase } from "./db";
 import { createMacKeychainStore, type SecretStore } from "./keychain";
 import { dispatchRpc } from "./rpc-router";
 import { RunManager } from "./run-manager";
@@ -30,10 +30,7 @@ export interface StartedBackendServer {
 const VALID_METHODS = new Set<string>(RPC_METHODS);
 
 export async function startVatraBackend(options: BackendServerOptions = {}): Promise<StartedBackendServer> {
-  const dataDir =
-    options.dataDir ??
-    process.env.VATRA_DATA_DIR ??
-    defaultDataDir("Vatra");
+  const dataDir = options.dataDir ?? resolveDataDir();
   const dbPath = options.dbPath ?? join(dataDir, "vatra.sqlite");
   const db = new VatraDatabase({ dbPath });
   const secrets = options.secrets ?? createMacKeychainStore("app.vatra.credentials");

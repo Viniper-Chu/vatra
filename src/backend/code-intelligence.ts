@@ -6,9 +6,8 @@ import { computeLineDelta, type TurnCheckpointCollector } from "./checkpoint-sto
 import type { ToolSchemaDef } from "./providers/types";
 import { applySmartTextEdit } from "./workspace-edit-exec";
 import { withWorkspaceWriteLock } from "./workspace-lock";
-import { resolveWorkspaceTarget } from "./workspace-tools";
+import { resolveWorkspaceTarget, WORKSPACE_SCAN_IGNORED_DIRS } from "./workspace-tools";
 
-const IGNORED_SEARCH_DIRS = new Set([".git", "node_modules", "dist", ".next", "__pycache__", ".venv"]);
 
 function buildSchema(allowWrite: boolean): ToolSchemaDef {
   return {
@@ -218,7 +217,7 @@ function runSingleTextQuery(
     if (!st.isDirectory()) return;
     for (const ent of readdirSync(abs, { withFileTypes: true })) {
       if (hits.length >= maxResults) break;
-      if (IGNORED_SEARCH_DIRS.has(ent.name)) continue;
+      if (WORKSPACE_SCAN_IGNORED_DIRS.has(ent.name)) continue;
       const child = join(abs, ent.name);
       if (ent.isDirectory()) walk(child);
       else if (ent.isFile()) scanFile(child);

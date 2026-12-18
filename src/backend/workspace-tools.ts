@@ -15,7 +15,22 @@ import { applySmartTextEdit, executeShellCommandInWorkspace } from "./workspace-
 import { withWorkspaceWriteLock } from "./workspace-lock";
 import { errorMessage } from "../shared/errors";
 
-const IGNORED_DIRS = new Set([".git", "node_modules", "dist", ".next", "__pycache__", ".venv"]);
+/** 递归扫描工作区（列目录、全文检索、代码智能、题库）时统一跳过的依赖与构建目录。 */
+export const WORKSPACE_SCAN_IGNORED_DIRS: ReadonlySet<string> = new Set([
+  ".git",
+  "node_modules",
+  "dist",
+  ".next",
+  "__pycache__",
+  ".venv",
+]);
+
+/** 展开 `~` / `~/…` 为当前用户主目录；其它输入原样返回。 */
+export function expandHomePath(raw: string): string {
+  if (raw === "~") return homedir();
+  if (raw.startsWith("~/")) return join(homedir(), raw.slice(2));
+  return raw;
+}
 
 export const WORKSPACE_TOOL_DEFS: ToolSchemaDef[] = [
   {
@@ -328,12 +343,7 @@ export function resolveWorkspaceTarget(
   rawPath: string,
 ): { absPath: string; relativePath: string; insideWorkspace: boolean } {
   const realRoot = realpathSync(workspaceRoot);
-  let normalizedInput = rawPath.trim();
-  if (normalizedInput === "~") {
-    normalizedInput = homedir();
-  } else if (normalizedInput.startsWith("~/")) {
-    normalizedInput = join(homedir(), normalizedInput.slice(2));
-  }
+  const normalizedInput = expandHomePath(rawPath.trim());
   const candidate = isAbsolute(normalizedInput)
     ? resolve(normalizedInput)
     : resolve(realRoot, normalizedInput);
@@ -632,7 +642,7 @@ export async function executeWorkspaceTool(args: {
         );
         for (const ent of entries) {
           if (items.length >= 200) { truncated = true; break; }
-          if (IGNORED_DIRS.has(ent.name) || ent.name === ".DS_Store") { skipped++; continue; }
+          if (WORKSPACE_SCAN_IGNORED_DIRS.has(ent.name) || ent.name === ".DS_Store") { skipped++; continue; }
           const abs = join(dir, ent.name);
           const rel = target.insideWorkspace ? relative(realpathSync(workspaceRoot), abs) : abs;
           items.push(ent.isDirectory() ? `${rel}/` : rel);
@@ -705,7 +715,7 @@ export async function executeWorkspaceTool(args: {
         if (!st.isDirectory()) return;
         for (const ent of readdirSync(abs, { withFileTypes: true })) {
           if (hits.length >= maxResults) break;
-          if (IGNORED_DIRS.has(ent.name)) continue;
+          if (WORKSPACE_SCAN_IGNORED_DIRS.has(ent.name)) continue;
           const child = join(abs, ent.name);
           if (ent.isDirectory()) walkSearch(child);
           else if (ent.isFile()) scanFile(child);
@@ -887,7 +897,7 @@ export function searchWorkspaceFiles(
     }
     for (const ent of entries) {
       if (all.length >= 1200) break;
-      if (IGNORED_DIRS.has(ent.name) || ent.name === ".DS_Store") continue;
+      if (WORKSPACE_SCAN_IGNORED_DIRS.has(ent.name) || ent.name === ".DS_Store") continue;
       const abs = join(dir, ent.name);
       const rel = relative(realRoot, abs);
       if (ent.isDirectory()) {

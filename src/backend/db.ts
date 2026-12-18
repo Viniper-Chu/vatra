@@ -90,7 +90,12 @@ export interface InterruptedBootRecord {
   assistantMessageId: string;
 }
 
-export function defaultDataDir(appName = "Vatra"): string {
+/** 运行时数据目录的唯一解析：显式 `VATRA_DATA_DIR`（Electron 主进程注入 userData）优先，否则平台默认目录。 */
+export function resolveDataDir(): string {
+  return process.env.VATRA_DATA_DIR?.trim() || defaultDataDir("Vatra");
+}
+
+function defaultDataDir(appName: string): string {
   if (process.platform === "darwin") {
     return join(process.env.HOME || "", "Library", "Application Support", appName);
   }
