@@ -3,6 +3,7 @@ import { safeJsonParse } from "../../shared/path-utils";
 import {
   ARTIFACT_KINDS,
   CHAT_FONT_SCALES,
+  BUILTIN_MCP_IDS,
   isOneOf,
   PROJECT_ICON_KINDS,
   SIDEBAR_SORT_MODES,
@@ -494,14 +495,7 @@ export function rowToMcpServer(row: Record<string, unknown>): McpServerConfig {
   const transport: McpTransport =
     tRaw === "builtin" || tRaw === "http" ? tRaw : "stdio";
   const bRaw = row.builtin_id == null ? undefined : String(row.builtin_id);
-  const builtinId: McpServerConfig["builtinId"] =
-    bRaw === "vatra-math-solver" ||
-    bRaw === "vatra-question-bank" ||
-    bRaw === "vatra-math-doc" ||
-    bRaw === "vatra-shuyanqiao" ||
-    bRaw === "vatra-app-tools"
-      ? bRaw
-      : undefined;
+  const builtinId: McpServerConfig["builtinId"] = bRaw !== undefined && isOneOf(BUILTIN_MCP_IDS, bRaw) ? bRaw : undefined;
   return {
     id: String(row.id),
     name: String(row.name),

@@ -630,17 +630,22 @@ export interface DiscoveredSkillItem {
 
 export type McpTransport = "builtin" | "stdio" | "http";
 
+/** 内置 MCP 引擎 id 的唯一清单（落库值）。 */
+export const BUILTIN_MCP_IDS = [
+  "vatra-math-solver",
+  "vatra-question-bank",
+  "vatra-math-doc",
+  "vatra-shuyanqiao",
+  "vatra-app-tools",
+] as const;
+export type BuiltinMcpId = (typeof BUILTIN_MCP_IDS)[number];
+
 export interface McpServerConfig {
   id: string;
   name: string;
   description: string;
   transport: McpTransport;
-  builtinId?:
-    | "vatra-math-solver"
-    | "vatra-question-bank"
-    | "vatra-math-doc"
-    | "vatra-shuyanqiao"
-    | "vatra-app-tools";
+  builtinId?: BuiltinMcpId;
   command?: string;
   args?: string[];
   url?: string;
