@@ -1,23 +1,16 @@
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { errorMessage } from "../shared/errors";
-import { userTexliveBinDirs } from "./macos-env";
+import { userPythonBinDirs, userTexliveBinDirs } from "./macos-env";
 
 let cachedPythonBin: string | null = null;
 let cachedXelatexBin: string | null | undefined;
 
 export function resolvePythonBinary(): string {
   if (cachedPythonBin) return cachedPythonBin;
-  const home = homedir();
   const candidates = [
-    ...(home
-      ? [
-          join(home, ".local", "share", "python-default-3.14", "bin", "python3"),
-          join(home, ".local", "bin", "python3"),
-        ]
-      : []),
+    ...userPythonBinDirs().map((dir) => join(dir, "python3")),
     "/opt/homebrew/bin/python3",
     "/usr/local/bin/python3",
     "/usr/bin/python3",
