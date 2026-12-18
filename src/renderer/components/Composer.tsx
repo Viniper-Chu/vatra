@@ -17,6 +17,7 @@ import {
   type VoiceTranscribeResult,
   type WorkflowMode,
   type WorkspaceFileItem,
+  type RpcResult,
 } from "../../shared/protocol";
 import {
   SLASH_COMMANDS,
@@ -76,7 +77,7 @@ interface ComposerProps {
   onUpdateModelConfig: (patch: Partial<DraftModelConfig>) => void;
   onChangePermissionMode: (mode: PermissionMode) => Promise<void>;
   onChangeWorkflowMode: (mode: WorkflowMode) => void;
-  onSearchWorkspaceFiles: (query: string) => Promise<{ workspaceRoot: string | null; files: WorkspaceFileItem[] }>;
+  onSearchWorkspaceFiles: (query: string) => Promise<RpcResult<"workspace.searchFiles">>;
   onBindDirectoryQuick: () => Promise<void>;
   onSend: (content: string, quotedText?: string, attachments?: ChatAttachment[]) => Promise<void>;
   onEnqueue: (content: string) => Promise<void>;

@@ -17,6 +17,7 @@ import {
   SlashCommandIcon,
 } from "./Icons";
 import { errorMessage } from "../../shared/errors";
+import type { RpcResult } from "../../shared/protocol";
 
 interface ExtensionsViewProps {
   skills: DiscoveredSkillItem[];
@@ -28,7 +29,7 @@ interface ExtensionsViewProps {
   onToggleSkill: (skillPath: string, enabled: boolean) => Promise<void>;
   onReadRule: (
     workspaceDir: string | null,
-  ) => Promise<{ filePath: string | null; content: string; exists: boolean }>;
+  ) => Promise<RpcResult<"extensions.readRule">>;
   onSaveRuleOrSkill: (input: {
     targetKind: "rule" | "skill";
     workspaceDir: string;
@@ -53,7 +54,7 @@ interface ExtensionsViewProps {
   onBindDirectoryQuick: () => Promise<void>;
   onSearchQuestionBank: (
     query: string,
-  ) => Promise<{ hits: QuestionBankHit[]; searchedDirs: string[] }>;
+  ) => Promise<RpcResult<"questionBank.search">>;
   customCommands?: CustomSlashCommandItem[];
   onSaveCustomCommand?: (input: {
     scope: "workspace" | "user";

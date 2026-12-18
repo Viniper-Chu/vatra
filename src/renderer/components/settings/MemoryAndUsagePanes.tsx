@@ -10,39 +10,12 @@ import type {
 } from "../../../shared/protocol";
 import { ArrowRightMiniIcon, CloseIcon, DownloadExportIcon, PlusIcon, RefreshIcon } from "../Icons";
 import { errorMessage } from "../../../shared/errors";
+import type { RpcParams, RpcResult } from "../../../shared/protocol";
 
 interface MemorySettingsCallbacks {
-  onListMemories: (params: { workspaceDir?: string | null; projectId?: string | null }) => Promise<{
-    globalEntries: MemoryEntryItem[];
-    projectEntries: MemoryEntryItem[];
-    ruleFiles: DiscoveredContextRuleItem[];
-    memoryRootDir: string;
-    projectMemoryDir: string | null;
-  }>;
-  onSaveMemory: (params: {
-    scope: MemoryScope;
-    workspaceDir?: string | null;
-    projectId?: string | null;
-    slug?: string;
-    type: MemoryEntryType;
-    name: string;
-    description: string;
-    content: string;
-  }) => Promise<{
-    entry: MemoryEntryItem;
-    globalEntries: MemoryEntryItem[];
-    projectEntries: MemoryEntryItem[];
-  }>;
-  onDeleteMemory: (params: {
-    scope: MemoryScope;
-    slug: string;
-    workspaceDir?: string | null;
-    projectId?: string | null;
-  }) => Promise<{
-    deletedSlug: string;
-    globalEntries: MemoryEntryItem[];
-    projectEntries: MemoryEntryItem[];
-  }>;
+  onListMemories: (params: RpcParams<"memory.list">) => Promise<RpcResult<"memory.list">>;
+  onSaveMemory: (params: RpcParams<"memory.save">) => Promise<RpcResult<"memory.save">>;
+  onDeleteMemory: (params: RpcParams<"memory.delete">) => Promise<RpcResult<"memory.delete">>;
 }
 
 interface MemorySettingsPaneProps extends MemorySettingsCallbacks {

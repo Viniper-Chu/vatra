@@ -138,6 +138,9 @@ export const RPC_METHODS = [
 ] as const;
 
 export type RpcMethod = (typeof RPC_METHODS)[number];
+/** 前端回调/后端实现引用 RPC 形状时一律由契约派生，禁止手抄字段。 */
+export type RpcParams<M extends RpcMethod> = VatraRpcMap[M]["params"];
+export type RpcResult<M extends RpcMethod> = VatraRpcMap[M]["result"];
 
 export interface VatraRpcMap {
   "bootstrap.load": {

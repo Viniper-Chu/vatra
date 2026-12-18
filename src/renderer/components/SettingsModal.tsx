@@ -16,11 +16,7 @@ import {
   type ConnectionConfig,
   type ConnectionSaveInput,
   type ConnectionTestResult,
-  type DiscoveredContextRuleItem,
   type InteractionTelemetrySummary,
-  type MemoryEntryItem,
-  type MemoryEntryType,
-  type MemoryScope,
   type ModelCombo,
   type ModelComboSaveInput,
   type MotionPreference,
@@ -30,6 +26,8 @@ import {
   type ThemeMode,
   type UsageAnalyticsSummary,
   type UsageRangeKey,
+  type RpcParams,
+  type RpcResult,
 } from "../../shared/protocol";
 import { FullAccessConfirmModal } from "./FullAccessConfirmModal";
 import { ConnectionEditorPane } from "./settings/ConnectionEditorPane";
@@ -78,37 +76,9 @@ interface SettingsModalProps {
   onTestConnection: (params: { id?: string; draft?: ConnectionSaveInput }) => Promise<ConnectionTestResult>;
   onQueryUsage: (range: UsageRangeKey) => Promise<UsageAnalyticsSummary>;
   onQueryTelemetry?: (rangeDays?: number) => Promise<InteractionTelemetrySummary>;
-  onListMemories: (params: { workspaceDir?: string | null; projectId?: string | null }) => Promise<{
-    globalEntries: MemoryEntryItem[];
-    projectEntries: MemoryEntryItem[];
-    ruleFiles: DiscoveredContextRuleItem[];
-    memoryRootDir: string;
-    projectMemoryDir: string | null;
-  }>;
-  onSaveMemory: (params: {
-    scope: MemoryScope;
-    workspaceDir?: string | null;
-    projectId?: string | null;
-    slug?: string;
-    type: MemoryEntryType;
-    name: string;
-    description: string;
-    content: string;
-  }) => Promise<{
-    entry: MemoryEntryItem;
-    globalEntries: MemoryEntryItem[];
-    projectEntries: MemoryEntryItem[];
-  }>;
-  onDeleteMemory: (params: {
-    scope: MemoryScope;
-    slug: string;
-    workspaceDir?: string | null;
-    projectId?: string | null;
-  }) => Promise<{
-    deletedSlug: string;
-    globalEntries: MemoryEntryItem[];
-    projectEntries: MemoryEntryItem[];
-  }>;
+  onListMemories: (params: RpcParams<"memory.list">) => Promise<RpcResult<"memory.list">>;
+  onSaveMemory: (params: RpcParams<"memory.save">) => Promise<RpcResult<"memory.save">>;
+  onDeleteMemory: (params: RpcParams<"memory.delete">) => Promise<RpcResult<"memory.delete">>;
   updateInfo?: AppUpdateCheckResult | null;
   updateChecking?: boolean;
   onCheckUpdate?: (opts?: { openModal?: boolean }) => Promise<void>;

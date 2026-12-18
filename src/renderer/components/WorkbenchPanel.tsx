@@ -41,6 +41,7 @@ import { WorkbenchProgressPane } from "./workbench/WorkbenchProgressPane";
 import { errorMessage } from "../../shared/errors";
 
 import { collectChangedFiles } from "../../shared/file-changes";
+import type { RpcResult } from "../../shared/protocol";
 const TYPOGRAPHY_RULE_LABELS: Record<string, string> = {
   upright_log_operator: "直立对数算子",
   glued_factor_log: "粘连对数修正",
@@ -100,13 +101,7 @@ interface WorkbenchPanelProps {
   onNormalizeOcr?: (
     text: string,
     mode?: "text" | "formula" | "table",
-  ) => Promise<{
-    text: string;
-    changed: boolean;
-    counts: Record<string, number>;
-    warnings: string[];
-    source: "shuyanqiao" | "builtin";
-  }>;
+  ) => Promise<RpcResult<"shuyanqiao.normalize">>;
   onApplyOcrRepair?: (input: {
     artifactId: string;
     repairedText: string;
