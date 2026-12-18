@@ -25,9 +25,9 @@ import { BUILTIN_VATRA_APP_MCP_ID, isSessionMcpToolName } from "../session-mcp-d
 import { executeShuyanqiaoOcrRepair } from "../shuyanqiao-bridge";
 import { executeDelegateSubagents, type DelegateSubagentsParams } from "../subagent-runner";
 import { executeWebFetch, executeWebSearch } from "../web-tools";
-import { isHardBlockedDestructiveCommand, isSensitiveWritePath } from "../workspace-tools";
+import { isHardBlockedDestructiveCommand, isSensitiveReadPath, isSensitiveWritePath } from "../workspace-tools";
 import { desktopOperationIssue } from "./tool-policy";
-import { buildExtendedToolMetadata, DOCUMENT_WRITE_TOOLS, documentWritePaths } from "./tool-metadata";
+import { buildExtendedToolMetadata, DOCUMENT_WRITE_TOOLS, toolFileTargets } from "./tool-metadata";
 import {
   finishToolCall,
   finishToolCallWithError,
@@ -73,10 +73,17 @@ export async function executeExtendedToolCall(
   const args = parsedArgsRes.value;
   const record = buildExtendedToolMetadata(call.name, args, call.argsJson, call.id);
   const isDocumentWrite = record.riskLevel === "write" && DOCUMENT_WRITE_TOOLS.has(call.name);
-  if (isDocumentWrite && documentWritePaths(args).some((p) => isSensitiveWritePath(agentWorkspaceRoot, p))) {
-    // 与 write_file 同一规则：工作区外或凭据路径的写入一律升为敏感，自动 / 敏感模式下也须人工批准。
-    record.riskLevel = "sensitive";
+  {
+    // 与 read_file / write_file 同一规则：读写工作区外或凭据路径一律升为敏感，自动 / 敏感模式下也须人工批准。
+    const targets = toolFileTargets(call.name, args, record.riskLevel);
+    if (
+      targets.writes.some((p) => isSensitiveWritePath(agentWorkspaceRoot, p)) ||
+      targets.reads.some((p) => isSensitiveReadPath(agentWorkspaceRoot, p, Boolean(boundWorkspaceRoot)))
+    ) {
+      record.riskLevel = "sensitive";
+    }
   }
+  const isSensitiveTarget = record.riskLevel === "sensitive";
   if (opts.subagent) {
     record.subagentId = opts.subagent.id;
     record.title = "[" + opts.subagent.title + "] " + record.title;
@@ -107,17 +114,21 @@ export async function executeExtendedToolCall(
   if (desktopIssue) {
     return finishToolCallWithError(scope, record, "error", desktopIssue);
   }
-  if (isExternalMcp || isJobMutating || isCodeWrite || isBrowserWriteOrEval || isDocumentWrite) {
+  if (isExternalMcp || isJobMutating || isCodeWrite || isBrowserWriteOrEval || isDocumentWrite || isSensitiveTarget) {
     const jobCmd = call.name === "job_start" ? String(args.command ?? "") : undefined;
     if (jobCmd && isHardBlockedDestructiveCommand(jobCmd)) {
       return finishToolCallWithError(scope, record, "denied", `安全拦截：命令「${jobCmd}」属于高危破坏性操作，禁止后台启动。`);
     }
-    const approvalCat = isCodeWrite || isDocumentWrite
+    const approvalCat = isSensitiveTarget
+      ? "sensitive"
+      : isCodeWrite || isDocumentWrite
       ? "write"
       : isBrowserWriteOrEval && browserAct !== "evaluate"
         ? "write"
         : "command";
-    const previewText = isDocumentWrite ? record.title + "\n" + (args.outputDir || args.outputPath || record.target || agentWorkspaceRoot) : isJobMutating
+    const previewText = isSensitiveTarget && !isDocumentWrite && !isCodeWrite && !isBrowserWriteOrEval
+      ? `${record.title}\n涉及工作区外或凭据路径：${record.target || ""}`
+      : isDocumentWrite ? record.title + "\n" + (args.outputDir || args.outputPath || record.target || agentWorkspaceRoot) : isJobMutating
       ? call.name === "job_start"
         ? `启动后台进程：\n工作目录：${agentWorkspaceRoot}\n命令：${String(args.command ?? "")}`
         : `终止后台进程：${String(args.jobId ?? "")}`
@@ -134,7 +145,9 @@ export async function executeExtendedToolCall(
       commandText: jobCmd,
       approvalCategory: approvalCat,
       previewText,
-      denyMessage: isDocumentWrite ? "用户拒绝生成或修改文档。" : isJobMutating
+      denyMessage: isDocumentWrite ? "用户拒绝生成或修改文档。" : isSensitiveTarget && !isCodeWrite && !isBrowserWriteOrEval
+        ? "用户拒绝访问工作区外或凭据路径。"
+        : isJobMutating
         ? "用户拒绝执行后台进程管理操作。"
         : isCodeWrite
           ? "用户拒绝批量代码修改。"

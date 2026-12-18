@@ -478,6 +478,15 @@ export function isSensitiveWritePath(workspaceRoot: string, rawPath: string): bo
   }
 }
 
+/** 按原始路径判定读取目标是否敏感：与 read_file 同一规则（凭据路径，或已绑定工作区时越界且不在受信技能目录）。 */
+export function isSensitiveReadPath(workspaceRoot: string, rawPath: string, hasBoundWorkspace: boolean): boolean {
+  try {
+    return isSensitiveReadTarget(resolveWorkspaceTarget(workspaceRoot, rawPath), hasBoundWorkspace);
+  } catch {
+    return true;
+  }
+}
+
 function isTrustedSkillReadPath(absPath: string): boolean {
   try {
     const normalized = resolve(absPath);

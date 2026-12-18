@@ -56,7 +56,11 @@ export function isMutatingToolCall(name: string, parsedArgs: Record<string, unkn
   }
   if (name === "shuyanqiao_ocr_repair") return action === "ocr_and_normalize";
   if (name === "code_intelligence") return action === "multi_edit";
-  if (name === "browser_automate") return action !== "snapshot" && action !== "close";
+  if (name === "browser_automate") {
+    // 与执行器一致：未指定 action 即 snapshot。
+    const browserAction = action || "snapshot";
+    return browserAction !== "snapshot" && browserAction !== "close";
+  }
   if (name === "mcp_call_tool") {
     return !isReadOnlyExternalMcpTool(
       String(parsedArgs.toolName ?? ""),

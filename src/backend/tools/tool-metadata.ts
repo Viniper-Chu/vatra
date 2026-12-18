@@ -2,6 +2,7 @@ import type { ExecutableToolName, ToolCallRecord } from "../../shared/protocol";
 import { isReadOnlyExternalMcpTool } from "../mcp-client";
 import { describeSessionMcpToolCall, isSessionMcpToolName } from "../session-mcp-defs";
 import { baseFileName } from "../../shared/path-utils";
+import { isMutatingToolCall } from "./tool-policy";
 
 /** 生成或修改本地文档的扩展工具（写入时须过审批闸门）。 */
 export const DOCUMENT_WRITE_TOOLS: ReadonlySet<string> = new Set([
@@ -11,14 +12,42 @@ export const DOCUMENT_WRITE_TOOLS: ReadonlySet<string> = new Set([
   "shuyanqiao_ocr_repair",
 ]);
 
-/** 文档工具本次调用会写入的全部路径参数（相对路径按工作区解析）。 */
-export function documentWritePaths(args: Record<string, unknown>): string[] {
-  const writeback = args.targetWriteback;
-  const writebackPath =
-    writeback && typeof writeback === "object" ? (writeback as Record<string, unknown>).path : undefined;
-  return [args.filePath, args.outputPath, args.outputDir, writebackPath]
-    .filter((v): v is string => typeof v === "string" && v.trim() !== "")
-    .map((v) => v.trim());
+const strArg = (v: unknown): string[] => (typeof v === "string" && v.trim() ? [v.trim()] : []);
+const pathsOf = (items: unknown, key: string): string[] =>
+  Array.isArray(items)
+    ? items.flatMap((it) => (it && typeof it === "object" ? strArg((it as Record<string, unknown>)[key]) : strArg(it)))
+    : [];
+
+/**
+ * 扩展工具本次调用会读取 / 写入的本地路径（相对路径按工作区解析），
+ * 供执行器以 read_file / write_file 同一规则判定敏感目标。按已判定的风险级别区分读写。
+ */
+export function toolFileTargets(
+  name: string,
+  args: Record<string, unknown>,
+  riskLevel: ToolCallRecord["riskLevel"],
+): { reads: string[]; writes: string[] } {
+  const action = String(args.action ?? "");
+  if (DOCUMENT_WRITE_TOOLS.has(name)) {
+    if (riskLevel === "write") {
+      const wb = args.targetWriteback;
+      const writebackPath = wb && typeof wb === "object" ? (wb as Record<string, unknown>).path : undefined;
+      return {
+        reads: strArg(args.cropImagePath),
+        writes: [args.filePath, args.outputPath, args.outputDir, writebackPath].flatMap(strArg),
+      };
+    }
+    return { reads: [args.filePath, args.cropImagePath].flatMap(strArg), writes: [] };
+  }
+  if (name === "code_intelligence") {
+    return action === "multi_edit"
+      ? { reads: [], writes: pathsOf(args.edits, "path") }
+      : { reads: [...pathsOf(args.paths, "path"), ...pathsOf(args.slices, "path")], writes: [] };
+  }
+  if (name === "browser_automate" && action === "screenshot") {
+    return { reads: [], writes: strArg(args.outputPath) };
+  }
+  return { reads: [], writes: [] };
 }
 
 export function buildExtendedToolMetadata(
@@ -156,12 +185,11 @@ export function buildExtendedToolMetadata(
                           ? String(args.url ?? args.selector ?? (args.ref !== undefined ? `#${args.ref}` : "")).slice(0, 80)
                           : `${String(args.serverId ?? "")}:${String(args.toolName ?? "")}`;
 
-  const browserRisk: ToolCallRecord["riskLevel"] =
-    actionTag === "snapshot" || actionTag === "close"
-      ? "read"
-      : actionTag === "evaluate"
-        ? "command"
-        : "write";
+  const browserRisk: ToolCallRecord["riskLevel"] = !isMutatingToolCall(name, args)
+    ? "read"
+    : actionTag === "evaluate"
+      ? "command"
+      : "write";
 
   return {
     id: callId,
@@ -179,20 +207,9 @@ export function buildExtendedToolMetadata(
         ? externalMcpRiskLevel
         : name === "browser_automate"
           ? browserRisk
-          : name === "code_intelligence"
-            ? actionTag === "multi_edit"
-              ? "write"
-              : "read"
-            : name === "math_generate_plot" ||
-                (name === "shuyanqiao_ocr_repair" && actionTag === "ocr_and_normalize") ||
-                (name === "math_doc_manage" && (actionTag !== "lint_typography" || args.applyFix === true)) ||
-                (name === "office_document_tool" &&
-                  (actionTag === "create_pdf" ||
-                    actionTag === "create_docx" ||
-                    actionTag === "create_xlsx" ||
-                    actionTag === "create_pptx"))
-              ? "write"
-              : "read",
+          : isMutatingToolCall(name, args)
+            ? "write"
+            : "read",
     status: "running",
     startedAt: Date.now(),
   };
