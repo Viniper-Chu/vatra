@@ -1,6 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import { safeJsonParse } from "../../shared/path-utils";
 import {
+  DEFAULT_APP_SETTINGS,
   normalizeChatWidthMode,
   normalizeMotionPreference,
   normalizeReplyFontFamily,
@@ -43,16 +44,16 @@ export function readSettingsFromDb(db: DatabaseSync): AppSettings {
     defaultPermissionMode: normalizePermissionMode(row?.default_permission_mode),
     defaultDualModelEnabled: Boolean(row?.default_dual_model_enabled),
     defaultComboId: row?.default_combo_id == null ? null : String(row.default_combo_id),
-    defaultPlannerConnectionId: String(row?.default_planner_connection_id || "conn-deepseek"),
-    defaultPlannerModelId: String(row?.default_planner_model_id || "deepseek-flash"),
-    defaultPlannerEffort: normalizeEffort(row?.default_planner_effort, "high"),
-    defaultExecutorConnectionId: String(row?.default_executor_connection_id || "conn-deepseek"),
-    defaultExecutorModelId: String(row?.default_executor_model_id || "deepseek-flash"),
-    defaultExecutorEffort: normalizeEffort(row?.default_executor_effort, "low"),
+    defaultPlannerConnectionId: String(row?.default_planner_connection_id || DEFAULT_APP_SETTINGS.defaultPlannerConnectionId),
+    defaultPlannerModelId: String(row?.default_planner_model_id || DEFAULT_APP_SETTINGS.defaultPlannerModelId),
+    defaultPlannerEffort: normalizeEffort(row?.default_planner_effort, DEFAULT_APP_SETTINGS.defaultPlannerEffort),
+    defaultExecutorConnectionId: String(row?.default_executor_connection_id || DEFAULT_APP_SETTINGS.defaultExecutorConnectionId),
+    defaultExecutorModelId: String(row?.default_executor_model_id || DEFAULT_APP_SETTINGS.defaultExecutorModelId),
+    defaultExecutorEffort: normalizeEffort(row?.default_executor_effort, DEFAULT_APP_SETTINGS.defaultExecutorEffort),
     questionBankDirs: safeJsonParse<string[]>(row?.question_bank_dirs_json, []).filter(
       (x) => typeof x === "string" && x.trim().length > 0,
     ),
-    updateRepo: row?.update_repo == null ? "Viniper-Chu/vatra" : String(row.update_repo).trim() || "Viniper-Chu/vatra",
+    updateRepo: (row?.update_repo == null ? "" : String(row.update_repo).trim()) || DEFAULT_APP_SETTINGS.updateRepo,
   };
 }
 
@@ -95,7 +96,7 @@ export function updateSettingsInDb(db: DatabaseSync, patch: Partial<AppSettings>
     questionBankDirs: Array.isArray(patch.questionBankDirs)
       ? [...new Set(patch.questionBankDirs.map((d) => d.trim()).filter(Boolean))]
       : current.questionBankDirs,
-    updateRepo: patch.updateRepo !== undefined ? patch.updateRepo.trim() || "Viniper-Chu/vatra" : current.updateRepo,
+    updateRepo: patch.updateRepo !== undefined ? patch.updateRepo.trim() || DEFAULT_APP_SETTINGS.updateRepo : current.updateRepo,
   };
 
   db.prepare(

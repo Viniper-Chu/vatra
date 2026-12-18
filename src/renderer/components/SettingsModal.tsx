@@ -4,6 +4,7 @@ import {
   type ReasoningEffort,
 } from "../../shared/model-presets";
 import {
+  DEFAULT_APP_SETTINGS,
   RESPONSE_STYLES,
   PERMISSION_MODES,
   PERMISSION_MODE_DESCRIPTIONS,
@@ -220,7 +221,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 }) => {
   const [activeTab, setActiveTab] = useState<SettingsTab>(initialTab);
   const [settingsQuery, setSettingsQuery] = useState("");
-  const [repoDraft, setRepoDraft] = useState(settings.updateRepo || "Viniper-Chu/vatra");
+  const [repoDraft, setRepoDraft] = useState(settings.updateRepo || DEFAULT_APP_SETTINGS.updateRepo);
 
   const filteredNavTabs = useMemo(() => {
     const q = settingsQuery.trim().toLowerCase();
@@ -239,7 +240,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   }, [activeTab, filteredNavTabs, settingsQuery]);
 
   useEffect(() => {
-    setRepoDraft(settings.updateRepo || "Viniper-Chu/vatra");
+    setRepoDraft(settings.updateRepo || DEFAULT_APP_SETTINGS.updateRepo);
   }, [settings.updateRepo]);
 
   // 规划与执行自定义组合编辑态
@@ -676,18 +677,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         className="v-input"
                         style={{ width: 200, fontSize: 12.5 }}
                         aria-label="GitHub 发布仓库"
-                        placeholder="Viniper-Chu/vatra"
+                        placeholder={DEFAULT_APP_SETTINGS.updateRepo}
                         value={repoDraft}
                         onChange={(e) => setRepoDraft(e.target.value)}
                         onBlur={() => {
-                          const clean = repoDraft.trim() || "Viniper-Chu/vatra";
+                          const clean = repoDraft.trim() || DEFAULT_APP_SETTINGS.updateRepo;
                           if (clean !== settings.updateRepo) {
                             void onUpdateSettings({ updateRepo: clean });
                           }
                         }}
                         onKeyDown={(e) => {
                           if (e.key === "Enter") {
-                            const clean = repoDraft.trim() || "Viniper-Chu/vatra";
+                            const clean = repoDraft.trim() || DEFAULT_APP_SETTINGS.updateRepo;
                             if (clean !== settings.updateRepo) {
                               void onUpdateSettings({ updateRepo: clean });
                             }

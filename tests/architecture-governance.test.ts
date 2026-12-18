@@ -343,6 +343,16 @@ test("单一权威实现门禁：轮内压缩一律经 runtime-helpers.compactPh
   assert.deepEqual(hits, [], `发现平行的轮内压缩处理:\n${hits.join("\n")}`);
 });
 
+test("单一权威来源门禁：更新仓库默认值只在 DEFAULT_APP_SETTINGS 中声明", () => {
+  const hits: string[] = [];
+  for (const f of walkFiles(SRC_ROOT, new Set([".ts", ".tsx"]))) {
+    const rel = relative(ROOT, f).replace(/\\/gu, "/");
+    if (rel === "src/shared/protocol/domain-types.ts") continue;
+    if (readFileSync(f, "utf8").includes('"Viniper-Chu/vatra"')) hits.push(rel);
+  }
+  assert.deepEqual(hits, [], `请改用 DEFAULT_APP_SETTINGS.updateRepo:\n${hits.join("\n")}`);
+});
+
 test("最小公开接口门禁：导出符号必须被其它模块或测试引用（协议契约除外）", () => {
   const srcFiles = walkFiles(SRC_ROOT, new Set([".ts", ".tsx"]));
   const testFiles = walkFiles(resolve(ROOT, "tests"), new Set([".ts"]));

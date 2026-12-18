@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync }
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  DEFAULT_APP_SETTINGS,
   VATRA_APP_VERSION,
   type AppUpdateCheckResult,
   type AppUpdateInstallResult,
@@ -29,7 +30,7 @@ export async function checkAppUpdate(opts: {
   apiBaseUrl?: string;
 }): Promise<AppUpdateCheckResult> {
   const currentVersion = VATRA_APP_VERSION;
-  const repo = (opts.repo || "Viniper-Chu/vatra").trim() || "Viniper-Chu/vatra";
+  const repo = (opts.repo ?? "").trim() || DEFAULT_APP_SETTINGS.updateRepo;
   const checkedAt = Date.now();
 
   if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u.test(repo)) {

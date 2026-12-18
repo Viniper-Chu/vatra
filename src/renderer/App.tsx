@@ -101,20 +101,20 @@ export const App: React.FC = () => {
   const [attachmentBusy, setAttachmentBusy] = useState(false);
   const [composerFocusKey, setComposerFocusKey] = useState(0);
 
-  const [draftSelection, setDraftSelection] = useState<DraftModelConfig>({
-    comboId: null,
-    connectionId: "conn-deepseek",
-    modelId: "deepseek-flash",
-    reasoningEffort: "high",
-    dualModelEnabled: false,
-    plannerConnectionId: "conn-deepseek",
-    plannerModelId: "deepseek-flash",
-    plannerReasoningEffort: "high",
-    executorConnectionId: "conn-deepseek",
-    executorModelId: "deepseek-flash",
-    executorReasoningEffort: "low",
-  });
-  const [draftPermissionMode, setDraftPermissionMode] = useState<PermissionMode>("ask");
+  const [draftSelection, setDraftSelection] = useState<DraftModelConfig>(() => ({
+    comboId: DEFAULT_APP_SETTINGS.defaultComboId,
+    connectionId: DEFAULT_APP_SETTINGS.defaultPlannerConnectionId,
+    modelId: DEFAULT_APP_SETTINGS.defaultPlannerModelId,
+    reasoningEffort: DEFAULT_APP_SETTINGS.defaultPlannerEffort,
+    dualModelEnabled: DEFAULT_APP_SETTINGS.defaultDualModelEnabled,
+    plannerConnectionId: DEFAULT_APP_SETTINGS.defaultPlannerConnectionId,
+    plannerModelId: DEFAULT_APP_SETTINGS.defaultPlannerModelId,
+    plannerReasoningEffort: DEFAULT_APP_SETTINGS.defaultPlannerEffort,
+    executorConnectionId: DEFAULT_APP_SETTINGS.defaultExecutorConnectionId,
+    executorModelId: DEFAULT_APP_SETTINGS.defaultExecutorModelId,
+    executorReasoningEffort: DEFAULT_APP_SETTINGS.defaultExecutorEffort,
+  }));
+  const [draftPermissionMode, setDraftPermissionMode] = useState<PermissionMode>(DEFAULT_APP_SETTINGS.defaultPermissionMode);
   const [draftWorkflowMode, setDraftWorkflowMode] = useState<WorkflowMode>("default");
 
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -188,8 +188,8 @@ export const App: React.FC = () => {
               : undefined;
         setDraftSelection({
           comboId: defaultCombo?.id ?? null,
-          connectionId: defaultCombo ? defaultCombo.plannerConnectionId : c?.id ?? "conn-deepseek",
-          modelId: defaultCombo ? defaultCombo.plannerModelId : m?.id ?? "deepseek-flash",
+          connectionId: defaultCombo ? defaultCombo.plannerConnectionId : c?.id ?? DEFAULT_APP_SETTINGS.defaultPlannerConnectionId,
+          modelId: defaultCombo ? defaultCombo.plannerModelId : m?.id ?? DEFAULT_APP_SETTINGS.defaultPlannerModelId,
           reasoningEffort: defaultCombo
             ? defaultCombo.plannerEffort
             : m
