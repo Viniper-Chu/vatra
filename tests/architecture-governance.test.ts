@@ -385,6 +385,16 @@ test("单一权威实现门禁：枚举成员判定一律经 isOneOf / parseEffo
   assert.deepEqual(hits, [], `请改用 isOneOf(枚举表, 值):\n${hits.join("\n")}`);
 });
 
+test("单一权威实现门禁：工作区路径展示形式一律取 resolveWorkspaceTarget().displayPath", () => {
+  const hits: string[] = [];
+  for (const f of walkFiles(join(SRC_ROOT, "backend"), new Set([".ts"]))) {
+    if (/(\w+)\.insideWorkspace \? \1\.relativePath : \1\.absPath/u.test(readFileSync(f, "utf8"))) {
+      hits.push(relative(ROOT, f).replace(/\\/gu, "/"));
+    }
+  }
+  assert.deepEqual(hits, [], `请改用 displayPath:\n${hits.join("\n")}`);
+});
+
 test("最小公开接口门禁：导出符号必须被其它模块或测试引用（协议契约除外）", () => {
   const srcFiles = walkFiles(SRC_ROOT, new Set([".ts", ".tsx"]));
   const testFiles = walkFiles(resolve(ROOT, "tests"), new Set([".ts"]));

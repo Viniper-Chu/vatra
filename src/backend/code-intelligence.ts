@@ -155,7 +155,7 @@ function runSingleTextQuery(
   const maxResults = Math.min(50, Math.max(1, Number(q.maxResults ?? 20) || 20));
   const target = resolveWorkspaceTarget(workspaceRoot, String(q.path ?? "."));
   if (!existsSync(target.absPath)) {
-    return [`路径不存在：${target.insideWorkspace ? target.relativePath : target.absPath}`];
+    return [`路径不存在：${target.displayPath}`];
   }
   const extFilter = typeof q.fileExt === "string" && q.fileExt.trim()
     ? (q.fileExt.trim().startsWith(".") ? q.fileExt.trim().toLowerCase() : `.${q.fileExt.trim().toLowerCase()}`)
@@ -204,7 +204,7 @@ export async function executeCodeIntelligenceTool(opts: {
     for (const rawPath of rawPaths) {
       if (signal.aborted) throw new DOMException("Aborted", "AbortError");
       const target = resolveWorkspaceTarget(workspaceRoot, rawPath);
-      const display = target.insideWorkspace ? target.relativePath : target.absPath;
+      const display = target.displayPath;
       if (!existsSync(target.absPath)) {
         sections.push(`## ${display}\n（文件不存在）`);
         continue;
@@ -243,7 +243,7 @@ export async function executeCodeIntelligenceTool(opts: {
       const rawPath = String(rec.path ?? "").trim();
       if (!rawPath) continue;
       const target = resolveWorkspaceTarget(workspaceRoot, rawPath);
-      const display = target.insideWorkspace ? target.relativePath : target.absPath;
+      const display = target.displayPath;
       if (!existsSync(target.absPath) || !statSync(target.absPath).isFile()) {
         blocks.push(`### ${display}\n（文件不存在或不可读）`);
         continue;
@@ -317,7 +317,7 @@ export async function executeCodeIntelligenceTool(opts: {
         rawPath,
         hunks,
         target: resolved,
-        displayPath: resolved.insideWorkspace ? resolved.relativePath : resolved.absPath,
+        displayPath: resolved.displayPath,
       };
     });
 

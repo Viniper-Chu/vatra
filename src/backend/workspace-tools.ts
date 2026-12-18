@@ -403,7 +403,13 @@ export function ensureDefaultAgentWorkspace(dataDir: string): string {
 export function resolveWorkspaceTarget(
   workspaceRoot: string,
   rawPath: string,
-): { absPath: string; relativePath: string; insideWorkspace: boolean } {
+): {
+  absPath: string;
+  relativePath: string;
+  insideWorkspace: boolean;
+  /** 面向用户的路径：工作区内为相对路径，越界为绝对路径。 */
+  displayPath: string;
+} {
   const realRoot = realpathSync(workspaceRoot);
   const normalizedInput = expandHomePath(rawPath.trim());
   const candidate = isAbsolute(normalizedInput)
@@ -412,11 +418,8 @@ export function resolveWorkspaceTarget(
   const realTarget = realpathOfClosestExisting(candidate);
   const rel = relative(realRoot, realTarget);
   const insideWorkspace = rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
-  return {
-    absPath: realTarget,
-    relativePath: rel || ".",
-    insideWorkspace,
-  };
+  const relativePath = rel || ".";
+  return { absPath: realTarget, relativePath, insideWorkspace, displayPath: insideWorkspace ? relativePath : realTarget };
 }
 
 export function isCredentialSecretPath(rawOrRelPath: string): boolean {
@@ -545,10 +548,10 @@ export function describeToolCall(
     const sensitive = isSensitiveReadTarget(res, hasBoundWorkspace);
     return {
       title: `列出目录 ${display}`,
-      target: res.insideWorkspace ? res.relativePath : res.absPath,
+      target: res.displayPath,
       filePath: display,
       riskLevel: sensitive ? "sensitive" : "read",
-      preview: res.insideWorkspace ? res.relativePath : res.absPath,
+      preview: res.displayPath,
       args,
     };
   }
@@ -562,7 +565,7 @@ export function describeToolCall(
     return {
       title: `已在 ${display} 中搜索「${pattern.slice(0, 28)}」`,
       target: display,
-      filePath: res.insideWorkspace ? res.relativePath : res.absPath,
+      filePath: res.displayPath,
       searchQuery: pattern,
       riskLevel: sensitive ? "sensitive" : "read",
       preview: `搜索模式：${pattern}\n目录：${display}`,
@@ -574,7 +577,7 @@ export function describeToolCall(
     const rawPath = String(args.path ?? "");
     const res = resolveWorkspaceTarget(workspaceRoot, rawPath);
     const sensitive = isSensitiveReadTarget(res, hasBoundWorkspace);
-    const display = res.insideWorkspace ? res.relativePath : res.absPath;
+    const display = res.displayPath;
     const reqStart = Number(args.startLine);
     const reqEnd = Number(args.endLine);
     let initialRange: string | undefined;
@@ -601,7 +604,7 @@ export function describeToolCall(
     const content = String(args.content ?? "");
     const res = resolveWorkspaceTarget(workspaceRoot, rawPath);
     const sensitive = isSensitiveWriteTarget(res);
-    const display = res.insideWorkspace ? res.relativePath : res.absPath;
+    const display = res.displayPath;
     return {
       title: `${!res.insideWorkspace ? "写入工作区外文件" : "写入文件"} ${display}`,
       target: display,
@@ -618,7 +621,7 @@ export function describeToolCall(
     const replacement = String(args.replacement ?? "");
     const res = resolveWorkspaceTarget(workspaceRoot, rawPath);
     const sensitive = isSensitiveWriteTarget(res);
-    const display = res.insideWorkspace ? res.relativePath : res.absPath;
+    const display = res.displayPath;
     return {
       title: `${!res.insideWorkspace ? "修改工作区外文件" : "修改文件"} ${display}`,
       target: display,
@@ -732,7 +735,7 @@ export async function executeWorkspaceTool(args: {
       const maxResults = Math.min(80, Math.max(1, Number(parsedArgs.maxResults ?? 40) || 40));
       const rawPath = String(parsedArgs.path ?? ".");
       const target = resolveWorkspaceTarget(workspaceRoot, rawPath);
-      const displayRoot = target.insideWorkspace ? target.relativePath : target.absPath;
+      const displayRoot = target.displayPath;
       if (!existsSync(target.absPath)) {
         return { output: `路径不存在：${displayRoot}`, isError: true };
       }
@@ -753,7 +756,7 @@ export async function executeWorkspaceTool(args: {
       const rawPath = String(parsedArgs.path ?? "");
       if (!rawPath) return { output: "缺少文件路径参数 path。", isError: true };
       const target = resolveWorkspaceTarget(workspaceRoot, rawPath);
-      const displayPath = target.insideWorkspace ? target.relativePath : target.absPath;
+      const displayPath = target.displayPath;
       if (!existsSync(target.absPath)) {
         return { output: `文件不存在：${displayPath}`, isError: true };
       }
@@ -785,7 +788,7 @@ export async function executeWorkspaceTool(args: {
       const content = String(parsedArgs.content ?? "");
       if (!rawPath) return { output: "缺少文件路径参数 path。", isError: true };
       const target = resolveWorkspaceTarget(workspaceRoot, rawPath);
-      const displayPath = target.insideWorkspace ? target.relativePath : target.absPath;
+      const displayPath = target.displayPath;
       return await withWorkspaceWriteLock(target.absPath, async () => {
         signal.throwIfAborted();
         const existedBefore = existsSync(target.absPath);
@@ -835,7 +838,7 @@ export async function executeWorkspaceTool(args: {
         return { output: "edit_file 需要 path 与 target 参数。", isError: true };
       }
       const target = resolveWorkspaceTarget(workspaceRoot, rawPath);
-      const displayPath = target.insideWorkspace ? target.relativePath : target.absPath;
+      const displayPath = target.displayPath;
       return await withWorkspaceWriteLock(target.absPath, async () => {
         signal.throwIfAborted();
         if (!existsSync(target.absPath)) {

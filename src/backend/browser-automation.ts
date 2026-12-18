@@ -585,7 +585,7 @@ export async function executeBrowserAutomateTool(opts: {
       const target = resolveWorkspaceTarget(workspaceRoot, rawOut);
       mkdirSync(join(target.absPath, ".."), { recursive: true });
       writeFileSync(target.absPath, Buffer.from(shotRes.data, "base64"));
-      const display = target.insideWorkspace ? target.relativePath : target.absPath;
+      const display = target.displayPath;
       return {
         output: `已保存浏览器页面截图：${display}`,
         screenshotPath: target.absPath,
