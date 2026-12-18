@@ -10,6 +10,7 @@ import { HoverScrollLabel } from "../HoverScrollLabel";
 import { UnifiedDiffView } from "./UnifiedDiffView";
 
 import { collectChangedFiles } from "../../../shared/file-changes";
+import { DiffCounts } from "../DiffCounts";
 interface TurnChangesReviewBarProps {
   message: ChatMessage;
   messageCheckpoints: WorkspaceCheckpoint[];
@@ -71,10 +72,7 @@ export const TurnChangesReviewBar: React.FC<TurnChangesReviewBarProps> = ({
           onClick={() => setExpanded((v) => !v)}
         >
           <span className="v-tabular">{summary.files.length} 个文件已更改</span>
-          <span className="v-turn-changes-stats v-tabular">
-            {summary.totalAdded > 0 ? <span className="v-diff-add">+{summary.totalAdded}</span> : null}
-            {summary.totalRemoved > 0 ? <span className="v-diff-del">-{summary.totalRemoved}</span> : null}
-          </span>
+          <DiffCounts added={summary.totalAdded} removed={summary.totalRemoved} className="v-turn-changes-stats v-tabular" keepEmpty />
           <ChevronIcon size={13} rotated={expanded} />
         </button>
 
@@ -144,10 +142,7 @@ export const TurnChangesReviewBar: React.FC<TurnChangesReviewBarProps> = ({
                     <HoverScrollLabel text={baseFileName(item.path)} title={item.path} />
                   </button>
                   <HoverScrollLabel className="v-turn-change-path" text={item.path} />
-                  <span className="v-trace-diff v-tabular">
-                    {item.added > 0 ? <span className="v-diff-add">+{item.added}</span> : null}
-                    {item.removed > 0 ? <span className="v-diff-del">-{item.removed}</span> : null}
-                  </span>
+                  <DiffCounts added={item.added} removed={item.removed} className="v-trace-diff v-tabular" keepEmpty />
                   {item.diffPatch ? (
                     <button
                       type="button"

@@ -51,6 +51,7 @@ import {
 import { UnifiedDiffView } from "./UnifiedDiffView";
 
 import { FILE_MUTATE_TOOLS, SEARCH_TOOLS, EXPLORATION_TOOLS, SHELL_TOOLS, SESSION_TOOLS, HIDDEN_ORCHESTRATION_TOOLS, RAW_ACTION_TARGETS } from "../../../shared/tool-taxonomy";
+import { DiffCounts } from "../DiffCounts";
 interface InterleavedTurnStreamProps {
   message: ChatMessage;
   workspaceDir?: string | null;
@@ -532,12 +533,7 @@ export const InterleavedTurnStream: React.FC<InterleavedTurnStreamProps> = ({
             ) : (
               <HoverScrollLabel className="v-trace-target-name" text={displayFile || ""} />
             )}
-            {tc.diffStat && (tc.diffStat.added > 0 || tc.diffStat.removed > 0) ? (
-              <span className="v-trace-diff v-tabular">
-                {tc.diffStat.added > 0 ? <span className="v-diff-add">+{tc.diffStat.added}</span> : null}
-                {tc.diffStat.removed > 0 ? <span className="v-diff-del">-{tc.diffStat.removed}</span> : null}
-              </span>
-            ) : null}
+            {tc.diffStat ? <DiffCounts added={tc.diffStat.added} removed={tc.diffStat.removed} className="v-trace-diff v-tabular" /> : null}
             {hasDiffContent ? (
               <button
                 type="button"
@@ -891,12 +887,7 @@ export const InterleavedTurnStream: React.FC<InterleavedTurnStreamProps> = ({
           >
             {summary.text}
           </span>
-          {summary.added > 0 || summary.removed > 0 ? (
-            <span className="v-rollup-diff v-tabular">
-              {summary.added > 0 ? <span className="v-diff-add">+{summary.added}</span> : null}
-              {summary.removed > 0 ? <span className="v-diff-del">-{summary.removed}</span> : null}
-            </span>
-          ) : null}
+          <DiffCounts added={summary.added} removed={summary.removed} className="v-rollup-diff v-tabular" />
           <ChevronIcon size={11} rotated={open} />
         </button>
         {open ? (
@@ -1107,12 +1098,7 @@ export const InterleavedTurnStream: React.FC<InterleavedTurnStreamProps> = ({
           <AsymmetricInfinityMark size={18} active />
           <span className="v-live-run-title v-shimmer-text">{runningHeaderTitle}</span>
           <LiveClockTicker startedAt={message.createdAt} />
-          {diffTotals.added > 0 || diffTotals.removed > 0 ? (
-            <span className="v-rollup-diff">
-              {diffTotals.added > 0 ? <span className="v-diff-add">+{diffTotals.added}</span> : null}
-              {diffTotals.removed > 0 ? <span className="v-diff-del">-{diffTotals.removed}</span> : null}
-            </span>
-          ) : null}
+          <DiffCounts added={diffTotals.added} removed={diffTotals.removed} className="v-rollup-diff" />
           <ChevronIcon size={11} rotated={processOpen} />
         </button>
       ) : (
@@ -1125,12 +1111,7 @@ export const InterleavedTurnStream: React.FC<InterleavedTurnStreamProps> = ({
         >
           <span className="v-process-toggle-title">{headerLabel.title}</span>
           {headerLabel.meta ? <span className="v-process-toggle-meta v-tabular">{headerLabel.meta}</span> : null}
-          {diffTotals.added > 0 || diffTotals.removed > 0 ? (
-            <span className="v-rollup-diff">
-              {diffTotals.added > 0 ? <span className="v-diff-add">+{diffTotals.added}</span> : null}
-              {diffTotals.removed > 0 ? <span className="v-diff-del">-{diffTotals.removed}</span> : null}
-            </span>
-          ) : null}
+          <DiffCounts added={diffTotals.added} removed={diffTotals.removed} className="v-rollup-diff" />
           <ChevronIcon size={11} rotated={processOpen} />
         </button>
       )}
