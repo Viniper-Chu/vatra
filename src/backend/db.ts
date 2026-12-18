@@ -102,6 +102,51 @@ function defaultDataDir(appName: string): string {
   return join(process.env.APPDATA || process.env.HOME || ".", appName);
 }
 
+type SqlValue = string | number | null;
+
+/** 消息写入后不再变化的列（仅 INSERT）。 */
+function messageInsertOnlyColumns(msg: ChatMessage): Record<string, SqlValue> {
+  return {
+    id: msg.id,
+    session_id: msg.sessionId,
+    parent_id: msg.parentId ?? null,
+    role: msg.role,
+    quoted_text: msg.quotedText ?? null,
+    referenced_files_json: JSON.stringify(msg.referencedFiles ?? []),
+    referenced_context_block: msg.referencedContextBlock ?? null,
+    attachments_json: JSON.stringify(msg.attachments ?? []),
+    connection_id: msg.connectionId ?? null,
+    model_id: msg.modelId ?? null,
+    reasoning_effort: msg.reasoningEffort ?? null,
+    created_at: msg.createdAt,
+  };
+}
+
+/** 流式过程中持续更新的列（INSERT 与 UPDATE 共用，列名与取值唯一真源）。 */
+function messageMutableColumns(msg: ChatMessage): Record<string, SqlValue> {
+  return {
+    content: msg.content,
+    reasoning_raw: msg.reasoningRaw ?? null,
+    thinking_segments_json: JSON.stringify(msg.thinkingSegments),
+    tool_calls_json: JSON.stringify(msg.toolCalls ?? []),
+    plan_handoffs_json: msg.planHandoffs ? JSON.stringify(msg.planHandoffs) : null,
+    agent_steps_json: msg.agentSteps ? JSON.stringify(msg.agentSteps) : null,
+    workflow_mode: msg.workflowMode ?? null,
+    task_steps_json: msg.taskSteps ? JSON.stringify(msg.taskSteps) : null,
+    question_records_json: JSON.stringify(msg.questionRecords ?? []),
+    artifact_ids_json: JSON.stringify(msg.artifactIds ?? []),
+    blind_verifications_json: JSON.stringify(msg.blindVerifications ?? []),
+    subagent_runs_json: JSON.stringify(msg.subagentRuns ?? []),
+    pattern_trace_json: msg.patternTrace ? JSON.stringify(msg.patternTrace) : null,
+    usage_json: msg.usage ? JSON.stringify(msg.usage) : null,
+    status: msg.status,
+    steered: msg.steered ? 1 : 0,
+    feedback: msg.feedback ?? null,
+    error_text: msg.errorText ?? null,
+    updated_at: msg.updatedAt,
+  };
+}
+
 export class VatraDatabase {
   readonly db: DatabaseSync;
   readonly dbPath: string;
@@ -878,86 +923,19 @@ export class VatraDatabase {
   }
 
   insertMessage(msg: ChatMessage): void {
+    const row = { ...messageInsertOnlyColumns(msg), ...messageMutableColumns(msg) };
+    const cols = Object.keys(row);
     this.db
-      .prepare(`
-        INSERT INTO messages (
-          id, session_id, parent_id, role, content, quoted_text, referenced_files_json, referenced_context_block, attachments_json,
-          reasoning_raw, thinking_segments_json, tool_calls_json, plan_handoffs_json, agent_steps_json,
-          workflow_mode, task_steps_json, question_records_json, artifact_ids_json, blind_verifications_json,
-          subagent_runs_json, pattern_trace_json,
-          usage_json, connection_id, model_id, reasoning_effort, status, steered, feedback, error_text,
-          created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `)
-      .run(
-        msg.id,
-        msg.sessionId,
-        msg.parentId ?? null,
-        msg.role,
-        msg.content,
-        msg.quotedText ?? null,
-        JSON.stringify(msg.referencedFiles ?? []),
-        msg.referencedContextBlock ?? null,
-        JSON.stringify(msg.attachments ?? []),
-        msg.reasoningRaw ?? null,
-        JSON.stringify(msg.thinkingSegments),
-        JSON.stringify(msg.toolCalls ?? []),
-        msg.planHandoffs ? JSON.stringify(msg.planHandoffs) : null,
-        msg.agentSteps ? JSON.stringify(msg.agentSteps) : null,
-        msg.workflowMode ?? null,
-        msg.taskSteps ? JSON.stringify(msg.taskSteps) : null,
-        JSON.stringify(msg.questionRecords ?? []),
-        JSON.stringify(msg.artifactIds ?? []),
-        JSON.stringify(msg.blindVerifications ?? []),
-        JSON.stringify(msg.subagentRuns ?? []),
-        msg.patternTrace ? JSON.stringify(msg.patternTrace) : null,
-        msg.usage ? JSON.stringify(msg.usage) : null,
-        msg.connectionId ?? null,
-        msg.modelId ?? null,
-        msg.reasoningEffort ?? null,
-        msg.status,
-        msg.steered ? 1 : 0,
-        msg.feedback ?? null,
-        msg.errorText ?? null,
-        msg.createdAt,
-        msg.updatedAt,
-      );
+      .prepare(`INSERT INTO messages (${cols.join(", ")}) VALUES (${cols.map(() => "?").join(", ")})`)
+      .run(...Object.values(row));
     this.touchSession(msg.sessionId, msg.updatedAt);
   }
 
   updateMessage(msg: ChatMessage): void {
+    const row = messageMutableColumns(msg);
     this.db
-      .prepare(`
-        UPDATE messages SET
-          content = ?, reasoning_raw = ?, thinking_segments_json = ?,
-          tool_calls_json = ?, plan_handoffs_json = ?, agent_steps_json = ?,
-          workflow_mode = ?, task_steps_json = ?, question_records_json = ?, artifact_ids_json = ?,
-          blind_verifications_json = ?, subagent_runs_json = ?, pattern_trace_json = ?,
-          usage_json = ?, status = ?, steered = ?, feedback = ?, error_text = ?, updated_at = ?
-        WHERE id = ?
-      `)
-      .run(
-        msg.content,
-        msg.reasoningRaw ?? null,
-        JSON.stringify(msg.thinkingSegments),
-        JSON.stringify(msg.toolCalls ?? []),
-        msg.planHandoffs ? JSON.stringify(msg.planHandoffs) : null,
-        msg.agentSteps ? JSON.stringify(msg.agentSteps) : null,
-        msg.workflowMode ?? null,
-        msg.taskSteps ? JSON.stringify(msg.taskSteps) : null,
-        JSON.stringify(msg.questionRecords ?? []),
-        JSON.stringify(msg.artifactIds ?? []),
-        JSON.stringify(msg.blindVerifications ?? []),
-        JSON.stringify(msg.subagentRuns ?? []),
-        msg.patternTrace ? JSON.stringify(msg.patternTrace) : null,
-        msg.usage ? JSON.stringify(msg.usage) : null,
-        msg.status,
-        msg.steered ? 1 : 0,
-        msg.feedback ?? null,
-        msg.errorText ?? null,
-        msg.updatedAt,
-        msg.id,
-      );
+      .prepare(`UPDATE messages SET ${Object.keys(row).map((c) => `${c} = ?`).join(", ")} WHERE id = ?`)
+      .run(...Object.values(row), msg.id);
     this.touchSession(msg.sessionId, msg.updatedAt);
   }
 
