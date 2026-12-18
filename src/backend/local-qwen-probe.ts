@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { compactionTriggerFor, DEFAULT_CONTEXT_WINDOW_TOKENS } from "../shared/token-estimator";
 import { parseEffortName, REASONING_EFFORTS, type ReasoningEffort } from "../shared/model-presets";
 import type { ConnectionConfig, LocalModelStatus } from "../shared/protocol";
-import { isLocalConnectionEndpoint, isLoopbackUrl, trimBaseUrl } from "./net-policy";
+import { isLocalConnectionEndpoint, trimBaseUrl } from "./net-policy";
 
 /** 本地服务不校验密钥时发送的占位 Bearer 值（本地策略未声明时使用）。 */
 export const LOCAL_AUTH_PLACEHOLDER = "local-qwen-only";
@@ -86,7 +86,7 @@ function readProfileFileIfPresent(): string | undefined {
 }
 
 export function resolveLocalPolicy(connection: ConnectionConfig): ResolvedLocalPolicy | undefined {
-  if (!isLoopbackUrl(connection.baseUrl)) return undefined;
+  if (!isLocalConnectionEndpoint(connection)) return undefined;
   const connOrigin = normalizeOrigin(connection.baseUrl);
   if (!connOrigin) return undefined;
 

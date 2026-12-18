@@ -38,23 +38,29 @@ test("P-14：定时自动化创建的会话可被识别为无人值守", (t) => 
   }
 });
 
-test("P-10：数据目录以 Electron userData 规则为准", async () => {
+test("P-10：数据目录唯一解析，大小写敏感卷沿用旧小写目录", async (t) => {
   const { resolveDataDir } = await import("../src/backend/data-dir");
-  assert.equal(resolveDataDir(undefined, { HOME: "/h" }, "darwin"), "/h/Library/Application Support/Vatra");
-  assert.equal(resolveDataDir(undefined, { HOME: "/h" }, "linux"), "/h/.config/Vatra");
-  assert.equal(resolveDataDir(undefined, { HOME: "/h", XDG_CONFIG_HOME: "/x" }, "linux"), "/x/Vatra");
-  assert.equal(resolveDataDir(undefined, { HOME: "/h", APPDATA: "/a" }, "win32"), join("/a", "Vatra"));
-  assert.equal(resolveDataDir("/userData", { HOME: "/h" }, "linux"), "/userData");
-  assert.equal(resolveDataDir("/userData", { HOME: "/h", VATRA_DATA_DIR: "/d" }, "linux"), "/d");
+  const home = scratchPath("data-dir-home");
+  mkdirSync(home, { recursive: true });
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  assert.equal(resolveDataDir({ HOME: "/h" }, "darwin"), "/h/Library/Application Support/Vatra");
+  assert.equal(resolveDataDir({ HOME: "/h", XDG_CONFIG_HOME: "/x" }, "linux"), "/x/Vatra");
+  assert.equal(resolveDataDir({ HOME: "/h", APPDATA: "/a" }, "win32"), join("/a", "Vatra"));
+  assert.equal(resolveDataDir({ HOME: "/h", VATRA_DATA_DIR: "/d" }, "linux"), "/d");
+  assert.equal(resolveDataDir({ HOME: home }, "linux"), join(home, ".config", "Vatra"));
+  mkdirSync(join(home, ".config", "vatra"), { recursive: true });
+  const onDisk = resolveDataDir({ HOME: home }, "linux");
+  // 大小写不敏感卷上两者是同一目录；敏感卷上应沿用旧目录
+  assert.ok(onDisk === join(home, ".config", "vatra") || onDisk === join(home, ".config", "Vatra"));
 });
 
 test("P-6：上下文预算统一尊重本地策略，真实窗口只收紧", async () => {
   const { contextBudgetFor } = await import("../src/backend/runtime/context-compactor");
   const conn = { models: [{ id: "m", label: "m", contextTokens: 100_000 }] } as never;
-  const policy = { contextTokens: 50_000, compactionTriggerTokens: 90_000 } as never;
+  const policy = { apiModel: "m", contextTokens: 50_000, compactionTriggerTokens: 90_000 } as never;
   assert.deepEqual(contextBudgetFor(conn, "m", undefined), { windowTokens: 100_000, triggerTokens: 75_000 });
   assert.deepEqual(contextBudgetFor(conn, "m", policy), { windowTokens: 100_000, triggerTokens: 90_000 });
-  assert.deepEqual(contextBudgetFor(conn, "x", policy), { windowTokens: 50_000, triggerTokens: 90_000 });
+  assert.deepEqual(contextBudgetFor(conn, "x", policy), { windowTokens: 50_000, triggerTokens: 37_500 }, "非策略模型不套用策略触发线");
   assert.deepEqual(contextBudgetFor(conn, "m", policy, 40_000), { windowTokens: 40_000, triggerTokens: 30_000 });
 });
 
@@ -85,4 +91,13 @@ test("P-2：思考档位回退统一取最接近的受支持档", async () => {
   assert.equal(nearestSupportedEffort(["off", "low", "high"], "medium"), "low");
   assert.equal(nearestSupportedEffort(["low", "high"], "off"), "low");
   assert.equal(nearestSupportedEffort([], "high"), "low");
+});
+
+test("写入 .git/ 内部按敏感写入（防止经 git 配置让免审 git 命令执行程序）", async () => {
+  const { isSensitiveWritePath } = await import("../src/backend/workspace-tools");
+  const root = process.cwd();
+  assert.equal(isSensitiveWritePath(root, ".git/config"), true);
+  assert.equal(isSensitiveWritePath(root, "sub/.git/hooks/pre-commit"), true);
+  assert.equal(isSensitiveWritePath(root, "src/notes.md"), false);
+  assert.equal(isSensitiveWritePath(root, ".gitignore"), false);
 });

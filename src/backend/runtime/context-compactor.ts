@@ -551,8 +551,8 @@ deps: { db: VatraDatabase; secrets: SecretStore; activeRuns: Map<string, ActiveR
 
 /**
  * 上下文预算的唯一推导（P-6 决定：轮前、轮内、手动压缩统一尊重本地策略）：
- * 窗口 = 模型声明 → 本地策略 contextTokens → 默认值；触发线 = 本地策略 compactionTriggerTokens → 窗口 75%。
- * `limitOverride`（如服务端报出的真实窗口）只会收紧，不会放宽。
+ * 窗口 = 模型声明 → 本地策略 contextTokens → 默认值；触发线 = 本地策略 compactionTriggerTokens（仅当所用模型即策略模型）→ 窗口 75%。
+ * `limitOverride`（如服务端报出的真实窗口）替代窗口；触发线只会因它收紧，不会放宽。
  */
 export function contextBudgetFor(
   connection: Pick<ConnectionConfig, "models"> | undefined,
@@ -565,7 +565,8 @@ export function contextBudgetFor(
     localPolicy?.contextTokens ??
     DEFAULT_CONTEXT_WINDOW_TOKENS;
   const windowTokens = limitOverride ?? declared;
-  const policyTrigger = localPolicy?.compactionTriggerTokens ?? compactionTriggerFor(declared);
+  const ownPolicy = localPolicy && localPolicy.apiModel === modelId ? localPolicy : undefined;
+  const policyTrigger = ownPolicy?.compactionTriggerTokens ?? compactionTriggerFor(declared);
   const triggerTokens =
     limitOverride === undefined ? policyTrigger : Math.min(policyTrigger, compactionTriggerFor(limitOverride));
   return { windowTokens, triggerTokens };

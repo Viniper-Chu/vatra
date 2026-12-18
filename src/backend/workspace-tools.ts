@@ -452,8 +452,11 @@ function isSensitiveReadTarget(res: ResolvedTarget, hasBoundWorkspace: boolean):
 }
 
 /** 写入类工具的敏感判定：凭据路径或工作区外。 */
+/** 写入 `.git/`（配置、钩子、属性驱动）可让后续免审的只读 git 命令执行任意程序，按敏感写入处理。 */
+const isGitInternalsTarget = (res: ResolvedTarget) => res.relativePath.split(/[\\/]/u).includes(".git");
+
 function isSensitiveWriteTarget(res: ResolvedTarget): boolean {
-  return isSecretTarget(res) || !res.insideWorkspace;
+  return isSecretTarget(res) || !res.insideWorkspace || isGitInternalsTarget(res);
 }
 
 /**

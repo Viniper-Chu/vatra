@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
@@ -17,13 +18,15 @@ function electronAppDataDir(env: NodeJS.ProcessEnv, platform: NodeJS.Platform): 
 }
 
 /**
- * 运行时数据目录的唯一解析：显式 `VATRA_DATA_DIR` 优先；Electron 主进程传入 userData；
- * 其余进程按 Electron 同一规则推导。
+ * 运行时数据目录的唯一解析（主进程、独立后端、stdio MCP 共用；主进程据此固定 Electron userData）：
+ * 显式 `VATRA_DATA_DIR` 优先，否则 <appData>/Vatra。Electron 早期按 package.json 的小写包名建目录，
+ * 大小写敏感卷上若只有旧的 <appData>/vatra，沿用它以免数据分叉。
  */
-export function resolveDataDir(
-  electronUserData?: string,
-  env: NodeJS.ProcessEnv = process.env,
-  platform: NodeJS.Platform = process.platform,
-): string {
-  return env.VATRA_DATA_DIR?.trim() || electronUserData || join(electronAppDataDir(env, platform), VATRA_APP_NAME);
+export function resolveDataDir(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): string {
+  const explicit = env.VATRA_DATA_DIR?.trim();
+  if (explicit) return explicit;
+  const appData = electronAppDataDir(env, platform);
+  const canonical = join(appData, VATRA_APP_NAME);
+  const legacy = join(appData, VATRA_APP_NAME.toLowerCase());
+  return !existsSync(canonical) && existsSync(legacy) ? legacy : canonical;
 }

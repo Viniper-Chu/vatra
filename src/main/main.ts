@@ -56,7 +56,7 @@ function isMainFrame(event: Electron.IpcMainInvokeEvent | Electron.IpcMainEvent)
 async function startBackendProcess(): Promise<BackendConnectionInfo> {
   const root = appRootDir();
   const serverEntry = join(root, "dist", "backend", "server.js");
-  const dataDir = resolveDataDir(app.getPath("userData"));
+  const dataDir = resolveDataDir();
   const hydratedPath = hydrateMacGuiPath(process.env);
   process.env.PATH = hydratedPath;
 
@@ -429,6 +429,8 @@ if (!singleLock) {
   app.quit();
 } else {
   app.setName(VATRA_APP_NAME);
+  // 数据目录唯一由 data-dir 决定，固定 userData 使主进程、后端与外部 stdio MCP 一致（P-10）。
+  app.setPath("userData", resolveDataDir());
 
   app.on("second-instance", () => {
     if (mainWindow) {
