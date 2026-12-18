@@ -4,6 +4,7 @@ import { existsSync } from "node:fs";
 import http from "node:http";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { resolveDataDir, VATRA_APP_NAME } from "../backend/data-dir";
 import { hydrateMacGuiPath } from "../backend/macos-env";
 import { VATRA_APP_VERSION, type ChatStreamEvent, type RpcMethod, type ThemeMode } from "../shared/protocol";
 
@@ -55,7 +56,7 @@ function isMainFrame(event: Electron.IpcMainInvokeEvent | Electron.IpcMainEvent)
 async function startBackendProcess(): Promise<BackendConnectionInfo> {
   const root = appRootDir();
   const serverEntry = join(root, "dist", "backend", "server.js");
-  const dataDir = process.env.VATRA_DATA_DIR || app.getPath("userData");
+  const dataDir = resolveDataDir(app.getPath("userData"));
   const hydratedPath = hydrateMacGuiPath(process.env);
   process.env.PATH = hydratedPath;
 
@@ -427,7 +428,7 @@ const singleLock = app.requestSingleInstanceLock();
 if (!singleLock) {
   app.quit();
 } else {
-  app.setName("Vatra");
+  app.setName(VATRA_APP_NAME);
 
   app.on("second-instance", () => {
     if (mainWindow) {

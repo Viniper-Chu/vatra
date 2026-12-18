@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import * as readline from "node:readline";
-import { resolveDataDir, VatraDatabase } from "./db";
+import { resolveDataDir } from "./data-dir";
+import { VatraDatabase } from "./db";
 import { createMacKeychainStore } from "./keychain";
 import { handleSessionMcpJsonRpc, type SessionMcpHost } from "./session-mcp";
 import { errorMessage } from "../shared/errors";

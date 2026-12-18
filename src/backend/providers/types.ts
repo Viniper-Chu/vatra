@@ -8,7 +8,7 @@ import type {
   TurnUsage,
 } from "../../shared/protocol";
 import type { ResolvedLocalPolicy } from "../local-qwen-probe";
-import { isLoopbackUrl, trimBaseUrl } from "../net-policy";
+import { isLocalConnectionEndpoint, trimBaseUrl } from "../net-policy";
 import { errorMessage } from "../../shared/errors";
 
 export interface ToolSchemaDef {
@@ -184,7 +184,7 @@ export function resolveModelSupportsVision(
   modelId: string,
   localPolicy?: ResolvedLocalPolicy,
 ): boolean {
-  if ((connection.isLocal || isLoopbackUrl(connection.baseUrl)) && localPolicy?.visionEnabled !== undefined) {
+  if (isLocalConnectionEndpoint(connection) && localPolicy?.visionEnabled !== undefined) {
     return localPolicy.visionEnabled;
   }
   const meta = connection.models.find((m) => m.id === modelId);

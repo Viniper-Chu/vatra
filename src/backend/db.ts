@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { resolveBranchView } from "../shared/branch-tree";
 import type { ReasoningEffort } from "../shared/model-presets";
@@ -89,18 +89,6 @@ interface VatraDatabaseOptions {
 interface InterruptedBootRecord {
   sessionId: string;
   assistantMessageId: string;
-}
-
-/** 运行时数据目录的唯一解析：显式 `VATRA_DATA_DIR`（Electron 主进程注入 userData）优先，否则平台默认目录。 */
-export function resolveDataDir(): string {
-  return process.env.VATRA_DATA_DIR?.trim() || defaultDataDir("Vatra");
-}
-
-function defaultDataDir(appName: string): string {
-  if (process.platform === "darwin") {
-    return join(process.env.HOME || "", "Library", "Application Support", appName);
-  }
-  return join(process.env.APPDATA || process.env.HOME || ".", appName);
 }
 
 type SqlValue = string | number | null;

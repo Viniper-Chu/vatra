@@ -64,6 +64,7 @@ export function isBlockedPrivateUrl(parsed: URL): boolean {
   return false;
 }
 
+/** 「本地连接」的唯一判定口径（P-9 决定）：标记为本地，或免密且地址为回环。保存连接时以同一口径推导 isLocal 标记。 */
 export function isLocalConnectionEndpoint(conn: {
   isLocal?: boolean;
   requiresApiKey?: boolean;

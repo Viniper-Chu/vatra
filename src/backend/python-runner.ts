@@ -9,7 +9,9 @@ let cachedXelatexBin: string | null | undefined;
 
 export function resolvePythonBinary(): string {
   if (cachedPythonBin) return cachedPythonBin;
+  // 个人 Python 环境经 VATRA_PYTHON 显式指定（P-1 决定：源码不含个人目录）。
   const candidates = [
+    process.env.VATRA_PYTHON?.trim() ?? "",
     ...userPythonBinDirs().map((dir) => join(dir, "python3")),
     "/opt/homebrew/bin/python3",
     "/usr/local/bin/python3",
@@ -17,7 +19,7 @@ export function resolvePythonBinary(): string {
   ];
 
   for (const cand of candidates) {
-    if (existsSync(cand)) {
+    if (cand && existsSync(cand)) {
       cachedPythonBin = cand;
       return cand;
     }

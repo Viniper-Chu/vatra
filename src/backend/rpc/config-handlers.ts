@@ -7,7 +7,7 @@ import {
   probeConnectionStatus,
   resolveLocalPolicy,
 } from "../local-qwen-probe";
-import { isLoopbackUrl } from "../net-policy";
+import { isLocalConnectionEndpoint } from "../net-policy";
 import { getProtocolAdapter } from "../providers";
 import { checkAppUpdate, installAppUpdate } from "../updater";
 import type { RpcHandlerTable } from "./context";
@@ -131,7 +131,7 @@ export const configHandlers = {
     );
     const id = p.id?.trim() || `conn-${randomUUID().slice(0, 8)}`;
     const existing = ctx.db.getConnection(id);
-    const isLocal = !p.requiresApiKey && isLoopbackUrl(p.baseUrl);
+    const isLocal = isLocalConnectionEndpoint({ baseUrl: p.baseUrl, requiresApiKey: p.requiresApiKey });
     const saved = await saveConnectionWithKey(ctx.db, ctx.secrets, id, existing, p, isLocal);
     const modelStatus = await probeConnectionStatus(saved);
     return {
@@ -163,7 +163,7 @@ export const configHandlers = {
         p.draft.baseUrl,
         [...(p.draft.models ?? []).map((m) => m.id), p.draft.defaultModelId ?? ""].filter(Boolean),
       );
-      const isLocal = !p.draft.requiresApiKey && isLoopbackUrl(p.draft.baseUrl);
+      const isLocal = isLocalConnectionEndpoint({ baseUrl: p.draft.baseUrl, requiresApiKey: p.draft.requiresApiKey });
       const existingId = p.draft.id ?? p.id;
       const saved = existingId ? ctx.db.getConnection(existingId) : undefined;
       if (p.draft.requiresApiKey && !p.draft.clearApiKey) {

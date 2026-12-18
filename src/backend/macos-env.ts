@@ -2,11 +2,11 @@ import { existsSync, readdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, join } from "node:path";
 
-/** 用户级 Python 的 bin 目录（优先于系统 Python；见任务池 P-1/P-3 待决）。 */
+/** 用户级 Python 的 bin 目录（通用约定 ~/.local/bin，不含任何个人工具目录；P-1/P-3 决定）。 */
 export function userPythonBinDirs(): string[] {
   const home = homedir();
   if (!home) return [];
-  return [join(home, ".local", "share", "python-default-3.14", "bin"), join(home, ".local", "bin")];
+  return [join(home, ".local", "bin")];
 }
 
 /** 用户级 TeX Live（~/.local/share/texlive/<年份>）的 bin 目录，新年份优先；目录不存在或不可读时为空。 */

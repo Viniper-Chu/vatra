@@ -300,8 +300,8 @@ test("单一权威实现门禁：数据目录、~ 展开与工作区扫描忽略
   for (const f of tsFiles) {
     const rel = relative(ROOT, f).replace(/\\/gu, "/");
     const content = readFileSync(f, "utf8");
-    if (rel !== "src/backend/db.ts" && rel !== "src/main/main.ts" && /process\.env\.VATRA_DATA_DIR/u.test(content)) {
-      hits.push(`${rel} 直接读取 VATRA_DATA_DIR，请改用 db.resolveDataDir()`);
+    if (rel !== "src/backend/data-dir.ts" && /env\.VATRA_DATA_DIR|getPath\("userData"\)\s*;|"Application Support"/u.test(content)) {
+      hits.push(`${rel} 自行决定数据目录，请改用 data-dir.resolveDataDir()`);
     }
     if (rel.startsWith("src/backend/") && rel !== "src/backend/workspace-tools.ts") {
       if (/startsWith\(\s*"~\/"\s*\)/u.test(content)) hits.push(`${rel} 手写 ~ 展开，请改用 expandHomePath()`);
@@ -587,4 +587,27 @@ test("单一权威实现门禁：新建 ChatMessage 一律经 shared/chat-messag
     }
   }
   assert.deepEqual(hits, [], `发现平行的消息构造:\n${hits.join("\n")}`);
+});
+
+test("源码不含个人工具目录（AGENTS.md；P-1/P-3 决定：个人环境经 VATRA_PYTHON / VATRA_STT_PYTHON 指定）", () => {
+  const hits: string[] = [];
+  for (const f of walkFiles(SRC_ROOT, new Set([".ts", ".tsx"]))) {
+    const content = readFileSync(f, "utf8");
+    if (/["']\.hermes["']|python-default-\d|\/Users\/[a-z]/u.test(content)) {
+      hits.push(relative(ROOT, f).replace(/\\/gu, "/"));
+    }
+  }
+  assert.deepEqual(hits, [], `发现个人目录硬编码:\n${hits.join("\n")}`);
+});
+
+test("单一权威实现门禁：本地连接判定只经 net-policy.isLocalConnectionEndpoint（P-9 决定）", () => {
+  const hits: string[] = [];
+  for (const f of walkFiles(SRC_ROOT, new Set([".ts", ".tsx"]))) {
+    const rel = relative(ROOT, f).replace(/\\/gu, "/");
+    if (rel === "src/backend/net-policy.ts") continue;
+    readFileSync(f, "utf8").split("\n").forEach((line, i) => {
+      if (/isLoopbackUrl\(/u.test(line) && /isLocal\b|requiresApiKey/u.test(line)) hits.push(`${rel}:${i + 1}`);
+    });
+  }
+  assert.deepEqual(hits, [], `发现手写本地连接口径，请改用 isLocalConnectionEndpoint:\n${hits.join("\n")}`);
 });

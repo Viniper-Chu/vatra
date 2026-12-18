@@ -12,7 +12,7 @@ import {
   resolveLocalPolicy,
   type ResolvedLocalPolicy,
 } from "../local-qwen-probe";
-import { isLoopbackUrl, trimBaseUrl } from "../net-policy";
+import { isLocalConnectionEndpoint, trimBaseUrl } from "../net-policy";
 import { fetchWithTransientRetry } from "./fetch-retry";
 import { readSseFrames } from "./sse-reader";
 import {
@@ -151,7 +151,7 @@ function applyReasoningParams(
   effort: ReasoningEffort,
   localPolicy?: ResolvedLocalPolicy,
 ): void {
-  const isLocal = connection.isLocal || isLoopbackUrl(connection.baseUrl);
+  const isLocal = isLocalConnectionEndpoint(connection);
   if (isLocal && localPolicy) {
     const validEffort = localPolicy.supportedEfforts.includes(effort) ? effort : localPolicy.defaultEffort;
     const wireEffort = validEffort === "off" ? "none" : validEffort;
@@ -252,7 +252,7 @@ export const openAICompatibleAdapter: ProtocolAdapter = {
       localPolicy,
       signal,
     } = options;
-    const isLocal = connection.isLocal || isLoopbackUrl(connection.baseUrl);
+    const isLocal = isLocalConnectionEndpoint(connection);
     const isDeepSeek = connection.presetId === "deepseek" || connection.baseUrl.includes("api.deepseek.com");
     const hasTools = Boolean(tools && tools.length > 0);
     const preserveReasoning = isLocal ? (localPolicy?.preserveReasoningHistory ?? true) : isDeepSeek ? hasTools : false;
@@ -473,7 +473,7 @@ export const openAICompatibleAdapter: ProtocolAdapter = {
 
   async testConnection(connection: ConnectionConfig, apiKey?: string): Promise<ConnectionTestResult> {
     const headers: Record<string, string> = {};
-    const isLocal = !connection.requiresApiKey && (connection.isLocal || isLoopbackUrl(connection.baseUrl));
+    const isLocal = isLocalConnectionEndpoint(connection);
     if (apiKey && !isLocal) {
       headers.Authorization = `Bearer ${apiKey}`;
     } else if (isLocal) {

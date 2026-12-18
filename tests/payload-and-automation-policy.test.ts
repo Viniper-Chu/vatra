@@ -37,3 +37,23 @@ test("P-14：定时自动化创建的会话可被识别为无人值守", (t) => 
     db.close();
   }
 });
+
+test("P-10：数据目录以 Electron userData 规则为准", async () => {
+  const { resolveDataDir } = await import("../src/backend/data-dir");
+  assert.equal(resolveDataDir(undefined, { HOME: "/h" }, "darwin"), "/h/Library/Application Support/Vatra");
+  assert.equal(resolveDataDir(undefined, { HOME: "/h" }, "linux"), "/h/.config/Vatra");
+  assert.equal(resolveDataDir(undefined, { HOME: "/h", XDG_CONFIG_HOME: "/x" }, "linux"), "/x/Vatra");
+  assert.equal(resolveDataDir(undefined, { HOME: "/h", APPDATA: "/a" }, "win32"), join("/a", "Vatra"));
+  assert.equal(resolveDataDir("/userData", { HOME: "/h" }, "linux"), "/userData");
+  assert.equal(resolveDataDir("/userData", { HOME: "/h", VATRA_DATA_DIR: "/d" }, "linux"), "/d");
+});
+
+test("P-6：上下文预算统一尊重本地策略，真实窗口只收紧", async () => {
+  const { contextBudgetFor } = await import("../src/backend/runtime/context-compactor");
+  const conn = { models: [{ id: "m", label: "m", contextTokens: 100_000 }] } as never;
+  const policy = { contextTokens: 50_000, compactionTriggerTokens: 90_000 } as never;
+  assert.deepEqual(contextBudgetFor(conn, "m", undefined), { windowTokens: 100_000, triggerTokens: 75_000 });
+  assert.deepEqual(contextBudgetFor(conn, "m", policy), { windowTokens: 100_000, triggerTokens: 90_000 });
+  assert.deepEqual(contextBudgetFor(conn, "x", policy), { windowTokens: 50_000, triggerTokens: 90_000 });
+  assert.deepEqual(contextBudgetFor(conn, "m", policy, 40_000), { windowTokens: 40_000, triggerTokens: 30_000 });
+});

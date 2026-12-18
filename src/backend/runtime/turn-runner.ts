@@ -17,7 +17,7 @@ import type {
 } from "../../shared/protocol";
 import { TurnCheckpointCollector } from "../checkpoint-store";
 import type { VatraDatabase } from "../db";
-import type { ResolvedLocalPolicy } from "../local-qwen-probe";
+import { resolveLocalPolicy, type ResolvedLocalPolicy } from "../local-qwen-probe";
 import { getProtocolAdapter } from "../providers";
 import { isRetryableStreamError, STREAM_RETRY_LIMIT, waitBeforeStreamRetry } from "../providers/types";
 import { buildAgentRuntimeContext } from "../tools/runtime-context";
@@ -27,14 +27,13 @@ import { queryRelevantMemories } from "../memory-store";
 import {
   autoCompactInFlightTurn,
   compactMessagesInternal,
+  contextBudgetFor,
   microcompactStaleToolOutputs,
 } from "./context-compactor";
 import { executeDualModelTurn } from "./dual-model-turn";
 import { classifyTurnIntent, validateRoutedOutput } from "./intent-router";
 import { buildLinearContinuationMessages } from "./step-checklist";
 import {
-  compactionTriggerFor,
-  DEFAULT_CONTEXT_WINDOW_TOKENS,
   estimateMessageContextTokens,
   estimateTokens,
   measureMessageEffectiveTokens,
@@ -213,11 +212,11 @@ args: {
     compactedHistory = [summaryMsg, ...tail];
   }
 
-  const activeModelTokens =
-    connection.models.find((m) => m.id === modelId)?.contextTokens ??
-    localPolicy?.contextTokens ??
-    DEFAULT_CONTEXT_WINDOW_TOKENS;
-  const compactionTrigger = localPolicy?.compactionTriggerTokens ?? compactionTriggerFor(activeModelTokens);
+  const { windowTokens: activeModelTokens, triggerTokens: compactionTrigger } = contextBudgetFor(
+    connection,
+    modelId,
+    localPolicy,
+  );
   const microTrigger = Math.min(compactionTrigger, microCompactionTriggerFor(activeModelTokens));
   const sysOverheadTokens = estimateTokens(extraSystemPrompt ?? "") + SYSTEM_PROMPT_OVERHEAD_TOKENS;
   const lastRealUncompactedIn =
@@ -897,12 +896,12 @@ args: {
       resetSessionWorkflowToDefault,
       streamOneStep,
       compactInFlightIfNeeded: async (compactOpts) => {
-        const limit =
-          compactOpts.contextLimit ??
-          compactOpts.stepConnection.models.find((m) => m.id === compactOpts.stepModelId)?.contextTokens ??
-          localPolicy?.contextTokens ??
-          DEFAULT_CONTEXT_WINDOW_TOKENS;
-        const trigger = compactionTriggerFor(limit);
+        const { windowTokens: limit, triggerTokens: trigger } = contextBudgetFor(
+          compactOpts.stepConnection,
+          compactOpts.stepModelId,
+          compactOpts.stepConnection.id === connection.id ? localPolicy : resolveLocalPolicy(compactOpts.stepConnection),
+          compactOpts.contextLimit,
+        );
         const realIn = compactOpts.stepUsage?.inputTokens ?? 0;
         const promptPreview = buildLinearContinuationMessages(
           compactOpts.workingHistory,

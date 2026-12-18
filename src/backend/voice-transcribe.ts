@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { resolvePythonBinary } from "./python-runner";
@@ -20,11 +20,6 @@ function resolveSttPythonBinary(): string | null {
   const candidates: string[] = [];
   if (process.env.VATRA_STT_PYTHON?.trim()) {
     candidates.push(process.env.VATRA_STT_PYTHON.trim());
-  }
-  const home = homedir();
-  if (home) {
-    candidates.push(join(home, ".hermes", "hermes-agent", "venv", "bin", "python"));
-    candidates.push(join(home, ".hermes", "hermes-agent", "venv", "bin", "python3"));
   }
   const basePy = resolvePythonBinary();
   if (basePy) candidates.push(basePy);

@@ -9,7 +9,8 @@ import type { VatraDatabase } from "../db";
 import type { SecretStore } from "../keychain";
 import type { ActiveRun } from "./runtime-helpers";
 import type { LinearContinuationSegment } from "./step-checklist";
-import { DEFAULT_CONTEXT_WINDOW_TOKENS, measureMessageEffectiveTokens } from "../../shared/token-estimator";
+import { compactionTriggerFor, DEFAULT_CONTEXT_WINDOW_TOKENS, measureMessageEffectiveTokens } from "../../shared/token-estimator";
+import { resolveLocalPolicy, type ResolvedLocalPolicy } from "../local-qwen-probe";
 
 import { runSingleShotCompletion } from "./model-step";
 import { createChatMessage } from "../../shared/chat-message";
@@ -514,7 +515,7 @@ deps: { db: VatraDatabase; secrets: SecretStore; activeRuns: Map<string, ActiveR
   }
   const conn = deps.db.getConnection(detail.summary.connectionId);
   const apiKey = conn?.requiresApiKey ? (await deps.secrets.get(conn.id)) ?? undefined : undefined;
-  const modelLimit = conn?.models.find((m) => m.id === detail.summary.modelId)?.contextTokens ?? DEFAULT_CONTEXT_WINDOW_TOKENS;
+  const modelLimit = contextBudgetFor(conn, detail.summary.modelId, conn ? resolveLocalPolicy(conn) : undefined).windowTokens;
   const tailCapTokens = Math.floor(modelLimit * 0.45);
   let keepTail = visible.length <= 2 ? 0 : visible.length > 4 ? 4 : Math.max(0, visible.length - 1);
   while (keepTail > 0) {
@@ -548,3 +549,24 @@ deps: { db: VatraDatabase; secrets: SecretStore; activeRuns: Map<string, ActiveR
   };
 }
 
+/**
+ * 上下文预算的唯一推导（P-6 决定：轮前、轮内、手动压缩统一尊重本地策略）：
+ * 窗口 = 模型声明 → 本地策略 contextTokens → 默认值；触发线 = 本地策略 compactionTriggerTokens → 窗口 75%。
+ * `limitOverride`（如服务端报出的真实窗口）只会收紧，不会放宽。
+ */
+export function contextBudgetFor(
+  connection: Pick<ConnectionConfig, "models"> | undefined,
+  modelId: string,
+  localPolicy: ResolvedLocalPolicy | undefined,
+  limitOverride?: number,
+): { windowTokens: number; triggerTokens: number } {
+  const declared =
+    connection?.models.find((m) => m.id === modelId)?.contextTokens ??
+    localPolicy?.contextTokens ??
+    DEFAULT_CONTEXT_WINDOW_TOKENS;
+  const windowTokens = limitOverride ?? declared;
+  const policyTrigger = localPolicy?.compactionTriggerTokens ?? compactionTriggerFor(declared);
+  const triggerTokens =
+    limitOverride === undefined ? policyTrigger : Math.min(policyTrigger, compactionTriggerFor(limitOverride));
+  return { windowTokens, triggerTokens };
+}

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { compactionTriggerFor, DEFAULT_CONTEXT_WINDOW_TOKENS } from "../shared/token-estimator";
 import { parseEffortName, REASONING_EFFORTS, type ReasoningEffort } from "../shared/model-presets";
 import type { ConnectionConfig, LocalModelStatus } from "../shared/protocol";
-import { isLoopbackUrl, trimBaseUrl } from "./net-policy";
+import { isLocalConnectionEndpoint, isLoopbackUrl, trimBaseUrl } from "./net-policy";
 
 /** 本地服务不校验密钥时发送的占位 Bearer 值（本地策略未声明时使用）。 */
 export const LOCAL_AUTH_PLACEHOLDER = "local-qwen-only";
@@ -219,7 +219,7 @@ export function mergeLocalPolicyIntoConnection(conn: ConnectionConfig, status?: 
 
 export async function probeConnectionStatus(connection: ConnectionConfig): Promise<LocalModelStatus> {
   const checkedAt = Date.now();
-  const local = !connection.requiresApiKey && isLoopbackUrl(connection.baseUrl);
+  const local = isLocalConnectionEndpoint(connection);
   const policy = local ? resolveLocalPolicy(connection) : undefined;
   const origin = normalizeOrigin(connection.baseUrl);
 
