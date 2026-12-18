@@ -23,6 +23,7 @@ import {
   type ProtocolAdapter,
   type ProviderDeltaEvent,
   type ProviderStreamOptions,
+  probeModelsEndpoint,
 } from "./types";
 import { errorMessage } from "../../shared/errors";
 
@@ -475,9 +476,6 @@ export const openAICompatibleAdapter: ProtocolAdapter = {
   },
 
   async testConnection(connection: ConnectionConfig, apiKey?: string): Promise<ConnectionTestResult> {
-    const start = Date.now();
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 5000);
     const headers: Record<string, string> = {};
     const isLocal = !connection.requiresApiKey && (connection.isLocal || isLoopbackUrl(connection.baseUrl));
     if (apiKey && !isLocal) {
@@ -487,10 +485,7 @@ export const openAICompatibleAdapter: ProtocolAdapter = {
       headers.Authorization = `Bearer ${policy?.authPlaceholder ?? "local-qwen-only"}`;
     }
 
-    try {
-      const modelsUrl = `${trimBaseUrl(connection.baseUrl)}/models`;
-      const res = await fetch(modelsUrl, { method: "GET", headers, signal: controller.signal });
-      const latencyMs = Date.now() - start;
+    return probeModelsEndpoint(connection, headers, async (res, latencyMs) => {
       if (res.ok) {
         let detectedModel: string | undefined;
         try {
@@ -511,12 +506,6 @@ export const openAICompatibleAdapter: ProtocolAdapter = {
         return { ok: false, latencyMs, message: dsDiag ?? "鉴权失败，请检查 API Key 是否正确。" };
       }
       return { ok: false, latencyMs, message: await readHttpErrorText(res) };
-    } catch (error) {
-      const latencyMs = Date.now() - start;
-      const msg = error instanceof Error && error.name === "AbortError" ? "连接超时（> 5s）" : (errorMessage(error, "无法连接"));
-      return { ok: false, latencyMs, message: msg };
-    } finally {
-      clearTimeout(timer);
-    }
+    });
   },
 };

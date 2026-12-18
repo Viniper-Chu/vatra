@@ -21,8 +21,8 @@ import {
   type ProtocolAdapter,
   type ProviderDeltaEvent,
   type ProviderStreamOptions,
+  probeModelsEndpoint,
 } from "./types";
-import { errorMessage } from "../../shared/errors";
 
 type GeminiPart = (
   | { text: string }
@@ -316,28 +316,10 @@ export const geminiAdapter: ProtocolAdapter = {
     if (!apiKey) {
       return { ok: false, latencyMs: 0, message: "尚未填写 API Key。" };
     }
-    const start = Date.now();
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 5000);
-    try {
-      const res = await fetch(`${trimBaseUrl(connection.baseUrl)}/models`, {
-        method: "GET",
-        headers: { "x-goog-api-key": apiKey },
-        signal: controller.signal,
-      });
-      const latencyMs = Date.now() - start;
-      if (res.ok) {
-        return { ok: true, latencyMs, message: "Gemini 连接测试通过" };
-      }
-      if (res.status === 401 || res.status === 403 || res.status === 400) {
-        return { ok: false, latencyMs, message: await readHttpErrorText(res) };
-      }
-      return { ok: false, latencyMs, message: await readHttpErrorText(res) };
-    } catch (error) {
-      const latencyMs = Date.now() - start;
-      return { ok: false, latencyMs, message: errorMessage(error, "无法连接") };
-    } finally {
-      clearTimeout(timer);
-    }
+    return probeModelsEndpoint(connection, { "x-goog-api-key": apiKey }, async (res, latencyMs) =>
+      res.ok
+        ? { ok: true, latencyMs, message: "Gemini 连接测试通过" }
+        : { ok: false, latencyMs, message: await readHttpErrorText(res) },
+    );
   },
 };

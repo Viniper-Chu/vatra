@@ -9,6 +9,7 @@ import type {
 } from "../../shared/protocol";
 import type { ResolvedLocalPolicy } from "../local-qwen-probe";
 import { isLoopbackUrl } from "../net-policy";
+import { errorMessage } from "../../shared/errors";
 
 export interface ToolSchemaDef {
   name: AgentToolName;
@@ -234,6 +235,39 @@ export function formatDeepSeekAuthDiagnostic(
   const issue = connectionKeyIssue(baseUrl!, apiKey);
   return "DeepSeek 鉴权失败（HTTP " + status + "）。" +
     (issue || "请在「设置 → 模型连接」检查官方 API Key 和模型访问权限，测试通过后保存。");
+}
+
+const CONNECTION_PROBE_TIMEOUT_MS = 5000;
+
+/**
+ * 三种协议「测试连接」共用的骨架：限时 GET `{baseUrl}/models`、计时、超时与网络错误归一。
+ * 各适配器只负责鉴权头与对 HTTP 响应的解读。
+ */
+export async function probeModelsEndpoint(
+  connection: ConnectionConfig,
+  headers: Record<string, string>,
+  interpret: (res: Response, latencyMs: number) => Promise<ConnectionTestResult>,
+): Promise<ConnectionTestResult> {
+  const start = Date.now();
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), CONNECTION_PROBE_TIMEOUT_MS);
+  try {
+    const res = await fetch(`${trimBaseUrl(connection.baseUrl)}/models`, {
+      method: "GET",
+      headers,
+      signal: controller.signal,
+    });
+    return await interpret(res, Date.now() - start);
+  } catch (error) {
+    const timedOut = error instanceof Error && error.name === "AbortError";
+    return {
+      ok: false,
+      latencyMs: Date.now() - start,
+      message: timedOut ? `连接超时（> ${CONNECTION_PROBE_TIMEOUT_MS / 1000}s）` : errorMessage(error, "无法连接"),
+    };
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 export async function readHttpErrorText(res: Response): Promise<string> {

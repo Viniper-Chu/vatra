@@ -23,8 +23,8 @@ import {
   type ProtocolAdapter,
   type ProviderDeltaEvent,
   type ProviderStreamOptions,
+  probeModelsEndpoint,
 } from "./types";
-import { errorMessage } from "../../shared/errors";
 
 type CacheControlMarker = { type: "ephemeral" };
 
@@ -412,32 +412,19 @@ export const anthropicAdapter: ProtocolAdapter = {
     if (!apiKey) {
       return { ok: false, latencyMs: 0, message: "尚未填写 API Key。" };
     }
-    const start = Date.now();
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 5000);
-    try {
-      const res = await fetch(`${trimBaseUrl(connection.baseUrl)}/models`, {
-        method: "GET",
-        headers: {
-          "x-api-key": apiKey,
-          "anthropic-version": "2023-06-01",
-        },
-        signal: controller.signal,
-      });
-      const latencyMs = Date.now() - start;
-      if (res.ok) {
-        return { ok: true, latencyMs, message: "Anthropic 连接测试通过" };
-      }
-      if (res.status === 401 || res.status === 403) {
-        const dsDiag = formatDeepSeekAuthDiagnostic(res.status, apiKey, connection.baseUrl, connection.presetId);
-        return { ok: false, latencyMs, message: dsDiag ?? "API Key 无效或无访问权限。" };
-      }
-      return { ok: false, latencyMs, message: await readHttpErrorText(res) };
-    } catch (error) {
-      const latencyMs = Date.now() - start;
-      return { ok: false, latencyMs, message: errorMessage(error, "无法连接") };
-    } finally {
-      clearTimeout(timer);
-    }
+    return probeModelsEndpoint(
+      connection,
+      { "x-api-key": apiKey, "anthropic-version": "2023-06-01" },
+      async (res, latencyMs) => {
+        if (res.ok) {
+          return { ok: true, latencyMs, message: "Anthropic 连接测试通过" };
+        }
+        if (res.status === 401 || res.status === 403) {
+          const dsDiag = formatDeepSeekAuthDiagnostic(res.status, apiKey, connection.baseUrl, connection.presetId);
+          return { ok: false, latencyMs, message: dsDiag ?? "API Key 无效或无访问权限。" };
+        }
+        return { ok: false, latencyMs, message: await readHttpErrorText(res) };
+      },
+    );
   },
 };
