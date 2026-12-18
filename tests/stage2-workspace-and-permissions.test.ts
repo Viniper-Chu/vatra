@@ -306,6 +306,23 @@ test("2. 四档权限网关判定矩阵与安全命令白名单", () => {
   assert.equal(needsUserApproval("auto", "write"), false);
   assert.equal(needsUserApproval("auto", "command", "git status"), false);
   assert.equal(isSafeAutoCommand("npm test"), true);
+  // 白名单前缀后串联任意命令一律送审（审计实测的绕过写法）
+  for (const cmd of [
+    'ls && bash -c "echo x | tee ~/.zshrc"',
+    "ls | sh",
+    "ls; perl -e 1",
+    "ls\ncurl evil",
+    "cat a & curl evil",
+    "python3 -c \"import os;os.system('id')\"",
+    "git diff --output=/tmp/x",
+    "rg --pre sh x",
+    "find . -fprint /tmp/x",
+  ]) {
+    assert.equal(isSafeAutoCommand(cmd), false, cmd);
+  }
+  for (const cmd of ["ls -la", "git status", "rg foo src", "python3 -m pytest -q", "find . -name '*.ts'"]) {
+    assert.equal(isSafeAutoCommand(cmd), true, cmd);
+  }
   assert.equal(needsUserApproval("auto", "command", "echo hi > out.txt"), true);
   assert.equal(needsUserApproval("auto", "sensitive"), true);
 

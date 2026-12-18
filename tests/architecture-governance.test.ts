@@ -474,6 +474,16 @@ test("单一权威实现门禁：内置引擎启用判定经 tools/builtin-engin
   assert.deepEqual(hits, []);
 });
 
+test("渲染层安全门禁：dangerouslySetInnerHTML 不得以 || / ?? 回退到原始文本", () => {
+  const hits: string[] = [];
+  for (const f of walkFiles(join(SRC_ROOT, "renderer"), new Set([".tsx", ".ts"]))) {
+    if (/dangerouslySetInnerHTML=\{\{\s*__html:[^}]*(\|\||\?\?)/u.test(readFileSync(f, "utf8"))) {
+      hits.push(relative(ROOT, f).replace(/\\/gu, "/"));
+    }
+  }
+  assert.deepEqual(hits, [], `渲染结果为空时请按纯文本显示:\n${hits.join("\n")}`);
+});
+
 test("最小公开接口门禁：导出符号必须被其它模块或测试引用（协议契约除外）", () => {
   const srcFiles = walkFiles(SRC_ROOT, new Set([".ts", ".tsx"]));
   const testFiles = walkFiles(resolve(ROOT, "tests"), new Set([".ts"]));

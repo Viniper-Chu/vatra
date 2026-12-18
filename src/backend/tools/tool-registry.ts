@@ -376,12 +376,27 @@ export async function executeRegisteredToolCall(
       argsJson: call.argsJson,
       title: `整理持久记忆 (${memAction})`,
       target: String(memArgs.slug ?? memArgs.name ?? memArgs.scope ?? "global").slice(0, 50),
-      riskLevel: memAction === "save" || memAction === "delete" ? "write" : "read",
+      // 全局记忆会注入此后所有会话（含无人值守的自动化），写入 / 删除按敏感操作审批；项目记忆按普通写入。
+      riskLevel: !isMutatingToolCall(call.name, memArgs) ? "read" : memArgs.scope === "project" ? "write" : "sensitive",
       status: "running",
       startedAt: Date.now(),
     };
     assistantMessage.toolCalls.push(memRecord);
     host.emit({ type: "tool.started", sessionId, messageId: assistantMessage.id, toolCall: { ...memRecord } });
+    if (memRecord.riskLevel !== "read") {
+      const memGate = await requestApprovalGate(host, {
+        sessionId,
+        assistantMessage,
+        record: memRecord,
+        riskLevel: memRecord.riskLevel,
+        approvalCategory: memRecord.riskLevel,
+        previewText: `${memRecord.title}\n范围：${memArgs.scope === "project" ? "当前项目" : "全局（此后所有会话可见）"}\n内容：\n${String(memArgs.content ?? "").slice(0, 600)}`,
+        denyMessage: "用户拒绝修改持久记忆。",
+        signal: controller.signal,
+        maybeFlush,
+      });
+      if (!memGate.allowed) return memGate.deniedResult;
+    }
     const res = executeMemoryManageTool({
       dataDir: host.db.dataDir,
       workspaceRoot: boundWorkspaceRoot,

@@ -519,11 +519,15 @@ export function isHardBlockedDestructiveCommand(cmd: string): boolean {
 export function isSafeAutoCommand(cmd: string): boolean {
   const trimmed = cmd.trim();
   if (!trimmed || isHardBlockedDestructiveCommand(trimmed)) return false;
-  // 禁止输出重定向写文件、管道执行、反引号替换、高危修改命令
-  if (/[><`]|;\s*(rm|mv|cp|chmod|chown|sudo|curl|wget|kill)|&&\s*(rm|mv|sudo)|\$\(/u.test(trimmed)) {
+  // 免审只适用于单条命令：任何命令串联、管道、换行、重定向、命令替换都可在白名单前缀后接任意命令，一律送审。
+  if (/[|;&<>`\n\r]|\$\(/u.test(trimmed)) {
     return false;
   }
-  if (/\bfind\b.*\s-(delete|exec|execdir|ok)\b/u.test(trimmed)) {
+  // 白名单命令自身能写文件或执行外部程序的参数同样送审。
+  if (/\bfind\b.*\s-(delete|exec|execdir|ok|okdir|fprint|fprint0|fprintf|fls)\b/u.test(trimmed)) {
+    return false;
+  }
+  if (/\s--(output|pre|ext-diff|textconv)(=|\s|$)/u.test(trimmed)) {
     return false;
   }
   const allowedLeading = [
@@ -546,7 +550,8 @@ export function isSafeAutoCommand(cmd: string): boolean {
     /^git\s+(status|diff|log|branch|show|rev-parse)(\s|$)/u,
     /^npm\s+(test|run\s+(typecheck|build|lint|test))(\s|$)/u,
     /^node\s+(--test|--version|-v)(\s|$)/u,
-    /^python3\s+(-m\s+pytest|--version|-c\s)/u,
+    // python3 -c 可执行任意代码，不属于免审范围。
+    /^python3\s+(-m\s+pytest|--version)(\s|$)/u,
     /^pytest(\s|$)/u,
   ];
   return allowedLeading.some((re) => re.test(trimmed));

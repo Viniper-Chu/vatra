@@ -140,10 +140,15 @@ export const AskUserQuestionCard: React.FC<AskUserQuestionCardProps> = ({
         </button>
       </div>
 
-      <div
-        className="v-question-prompt v-prose"
-        dangerouslySetInnerHTML={{ __html: questionHtmlMap[activeQ.id] || activeQ.question }}
-      />
+      {questionHtmlMap[activeQ.id] ? (
+        <div
+          className="v-question-prompt v-prose"
+          dangerouslySetInnerHTML={{ __html: questionHtmlMap[activeQ.id] }}
+        />
+      ) : (
+        // Markdown 渲染为空（如只有链接定义）时按纯文本显示，绝不把模型原文当 HTML 注入。
+        <div className="v-question-prompt v-prose">{activeQ.question}</div>
+      )}
 
       <div className="v-question-options">
         {activeQ.options.map((opt, idx) => {
