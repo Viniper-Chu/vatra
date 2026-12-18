@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { randomBytes, timingSafeEqual } from "node:crypto";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import { join } from "node:path";
@@ -24,6 +24,14 @@ interface BackendServerOptions {
   port?: number;
 }
 
+/** 常量时间比较令牌，避免按字节提前返回泄露前缀。 */
+function tokenMatches(given: string | null | undefined, expected: string): boolean {
+  if (typeof given !== "string") return false;
+  const a = Buffer.from(given);
+  const b = Buffer.from(expected);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
 export interface StartedBackendServer {
   port: number;
   token: string;
@@ -47,7 +55,7 @@ export async function startVatraBackend(options: BackendServerOptions = {}): Pro
     const reqUrl = new URL(req.url || "/", "http://127.0.0.1");
     const authHeader = req.headers.authorization;
     const queryToken = reqUrl.searchParams.get("token");
-    const authorized = authHeader === `Bearer ${token}` || queryToken === token;
+    const authorized = tokenMatches(authHeader, `Bearer ${token}`) || tokenMatches(queryToken, token);
 
     if (!authorized) {
       res.writeHead(401, { "Content-Type": "application/json" });
