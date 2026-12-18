@@ -29,7 +29,10 @@ import {
   WORKSPACE_TOOL_NAMES,
 } from "./tool-policy";
 import {
+  finishToolCall,
+  finishToolCallWithError,
   mutatePatternTrace,
+  toolArgsParseFailureMessage,
   requestApprovalGate,
   type ToolRuntimeHost,
 } from "./tool-runtime-host";
@@ -263,6 +266,7 @@ async function executeWorkspaceCall(
     status: "running",
     startedAt: Date.now(),
   };
+  const scope = { host, sessionId, assistantMessage };
   assistantMessage.toolCalls.push(record);
   host.emit({
     type: "tool.started",
@@ -272,32 +276,12 @@ async function executeWorkspaceCall(
   });
 
   if (!parsedArgsRes.ok) {
-    record.status = "error";
-    record.isError = true;
-    record.output = `工具参数 JSON 解析失败（${parsedArgsRes.error}）。若因单次输出内容过长被截断，请先用 write_file 写入基础骨架，再用 code_intelligence(multi_edit) 或 edit_file 分段补全。`;
-    record.endedAt = Date.now();
-    host.emit({
-      type: "tool.completed",
-      sessionId,
-      messageId: assistantMessage.id,
-      toolCall: { ...record },
-    });
-    return { id: call.id, name: wsName, argsJson: call.argsJson, output: record.output, isError: true };
+    return finishToolCallWithError(scope, record, "error", toolArgsParseFailureMessage(parsedArgsRes.error));
   }
 
   const cmdStr = wsName === "run_command" ? String(meta.args.command ?? "") : undefined;
   if (cmdStr && isHardBlockedDestructiveCommand(cmdStr)) {
-    record.status = "denied";
-    record.isError = true;
-    record.output = "系统安全策略拦截：禁止执行高危系统级破坏命令。";
-    record.endedAt = Date.now();
-    host.emit({
-      type: "tool.completed",
-      sessionId,
-      messageId: assistantMessage.id,
-      toolCall: { ...record },
-    });
-    return { id: call.id, name: wsName, argsJson: call.argsJson, output: record.output, isError: true };
+    return finishToolCallWithError(scope, record, "denied", "系统安全策略拦截：禁止执行高危系统级破坏命令。");
   }
 
   const gate = await requestApprovalGate(host, {
@@ -322,39 +306,7 @@ async function executeWorkspaceCall(
     signal: controller.signal,
   });
 
-  record.status = execRes.isError ? "error" : "completed";
-  record.isError = execRes.isError;
-  record.output = execRes.output;
-  if (execRes.meta?.filePath) record.filePath = execRes.meta.filePath;
-  if (execRes.meta?.lineRange) record.lineRange = execRes.meta.lineRange;
-  if (execRes.meta?.diffStat) record.diffStat = execRes.meta.diffStat;
-  if (execRes.meta?.fileActionKind) record.fileActionKind = execRes.meta.fileActionKind;
-  if (execRes.meta?.diffPatch) record.diffPatch = execRes.meta.diffPatch;
-  record.endedAt = Date.now();
-  if (execRes.checkpointUpdate) {
-    record.checkpointId = execRes.checkpointUpdate.checkpoint.id;
-    host.emit({
-      type: execRes.checkpointUpdate.isNew ? "checkpoint.created" : "checkpoint.updated",
-      sessionId,
-      messageId: assistantMessage.id,
-      checkpoint: execRes.checkpointUpdate.checkpoint,
-    });
-  }
-
-  host.emit({
-    type: "tool.completed",
-    sessionId,
-    messageId: assistantMessage.id,
-    toolCall: { ...record },
-  });
-
-  return {
-    id: call.id,
-    name: wsName,
-    argsJson: call.argsJson,
-    output: execRes.output,
-    ...(execRes.isError ? { isError: true } : {}),
-  };
+  return finishToolCall(scope, record, execRes);
 }
 
 /**

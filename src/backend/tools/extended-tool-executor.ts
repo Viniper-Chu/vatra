@@ -29,7 +29,10 @@ import { isHardBlockedDestructiveCommand } from "../workspace-tools";
 import { desktopOperationIssue } from "./tool-policy";
 import { buildExtendedToolMetadata } from "./tool-metadata";
 import {
+  finishToolCall,
+  finishToolCallWithError,
   mutatePatternTrace,
+  toolArgsParseFailureMessage,
   requestApprovalGate,
   type ToolRuntimeHost,
 } from "./tool-runtime-host";
@@ -81,6 +84,7 @@ export async function executeExtendedToolCall(
     isBrowserAction && browserAct !== "snapshot" && browserAct !== "close";
   const externalInspectSchema = isExternalMcp && Boolean(args.inspectSchema);
 
+  const scope = { host, sessionId, assistantMessage };
   assistantMessage.toolCalls.push(record);
   host.emit({
     type: "tool.started",
@@ -90,44 +94,19 @@ export async function executeExtendedToolCall(
   });
 
   if (!parsedArgsRes.ok) {
-    record.status = "error";
-    record.isError = true;
-    record.output = `工具参数 JSON 解析失败（${parsedArgsRes.error}）。若因单次输出内容过长被截断，请先用 write_file 写入基础骨架，再用 code_intelligence(multi_edit) 或 edit_file 分段补全。`;
-    record.endedAt = Date.now();
-    host.emit({
-      type: "tool.completed",
-      sessionId,
-      messageId: assistantMessage.id,
-      toolCall: { ...record },
-    });
-    return { id: call.id, name: call.name, argsJson: call.argsJson, output: record.output, isError: true };
+    return finishToolCallWithError(scope, record, "error", toolArgsParseFailureMessage(parsedArgsRes.error));
   }
 
   const isDocumentWrite = record.riskLevel === "write" &&
     ["math_doc_manage", "math_generate_plot", "office_document_tool", "shuyanqiao_ocr_repair"].includes(call.name);
   const desktopIssue = isExternalMcp && desktopOperationIssue(args, host.delegation?.userGoal ?? "");
   if (desktopIssue) {
-    record.status = "error";
-    record.output = desktopIssue;
-    record.isError = true;
-    record.endedAt = Date.now();
-    host.emit({ type: "tool.completed", sessionId, messageId: assistantMessage.id, toolCall: { ...record } });
-    return { id: call.id, name: call.name, argsJson: call.argsJson, output: desktopIssue, isError: true };
+    return finishToolCallWithError(scope, record, "error", desktopIssue);
   }
   if (isExternalMcp || isJobMutating || isCodeWrite || isBrowserWriteOrEval || isDocumentWrite) {
     const jobCmd = call.name === "job_start" ? String(args.command ?? "") : undefined;
     if (jobCmd && isHardBlockedDestructiveCommand(jobCmd)) {
-      record.status = "denied";
-      record.isError = true;
-      record.output = `安全拦截：命令「${jobCmd}」属于高危破坏性操作，禁止后台启动。`;
-      record.endedAt = Date.now();
-      host.emit({
-        type: "tool.completed",
-        sessionId,
-        messageId: assistantMessage.id,
-        toolCall: { ...record },
-      });
-      return { id: call.id, name: call.name, argsJson: call.argsJson, output: record.output, isError: true };
+      return finishToolCallWithError(scope, record, "denied", `安全拦截：命令「${jobCmd}」属于高危破坏性操作，禁止后台启动。`);
     }
     const approvalCat = isCodeWrite || isDocumentWrite
       ? "write"
@@ -488,36 +467,5 @@ export async function executeExtendedToolCall(
   if (execRes.targetSessionId) {
     record.target = execRes.targetSessionId;
   }
-  if (execRes.meta?.filePath) record.filePath = execRes.meta.filePath;
-  if (execRes.meta?.lineRange) record.lineRange = execRes.meta.lineRange;
-  if (execRes.meta?.diffStat) record.diffStat = execRes.meta.diffStat;
-  if (execRes.meta?.fileActionKind) record.fileActionKind = execRes.meta.fileActionKind;
-  if (execRes.meta?.diffPatch) record.diffPatch = execRes.meta.diffPatch;
-  record.status = execRes.isError ? "error" : "completed";
-  record.isError = execRes.isError;
-  record.output = execRes.output;
-  record.endedAt = Date.now();
-  if (execRes.checkpointUpdate) {
-    record.checkpointId = execRes.checkpointUpdate.checkpoint.id;
-    host.emit({
-      type: execRes.checkpointUpdate.isNew ? "checkpoint.created" : "checkpoint.updated",
-      sessionId,
-      messageId: assistantMessage.id,
-      checkpoint: execRes.checkpointUpdate.checkpoint,
-    });
-  }
-  host.emit({
-    type: "tool.completed",
-    sessionId,
-    messageId: assistantMessage.id,
-    toolCall: { ...record },
-  });
-
-  return {
-    id: call.id,
-    name: call.name,
-    argsJson: call.argsJson,
-    output: execRes.output,
-    ...(execRes.isError ? { isError: true } : {}),
-  };
+  return finishToolCall(scope, record, execRes);
 }

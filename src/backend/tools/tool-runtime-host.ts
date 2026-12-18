@@ -6,6 +6,7 @@ import type {
   SessionSummary,
   ToolCallRecord,
   TurnPatternTrace,
+  WorkspaceCheckpoint,
 } from "../../shared/protocol";
 import type { ProviderStreamOptions } from "../providers/types";
 import { withWorkspaceWriteLock } from "../workspace-lock";
@@ -54,6 +55,79 @@ export interface ToolRuntimeHost {
   }): Promise<{ output: string; isError?: boolean; targetSessionId?: string }>;
 }
 
+/** 工具参数 JSON 无法解析（多因单次输出过长被截断）时回给模型的统一提示。 */
+export function toolArgsParseFailureMessage(detail: string | undefined): string {
+  return `工具参数 JSON 解析失败（${detail}）。若因单次输出内容过长被截断，请先用 write_file 写入基础骨架，再用 code_intelligence(multi_edit) 或 edit_file 分段补全。`;
+}
+
+type ToolCallResult = AgentStepRecord["toolCalls"][number];
+interface ToolCallScope {
+  host: Pick<ToolRuntimeHost, "emit">;
+  sessionId: string;
+  assistantMessage: ChatMessage;
+}
+
+/** 以错误/拒绝结束一次工具调用：写回轨迹记录、推送 tool.completed，并返回交给模型的失败结果。 */
+export function finishToolCallWithError(
+  scope: ToolCallScope,
+  record: ToolCallRecord,
+  status: "error" | "denied",
+  output: string,
+): ToolCallResult {
+  record.status = status;
+  record.isError = true;
+  record.output = output;
+  record.endedAt = Date.now();
+  scope.host.emit({
+    type: "tool.completed",
+    sessionId: scope.sessionId,
+    messageId: scope.assistantMessage.id,
+    toolCall: { ...record },
+  });
+  return { id: record.id, name: record.name, argsJson: record.argsJson, output, isError: true };
+}
+
+/** 以执行结果结束一次工具调用：合并文件元数据与检查点、推送事件，并返回交给模型的结果。 */
+export function finishToolCall(
+  scope: ToolCallScope,
+  record: ToolCallRecord,
+  execRes: {
+    output: string;
+    isError?: boolean;
+    meta?: Pick<ToolCallRecord, "filePath" | "lineRange" | "diffStat" | "fileActionKind" | "diffPatch">;
+    checkpointUpdate?: { checkpoint: WorkspaceCheckpoint; isNew: boolean };
+  },
+): ToolCallResult {
+  const { host, sessionId, assistantMessage } = scope;
+  const meta = execRes.meta;
+  if (meta?.filePath) record.filePath = meta.filePath;
+  if (meta?.lineRange) record.lineRange = meta.lineRange;
+  if (meta?.diffStat) record.diffStat = meta.diffStat;
+  if (meta?.fileActionKind) record.fileActionKind = meta.fileActionKind;
+  if (meta?.diffPatch) record.diffPatch = meta.diffPatch;
+  record.status = execRes.isError ? "error" : "completed";
+  record.isError = execRes.isError;
+  record.output = execRes.output;
+  record.endedAt = Date.now();
+  if (execRes.checkpointUpdate) {
+    record.checkpointId = execRes.checkpointUpdate.checkpoint.id;
+    host.emit({
+      type: execRes.checkpointUpdate.isNew ? "checkpoint.created" : "checkpoint.updated",
+      sessionId,
+      messageId: assistantMessage.id,
+      checkpoint: execRes.checkpointUpdate.checkpoint,
+    });
+  }
+  host.emit({ type: "tool.completed", sessionId, messageId: assistantMessage.id, toolCall: { ...record } });
+  return {
+    id: record.id,
+    name: record.name,
+    argsJson: record.argsJson,
+    output: execRes.output,
+    ...(execRes.isError ? { isError: true } : {}),
+  };
+}
+
 export function mutatePatternTrace(
   host: ToolRuntimeHost,
   assistantMessage: ChatMessage,
@@ -99,6 +173,7 @@ export async function requestApprovalGate(
     signal,
     maybeFlush,
   } = opts;
+  const scope = { host, sessionId, assistantMessage };
   // The UI has one approval slot per session. Queue only operations requiring review.
   const needsReview = () => needsUserApproval(
     host.db.getSessionSummary(sessionId, host.runningSessionIds())?.permissionMode ?? "ask",
@@ -143,62 +218,16 @@ export async function requestApprovalGate(
     });
 
     if (approvalRes.decision === "revise") {
-      record.status = "denied";
-      record.isError = true;
-      record.output = `[人工审核：修改方案] 用户要求按以下意见调整方案与参数后再执行：${approvalRes.feedback || "请重新评估或调整参数"}`;
-      record.endedAt = Date.now();
-      host.emit({
-        type: "tool.completed",
-        sessionId,
-        messageId: assistantMessage.id,
-        toolCall: { ...record },
-      });
-      return {
-        allowed: false,
-        deniedResult: {
-          id: record.id,
-          name: record.name,
-          argsJson: record.argsJson,
-          output: record.output,
-          isError: true,
-        },
-      };
+      const output = `[人工审核：修改方案] 用户要求按以下意见调整方案与参数后再执行：${approvalRes.feedback || "请重新评估或调整参数"}`;
+      return { allowed: false, deniedResult: finishToolCallWithError(scope, record, "denied", output) };
     }
     if (approvalRes.decision === "deny" || approvalRes.decision === "timeout") {
-      record.status = "denied";
-      record.isError = true;
-      record.output =
-        approvalRes.decision === "timeout"
-          ? "人工审核超时未响应，已安全中止该操作。"
-          : denyMessage;
-      record.endedAt = Date.now();
-      host.emit({
-        type: "tool.completed",
-        sessionId,
-        messageId: assistantMessage.id,
-        toolCall: { ...record },
-      });
-      return {
-        allowed: false,
-        deniedResult: {
-          id: record.id,
-          name: record.name,
-          argsJson: record.argsJson,
-          output: record.output,
-          isError: true,
-        },
-      };
+      const output = approvalRes.decision === "timeout" ? "人工审核超时未响应，已安全中止该操作。" : denyMessage;
+      return { allowed: false, deniedResult: finishToolCallWithError(scope, record, "denied", output) };
     }
     if (record.subagentId && riskLevel !== "read" && host.db.getSettings().subagentAccess === "read_only") {
-      record.status = "denied";
-      record.isError = true;
-      record.output = "子智能体已调整为只读，未执行此操作。";
-      record.endedAt = Date.now();
-      host.emit({ type: "tool.completed", sessionId, messageId: assistantMessage.id, toolCall: { ...record } });
-      return {
-        allowed: false,
-        deniedResult: { id: record.id, name: record.name, argsJson: record.argsJson, output: record.output, isError: true },
-      };
+      const output = "子智能体已调整为只读，未执行此操作。";
+      return { allowed: false, deniedResult: finishToolCallWithError(scope, record, "denied", output) };
     }
     if (approvalRes.decision === "approve_session") {
       let set = host.sessionApprovedCategories.get(sessionId);
