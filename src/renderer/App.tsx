@@ -60,6 +60,22 @@ import {
   useVatraWorkspaceAndSettings,
 } from "./state/use-vatra-workspace-and-settings";
 
+function toDraftSelection(s: SessionSummary): DraftModelConfig {
+  return {
+    comboId: s.comboId ?? null,
+    connectionId: s.connectionId,
+    modelId: s.modelId,
+    reasoningEffort: s.reasoningEffort,
+    dualModelEnabled: s.dualModelEnabled,
+    plannerConnectionId: s.plannerConnectionId,
+    plannerModelId: s.plannerModelId,
+    plannerReasoningEffort: s.plannerReasoningEffort,
+    executorConnectionId: s.executorConnectionId,
+    executorModelId: s.executorModelId,
+    executorReasoningEffort: s.executorReasoningEffort,
+  };
+}
+
 export const App: React.FC = () => {
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_APP_SETTINGS);
   const [connections, setConnections] = useState<ConnectionConfig[]>([]);
@@ -108,9 +124,16 @@ export const App: React.FC = () => {
   const [diffDetail, setDiffDetail] = useState<CheckpointDetail | null>(null);
 
   const [workbenchOpen, setWorkbenchOpen] = useState(false);
-  const [workbenchTab, setWorkbenchTab] = useState<WorkbenchTab>("plan");
-  const [workbenchWidth, setWorkbenchWidth] = useState(430);
+  const [progressOpen, setProgressOpen] = useState(false);
+  const [workbenchTab, setWorkbenchTab] = useState<WorkbenchTab>("diff");
+  const [workbenchWidth, setWorkbenchWidth] = useState(440);
+  const workbenchOpenRef = useRef(false);
+  workbenchOpenRef.current = workbenchOpen;
   const userClosedProgressForRunRef = useRef(false);
+
+  useEffect(() => {
+    if (workbenchOpen) setProgressOpen(false);
+  }, [workbenchOpen]);
   const [sidebarDragWidth, setSidebarDragWidth] = useState<number | null>(null);
   const effectiveSidebarWidth = sidebarDragWidth ?? (settings.sidebarWidth || 248);
   const [selectedArtifactId, setSelectedArtifactId] = useState<string | null>(null);
@@ -154,19 +177,7 @@ export const App: React.FC = () => {
         const initDraft = data.activeSession.summary.draftText ?? "";
         setDraftText(initDraft);
         latestDraftRef.current = { sessionId: data.activeSession.summary.id, text: initDraft };
-        setDraftSelection({
-          comboId: data.activeSession.summary.comboId ?? null,
-          connectionId: data.activeSession.summary.connectionId,
-          modelId: data.activeSession.summary.modelId,
-          reasoningEffort: data.activeSession.summary.reasoningEffort,
-          dualModelEnabled: data.activeSession.summary.dualModelEnabled,
-          plannerConnectionId: data.activeSession.summary.plannerConnectionId,
-          plannerModelId: data.activeSession.summary.plannerModelId,
-          plannerReasoningEffort: data.activeSession.summary.plannerReasoningEffort,
-          executorConnectionId: data.activeSession.summary.executorConnectionId,
-          executorModelId: data.activeSession.summary.executorModelId,
-          executorReasoningEffort: data.activeSession.summary.executorReasoningEffort,
-        });
+        setDraftSelection(toDraftSelection(data.activeSession.summary));
       } else {
         const initGlobal = data.settings.newSessionDraft ?? "";
         setDraftText(initGlobal);
@@ -239,19 +250,7 @@ export const App: React.FC = () => {
           prev && prev.summary.id === event.sessionId ? { ...prev, summary: s } : prev,
         );
         if (latestDraftRef.current.sessionId === event.sessionId) {
-          setDraftSelection({
-            comboId: s.comboId ?? null,
-            connectionId: s.connectionId,
-            modelId: s.modelId,
-            reasoningEffort: s.reasoningEffort,
-            dualModelEnabled: s.dualModelEnabled,
-            plannerConnectionId: s.plannerConnectionId,
-            plannerModelId: s.plannerModelId,
-            plannerReasoningEffort: s.plannerReasoningEffort,
-            executorConnectionId: s.executorConnectionId,
-            executorModelId: s.executorModelId,
-            executorReasoningEffort: s.executorReasoningEffort,
-          });
+          setDraftSelection(toDraftSelection(s));
         }
         return;
       }
@@ -347,9 +346,11 @@ export const App: React.FC = () => {
         });
         setSelectedArtifactId(event.artifact.id);
         if (event.artifact.kind === "plan" && event.artifact.meta?.approvalStatus === "awaiting_approval") {
+          setProgressOpen(false);
           setWorkbenchTab("plan");
           setWorkbenchOpen(true);
         } else if (event.artifact.kind === "math-canvas") {
+          setProgressOpen(false);
           setWorkbenchTab("canvas");
           setWorkbenchOpen(true);
         } else if (
@@ -357,6 +358,7 @@ export const App: React.FC = () => {
           event.artifact.kind === "ocr-repair" ||
           event.artifact.kind === "svg"
         ) {
+          setProgressOpen(false);
           setWorkbenchTab("preview");
           setWorkbenchOpen(true);
         }
@@ -405,10 +407,10 @@ export const App: React.FC = () => {
         if (
           (event.workflowMode === "plan" || event.workflowMode === "goal") &&
           window.innerWidth >= 960 &&
-          !userClosedProgressForRunRef.current
+          !userClosedProgressForRunRef.current &&
+          !workbenchOpenRef.current
         ) {
-          setWorkbenchTab("plan");
-          setWorkbenchOpen(true);
+          setProgressOpen(true);
         }
         return;
       }
@@ -417,10 +419,10 @@ export const App: React.FC = () => {
         event.type === "steps.updated" &&
         event.steps.length > 0 &&
         window.innerWidth >= 960 &&
-        !userClosedProgressForRunRef.current
+        !userClosedProgressForRunRef.current &&
+        !workbenchOpenRef.current
       ) {
-        setWorkbenchTab("plan");
-        setWorkbenchOpen(true);
+        setProgressOpen(true);
       }
 
       if (event.type === "run.started") {
@@ -598,19 +600,7 @@ export const App: React.FC = () => {
     const loadedDraft = detail.summary.draftText ?? "";
     setDraftText(loadedDraft);
     latestDraftRef.current = { sessionId: detail.summary.id, text: loadedDraft };
-    setDraftSelection({
-      comboId: detail.summary.comboId ?? null,
-      connectionId: detail.summary.connectionId,
-      modelId: detail.summary.modelId,
-      reasoningEffort: detail.summary.reasoningEffort,
-      dualModelEnabled: detail.summary.dualModelEnabled,
-      plannerConnectionId: detail.summary.plannerConnectionId,
-      plannerModelId: detail.summary.plannerModelId,
-      plannerReasoningEffort: detail.summary.plannerReasoningEffort,
-      executorConnectionId: detail.summary.executorConnectionId,
-      executorModelId: detail.summary.executorModelId,
-      executorReasoningEffort: detail.summary.executorReasoningEffort,
-    });
+    setDraftSelection(toDraftSelection(detail.summary));
   };
 
   const handleRenameSession = async (sessionId: string, title: string) => {
@@ -635,19 +625,7 @@ export const App: React.FC = () => {
         const nextDraft = nextDetail.summary.draftText ?? "";
         setDraftText(nextDraft);
         latestDraftRef.current = { sessionId: nextDetail.summary.id, text: nextDraft };
-        setDraftSelection({
-          comboId: nextDetail.summary.comboId ?? null,
-          connectionId: nextDetail.summary.connectionId,
-          modelId: nextDetail.summary.modelId,
-          reasoningEffort: nextDetail.summary.reasoningEffort,
-          dualModelEnabled: nextDetail.summary.dualModelEnabled,
-          plannerConnectionId: nextDetail.summary.plannerConnectionId,
-          plannerModelId: nextDetail.summary.plannerModelId,
-          plannerReasoningEffort: nextDetail.summary.plannerReasoningEffort,
-          executorConnectionId: nextDetail.summary.executorConnectionId,
-          executorModelId: nextDetail.summary.executorModelId,
-          executorReasoningEffort: nextDetail.summary.executorReasoningEffort,
-        });
+        setDraftSelection(toDraftSelection(nextDetail.summary));
       } else {
         setActiveSession(null);
         setDraftText(settings.newSessionDraft ?? "");
@@ -883,9 +861,7 @@ export const App: React.FC = () => {
           onOpenSettings={() => openSettingsAt("general")}
           onExportSessionMarkdown={handleExportSessionMarkdown}
           onExportSessionPdf={handleExportSessionPdf}
-          onRevealDirectory={async (dirPath) => {
-            await handleFileAction(dirPath, "reveal");
-          }}
+          onRevealDirectory={(dirPath) => handleFileAction(dirPath, "reveal")}
         />
       ) : null}
 
@@ -941,6 +917,7 @@ export const App: React.FC = () => {
           sandboxBusy={sandboxBusy}
           sandboxError={sandboxError}
           updateInfo={updateInfo}
+          progressOpen={progressOpen}
           workbenchOpen={workbenchOpen}
           workbenchTab={workbenchTab}
           workbenchBadgeCount={workbenchBadgeCount}
@@ -956,18 +933,16 @@ export const App: React.FC = () => {
             setUpdateModalOpen(true);
           }}
           onOpenProgress={() => {
-            if (workbenchOpen && workbenchTab === "plan") {
+            if (progressOpen) {
               if (activeSession?.summary.isRunning) userClosedProgressForRunRef.current = true;
-              setWorkbenchOpen(false);
+              setProgressOpen(false);
             } else {
-              setWorkbenchTab("plan");
-              setWorkbenchOpen(true);
+              setWorkbenchOpen(false);
+              setProgressOpen(true);
             }
           }}
           onToggleWorkbench={() => {
-            if (workbenchOpen && activeSession?.summary.isRunning) {
-              userClosedProgressForRunRef.current = true;
-            }
+            setProgressOpen(false);
             setWorkbenchOpen((o) => !o);
           }}
         />
@@ -1047,7 +1022,11 @@ export const App: React.FC = () => {
               onPreviewCheckpoint={handlePreviewCheckpoint}
               onSelectSession={(sid) => void handleSelectSession(sid)}
               onRestoreCheckpoint={handleRestoreCheckpoint}
-              onOpenWorkbenchDiff={() => { setWorkbenchTab("diff"); setWorkbenchOpen(true); }}
+              onOpenWorkbenchDiff={() => {
+                setProgressOpen(false);
+                setWorkbenchTab("diff");
+                setWorkbenchOpen(true);
+              }}
               onMessageFeedback={handleMessageFeedback}
               onRecordTelemetry={handleRecordTelemetry}
               onExportSessionPdf={activeSession ? () => handleExportSessionPdf(activeSession.summary.id) : undefined}
@@ -1106,6 +1085,7 @@ export const App: React.FC = () => {
       {mainSurface === "chat" ? (
         <WorkbenchPanel
           open={workbenchOpen}
+          progressOpen={progressOpen}
           width={workbenchWidth}
           activeTab={workbenchTab}
           hasSession={Boolean(activeSession)}
@@ -1127,11 +1107,16 @@ export const App: React.FC = () => {
           backgroundJobs={backgroundJobs}
           currentSessionId={activeSessionId}
           onResizeWidth={setWorkbenchWidth}
-          onChangeTab={setWorkbenchTab}
+          onChangeTab={(tab) => {
+            setProgressOpen(false);
+            setWorkbenchTab(tab);
+            setWorkbenchOpen(true);
+          }}
           onSelectArtifact={setSelectedArtifactId}
-          onClose={() => {
+          onClose={() => setWorkbenchOpen(false)}
+          onCloseProgress={() => {
             if (activeSession?.summary.isRunning) userClosedProgressForRunRef.current = true;
-            setWorkbenchOpen(false);
+            setProgressOpen(false);
           }}
           onSaveArtifact={handleSaveArtifact}
           onDeleteArtifact={handleDeleteArtifact}
@@ -1217,6 +1202,7 @@ export const App: React.FC = () => {
         onOpenSurface={setMainSurface}
         onOpenWorkbenchTab={(tab) => {
           setMainSurface("chat");
+          setProgressOpen(false);
           setWorkbenchTab(tab);
           setWorkbenchOpen(true);
         }}

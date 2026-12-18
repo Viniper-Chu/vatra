@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
+import { safeJsonParseObj } from "../../shared/path-utils";
 import type {
   ArtifactKind,
   BackgroundJobItem,
@@ -21,11 +22,15 @@ import {
   ChevronLeftIcon,
   ChevronRightIcon,
   CloseIcon,
+  CompassPlanIcon,
   CopyIcon,
+  DiffSplitIcon,
   ExternalOpenIcon,
   FileTextIcon,
   FolderOpenIcon,
+  MathCurveIcon,
   RefreshIcon,
+  TerminalIcon,
   TrashDeleteIcon,
   UndoIcon,
 } from "./Icons";
@@ -55,6 +60,7 @@ const TYPOGRAPHY_RULE_LABELS: Record<string, string> = {
 
 interface WorkbenchPanelProps {
   open: boolean;
+  progressOpen?: boolean;
   width: number;
   activeTab: WorkbenchTab;
   hasSession: boolean;
@@ -75,6 +81,7 @@ interface WorkbenchPanelProps {
   onChangeTab: (tab: WorkbenchTab) => void;
   onSelectArtifact: (id: string | null) => void;
   onClose: () => void;
+  onCloseProgress?: () => void;
   onSaveArtifact: (input: {
     id?: string;
     kind: ArtifactKind;
@@ -118,6 +125,7 @@ interface WorkbenchPanelProps {
 
 export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
   open,
+  progressOpen = false,
   width,
   activeTab,
   hasSession,
@@ -138,6 +146,7 @@ export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
   onChangeTab,
   onSelectArtifact,
   onClose,
+  onCloseProgress,
   onSaveArtifact,
   onDeleteArtifact,
   onPreviewCheckpoint,
@@ -258,7 +267,34 @@ export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
     window.addEventListener("mouseup", onUp);
   };
 
-  if (!open) return null;
+  const checkpointFileCount = useMemo(() => {
+    const paths = new Set(checkpoints.flatMap((c) => c.files.map((f) => f.relativePath)));
+    for (const m of messages) {
+      for (const tc of m.toolCalls ?? []) {
+        if (tc.status !== "completed") continue;
+        if (tc.name !== "write_file" && tc.name !== "edit_file") continue;
+        const args = safeJsonParseObj(tc.argsJson);
+        const fp = (tc.filePath || (typeof args.path === "string" ? args.path : "")).trim();
+        if (fp) paths.add(fp);
+      }
+    }
+    return paths.size;
+  }, [checkpoints, messages]);
+  const hasPendingPlan = planArtifacts.some(
+    (a) => a.meta?.approvalStatus === "awaiting_approval" || a.meta?.approvalStatus === "draft",
+  );
+  const hasPlanSection =
+    hasPendingPlan || (activeTab === "plan" && (planArtifacts.length > 0 || planHandoffs.length > 0));
+  const effectiveTab: WorkbenchTab =
+    activeTab === "plan" && !hasPlanSection ? "diff" : activeTab;
+
+  useEffect(() => {
+    if (open && activeTab === "plan" && !hasPlanSection) {
+      onChangeTab("diff");
+    }
+  }, [open, activeTab, hasPlanSection, onChangeTab]);
+
+  if (!open && !progressOpen) return null;
 
   const openArtifactContextMenu = (e: React.MouseEvent, art: WorkbenchArtifact) => {
     e.preventDefault();
@@ -315,97 +351,147 @@ export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
     openContextMenu(e.clientX, e.clientY, items);
   };
 
-  const hasPendingPlanDraft =
-    activePlan?.meta?.approvalStatus === "awaiting_approval" ||
-    activePlan?.meta?.approvalStatus === "draft";
-  const isFloatingProgress = activeTab === "plan" && !hasPendingPlanDraft;
+  const isFloatingProgress = Boolean(progressOpen && !open);
+  const diffBadgeCount = gitStatus?.isGitRepo ? gitStatus.files.length : checkpointFileCount;
+  const runningJobsCount = backgroundJobs.filter((j) => j.status === "running").length;
+
+  const progressPaneEl = (
+    <WorkbenchProgressPane
+      floatingProgress={isFloatingProgress}
+      isRunning={isRunning}
+      messages={messages}
+      checkpoints={checkpoints}
+      artifacts={artifacts}
+      goalState={goalState}
+      planArtifacts={planArtifacts}
+      activePlan={activePlan}
+      planHandoffs={planHandoffs}
+      taskSteps={taskSteps}
+      workspaceDir={workspaceDir}
+      onCloseFloating={onCloseProgress}
+      onJumpTab={onChangeTab}
+      onRevealWorkspace={
+        workspaceDir && onFileAction ? () => void onFileAction(workspaceDir, "reveal") : undefined
+      }
+      onPreviewFile={onFileAction ? (fp) => void onFileAction(fp, "preview") : undefined}
+      onSelectArtifact={onSelectArtifact}
+      onApprovePlan={onApprovePlan}
+      onQuotePlanToComposer={onQuotePlanToComposer}
+    />
+  );
 
   return (
     <aside
-      className="v-workbench"
+      className={isFloatingProgress ? "v-workbench" : "v-workbench v-codex-wb"}
       data-floating-progress={isFloatingProgress ? "true" : "false"}
       style={isFloatingProgress ? undefined : { width }}
-      aria-label="辅助工作台"
+      aria-label={isFloatingProgress ? "进度" : "辅助工作台"}
     >
-      <div className="v-workbench-resizer" onMouseDown={startResize} aria-hidden="true" />
+      {!isFloatingProgress ? (
+        <>
+          <div className="v-workbench-resizer" onMouseDown={startResize} aria-hidden="true" />
 
-      <div className="v-workbench-head">
-        <div className="v-segmented v-workbench-tabs" role="tablist" aria-label="工作台视图">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === "preview"}
-            className="v-segmented-item"
-            data-active={activeTab === "preview" ? "true" : "false"}
-            onClick={() => onChangeTab("preview")}
-          >
-            预览
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === "canvas"}
-            className="v-segmented-item"
-            data-active={activeTab === "canvas" ? "true" : "false"}
-            onClick={() => onChangeTab("canvas")}
-          >
-            画板
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === "diff"}
-            className="v-segmented-item"
-            data-active={activeTab === "diff" ? "true" : "false"}
-            onClick={() => onChangeTab("diff")}
-          >
-            改动
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === "plan"}
-            className="v-segmented-item"
-            data-active={activeTab === "plan" ? "true" : "false"}
-            onClick={() => onChangeTab("plan")}
-          >
-            进度
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === "jobs"}
-            className="v-segmented-item"
-            data-active={activeTab === "jobs" ? "true" : "false"}
-            onClick={() => onChangeTab("jobs")}
-          >
-            进程
-            {backgroundJobs.some((j) => j.status === "running")
-              ? ` (${backgroundJobs.filter((j) => j.status === "running").length})`
-              : ""}
-          </button>
-        </div>
+          <div className="v-workbench-head v-codex-wb-head">
+            <div className="v-codex-wb-tabs" role="tablist" aria-label="工作台视图">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={effectiveTab === "diff"}
+                className="v-codex-wb-tab"
+                data-active={effectiveTab === "diff" ? "true" : "false"}
+                onClick={() => onChangeTab("diff")}
+              >
+                <DiffSplitIcon size={13} />
+                <span>改动</span>
+                {diffBadgeCount > 0 ? (
+                  <span className="v-codex-tab-badge v-tabular">{diffBadgeCount}</span>
+                ) : null}
+              </button>
 
-        <button
-          type="button"
-          className="v-ghost-btn v-icon-btn"
-          style={{ width: 28, height: 28 }}
-          title="收起辅助工作台 (⌘B)"
-          aria-label="关闭工作台"
-          onClick={onClose}
-        >
-          <CloseIcon size={14} />
-        </button>
-      </div>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={effectiveTab === "preview"}
+                className="v-codex-wb-tab"
+                data-active={effectiveTab === "preview" ? "true" : "false"}
+                onClick={() => onChangeTab("preview")}
+              >
+                <FileTextIcon size={13} />
+                <span>预览</span>
+                {previewArtifacts.length > 0 ? (
+                  <span className="v-codex-tab-badge v-tabular">{previewArtifacts.length}</span>
+                ) : null}
+              </button>
+
+              <button
+                type="button"
+                role="tab"
+                aria-selected={effectiveTab === "canvas"}
+                className="v-codex-wb-tab"
+                data-active={effectiveTab === "canvas" ? "true" : "false"}
+                onClick={() => onChangeTab("canvas")}
+              >
+                <MathCurveIcon size={13} />
+                <span>画板</span>
+              </button>
+
+              <button
+                type="button"
+                role="tab"
+                aria-selected={effectiveTab === "jobs"}
+                className="v-codex-wb-tab"
+                data-active={effectiveTab === "jobs" ? "true" : "false"}
+                onClick={() => onChangeTab("jobs")}
+              >
+                <TerminalIcon size={13} />
+                <span>进程</span>
+                {runningJobsCount > 0 ? (
+                  <>
+                    <span className="v-codex-live-dot" aria-hidden="true" />
+                    <span className="v-codex-tab-badge v-tabular">{runningJobsCount}</span>
+                  </>
+                ) : null}
+              </button>
+
+              {hasPlanSection ? (
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={effectiveTab === "plan"}
+                  className="v-codex-wb-tab"
+                  data-active={effectiveTab === "plan" ? "true" : "false"}
+                  onClick={() => onChangeTab("plan")}
+                >
+                  <CompassPlanIcon size={13} />
+                  <span>方案</span>
+                </button>
+              ) : null}
+            </div>
+
+            <button
+              type="button"
+              className="v-ghost-btn v-icon-btn v-codex-icon-sm"
+              data-tip="收起辅助工作台"
+              data-kbd="⌘B"
+              aria-label="关闭工作台"
+              onClick={onClose}
+            >
+              <CloseIcon size={13} />
+            </button>
+          </div>
+        </>
+      ) : null}
 
       <div className="v-workbench-body v-scroll">
-        {activeTab === "preview" ? (
+        {isFloatingProgress ? (
+          progressPaneEl
+        ) : effectiveTab === "preview" ? (
           previewArtifacts.length === 0 ? (
-            <div className="v-workbench-empty">
+            <div className="v-codex-empty">
               <FileTextIcon size={20} />
-              <div className="v-workbench-empty-title">暂无预览产物</div>
-              <div className="v-workbench-empty-sub">
-                助手输出 LaTeX、Markdown、SVG 或代码块后，可一键发送到工作台并保留渲染视图。
+              <div className="v-codex-empty-title">暂无预览产物</div>
+              <div className="v-codex-empty-sub">
+                助手输出 LaTeX、Markdown、SVG、讲义或代码块后，可点击预览并在此保留渲染视图。
               </div>
             </div>
           ) : (
@@ -416,12 +502,12 @@ export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
               }}
             >
               {previewArtifacts.length > 1 ? (
-                <div className="v-workbench-chip-row v-scroll">
+                <div className="v-codex-art-strip v-scroll">
                   {previewArtifacts.map((art) => (
                     <button
                       key={art.id}
                       type="button"
-                      className="v-ghost-btn v-workbench-chip"
+                      className="v-codex-art-tab"
                       title={art.title}
                       data-active={activePreview?.id === art.id ? "true" : "false"}
                       onClick={() => onSelectArtifact(art.id)}
@@ -435,8 +521,8 @@ export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
 
               {activePreview ? (
                 <>
-                  <div className="v-workbench-toolbar">
-                    <div className="v-workbench-art-title" title={activePreview.title}>
+                  <div className="v-codex-pane-bar">
+                    <div className="v-codex-pane-title" title={activePreview.title}>
                       <HoverScrollLabel className="v-workbench-art-title-text" text={activePreview.title} />
                     </div>
                     <div style={{ display: "flex", alignItems: "center", gap: 4, flexShrink: 0 }}>
@@ -658,6 +744,13 @@ export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
                                 </div>
                                 {curPage.footerNote ? (
                                   <span className="v-doc-footer-map">{curPage.footerNote}</span>
+                                ) : curEd?.label ? (
+                                  <span
+                                    className="v-doc-footer-map"
+                                    style={{ color: "var(--text-muted)", fontWeight: 450 }}
+                                  >
+                                    {curEd.label}
+                                  </span>
                                 ) : null}
                               </div>
                               <div className="v-doc-page-frame">
@@ -856,10 +949,10 @@ export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
               ) : null}
             </div>
           )
-        ) : activeTab === "canvas" ? (
+        ) : effectiveTab === "canvas" ? (
           <WorkbenchCanvasPane
             open={open}
-            active={activeTab === "canvas"}
+            active={effectiveTab === "canvas"}
             hasSession={hasSession}
             isRunning={isRunning}
             canvasArtifacts={canvasArtifacts}
@@ -867,12 +960,14 @@ export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
             onSelectArtifact={onSelectArtifact}
             onSaveArtifact={onSaveArtifact}
           />
-        ) : activeTab === "diff" ? (
+        ) : effectiveTab === "diff" ? (
           <WorkbenchDiffPane
             isRunning={isRunning}
+            messages={messages}
             checkpoints={checkpoints}
             diffDetail={diffDetail}
             sandboxInfo={sandboxInfo}
+            workspaceDir={workspaceDir}
             gitStatus={gitStatus}
             gitDiffText={gitDiffText}
             gitSelectedPath={gitSelectedPath}
@@ -881,35 +976,10 @@ export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
             onCommitGitChanges={onCommitGitChanges}
             onPreviewCheckpoint={onPreviewCheckpoint}
             onRestoreCheckpoint={onRestoreCheckpoint}
+            onFileAction={onFileAction}
           />
-        ) : activeTab === "plan" ? (
-          <WorkbenchProgressPane
-            floatingProgress={isFloatingProgress}
-            isRunning={isRunning}
-            messages={messages}
-            checkpoints={checkpoints}
-            artifacts={artifacts}
-            goalState={goalState}
-            planArtifacts={planArtifacts}
-            activePlan={activePlan}
-            planHandoffs={planHandoffs}
-            taskSteps={taskSteps}
-            workspaceDir={workspaceDir}
-            onJumpTab={onChangeTab}
-            onRevealWorkspace={
-              workspaceDir && onFileAction
-                ? () => void onFileAction(workspaceDir, "reveal")
-                : undefined
-            }
-            onPreviewFile={
-              onFileAction
-                ? (fp) => void onFileAction(fp, "preview")
-                : undefined
-            }
-            onSelectArtifact={onSelectArtifact}
-            onApprovePlan={onApprovePlan}
-            onQuotePlanToComposer={onQuotePlanToComposer}
-          />
+        ) : effectiveTab === "plan" ? (
+          progressPaneEl
         ) : (
           <WorkbenchJobsPane
             backgroundJobs={backgroundJobs}

@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import type { ArtifactKind, WorkbenchArtifact, WorkbenchArtifactMeta } from "../../../shared/protocol";
 import { compileMathExpression, findLevelCrossings, numericDerivative } from "../../lib/math-expr";
+import { HoverScrollLabel } from "../HoverScrollLabel";
 import { MathCurveIcon } from "../Icons";
 
 export interface WorkbenchCanvasPaneProps {
@@ -309,30 +310,29 @@ export const WorkbenchCanvasPane: React.FC<WorkbenchCanvasPaneProps> = ({
   return (
 <div className="v-workbench-sec">
   {canvasArtifacts.length > 1 ? (
-    <div className="v-workbench-chip-row v-scroll">
+    <div className="v-codex-art-strip v-scroll">
       {canvasArtifacts.map((art) => (
         <button
           key={art.id}
           type="button"
-          className="v-ghost-btn v-workbench-chip"
+          className="v-codex-art-tab"
           data-active={activeCanvasArtifact?.id === art.id ? "true" : "false"}
           onClick={() => onSelectArtifact(art.id)}
         >
-          {art.title}
+          <HoverScrollLabel text={art.title} />
         </button>
       ))}
     </div>
   ) : null}
 
-  <div className="v-workbench-toolbar">
-    <div className="v-workbench-art-title">
-      <MathCurveIcon size={14} />
+  <div className="v-codex-pane-bar">
+    <div className="v-codex-pane-title">
+      <MathCurveIcon size={13} />
       <span>函数与导数交互画板</span>
     </div>
     <button
       type="button"
-      className="v-ghost-btn"
-      style={{ padding: "4px 10px", fontSize: 12, color: "var(--accent)" }}
+      className="v-ghost-btn v-codex-canvas-save-btn"
       disabled={!hasSession || savingCanvas || Boolean(compiled.error)}
       title={hasSession ? "将当前函数画板保存到工作台" : "发送首条消息或创建对话后可保存"}
       onClick={() => void handleSaveCanvas()}
@@ -341,7 +341,7 @@ export const WorkbenchCanvasPane: React.FC<WorkbenchCanvasPaneProps> = ({
     </button>
   </div>
 
-  <div className="v-grouped-panel" style={{ padding: "8px 10px", display: "flex", flexDirection: "column", gap: 8 }}>
+  <div className="v-codex-canvas-card">
     <label className="v-canvas-field">
       <span>f(x) =</span>
       <input

@@ -1206,8 +1206,8 @@ html[data-resolved-theme="dark"] .v-udiff-row[data-kind="del"] {
   vertical-align: bottom;
 }
 .v-hover-scroll[data-overflow="true"] {
-  mask-image: linear-gradient(90deg, #000 calc(100% - 16px), transparent 100%);
-  -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 16px), transparent 100%);
+  mask-image: linear-gradient(90deg, #000 calc(100% - 22px), transparent 100%);
+  -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 22px), transparent 100%);
 }
 .v-hover-scroll-track {
   display: inline-block;
@@ -1223,7 +1223,8 @@ html[data-resolved-theme="dark"] .v-udiff-row[data-kind="del"] {
   .v-deliverable-file-card, .v-deliverable-img-card, .v-artifact-card,
   .v-turn-change-row, .v-attach-chip, .v-msg-attach-chip,
   .v-wb-used-row, .v-wb-file-row, .v-mention-item,
-  .v-workspace-pill, .v-workbench-chip
+  .v-workspace-pill, .v-workbench-chip,
+  .v-codex-art-tab, .v-codex-file-row, .v-codex-cp-head
 ):hover .v-hover-scroll[data-overflow="true"] {
   mask-image: none;
   -webkit-mask-image: none;
@@ -1234,7 +1235,8 @@ html[data-resolved-theme="dark"] .v-udiff-row[data-kind="del"] {
   .v-deliverable-file-card, .v-deliverable-img-card, .v-artifact-card,
   .v-turn-change-row, .v-attach-chip, .v-msg-attach-chip,
   .v-wb-used-row, .v-wb-file-row, .v-mention-item,
-  .v-workspace-pill, .v-workbench-chip
+  .v-workspace-pill, .v-workbench-chip,
+  .v-codex-art-tab, .v-codex-file-row, .v-codex-cp-head
 ):hover .v-hover-scroll[data-overflow="true"] .v-hover-scroll-track {
   transform: translateX(var(--v-scroll-dist));
   transition: transform var(--v-scroll-dur, 1.8s) linear 0.14s;

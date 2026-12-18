@@ -907,7 +907,7 @@ export const MessageList: React.FC<MessageListProps> = ({
 
   const updateActiveTurnFromScroll = () => {
     const el = scrollRef.current;
-    if (!el || userTurns.length < 3) return;
+    if (!el || userTurns.length < 2) return;
     const anchors = el.querySelectorAll<HTMLElement>("[data-turn-anchor]");
     const containerTop = el.getBoundingClientRect().top + 88;
     let bestIdx = 0;
@@ -1062,23 +1062,29 @@ export const MessageList: React.FC<MessageListProps> = ({
         </button>
       ) : null}
 
-      {userTurns.length >= 3 ? (
+      {userTurns.length >= 2 ? (
         <nav className="v-turn-rail" aria-label="对话轮次导轨">
-          {userTurns.map((turn, idx) => (
-            <button
-              key={turn.id}
-              type="button"
-              className="v-turn-tick"
-              data-active={idx === activeTurnIdx ? "true" : "false"}
-              aria-label={`跳至第 ${idx + 1} 轮提问`}
-              onClick={() => scrollToTurn(turn.id, idx)}
-            >
-              <span className="v-turn-dot" />
-              <span className="v-turn-tooltip">
-                第 {idx + 1} 轮 {turn.content.replace(/\s+/gu, " ").slice(0, 30)}
-              </span>
-            </button>
-          ))}
+          {userTurns.map((turn, idx) => {
+            const clean = turn.content.replace(/[#>*_`~]+/gu, "").replace(/\s+/gu, " ").trim();
+            const label = clean
+              ? clean.length > 42
+                ? `${clean.slice(0, 42)}…`
+                : clean
+              : turn.attachments?.[0]?.name || "图片或附件提问";
+            return (
+              <button
+                key={turn.id}
+                type="button"
+                className="v-turn-tick"
+                data-active={idx === activeTurnIdx ? "true" : "false"}
+                aria-label={label}
+                onClick={() => scrollToTurn(turn.id, idx)}
+              >
+                <span className="v-turn-dot" />
+                <span className="v-turn-tooltip">{label}</span>
+              </button>
+            );
+          })}
         </nav>
       ) : null}
 

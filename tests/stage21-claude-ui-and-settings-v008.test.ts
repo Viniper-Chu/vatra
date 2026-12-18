@@ -103,8 +103,14 @@ test("3. Claude Desktop 界面与交互静态契约检查", () => {
   assert.match(sidebar, /<span>搜索<\/span>/);
   assert.match(sidebar, /⌘K/);
 
+  const topbar = readSrc("src/renderer/components/TopbarWorkspaceControl.tsx");
+  assert.match(topbar, /aria-label="进度"/);
+
   const workbench = readSrc("src/renderer/components/WorkbenchPanel.tsx");
-  assert.match(workbench, />\s*进度\s*<\/button>/);
+  assert.match(workbench, /<span>改动<\/span>/);
+  assert.match(workbench, /<span>预览<\/span>/);
+  assert.match(workbench, /<span>画板<\/span>/);
+  assert.match(workbench, /<span>进程<\/span>/);
 
   const planPane = readSrc("src/renderer/components/workbench/WorkbenchProgressPane.tsx");
   assert.match(planPane, /<span>进度<\/span>/);

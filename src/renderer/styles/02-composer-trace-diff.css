@@ -300,29 +300,32 @@ html[data-resolved-theme="dark"] .v-level-slider::-webkit-slider-runnable-track 
   container-type: inline-size;
   container-name: chat-stage;
 }
+.v-messages-area:has(.v-turn-rail) .v-messages-scroll {
+  padding-left: 38px;
+}
 .v-turn-rail {
   position: absolute;
-  right: 12px;
-  left: auto;
+  left: 10px;
+  right: auto;
   top: 50%;
   transform: translateY(-50%);
-  z-index: 15;
+  z-index: 18;
   display: flex;
   flex-direction: column;
-  align-items: flex-end;
-  gap: 6px;
+  align-items: flex-start;
+  gap: 7px;
   padding: 6px 2px;
 }
 .v-turn-tick {
   position: relative;
-  width: 22px;
-  height: 12px;
-  padding: 0;
+  width: 24px;
+  height: 14px;
+  padding: 0 0 0 2px;
   border: none;
   background: transparent;
   display: flex;
   align-items: center;
-  justify-content: flex-end;
+  justify-content: flex-start;
   cursor: pointer;
 }
 .v-turn-dot {
@@ -331,12 +334,13 @@ html[data-resolved-theme="dark"] .v-level-slider::-webkit-slider-runnable-track 
   height: 6px;
   border-radius: 999px;
   background: var(--text-muted);
-  opacity: 0.36;
+  opacity: 0.42;
   transition: transform 150ms var(--ease-spring), background-color 150ms ease, opacity 150ms ease, box-shadow 150ms ease;
 }
-.v-turn-tick:hover .v-turn-dot {
-  transform: scale(1.38);
-  opacity: 0.92;
+.v-turn-tick:hover .v-turn-dot,
+.v-turn-tick:focus-visible .v-turn-dot {
+  transform: scale(1.32);
+  opacity: 0.94;
   background: var(--link-blue);
 }
 .v-turn-tick[data-active="true"] .v-turn-dot {
@@ -348,25 +352,32 @@ html[data-resolved-theme="dark"] .v-level-slider::-webkit-slider-runnable-track 
 }
 .v-turn-tooltip {
   position: absolute;
-  right: 26px;
-  left: auto;
+  left: 24px;
+  right: auto;
   top: 50%;
-  transform: translateY(-50%) translateX(4px);
+  z-index: 30;
+  transform: translateY(-50%) translateX(-4px);
   opacity: 0;
   pointer-events: none;
-  padding: 4px 9px;
-  border-radius: 8px;
-  background: var(--bg-popover);
-  backdrop-filter: saturate(180%) blur(16px);
-  -webkit-backdrop-filter: saturate(180%) blur(16px);
-  border: 1px solid var(--border-popover);
-  box-shadow: var(--shadow-segment);
-  font-size: 11.5px;
-  color: var(--text-primary);
+  max-width: 276px;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
+  padding: 6px 12px;
+  border-radius: 10px;
+  background: var(--bg-popover);
+  backdrop-filter: saturate(180%) blur(18px);
+  -webkit-backdrop-filter: saturate(180%) blur(18px);
+  border: 1px solid var(--border-tl);
+  box-shadow: var(--shadow-popover);
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.38;
+  color: var(--text-primary);
   transition: opacity 140ms ease, transform 140ms var(--ease-out-quart);
 }
-.v-turn-tick:hover .v-turn-tooltip {
+.v-turn-tick:hover .v-turn-tooltip,
+.v-turn-tick:focus-visible .v-turn-tooltip {
   opacity: 1;
   transform: translateY(-50%) translateX(0);
 }

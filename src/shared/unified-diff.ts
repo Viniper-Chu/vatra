@@ -197,19 +197,68 @@ export function buildUnifiedDiff(
   };
 }
 
+const GIT_META_PREFIXES = [
+  "diff --git ",
+  "index ",
+  "new file mode ",
+  "deleted file mode ",
+  "old mode ",
+  "new mode ",
+  "similarity index ",
+  "dissimilarity index ",
+  "rename from ",
+  "rename to ",
+  "copy from ",
+  "copy to ",
+  "Binary files ",
+  "GIT binary patch",
+];
+
+function isGitFileHeaderLine(line: string): boolean {
+  if (GIT_META_PREFIXES.some((p) => line.startsWith(p))) return true;
+  if (line.startsWith("--- ") || line.startsWith("+++ ")) {
+    const rest = line.slice(4).trim();
+    return rest === "/dev/null" || rest.startsWith("a/") || rest.startsWith("b/");
+  }
+  return false;
+}
+
 export function parseUnifiedDiffPatch(patchText: string): UnifiedDiffLine[] {
   if (!patchText.trim()) return [];
   const rawLines = patchText.replace(/\r\n?/gu, "\n").split("\n");
   const result: UnifiedDiffLine[] = [];
   let oldCur = 1;
   let newCur = 1;
+  let inHunk = false;
 
   for (const line of rawLines) {
+    if (line === "\\ No newline at end of file") {
+      continue;
+    }
+    if (line.startsWith("diff --git ")) {
+      inHunk = false;
+      continue;
+    }
     const hunkMatch = line.match(/^@@\s+-(\d+)(?:,\d+)?\s+\+(\d+)(?:,\d+)?\s+@@/u);
     if (hunkMatch) {
+      inHunk = true;
       oldCur = Number.parseInt(hunkMatch[1]!, 10) || 1;
       newCur = Number.parseInt(hunkMatch[2]!, 10) || 1;
       result.push({ type: "hunk", text: line });
+      continue;
+    }
+    if (!inHunk) {
+      if (isGitFileHeaderLine(line) || line.trim() === "") {
+        continue;
+      }
+      // 兼容未跟踪纯新文件无 @@ 头的 + / - 简化补丁
+      if (line.startsWith("+")) {
+        result.push({ type: "add", newLine: newCur, text: line.slice(1) });
+        newCur += 1;
+      } else if (line.startsWith("-")) {
+        result.push({ type: "del", oldLine: oldCur, text: line.slice(1) });
+        oldCur += 1;
+      }
       continue;
     }
     if (line.startsWith("+")) {
@@ -236,4 +285,14 @@ export function parseUnifiedDiffPatch(patchText: string): UnifiedDiffLine[] {
   }
 
   return result;
+}
+
+export function countUnifiedDiffStats(patchText: string): { added: number; removed: number } {
+  let added = 0;
+  let removed = 0;
+  for (const line of parseUnifiedDiffPatch(patchText)) {
+    if (line.type === "add") added += 1;
+    else if (line.type === "del") removed += 1;
+  }
+  return { added, removed };
 }

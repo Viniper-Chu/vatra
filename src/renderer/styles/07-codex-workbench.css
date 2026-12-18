@@ -1,0 +1,577 @@
+/* Codex Desktop 风格右侧停靠辅助工作台视觉系统 */
+.v-workbench.v-codex-wb {
+  background: var(--bg-canvas);
+  border-left: 1px solid var(--border-hairline);
+}
+
+.v-codex-wb-head {
+  height: 48px;
+  padding: 0 8px 0 10px;
+  border-bottom: 1px solid var(--border-hairline);
+  display: flex;
+  align-items: stretch;
+  justify-content: space-between;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.v-codex-wb-head .v-codex-icon-sm {
+  align-self: center;
+}
+
+.v-codex-wb-tabs {
+  display: flex;
+  align-items: stretch;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+  overflow: visible;
+}
+
+.v-codex-wb-tab {
+  position: relative;
+  height: 100%;
+  padding: 0 8px;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: color 120ms ease;
+}
+
+.v-codex-wb-tab:hover {
+  background: transparent;
+  color: var(--text-primary);
+}
+
+.v-codex-wb-tab[data-active="true"] {
+  color: var(--text-primary);
+  font-weight: 600;
+  background: transparent;
+}
+
+.v-codex-wb-tab[data-active="true"]::after {
+  content: "";
+  position: absolute;
+  left: 6px;
+  right: 6px;
+  bottom: 0;
+  height: 2px;
+  border-radius: 2px 2px 0 0;
+  background: var(--text-primary);
+}
+
+.v-codex-tab-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--bg-segment);
+  color: var(--text-secondary);
+  font-size: 10.5px;
+  font-weight: 550;
+}
+
+.v-codex-wb-tab[data-active="true"] .v-codex-tab-badge {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.v-codex-live-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--success);
+  box-shadow: 0 0 0 2px var(--success-soft);
+  flex-shrink: 0;
+}
+
+.v-workbench.v-codex-wb .v-workbench-body {
+  padding: 10px 12px 14px;
+}
+
+/* Codex Diff Review 顶部范围切换与状态栏 */
+.v-codex-scope-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border-hairline);
+}
+
+.v-codex-scope-pills {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+  overflow-x: auto;
+}
+
+.v-codex-scope-pills::-webkit-scrollbar {
+  display: none;
+}
+
+.v-codex-scope-btn {
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+.v-codex-scope-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.v-codex-scope-btn[data-active="true"] {
+  background: var(--bg-elevated);
+  border-color: var(--border-hairline);
+  color: var(--text-primary);
+  font-weight: 550;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05);
+}
+
+.v-codex-scope-count {
+  font-size: 10.5px;
+  color: var(--text-muted);
+}
+
+.v-codex-scope-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.v-codex-branch-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  max-width: 112px;
+  padding: 0 7px;
+  border-radius: 6px;
+  background: var(--bg-tool-card);
+  border: 1px solid var(--border-hairline);
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.v-codex-branch-pill > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.v-codex-icon-sm {
+  width: 24px;
+  height: 24px;
+  flex-shrink: 0;
+}
+
+/* Codex 文件变更清单箱 + 单行悬浮滚动 */
+.v-codex-files-box,
+.v-codex-diff-box,
+.v-codex-cp-card,
+.v-codex-job-card,
+.v-codex-canvas-card {
+  border: 1px solid var(--border-hairline);
+  border-radius: 10px;
+  background: var(--bg-elevated);
+  overflow: hidden;
+}
+
+.v-codex-files-head,
+.v-codex-diff-head,
+.v-codex-cp-head {
+  min-height: 32px;
+  padding: 4px 10px;
+  background: var(--bg-tool-card);
+  border-bottom: 1px solid var(--border-hairline);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.v-codex-check-all {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.v-codex-sel-hint {
+  font-size: 11px;
+  color: var(--accent);
+}
+
+.v-codex-files-list {
+  max-height: 172px;
+  overflow-y: auto;
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.v-codex-file-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 7px;
+  border-radius: 7px;
+  transition: background-color 110ms ease;
+}
+
+.v-codex-file-row:hover {
+  background: var(--bg-hover);
+}
+
+.v-codex-file-row[data-selected="true"] {
+  background: var(--accent-soft);
+}
+
+.v-codex-file-main {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  padding: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.v-codex-file-name {
+  font-size: 12px;
+  font-weight: 520;
+  color: var(--text-primary);
+  max-width: 64%;
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.v-codex-file-dir {
+  font-size: 11px;
+  color: var(--text-muted);
+  flex: 1 1 40px;
+  min-width: 0;
+}
+
+.v-codex-staged-tag {
+  font-size: 10px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--success-soft);
+  color: var(--success);
+  flex-shrink: 0;
+}
+
+/* Codex Diff 查看器与统计数 */
+.v-codex-diff-path {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  font-size: 11.5px;
+  font-weight: 550;
+  color: var(--text-primary);
+}
+
+.v-codex-diff-tools {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.v-codex-diff-stats {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.v-codex-stat-add {
+  color: var(--success);
+}
+
+.v-codex-stat-del {
+  color: var(--danger);
+}
+
+.v-codex-diff-box .v-udiff-wrap {
+  border: none;
+  border-radius: 0;
+  background: var(--bg-canvas);
+}
+
+.v-codex-diff-fallback {
+  margin: 0;
+  padding: 10px 12px;
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--text-muted);
+  background: var(--bg-canvas);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+/* 底部 Codex 本地提交条 */
+.v-codex-commit-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 6px 5px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--border-composer);
+  background: var(--bg-elevated);
+}
+
+.v-codex-commit-input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  outline: none;
+  font-size: 12px;
+  color: var(--text-primary);
+}
+
+.v-codex-commit-input::placeholder {
+  color: var(--text-muted);
+}
+
+.v-codex-commit-btn {
+  height: 26px;
+  padding: 0 11px;
+  font-size: 12px;
+  border-radius: 7px;
+  white-space: nowrap;
+}
+
+.v-codex-notice {
+  font-size: 11.5px;
+  color: var(--success);
+  padding: 0 2px;
+}
+
+.v-codex-notice[data-error="true"] {
+  color: var(--danger);
+}
+
+/* 回合快照列表与沙盒改动 */
+.v-codex-cp-list,
+.v-codex-sandbox-list,
+.v-codex-cp-diffs {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.v-codex-cp-card .v-codex-cp-head {
+  border-bottom: none;
+}
+
+.v-codex-cp-card[data-expanded="true"] .v-codex-cp-head {
+  border-bottom: 1px solid var(--border-hairline);
+}
+
+.v-codex-cp-title-btn {
+  flex: 1;
+  min-width: 0;
+  justify-content: flex-start;
+  padding: 2px 4px;
+  font-size: 12.2px;
+  font-weight: 520;
+  color: var(--text-primary);
+}
+
+.v-codex-cp-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  flex-shrink: 0;
+}
+
+.v-codex-revert-btn {
+  padding: 2px 7px;
+  font-size: 11.5px;
+  color: var(--accent);
+}
+
+.v-codex-revert-btn[data-confirm="true"] {
+  color: var(--danger);
+  background: var(--danger-soft);
+}
+
+.v-codex-cp-diffs {
+  padding: 8px;
+  background: var(--bg-canvas);
+}
+
+/* 预览、画板、进程页签的 Codex 统一顶栏与卡面 */
+.v-codex-pane-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--border-hairline);
+}
+
+.v-codex-pane-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.v-codex-art-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  overflow: visible;
+}
+
+.v-codex-art-tab {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 9px;
+  border-radius: 7px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-tool-card);
+  font-size: 12px;
+  color: var(--text-secondary);
+  max-width: 230px;
+  min-width: 0;
+  overflow: hidden;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+.v-codex-art-tab:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.v-codex-art-tab[data-active="true"] {
+  background: var(--bg-elevated);
+  border-color: var(--border-composer);
+  color: var(--text-primary);
+  font-weight: 550;
+}
+
+.v-codex-tool-diff-label {
+  font-size: 10.5px;
+  font-weight: 550;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  flex-shrink: 0;
+}
+
+.v-codex-tool-diff-label[data-action="created"] {
+  background: var(--success-soft);
+  color: var(--success);
+}
+
+.v-codex-canvas-card {
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.v-codex-canvas-save-btn {
+  padding: 4px 10px;
+  font-size: 12px;
+  color: var(--accent);
+}
+
+.v-codex-job-card {
+  padding: 9px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.v-codex-job-foot {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.v-codex-job-kill-btn {
+  padding: 3px 9px;
+  font-size: 11.5px;
+  color: var(--danger);
+}
+
+.v-codex-empty {
+  padding: 38px 18px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 7px;
+  color: var(--text-muted);
+}
+
+.v-codex-empty-title {
+  font-size: 13px;
+  font-weight: 550;
+  color: var(--text-secondary);
+}
+
+.v-codex-empty-sub {
+  font-size: 12px;
+  line-height: 1.55;
+  max-width: 260px;
+}
+
+.v-wb-float-close-btn {
+  width: 22px;
+  height: 22px;
+  color: var(--text-muted);
+}

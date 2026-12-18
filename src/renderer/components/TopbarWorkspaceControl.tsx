@@ -33,6 +33,7 @@ export interface TopbarWorkspaceControlProps {
   sandboxBusy: boolean;
   sandboxError: string | null;
   updateInfo: AppUpdateCheckResult | null;
+  progressOpen?: boolean;
   workbenchOpen: boolean;
   workbenchTab?: WorkbenchTab;
   workbenchBadgeCount: number;
@@ -62,8 +63,9 @@ export const TopbarWorkspaceControl: React.FC<TopbarWorkspaceControlProps> = ({
   sandboxBusy,
   sandboxError,
   updateInfo,
+  progressOpen = false,
   workbenchOpen,
-  workbenchTab = "plan",
+  workbenchTab: _workbenchTab = "diff",
   workbenchBadgeCount,
   taskSteps = [],
   onToggleSidebar,
@@ -79,7 +81,7 @@ export const TopbarWorkspaceControl: React.FC<TopbarWorkspaceControlProps> = ({
 }) => {
   const stepDone = taskSteps.filter((s) => s.status === "done" || s.status === "skipped").length;
   const stepRunning = taskSteps.some((s) => s.status === "in_progress");
-  const progressActive = workbenchOpen && workbenchTab === "plan";
+  const progressActive = Boolean(progressOpen);
   return (
 <header
   className="v-topbar v-drag"
@@ -290,7 +292,7 @@ export const TopbarWorkspaceControl: React.FC<TopbarWorkspaceControlProps> = ({
     <button
       type="button"
       className="v-ghost-btn v-icon-btn"
-      data-active={workbenchOpen && !progressActive ? "true" : "false"}
+      data-active={workbenchOpen ? "true" : "false"}
       style={{ width: 30, height: 30, position: "relative" }}
       data-tip="切换右侧辅助工作台"
       data-kbd="⌘B"

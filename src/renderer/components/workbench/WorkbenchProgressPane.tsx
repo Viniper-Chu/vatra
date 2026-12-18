@@ -17,6 +17,7 @@ import type {
 import { renderMarkdownHtml } from "../../lib/markdown";
 import { HoverScrollLabel } from "../HoverScrollLabel";
 import {
+  CloseIcon,
   CompassPlanIcon,
   DiffSplitIcon,
   FileTextIcon,
@@ -51,6 +52,7 @@ export interface WorkbenchProgressPaneProps {
   planHandoffs: PlanHandoffRecord[];
   taskSteps?: TaskStepItem[];
   workspaceDir?: string | null;
+  onCloseFloating?: () => void;
   onJumpTab?: (tab: WorkbenchTab) => void;
   onRevealWorkspace?: () => void;
   onPreviewFile?: (filePath: string) => void;
@@ -126,6 +128,7 @@ export const WorkbenchProgressPane: React.FC<WorkbenchProgressPaneProps> = ({
   planHandoffs,
   taskSteps = [],
   workspaceDir = null,
+  onCloseFloating,
   onJumpTab,
   onRevealWorkspace,
   onPreviewFile,
@@ -210,14 +213,6 @@ export const WorkbenchProgressPane: React.FC<WorkbenchProgressPaneProps> = ({
 
   const effectiveSteps = resolvedProgress.steps;
   const visibleChangedFiles = showAllFiles ? changedFiles : changedFiles.slice(0, 6);
-
-  const hasSessionTelemetry =
-    effectiveSteps.length > 0 ||
-    Boolean(workspaceDir) ||
-    changedFiles.length > 0 ||
-    artifacts.length > 0 ||
-    checkpoints.length > 0;
-  const hasAnything = hasSessionTelemetry || planArtifacts.length > 0 || planHandoffs.length > 0;
   const showProgressSection = effectiveSteps.length > 0 || Boolean(workspaceDir);
   const showUsedSection =
     Boolean(workspaceDir) ||
@@ -227,165 +222,176 @@ export const WorkbenchProgressPane: React.FC<WorkbenchProgressPaneProps> = ({
 
   return (
     <div className="v-workbench-sec">
-      {!hasAnything ? (
-        <div className="v-workbench-empty">
+      {floatingProgress ? (
+        <div className="v-wb-claude-card">
+          <div className="v-wb-claude-section">
+            <div className="v-wb-claude-card-head">
+              <span>进度</span>
+              {onCloseFloating ? (
+                <button
+                  type="button"
+                  className="v-ghost-btn v-icon-btn v-wb-float-close-btn"
+                  title="收起进度卡"
+                  aria-label="收起进度"
+                  onClick={onCloseFloating}
+                >
+                  <CloseIcon size={12} />
+                </button>
+              ) : null}
+            </div>
+
+            {effectiveSteps.length > 0 ? (
+              <div className="v-wb-progress-list">
+                {effectiveSteps.map((step, idx) => {
+                  const stepKey = step.id || `${idx}-${step.title}`;
+                  const noteExpanded = Boolean(expandedNotes[stepKey]);
+                  return (
+                    <div key={stepKey} className="v-wb-progress-item" data-status={step.status}>
+                      <span className="v-wb-step-dot" data-status={step.status} aria-hidden="true" />
+                      <div className="v-wb-progress-text">
+                        <div className="v-wb-progress-title">{step.title}</div>
+                        {step.note ? (
+                          <button
+                            type="button"
+                            className="v-wb-progress-note-btn"
+                            data-expanded={noteExpanded ? "true" : "false"}
+                            onClick={() =>
+                              setExpandedNotes((prev) => ({ ...prev, [stepKey]: !prev[stepKey] }))
+                            }
+                          >
+                            {step.note}
+                          </button>
+                        ) : null}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="v-wb-progress-empty">
+                {showProgressSection
+                  ? "当前回合暂无拆分的执行步骤"
+                  : "暂无执行进度，发起多步任务后将在此实时跟踪"}
+              </div>
+            )}
+          </div>
+
+          {showUsedSection ? <div className="v-wb-claude-divider" /> : null}
+
+          {showUsedSection ? (
+            <div className="v-wb-claude-section">
+              <div className="v-wb-claude-card-head">
+                <span>本次会话中已使用</span>
+              </div>
+              <div className="v-wb-used-list">
+                {workspaceDir ? (
+                  <button
+                    type="button"
+                    className="v-wb-used-row"
+                    title={workspaceDir}
+                    onClick={() => onRevealWorkspace?.()}
+                  >
+                    <span className="v-wb-used-left">
+                      <MonitorSystemIcon size={13} />
+                      <span>工作目录</span>
+                    </span>
+                    <HoverScrollLabel
+                      className="v-wb-used-right"
+                      text={`.../${folderBaseName(workspaceDir)}`}
+                      title={workspaceDir}
+                    />
+                  </button>
+                ) : null}
+
+                {visibleChangedFiles.map((file) => (
+                  <button
+                    key={file.path}
+                    type="button"
+                    className="v-wb-used-row"
+                    title={file.path}
+                    onClick={() => {
+                      if (onPreviewFile) onPreviewFile(file.path);
+                      else onJumpTab?.("diff");
+                    }}
+                  >
+                    <span className="v-wb-used-left">
+                      <FileTextIcon size={13} />
+                      <HoverScrollLabel
+                        className="v-wb-used-name"
+                        text={baseFileName(file.path)}
+                        title={file.path}
+                      />
+                    </span>
+                    <span className="v-wb-used-right v-tabular">
+                      {file.added > 0 || file.removed > 0
+                        ? `${file.added > 0 ? `+${file.added}` : ""}${file.removed > 0 ? ` -${file.removed}` : ""}`.trim()
+                        : file.action === "created"
+                          ? "新建"
+                          : file.action === "deleted"
+                            ? "删除"
+                            : "已改"}
+                    </span>
+                  </button>
+                ))}
+
+                {changedFiles.length > 6 ? (
+                  <button
+                    type="button"
+                    className="v-ghost-btn v-wb-expand-btn"
+                    onClick={() => setShowAllFiles((v) => !v)}
+                  >
+                    {showAllFiles ? "收起文件清单" : `展开全部 ${changedFiles.length} 个文件`}
+                  </button>
+                ) : null}
+
+                {artifacts.length > 0 ? (
+                  <button
+                    type="button"
+                    className="v-wb-used-row"
+                    onClick={() => onJumpTab?.("preview")}
+                  >
+                    <span className="v-wb-used-left">
+                      <CompassPlanIcon size={13} />
+                      <span>会话产出工件</span>
+                    </span>
+                    <span className="v-wb-used-right v-tabular">{artifacts.length} 份</span>
+                  </button>
+                ) : null}
+
+                {checkpoints.length > 0 ? (
+                  <button
+                    type="button"
+                    className="v-wb-used-row"
+                    onClick={() => onJumpTab?.("diff")}
+                  >
+                    <span className="v-wb-used-left">
+                      <DiffSplitIcon size={13} />
+                      <span>文件变更快照</span>
+                    </span>
+                    <span className="v-wb-used-right v-tabular">{checkpoints.length} 次</span>
+                  </button>
+                ) : null}
+              </div>
+            </div>
+          ) : null}
+        </div>
+      ) : planArtifacts.length === 0 && planHandoffs.length === 0 ? (
+        <div className="v-codex-empty">
           <CompassPlanIcon size={20} />
-          <div className="v-workbench-empty-title">暂无执行进度与计划</div>
-          <div className="v-workbench-empty-sub">
-            发起多步任务或开启「规划模式」（左下角 + 菜单或 /plan）后，步骤进度、工作区与方案将固定在此处。
+          <div className="v-codex-empty-title">暂无待审阅方案</div>
+          <div className="v-codex-empty-sub">
+            使用「规划模式」（+ 菜单或 /plan）生成执行计划后，可在此批准或修订方案。
           </div>
         </div>
       ) : (
         <>
-          {showProgressSection || showUsedSection ? (
-            <div className="v-wb-claude-card">
-              {showProgressSection ? (
-                <div className="v-wb-claude-section">
-                  <div className="v-wb-claude-card-head">
-                    <span>进度</span>
-                  </div>
-
-                  {effectiveSteps.length > 0 ? (
-                    <div className="v-wb-progress-list">
-                      {effectiveSteps.map((step, idx) => {
-                        const stepKey = step.id || `${idx}-${step.title}`;
-                        const noteExpanded = Boolean(expandedNotes[stepKey]);
-                        return (
-                          <div key={stepKey} className="v-wb-progress-item" data-status={step.status}>
-                            <span className="v-wb-step-dot" data-status={step.status} aria-hidden="true" />
-                            <div className="v-wb-progress-text">
-                              <div className="v-wb-progress-title">{step.title}</div>
-                              {step.note ? (
-                                <button
-                                  type="button"
-                                  className="v-wb-progress-note-btn"
-                                  data-expanded={noteExpanded ? "true" : "false"}
-                                  onClick={() =>
-                                    setExpandedNotes((prev) => ({ ...prev, [stepKey]: !prev[stepKey] }))
-                                  }
-                                >
-                                  {step.note}
-                                </button>
-                              ) : null}
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  ) : (
-                    <div className="v-wb-progress-empty">当前回合暂无拆分的执行步骤</div>
-                  )}
-                </div>
-              ) : null}
-
-              {showProgressSection && showUsedSection ? <div className="v-wb-claude-divider" /> : null}
-
-              {showUsedSection ? (
-                <div className="v-wb-claude-section">
-                  <div className="v-wb-claude-card-head">
-                    <span>本次会话中已使用</span>
-                  </div>
-                  <div className="v-wb-used-list">
-                    {workspaceDir ? (
-                      <button
-                        type="button"
-                        className="v-wb-used-row"
-                        title={workspaceDir}
-                        onClick={() => onRevealWorkspace?.()}
-                      >
-                        <span className="v-wb-used-left">
-                          <MonitorSystemIcon size={13} />
-                          <span>工作目录</span>
-                        </span>
-                        <HoverScrollLabel
-                          className="v-wb-used-right"
-                          text={`.../${folderBaseName(workspaceDir)}`}
-                          title={workspaceDir}
-                        />
-                      </button>
-                    ) : null}
-
-                    {visibleChangedFiles.map((file) => (
-                      <button
-                        key={file.path}
-                        type="button"
-                        className="v-wb-used-row"
-                        title={file.path}
-                        onClick={() => {
-                          if (onPreviewFile) onPreviewFile(file.path);
-                          else onJumpTab?.("diff");
-                        }}
-                      >
-                        <span className="v-wb-used-left">
-                          <FileTextIcon size={13} />
-                          <HoverScrollLabel
-                            className="v-wb-used-name"
-                            text={baseFileName(file.path)}
-                            title={file.path}
-                          />
-                        </span>
-                        <span className="v-wb-used-right v-tabular">
-                          {file.added > 0 || file.removed > 0
-                            ? `${file.added > 0 ? `+${file.added}` : ""}${file.removed > 0 ? ` -${file.removed}` : ""}`.trim()
-                            : file.action === "created"
-                              ? "新建"
-                              : file.action === "deleted"
-                                ? "删除"
-                                : "已改"}
-                        </span>
-                      </button>
-                    ))}
-
-                    {changedFiles.length > 6 ? (
-                      <button
-                        type="button"
-                        className="v-ghost-btn v-wb-expand-btn"
-                        onClick={() => setShowAllFiles((v) => !v)}
-                      >
-                        {showAllFiles ? "收起文件清单" : `展开全部 ${changedFiles.length} 个文件`}
-                      </button>
-                    ) : null}
-
-                    {artifacts.length > 0 ? (
-                      <button
-                        type="button"
-                        className="v-wb-used-row"
-                        onClick={() => onJumpTab?.("preview")}
-                      >
-                        <span className="v-wb-used-left">
-                          <CompassPlanIcon size={13} />
-                          <span>会话产出工件</span>
-                        </span>
-                        <span className="v-wb-used-right v-tabular">{artifacts.length} 份</span>
-                      </button>
-                    ) : null}
-
-                    {checkpoints.length > 0 ? (
-                      <button
-                        type="button"
-                        className="v-wb-used-row"
-                        onClick={() => onJumpTab?.("diff")}
-                      >
-                        <span className="v-wb-used-left">
-                          <DiffSplitIcon size={13} />
-                          <span>文件变更快照</span>
-                        </span>
-                        <span className="v-wb-used-right v-tabular">{checkpoints.length} 次</span>
-                      </button>
-                    ) : null}
-                  </div>
-                </div>
-              ) : null}
-            </div>
-          ) : null}
-
-          {!floatingProgress && planArtifacts.length > 1 ? (
-            <div className="v-workbench-chip-row v-scroll">
+          {planArtifacts.length > 1 ? (
+            <div className="v-codex-art-strip v-scroll">
               {planArtifacts.map((art) => (
                 <button
                   key={art.id}
                   type="button"
-                  className="v-ghost-btn v-workbench-chip"
+                  className="v-codex-art-tab"
                   data-active={activePlan?.id === art.id ? "true" : "false"}
                   onClick={() => onSelectArtifact(art.id)}
                 >
@@ -395,10 +401,10 @@ export const WorkbenchProgressPane: React.FC<WorkbenchProgressPaneProps> = ({
             </div>
           ) : null}
 
-          {!floatingProgress && activePlan ? (
+          {activePlan ? (
             <div className="v-workbench-plan-card">
-              <div className="v-workbench-toolbar">
-                <div className="v-workbench-art-title">
+              <div className="v-codex-pane-bar">
+                <div className="v-codex-pane-title">
                   <HoverScrollLabel className="v-workbench-art-title-text" text={activePlan.title} />
                 </div>
                 <span
@@ -457,13 +463,13 @@ export const WorkbenchProgressPane: React.FC<WorkbenchProgressPaneProps> = ({
             </div>
           ) : null}
 
-          {!floatingProgress && planHandoffs.length > 0 ? (
-            <div style={{ marginTop: 12, display: "flex", flexDirection: "column", gap: 6 }}>
+          {planHandoffs.length > 0 ? (
+            <div style={{ marginTop: 10, display: "flex", flexDirection: "column", gap: 6 }}>
               <div style={{ fontSize: 11.5, color: "var(--text-muted)", fontWeight: 500 }}>
                 双模协同交接历史（{planHandoffs.length}）
               </div>
               {planHandoffs.map((h) => (
-                <div key={h.index} className="v-grouped-panel" style={{ padding: "8px 10px", fontSize: 12 }}>
+                <div key={h.index} className="v-codex-cp-card" style={{ padding: "8px 10px", fontSize: 12 }}>
                   <div style={{ display: "flex", justifyContent: "space-between", fontWeight: 500 }}>
                     <span>
                       {h.plannerModelLabel} → {h.executorModelLabel}
