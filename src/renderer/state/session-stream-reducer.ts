@@ -1,12 +1,13 @@
+import { resolveBranchView } from "../../shared/branch-tree";
 import type {
   BackgroundJobItem,
   BlindVerificationRecord,
   ChatMessage,
   ChatStreamEvent,
   PlanHandoffRecord,
+  SessionDetail,
   SessionSummary,
   SubagentRunRecord,
-  ThemeMode,
   ToolCallRecord,
   WorkbenchArtifact,
   WorkspaceCheckpoint,
@@ -21,13 +22,6 @@ export function upsertSessionSummary(
     return list.map((s, i) => (i === idx ? incoming : s));
   }
   return [incoming, ...list];
-}
-
-export function resolveDomTheme(mode: ThemeMode): "light" | "dark" {
-  if (mode === "light" || mode === "dark") return mode;
-  return window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches
-    ? "dark"
-    : "light";
 }
 
 function upsertMessage(list: ChatMessage[], incoming: ChatMessage): ChatMessage[] {
@@ -112,23 +106,7 @@ export function upsertBackgroundJob(
   return [incoming, ...list];
 }
 
-export function readFileAsBase64(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      const res = typeof reader.result === "string" ? reader.result : "";
-      if (!res) {
-        reject(new Error(`无法读取附件「${file.name}」。`));
-        return;
-      }
-      resolve(res);
-    };
-    reader.onerror = () => reject(new Error(`读取附件「${file.name}」失败。`));
-    reader.readAsDataURL(file);
-  });
-}
-
-export function applyStreamEventToAllMessages(
+function applyStreamEventToAllMessages(
   allMessages: ChatMessage[],
   event: ChatStreamEvent,
 ): ChatMessage[] {
@@ -308,4 +286,132 @@ export function applyStreamEventToAllMessages(
 
     return m;
   });
+}
+
+const isRunEnd = (event: ChatStreamEvent) =>
+  event.type === "run.completed" || event.type === "run.stopped" || event.type === "run.error";
+
+/** 全局流事件对侧栏会话列表的纯状态归约；与事件无关时原样返回。 */
+export function reduceSessionListOnEvent(prev: SessionSummary[], event: ChatStreamEvent): SessionSummary[] {
+  if (event.type === "automation.updated") return event.sessions;
+  if (event.type === "session.upserted") return upsertSessionSummary(prev, event.session);
+  const patch = (fn: (s: SessionSummary) => SessionSummary) =>
+    prev.map((s) => (s.id === event.sessionId ? fn(s) : s));
+  switch (event.type) {
+    case "session.renamed":
+      return patch((s) => ({ ...s, title: event.title }));
+    case "queue.updated":
+      return patch((s) => ({ ...s, queuedCount: event.queuedMessages.length }));
+    case "session.compacted":
+      return patch((s) => ({ ...s, hasContextSummary: true }));
+    case "goal.updated":
+      return patch((s) => ({ ...s, goalState: event.goalState, workflowMode: event.workflowMode }));
+    case "run.started":
+      return patch((s) => ({ ...s, isRunning: true, activeLeafId: event.activeLeafId, draftText: "" }));
+    case "run.completed":
+    case "run.stopped":
+    case "run.error": {
+      const updatedAt = event.message.updatedAt;
+      const done = event.type !== "run.error";
+      return patch((s) => ({
+        ...s,
+        isRunning: false,
+        updatedAt,
+        ...(done ? { lastCompletedAt: updatedAt } : {}),
+        hasInterrupted: event.message.status === "interrupted",
+      }));
+    }
+    default:
+      return prev;
+  }
+}
+
+/** 全局流事件对当前打开会话详情的纯状态归约；非本会话事件原样返回。 */
+export function reduceActiveSessionOnEvent(
+  prev: SessionDetail | null,
+  event: ChatStreamEvent,
+): SessionDetail | null {
+  if (event.type === "automation.updated" || event.type === "job.updated") return prev;
+  if (!prev || prev.summary.id !== event.sessionId) return prev;
+  const withMessages = (nextAll: ChatMessage[], leafId = prev.summary.activeLeafId) => {
+    const view = resolveBranchView(nextAll, leafId);
+    return { view, allMessages: nextAll, messages: view.visibleMessages };
+  };
+  switch (event.type) {
+    case "session.renamed":
+      return { ...prev, summary: { ...prev.summary, title: event.title } };
+    case "session.upserted":
+      return { ...prev, summary: event.session };
+    case "queue.updated":
+      return {
+        ...prev,
+        summary: { ...prev.summary, queuedCount: event.queuedMessages.length },
+        queuedMessages: event.queuedMessages,
+      };
+    case "tool.approval.requested":
+      return { ...prev, pendingApproval: event.approval };
+    case "tool.approval.resolved":
+      return prev.pendingApproval?.id === event.approvalId ? { ...prev, pendingApproval: null } : prev;
+    case "checkpoint.created":
+    case "checkpoint.updated":
+      return { ...prev, checkpoints: upsertCheckpoint(prev.checkpoints, event.checkpoint) };
+    case "question.requested":
+      return { ...prev, pendingQuestion: event.question };
+    case "question.resolved": {
+      const { allMessages, messages } = withMessages(applyStreamEventToAllMessages(prev.allMessages, event));
+      return {
+        ...prev,
+        pendingQuestion: prev.pendingQuestion?.id === event.record.id ? null : prev.pendingQuestion,
+        allMessages,
+        messages,
+      };
+    }
+    case "artifact.upserted": {
+      const nextArts = upsertArtifact(prev.artifacts, event.artifact);
+      const nextAll = event.messageId ? applyStreamEventToAllMessages(prev.allMessages, event) : prev.allMessages;
+      const { allMessages, messages } = withMessages(nextAll);
+      return {
+        ...prev,
+        summary: { ...prev.summary, artifactCount: nextArts.length },
+        artifacts: nextArts,
+        allMessages,
+        messages,
+      };
+    }
+    case "session.compacted":
+      return {
+        ...prev,
+        summary: { ...prev.summary, hasContextSummary: true },
+        contextSummary: event.contextSummary,
+        compactedUntilMessageId: event.compactedUntilMessageId,
+      };
+    case "goal.updated":
+      return {
+        ...prev,
+        summary: { ...prev.summary, goalState: event.goalState, workflowMode: event.workflowMode },
+      };
+    default: {
+      const ended = isRunEnd(event);
+      const leafId = event.type === "run.started" ? event.activeLeafId : prev.summary.activeLeafId;
+      const { view, allMessages, messages } = withMessages(
+        applyStreamEventToAllMessages(prev.allMessages, event),
+        leafId,
+      );
+      const isTerminalDone = event.type === "run.completed" || event.type === "run.stopped";
+      return {
+        ...prev,
+        summary: {
+          ...prev.summary,
+          isRunning: event.type === "run.started" ? true : ended ? false : prev.summary.isRunning,
+          activeLeafId: view.effectiveLeafId,
+          hasInterrupted: view.visibleMessages.some((m) => m.status === "interrupted"),
+          ...(isTerminalDone ? { lastCompletedAt: event.message.updatedAt } : {}),
+        },
+        pendingApproval: ended ? null : prev.pendingApproval,
+        pendingQuestion: ended ? null : prev.pendingQuestion,
+        allMessages,
+        messages,
+      };
+    }
+  }
 }

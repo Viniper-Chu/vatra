@@ -11,7 +11,22 @@ import type {
 } from "../../shared/protocol";
 import { parseCompactCommand } from "../../shared/path-utils";
 import { callRpc } from "../lib/desktop-api";
-import { readFileAsBase64 } from "./session-stream-reducer";
+
+function readFileAsBase64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const res = typeof reader.result === "string" ? reader.result : "";
+      if (!res) {
+        reject(new Error(`无法读取附件「${file.name}」。`));
+        return;
+      }
+      resolve(res);
+    };
+    reader.onerror = () => reject(new Error(`读取附件「${file.name}」失败。`));
+    reader.readAsDataURL(file);
+  });
+}
 
 interface UseVatraChatActionsParams {
   activeSession: SessionDetail | null;

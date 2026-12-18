@@ -23,6 +23,7 @@ import {
   SessionDetail,
   SessionSummary,
   SettingsTab,
+  WorkbenchArtifact,
   WorkbenchTab,
   WorkflowMode,
 } from "../shared/protocol";
@@ -46,11 +47,9 @@ import {
   subscribeSessionStream,
 } from "./lib/desktop-api";
 import {
-  applyStreamEventToAllMessages,
-  upsertArtifact,
+  reduceActiveSessionOnEvent,
+  reduceSessionListOnEvent,
   upsertBackgroundJob,
-  upsertCheckpoint,
-  upsertSessionSummary,
 } from "./state/session-stream-reducer";
 import { useVatraChatActions } from "./state/use-vatra-chat-actions";
 import { useVatraDomainActions } from "./state/use-vatra-domain-actions";
@@ -73,6 +72,14 @@ function toDraftSelection(s: SessionSummary): DraftModelConfig {
     executorModelId: s.executorModelId,
     executorReasoningEffort: s.executorReasoningEffort,
   };
+}
+
+/** 新产物到达时自动切到的工作台页签；null 表示不打扰。 */
+function autoOpenWorkbenchTab(artifact: WorkbenchArtifact): WorkbenchTab | null {
+  if (artifact.kind === "plan") return artifact.meta?.approvalStatus === "awaiting_approval" ? "plan" : null;
+  if (artifact.kind === "math-canvas") return "canvas";
+  if (artifact.kind === "doc-bundle" || artifact.kind === "ocr-repair" || artifact.kind === "svg") return "preview";
+  return null;
 }
 
 export const App: React.FC = () => {
@@ -211,285 +218,51 @@ export const App: React.FC = () => {
     };
   }, []);
 
-  // 全局单一流订阅
+  // 全局单一流订阅：状态归约在 session-stream-reducer，此处只做界面副作用
   useEffect(() => {
     const unsub = subscribeSessionStream("*", (event) => {
-      if (event.type === "automation.updated") {
-        setAutomations(event.automations);
-        setAutomationRuns(event.automationRuns);
-        setSessions(event.sessions);
-        return;
-      }
-
-      if (event.type === "job.updated") {
-        setBackgroundJobs((prev) => upsertBackgroundJob(prev, event.job));
-        return;
-      }
-
-      if (event.type === "session.renamed") {
-        setSessions((prev) =>
-          prev.map((s) => (s.id === event.sessionId ? { ...s, title: event.title } : s)),
-        );
-        setActiveSession((prev) =>
-          prev && prev.summary.id === event.sessionId
-            ? { ...prev, summary: { ...prev.summary, title: event.title } }
-            : prev,
-        );
-        return;
-      }
-
-      if (event.type === "session.upserted") {
-        const s = event.session;
-        setSessions((prev) => upsertSessionSummary(prev, s));
-        setActiveSession((prev) =>
-          prev && prev.summary.id === event.sessionId ? { ...prev, summary: s } : prev,
-        );
-        if (latestDraftRef.current.sessionId === event.sessionId) {
-          setDraftSelection(toDraftSelection(s));
-        }
-        return;
-      }
-
-      if (event.type === "queue.updated") {
-        setSessions((prev) =>
-          prev.map((s) =>
-            s.id === event.sessionId ? { ...s, queuedCount: event.queuedMessages.length } : s,
-          ),
-        );
-        setActiveSession((prev) =>
-          prev && prev.summary.id === event.sessionId
-            ? {
-                ...prev,
-                summary: { ...prev.summary, queuedCount: event.queuedMessages.length },
-                queuedMessages: event.queuedMessages,
-              }
-            : prev,
-        );
-        return;
-      }
-
-      if (event.type === "tool.approval.requested") {
-        setActiveSession((prev) =>
-          prev && prev.summary.id === event.sessionId
-            ? { ...prev, pendingApproval: event.approval }
-            : prev,
-        );
-        return;
-      }
-
-      if (event.type === "tool.approval.resolved") {
-        setActiveSession((prev) =>
-          prev &&
-          prev.summary.id === event.sessionId &&
-          prev.pendingApproval?.id === event.approvalId
-            ? { ...prev, pendingApproval: null }
-            : prev,
-        );
-        return;
-      }
-
-      if (event.type === "checkpoint.created" || event.type === "checkpoint.updated") {
-        setActiveSession((prev) =>
-          prev && prev.summary.id === event.sessionId
-            ? {
-                ...prev,
-                checkpoints: upsertCheckpoint(prev.checkpoints, event.checkpoint),
-              }
-            : prev,
-        );
-        return;
-      }
-
-      if (event.type === "question.requested") {
-        setActiveSession((prev) =>
-          prev && prev.summary.id === event.sessionId
-            ? { ...prev, pendingQuestion: event.question }
-            : prev,
-        );
-        return;
-      }
-
-      if (event.type === "question.resolved") {
-        setActiveSession((prev) => {
-          if (!prev || prev.summary.id !== event.sessionId) return prev;
-          const nextAll = applyStreamEventToAllMessages(prev.allMessages, event);
-          const view = resolveBranchView(nextAll, prev.summary.activeLeafId);
-          return {
-            ...prev,
-            pendingQuestion:
-              prev.pendingQuestion?.id === event.record.id ? null : prev.pendingQuestion,
-            allMessages: nextAll,
-            messages: view.visibleMessages,
-          };
-        });
-        return;
-      }
-
-      if (event.type === "artifact.upserted") {
-        setActiveSession((prev) => {
-          if (!prev || prev.summary.id !== event.sessionId) return prev;
-          const nextArts = upsertArtifact(prev.artifacts, event.artifact);
-          const nextAll = event.messageId ? applyStreamEventToAllMessages(prev.allMessages, event) : prev.allMessages;
-          const view = resolveBranchView(nextAll, prev.summary.activeLeafId);
-          return {
-            ...prev,
-            summary: { ...prev.summary, artifactCount: nextArts.length },
-            artifacts: nextArts,
-            allMessages: nextAll,
-            messages: view.visibleMessages,
-          };
-        });
-        setSelectedArtifactId(event.artifact.id);
-        if (event.artifact.kind === "plan" && event.artifact.meta?.approvalStatus === "awaiting_approval") {
-          setProgressOpen(false);
-          setWorkbenchTab("plan");
-          setWorkbenchOpen(true);
-        } else if (event.artifact.kind === "math-canvas") {
-          setProgressOpen(false);
-          setWorkbenchTab("canvas");
-          setWorkbenchOpen(true);
-        } else if (
-          event.artifact.kind === "doc-bundle" ||
-          event.artifact.kind === "ocr-repair" ||
-          event.artifact.kind === "svg"
-        ) {
-          setProgressOpen(false);
-          setWorkbenchTab("preview");
-          setWorkbenchOpen(true);
-        }
-        return;
-      }
-
-      if (event.type === "session.compacted") {
-        setSessions((prev) =>
-          prev.map((s) =>
-            s.id === event.sessionId ? { ...s, hasContextSummary: true } : s,
-          ),
-        );
-        setActiveSession((prev) =>
-          prev && prev.summary.id === event.sessionId
-            ? {
-                ...prev,
-                summary: { ...prev.summary, hasContextSummary: true },
-                contextSummary: event.contextSummary,
-                compactedUntilMessageId: event.compactedUntilMessageId,
-              }
-            : prev,
-        );
-        return;
-      }
-
-      if (event.type === "goal.updated") {
-        setSessions((prev) =>
-          prev.map((s) =>
-            s.id === event.sessionId
-              ? { ...s, goalState: event.goalState, workflowMode: event.workflowMode }
-              : s,
-          ),
-        );
-        setActiveSession((prev) =>
-          prev && prev.summary.id === event.sessionId
-            ? {
-                ...prev,
-                summary: {
-                  ...prev.summary,
-                  goalState: event.goalState,
-                  workflowMode: event.workflowMode,
-                },
-              }
-            : prev,
-        );
-        if (
-          (event.workflowMode === "plan" || event.workflowMode === "goal") &&
-          window.innerWidth >= 960 &&
-          !userClosedProgressForRunRef.current &&
-          !workbenchOpenRef.current
-        ) {
+      setSessions((prev) => reduceSessionListOnEvent(prev, event));
+      setActiveSession((prev) => reduceActiveSessionOnEvent(prev, event));
+      const maybeAutoOpenProgress = () => {
+        if (window.innerWidth >= 960 && !userClosedProgressForRunRef.current && !workbenchOpenRef.current) {
           setProgressOpen(true);
         }
-        return;
+      };
+      switch (event.type) {
+        case "automation.updated":
+          setAutomations(event.automations);
+          setAutomationRuns(event.automationRuns);
+          return;
+        case "job.updated":
+          setBackgroundJobs((prev) => upsertBackgroundJob(prev, event.job));
+          return;
+        case "session.upserted":
+          if (latestDraftRef.current.sessionId === event.sessionId) {
+            setDraftSelection(toDraftSelection(event.session));
+          }
+          return;
+        case "artifact.upserted": {
+          setSelectedArtifactId(event.artifact.id);
+          const tab = autoOpenWorkbenchTab(event.artifact);
+          if (tab) {
+            setProgressOpen(false);
+            setWorkbenchTab(tab);
+            setWorkbenchOpen(true);
+          }
+          return;
+        }
+        case "goal.updated":
+          if (event.workflowMode === "plan" || event.workflowMode === "goal") maybeAutoOpenProgress();
+          return;
+        case "steps.updated":
+          if (event.steps.length > 0) maybeAutoOpenProgress();
+          return;
+        case "run.started":
+          userClosedProgressForRunRef.current = false;
+          return;
+        default:
+          return;
       }
-
-      if (
-        event.type === "steps.updated" &&
-        event.steps.length > 0 &&
-        window.innerWidth >= 960 &&
-        !userClosedProgressForRunRef.current &&
-        !workbenchOpenRef.current
-      ) {
-        setProgressOpen(true);
-      }
-
-      if (event.type === "run.started") {
-        userClosedProgressForRunRef.current = false;
-        setSessions((prev) =>
-          prev.map((s) =>
-            s.id === event.sessionId
-              ? {
-                  ...s,
-                  isRunning: true,
-                  activeLeafId: event.activeLeafId,
-                  draftText: "",
-                }
-              : s,
-          ),
-        );
-      } else if (
-        event.type === "run.completed" ||
-        event.type === "run.stopped" ||
-        event.type === "run.error"
-      ) {
-        const isTerminalDone = event.type === "run.completed" || event.type === "run.stopped";
-        setSessions((prev) =>
-          prev.map((s) =>
-            s.id === event.sessionId
-              ? {
-                  ...s,
-                  isRunning: false,
-                  updatedAt: event.message.updatedAt,
-                  ...(isTerminalDone ? { lastCompletedAt: event.message.updatedAt } : {}),
-                  hasInterrupted: event.message.status === "interrupted",
-                }
-              : s,
-          ),
-        );
-      }
-
-      setActiveSession((prev) => {
-        if (!prev || prev.summary.id !== event.sessionId) return prev;
-        const nextAll = applyStreamEventToAllMessages(prev.allMessages, event);
-        const targetLeafId =
-          event.type === "run.started" ? event.activeLeafId : prev.summary.activeLeafId;
-        const view = resolveBranchView(nextAll, targetLeafId);
-        const nextRunning =
-          event.type === "run.started"
-            ? true
-            : event.type === "run.completed" || event.type === "run.stopped" || event.type === "run.error"
-              ? false
-              : prev.summary.isRunning;
-        const nextInterrupted = view.visibleMessages.some((m) => m.status === "interrupted");
-        const isTerminalDone = event.type === "run.completed" || event.type === "run.stopped";
-        return {
-          ...prev,
-          summary: {
-            ...prev.summary,
-            isRunning: nextRunning,
-            activeLeafId: view.effectiveLeafId,
-            hasInterrupted: nextInterrupted,
-            ...(isTerminalDone ? { lastCompletedAt: event.message.updatedAt } : {}),
-          },
-          pendingApproval:
-            event.type === "run.completed" || event.type === "run.stopped" || event.type === "run.error"
-              ? null
-              : prev.pendingApproval,
-          pendingQuestion:
-            event.type === "run.completed" || event.type === "run.stopped" || event.type === "run.error"
-              ? null
-              : prev.pendingQuestion,
-          allMessages: nextAll,
-          messages: view.visibleMessages,
-        };
-      });
     });
     return unsub;
   }, []);

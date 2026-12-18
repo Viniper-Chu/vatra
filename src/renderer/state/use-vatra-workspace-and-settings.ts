@@ -17,8 +17,15 @@ import type {
   ThemeMode,
 } from "../../shared/protocol";
 import { callRpc, pickProjectDirectory, setDesktopTheme } from "../lib/desktop-api";
-import { resolveDomTheme, upsertCheckpoint } from "./session-stream-reducer";
+import { upsertCheckpoint } from "./session-stream-reducer";
 import { errorMessage } from "../../shared/errors";
+
+function resolveDomTheme(mode: ThemeMode): "light" | "dark" {
+  if (mode === "light" || mode === "dark") return mode;
+  return window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches
+    ? "dark"
+    : "light";
+}
 
 interface UseVatraWorkspaceAndSettingsParams {
   ready: boolean;
