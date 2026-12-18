@@ -3,7 +3,6 @@ import { resolveBranchView } from "../shared/branch-tree";
 import {
   DEFAULT_APP_SETTINGS,
   type AppSettings,
-  AppUpdateCheckResult,
   AutomationItem,
   AutomationRunItem,
   BackgroundJobItem,
@@ -144,10 +143,6 @@ export const App: React.FC = () => {
   const [sandboxError, setSandboxError] = useState<string | null>(null);
 
   const [ready, setReady] = useState(false);
-  const [updateInfo, setUpdateInfo] = useState<AppUpdateCheckResult | null>(null);
-  const [updateChecking, setUpdateChecking] = useState(false);
-  const [updateModalOpen, setUpdateModalOpen] = useState(false);
-  const initialUpdateCheckedRef = useRef(false);
 
   const workspaceMenuRef = useRef<HTMLDivElement>(null);
   const draftTimerRef = useRef<number | null>(null);
@@ -509,7 +504,6 @@ export const App: React.FC = () => {
   const workbenchBadgeCount =
     (activeSession?.artifacts.length ?? 0) + (activeSession?.checkpoints.length ?? 0);
 
-
   const flushDraftImmediate = useCallback(() => {
     if (draftTimerRef.current !== null) {
       window.clearTimeout(draftTimerRef.current);
@@ -657,6 +651,10 @@ export const App: React.FC = () => {
     handleEnableSandbox,
     handleResolveSandbox,
     handleOpenWorkspaceMenu,
+    updateInfo,
+    updateChecking,
+    updateModalOpen,
+    setUpdateModalOpen,
   } = useVatraWorkspaceAndSettings({
     ready,
     settings,
@@ -682,10 +680,6 @@ export const App: React.FC = () => {
     setSandboxBusy,
     setSandboxInfo,
     setSandboxError,
-    setUpdateInfo,
-    setUpdateChecking,
-    setUpdateModalOpen,
-    initialUpdateCheckedRef,
   });
   const {
     handleRespondApproval,

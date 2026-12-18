@@ -1,4 +1,4 @@
-import { useCallback, useEffect } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type React from "react";
 import type { ReasoningEffort } from "../../shared/model-presets";
 import type {
@@ -45,10 +45,6 @@ interface UseVatraWorkspaceAndSettingsParams {
   setSandboxBusy: React.Dispatch<React.SetStateAction<boolean>>;
   setSandboxInfo: React.Dispatch<React.SetStateAction<SandboxStatusDetail | null>>;
   setSandboxError: React.Dispatch<React.SetStateAction<string | null>>;
-  setUpdateInfo: React.Dispatch<React.SetStateAction<AppUpdateCheckResult | null>>;
-  setUpdateChecking: React.Dispatch<React.SetStateAction<boolean>>;
-  setUpdateModalOpen: React.Dispatch<React.SetStateAction<boolean>>;
-  initialUpdateCheckedRef: React.MutableRefObject<boolean>;
 }
 
 export function useVatraWorkspaceAndSettings({
@@ -76,11 +72,11 @@ export function useVatraWorkspaceAndSettings({
   setSandboxBusy,
   setSandboxInfo,
   setSandboxError,
-  setUpdateInfo,
-  setUpdateChecking,
-  setUpdateModalOpen,
-  initialUpdateCheckedRef,
 }: UseVatraWorkspaceAndSettingsParams) {
+  const [updateInfo, setUpdateInfo] = useState<AppUpdateCheckResult | null>(null);
+  const [updateChecking, setUpdateChecking] = useState(false);
+  const [updateModalOpen, setUpdateModalOpen] = useState(false);
+  const initialUpdateCheckedRef = useRef(false);
   const handleToggleSidebar = async () => {
     const updated = await callRpc("settings.update", {
       sidebarCollapsed: !settings.sidebarCollapsed,
@@ -446,6 +442,10 @@ export function useVatraWorkspaceAndSettings({
 
 
   return {
+    updateInfo,
+    updateChecking,
+    updateModalOpen,
+    setUpdateModalOpen,
     handleToggleSidebar,
     handleStartSidebarResize,
     handleResetSidebarWidth,
