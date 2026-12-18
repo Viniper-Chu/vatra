@@ -305,14 +305,21 @@ export async function executeWorkflowOrSingleTurn(
     plannerLocalPolicy,
   } = ctx;
 
+  // 规划 / 拷问阶段的模型：双模型开启时用规划模型，否则沿用本轮单模型
+  const planningRole = session.dualModelEnabled
+    ? {
+        useConn: plannerConnection,
+        useKey: plannerApiKey,
+        useModel: session.plannerModelId,
+        useEffort: session.plannerReasoningEffort,
+        useLocal: plannerLocalPolicy,
+      }
+    : { useConn: connection, useKey: apiKey, useModel: modelId, useEffort: reasoningEffort, useLocal: localPolicy };
+
   let completedPlanArtifact = approvedPlanArtifact;
 
   if (workflowMode === "plan" && !approvedPlanArtifact) {
-    const useConn = session.dualModelEnabled ? plannerConnection : connection;
-    const useKey = session.dualModelEnabled ? plannerApiKey : apiKey;
-    const useModel = session.dualModelEnabled ? session.plannerModelId : modelId;
-    const useEffort = session.dualModelEnabled ? session.plannerReasoningEffort : reasoningEffort;
-    const useLocal = session.dualModelEnabled ? plannerLocalPolicy : localPolicy;
+    const { useConn, useKey, useModel, useEffort, useLocal } = planningRole;
 
     const planTools: ToolSchemaDef[] = [
       ...READ_ONLY_WORKSPACE_TOOL_DEFS,
@@ -501,11 +508,7 @@ export async function executeWorkflowOrSingleTurn(
     }
     resetSessionWorkflowToDefault();
   } else if (workflowMode === "grill" && !approvedPlanArtifact) {
-    const useConn = session.dualModelEnabled ? plannerConnection : connection;
-    const useKey = session.dualModelEnabled ? plannerApiKey : apiKey;
-    const useModel = session.dualModelEnabled ? session.plannerModelId : modelId;
-    const useEffort = session.dualModelEnabled ? session.plannerReasoningEffort : reasoningEffort;
-    const useLocal = session.dualModelEnabled ? plannerLocalPolicy : localPolicy;
+    const { useConn, useKey, useModel, useEffort, useLocal } = planningRole;
 
     const grillTools: ToolSchemaDef[] = [
       ...READ_ONLY_WORKSPACE_TOOL_DEFS,
