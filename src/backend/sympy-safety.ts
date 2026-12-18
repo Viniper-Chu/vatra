@@ -7,7 +7,7 @@
  */
 export const PY_SAFE_MATH_GUARD = String.raw`
 import unicodedata
-_UNSAFE_MATH_TEXT = re.compile(r"__|['\"\[\]\\;:` + "`" + String.raw`@#$]|[A-Za-z_)\]]\s*\.|\blambda\b")
+_UNSAFE_MATH_TEXT = re.compile(r"__|['\"\[\]\\;:` + "`" + String.raw`@#$]|[A-Za-z_)\]]\s*\.|\.\s*[A-Za-z_]|\blambda\b")
 _UNSAFE_MATH_NAMES = {
     "sympify", "S", "parse_expr", "lambdify", "srepr", "latex", "Lambda", "Function", "var", "symbols",
     "eval", "exec", "compile", "getattr", "setattr", "delattr", "globals", "locals", "vars", "dir",
