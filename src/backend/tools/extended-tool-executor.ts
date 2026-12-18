@@ -106,12 +106,11 @@ export async function executeExtendedToolCall(
       : args;
     if (sessionToolName) {
       const running = host.runningSessionIds();
-      const lookup = (id: string) => host.db.getSessionSummary(id, running);
-      // P-14：定时自动化（无人值守）不得经新建 / 驱动其它会话绕开「运行项目代码须审批」。
-      const unattendedDelegation =
-        (sessionToolName === "create_session" || sessionToolName === "send_session_message") &&
-        host.db.isAutomationSession(sessionId);
-      if (unattendedDelegation || sessionMcpEscalates(lookup, sessionId, sessionToolName, sessionToolArgs)) {
+      const lookup = (id: string) => {
+        const summary = host.db.getSessionSummary(id, running);
+        return summary && { ...summary, unattended: host.db.isAutomationSession(id) };
+      };
+      if (sessionMcpEscalates(lookup, sessionId, sessionToolName, sessionToolArgs)) {
         record.riskLevel = "sensitive";
         sessionEscalated = true;
       }

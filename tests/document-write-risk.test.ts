@@ -70,7 +70,8 @@ test("变更判定单源：扩展工具的风险级别与只读阶段拦截一�
 });
 
 test("跨会话提权判定单源：权限 / 目录参数、向更高权限会话发消息、沙盒中新建会话", () => {
-  const sessions: Record<string, { permissionMode: "ask" | "auto" | "full"; sandboxPath?: string | null }> = {
+  const sessions: Record<string, { permissionMode: "ask" | "auto" | "full"; sandboxPath?: string | null; unattended?: boolean }> = {
+    cron: { permissionMode: "auto", unattended: true },
     low: { permissionMode: "ask" },
     peer: { permissionMode: "ask" },
     high: { permissionMode: "full" },
@@ -78,6 +79,10 @@ test("跨会话提权判定单源：权限 / 目录参数、向更高权限会�
   };
   const lookup = (id: string) => sessions[id];
   assert.equal(sessionMcpEscalates(lookup, "low", "configure_session", { modelId: "m" }), false, "自调模型保持直通");
+  // P-14：定时自动化会话新建或驱动其它会话须审批；自调模型照旧直通
+  assert.equal(sessionMcpEscalates(lookup, "cron", "create_session", { title: "t" }), true);
+  assert.equal(sessionMcpEscalates(lookup, "cron", "send_session_message", { sessionId: "peer", message: "npm test" }), true);
+  assert.equal(sessionMcpEscalates(lookup, "cron", "configure_session", { modelId: "m" }), false);
   assert.equal(sessionMcpEscalates(lookup, "low", "configure_session", { permissionMode: "auto" }), true);
   assert.equal(sessionMcpEscalates(lookup, "low", "configure_session", { workspaceDir: "/x" }), true);
   assert.equal(sessionMcpEscalates(lookup, "low", "send_session_message", { sessionId: "peer", message: "hi" }), false);
