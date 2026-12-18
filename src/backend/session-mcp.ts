@@ -1,7 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { assertAllowedConnectionModels, parseEffortName, REASONING_EFFORTS, VENDOR_PRESETS, type ReasoningEffort } from "../shared/model-presets";
 import {
+  DEFAULT_SESSION_TITLE,
   isOneOf,
+  PERMISSION_MODES,
   WORKFLOW_MODES,
   VATRA_APP_VERSION,
   type ChatMessage,
@@ -26,6 +28,7 @@ import {
 import { errorMessage } from "../shared/errors";
 import { comboDualSelection } from "../shared/model-combo";
 import { clampIntArg } from "./tools/int-arg";
+import { updateSessionAccessChecked } from "./session-access";
 
 export interface SelfSessionOverride {
   connection: ConnectionConfig;
@@ -358,7 +361,7 @@ async function applySessionConfiguration(
           throw new Error("安全策略禁止通过工具调用将目标会话提权为「完全访问（full）」。");
         }
       }
-      if (cand === "ask" || cand === "sensitive" || cand === "auto" || cand === "full") {
+      if (isOneOf(PERMISSION_MODES, cand)) {
         nextPerm = cand;
       }
     }
@@ -368,20 +371,16 @@ async function applySessionConfiguration(
         : typeof args.workspaceDir === "string"
           ? args.workspaceDir.trim() || null
           : undefined;
-    const updatedAccess = host.db.updateSessionAccess(
-      targetSessionId,
+    const updatedAccess = updateSessionAccessChecked(
+      host,
+      session,
       {
         ...(nextPerm ? { permissionMode: nextPerm } : {}),
         ...(nextWs !== undefined ? { workspaceDir: nextWs } : {}),
       },
       runningIds,
     );
-    if (updatedAccess) {
-      if (session.permissionMode !== updatedAccess.permissionMode || session.effectiveWorkspaceDir !== updatedAccess.effectiveWorkspaceDir) {
-        host.resetToolApprovals(targetSessionId);
-      }
-      session = updatedAccess;
-    }
+    if (updatedAccess) session = updatedAccess;
   }
 
   host.emit({ type: "session.upserted", sessionId: session.id, session });
@@ -783,7 +782,7 @@ export async function executeSessionMcpToolCall(
 
       const newId = `sess_${randomUUID()}`;
       const title =
-        typeof args.title === "string" && args.title.trim() ? args.title.trim() : "新对话";
+        typeof args.title === "string" && args.title.trim() ? args.title.trim() : DEFAULT_SESSION_TITLE;
 
       let created = host.db.createSession({
         id: newId,
@@ -791,14 +790,18 @@ export async function executeSessionMcpToolCall(
         connectionId: resolved.connection.id,
         modelId: resolved.modelId,
         reasoningEffort: resolved.reasoningEffort,
-        dualModelEnabled: Boolean(combo) || Boolean(args.dualModelEnabled),
-        comboId: combo?.id ?? null,
-        plannerConnectionId: combo?.plannerConnectionId ?? resolved.connection.id,
-        plannerModelId: combo?.plannerModelId ?? resolved.modelId,
-        plannerReasoningEffort: combo?.plannerEffort ?? resolved.reasoningEffort,
-        executorConnectionId: combo?.executorConnectionId ?? resolved.connection.id,
-        executorModelId: combo?.executorModelId ?? resolved.modelId,
-        executorReasoningEffort: combo?.executorEffort ?? resolved.reasoningEffort,
+        ...(combo
+          ? comboDualSelection(combo)
+          : {
+              dualModelEnabled: Boolean(args.dualModelEnabled),
+              comboId: null,
+              plannerConnectionId: resolved.connection.id,
+              plannerModelId: resolved.modelId,
+              plannerReasoningEffort: resolved.reasoningEffort,
+              executorConnectionId: resolved.connection.id,
+              executorModelId: resolved.modelId,
+              executorReasoningEffort: resolved.reasoningEffort,
+            }),
         projectId,
         permissionMode: callerSummary?.permissionMode ?? settings.defaultPermissionMode,
         workspaceDir,

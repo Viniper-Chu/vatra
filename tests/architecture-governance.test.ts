@@ -416,6 +416,21 @@ test("单一权威实现门禁：工具整数参数夹取一律经 tools/int-arg
   assert.deepEqual(hits, [], `请用 IntArgSpec + clampIntArg，让 schema 描述与夹取共用一份规格:\n${hits.join("\n")}`);
 });
 
+test("单一权威实现门禁：会话访问修改经 session-access，默认标题只在协议中声明", () => {
+  const hits: string[] = [];
+  for (const f of walkFiles(SRC_ROOT, new Set([".ts", ".tsx"]))) {
+    const rel = relative(ROOT, f).replace(/\\/gu, "/");
+    const text = readFileSync(f, "utf8");
+    if (rel !== "src/backend/session-access.ts" && rel !== "src/backend/db.ts" && /\.updateSessionAccess\(/u.test(text)) {
+      hits.push(`${rel}：请改用 updateSessionAccessChecked（含沙盒与目录校验、批准重置）`);
+    }
+    if (rel !== "src/shared/protocol/domain-types.ts" && text.includes('"新对话"')) {
+      hits.push(`${rel}：请改用 DEFAULT_SESSION_TITLE`);
+    }
+  }
+  assert.deepEqual(hits, []);
+});
+
 test("最小公开接口门禁：导出符号必须被其它模块或测试引用（协议契约除外）", () => {
   const srcFiles = walkFiles(SRC_ROOT, new Set([".ts", ".tsx"]));
   const testFiles = walkFiles(resolve(ROOT, "tests"), new Set([".ts"]));

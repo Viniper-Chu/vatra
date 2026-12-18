@@ -1,19 +1,3 @@
-import type {
-  AgentPhase,
-  AgentStepRecord,
-  AgentToolName,
-  ApprovalDecision,
-  ChatMessage,
-  ChatStreamEvent,
-  CompletedQuestionRecord,
-  ConnectionConfig,
-  PendingToolApproval,
-  PendingUserQuestion,
-  SessionSummary,
-  TurnUsage,
-  WorkbenchArtifact,
-  WorkflowMode,
-} from "../../shared/protocol";
 import type { TurnCheckpointCollector } from "../checkpoint-store";
 import type { VatraDatabase } from "../db";
 import type { ResolvedLocalPolicy } from "../local-qwen-probe";
@@ -23,6 +7,23 @@ import type { SelfSessionOverride } from "../session-mcp";
 import type { ToolRuntimeHost } from "../tools/tool-runtime-host";
 import type { LinearContinuationSegment } from "./step-checklist";
 import { errorMessage } from "../../shared/errors";
+import {
+  DEFAULT_SESSION_TITLE,
+  type AgentPhase,
+  type AgentStepRecord,
+  type AgentToolName,
+  type ApprovalDecision,
+  type ChatMessage,
+  type ChatStreamEvent,
+  type CompletedQuestionRecord,
+  type ConnectionConfig,
+  type PendingToolApproval,
+  type PendingUserQuestion,
+  type SessionSummary,
+  type TurnUsage,
+  type WorkbenchArtifact,
+  type WorkflowMode,
+} from "../../shared/protocol";
 
 export interface ApprovalDecisionPayload {
   decision: ApprovalDecision | "timeout";
@@ -78,7 +79,7 @@ export function resolveModelLabel(connection: ConnectionConfig, modelId: string)
 export function deriveAutoTitle(text: string): string {
   const cleaned = text.replace(/^\/(plan|goal|grill-me|grill)\b\s*/iu, "").replace(/\s+/gu, " ").trim();
   const firstLine = cleaned || text.replace(/\s+/gu, " ").trim();
-  if (!firstLine) return "新对话";
+  if (!firstLine) return DEFAULT_SESSION_TITLE;
   return firstLine.length > 24 ? `${firstLine.slice(0, 24)}…` : firstLine;
 }
 

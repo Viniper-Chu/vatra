@@ -5,6 +5,9 @@ import type {
   VendorPresetId,
 } from "../model-presets";
 
+/** 新建会话的默认标题；首轮对话后仍为此标题的会话会被自动命名。 */
+export const DEFAULT_SESSION_TITLE = "新对话";
+
 export const VATRA_APP_VERSION = "0.0.11";
 
 export type ThemeMode = "light" | "dark" | "system";

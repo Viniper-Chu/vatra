@@ -1,6 +1,4 @@
 import { randomUUID } from "node:crypto";
-import { existsSync } from "node:fs";
-import type { ProjectIconKind } from "../../shared/protocol";
 import { previewCheckpoint, restoreCheckpoint } from "../checkpoint-store";
 import { exportSessionMarkdown, exportSessionPdf } from "../session-exporter";
 import { cleanupSandboxWorktree, enableSandbox, inspectSandbox, resolveSandbox } from "../worktree-sandbox";
@@ -11,6 +9,8 @@ import {
   resolveValidatedModelSelection,
 } from "./model-selection";
 import { comboDualSelection } from "../../shared/model-combo";
+import { updateSessionAccessChecked } from "../session-access";
+import { DEFAULT_SESSION_TITLE, type ProjectIconKind } from "../../shared/protocol";
 
 export const sessionHandlers = {
   "projects.create": (ctx, p) => {
@@ -99,18 +99,22 @@ export const sessionHandlers = {
     const activeCombo = targetComboId ? ctx.db.getModelCombo(targetComboId) : undefined;
     const summary = ctx.db.createSession({
       id: `sess_${randomUUID()}`,
-      title: "新对话",
+      title: DEFAULT_SESSION_TITLE,
       connectionId: single.connectionId,
       modelId: single.modelId,
       reasoningEffort: single.reasoningEffort,
-      dualModelEnabled: activeCombo ? true : (p.dualModelEnabled ?? settings.defaultDualModelEnabled),
-      comboId: activeCombo ? activeCombo.id : null,
-      plannerConnectionId: activeCombo ? activeCombo.plannerConnectionId : planner.connectionId,
-      plannerModelId: activeCombo ? activeCombo.plannerModelId : planner.modelId,
-      plannerReasoningEffort: activeCombo ? activeCombo.plannerEffort : planner.reasoningEffort,
-      executorConnectionId: activeCombo ? activeCombo.executorConnectionId : executor.connectionId,
-      executorModelId: activeCombo ? activeCombo.executorModelId : executor.modelId,
-      executorReasoningEffort: activeCombo ? activeCombo.executorEffort : executor.reasoningEffort,
+      ...(activeCombo
+        ? comboDualSelection(activeCombo)
+        : {
+            dualModelEnabled: p.dualModelEnabled ?? settings.defaultDualModelEnabled,
+            comboId: null,
+            plannerConnectionId: planner.connectionId,
+            plannerModelId: planner.modelId,
+            plannerReasoningEffort: planner.reasoningEffort,
+            executorConnectionId: executor.connectionId,
+            executorModelId: executor.modelId,
+            executorReasoningEffort: executor.reasoningEffort,
+          }),
       projectId: validProjectId,
       permissionMode: p.permissionMode,
       workspaceDir: p.workspaceDir ?? null,
@@ -250,21 +254,13 @@ export const sessionHandlers = {
   "sessions.updateAccess": (ctx, p) => {
     const runningIds = ctx.runs.runningSessionIds();
     const current = requireSessionSummary(ctx, p.sessionId, runningIds);
-    if (p.workspaceDir !== undefined && current.sandboxPath) {
-      throw new Error("当前会话正处于安全副本沙盒中，请先同步或丢弃副本后再更换目录。");
-    }
-    if (p.workspaceDir && !existsSync(p.workspaceDir)) {
-      throw new Error("指定的本地目录不存在，请重新选择。");
-    }
-    const updated = ctx.db.updateSessionAccess(
-      p.sessionId,
+    const updated = updateSessionAccessChecked(
+      { db: ctx.db, resetToolApprovals: (id) => ctx.runs.resetToolApprovals(id) },
+      current,
       { permissionMode: p.permissionMode, workspaceDir: p.workspaceDir },
       runningIds,
     );
     if (!updated) throw new Error("会话不存在。");
-    if (current.permissionMode !== updated.permissionMode || current.effectiveWorkspaceDir !== updated.effectiveWorkspaceDir) {
-      ctx.runs.resetToolApprovals(p.sessionId);
-    }
     return updated;
   },
 

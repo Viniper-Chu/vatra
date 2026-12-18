@@ -5,23 +5,6 @@ import { closeAllBrowserSessions } from "./browser-automation";
 import { normalizeIncomingQuestions, parseSlashPrefix } from "./runtime/step-checklist";
 import { type ToolRuntimeHost } from "./tools/tool-runtime-host";
 import { safeJsonParseObj } from "../shared/path-utils";
-import type {
-  AgentStepRecord,
-  ApprovalDecision,
-  BlindVerificationRecord,
-  ChatAttachment,
-  ChatMessage,
-  ChatStreamEvent,
-  CompletedQuestionRecord,
-  ConnectionConfig,
-  PendingToolApproval,
-  PendingUserQuestion,
-  QueuedMessage,
-  ToolCallRecord,
-  UserQuestionAnswer,
-  WorkbenchArtifact,
-  WorkflowMode,
-} from "../shared/protocol";
 import { type VatraDatabase } from "./db";
 import { BackgroundJobManager } from "./job-manager";
 import type { SecretStore } from "./keychain";
@@ -59,6 +42,24 @@ import {
   type SessionBranchHost,
 } from "./runtime/session-branch-ops";
 import { createChatMessage } from "../shared/chat-message";
+import {
+  DEFAULT_SESSION_TITLE,
+  type AgentStepRecord,
+  type ApprovalDecision,
+  type BlindVerificationRecord,
+  type ChatAttachment,
+  type ChatMessage,
+  type ChatStreamEvent,
+  type CompletedQuestionRecord,
+  type ConnectionConfig,
+  type PendingToolApproval,
+  type PendingUserQuestion,
+  type QueuedMessage,
+  type ToolCallRecord,
+  type UserQuestionAnswer,
+  type WorkbenchArtifact,
+  type WorkflowMode,
+} from "../shared/protocol";
 export class RunManager {
   readonly jobs: BackgroundJobManager;
   private readonly activeRuns = new Map<string, ActiveRun>();
@@ -369,7 +370,7 @@ export class RunManager {
 
     this.db.setActiveLeaf(sessionId, assistantMessage.id);
 
-    if (shouldAutoRenameFrom && session.title === "新对话") {
+    if (shouldAutoRenameFrom && session.title === DEFAULT_SESSION_TITLE) {
       const nextTitle = deriveAutoTitle(shouldAutoRenameFrom);
       this.db.renameSession(sessionId, nextTitle, this.runningSessionIds());
       this.emit({ type: "session.renamed", sessionId, title: nextTitle });
