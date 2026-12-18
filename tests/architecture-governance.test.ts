@@ -495,6 +495,16 @@ test("工具活动分类唯一来源：改写 / 联网判定只在 shared/tool-t
   assert.deepEqual(hits, [], `请改用 isFileEditCall / isExplorationCall / WEB_TOOLS / WEB_ACTIVITY_TOOLS:\n${hits.join("\n")}`);
 });
 
+test("PDF 页面预览唯一渲染规则：get_pixmap → data URL 只在 pdf-preview-py", () => {
+  const hits: string[] = [];
+  for (const f of walkFiles(join(SRC_ROOT, "backend"), new Set([".ts"]))) {
+    if (/b64encode\(pix\.tobytes/u.test(readFileSync(f, "utf8")) && !f.endsWith("pdf-preview-py.ts")) {
+      hits.push(relative(ROOT, f).replace(/\\/gu, "/"));
+    }
+  }
+  assert.deepEqual(hits, [], `请嵌入 PY_PDF_PAGE_PREVIEW 并调用 page_preview_data_url / pixmap_data_url:\n${hits.join("\n")}`);
+});
+
 test("最小公开接口门禁：导出符号必须被其它模块或测试引用（协议契约除外）", () => {
   const srcFiles = walkFiles(SRC_ROOT, new Set([".ts", ".tsx"]));
   const testFiles = walkFiles(resolve(ROOT, "tests"), new Set([".ts"]));

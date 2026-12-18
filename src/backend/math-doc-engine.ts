@@ -14,6 +14,7 @@ import { auditStudentEditionLeak, normalizeMathTypography, type TypographyMode }
 import { buildHandoutTexBody, buildTexPreamble, markdownMathToLatex, prepareFigureForTex } from "./math-handout-tex";
 import type { ToolSchemaDef } from "./providers/types";
 import { runPythonJson, runXelatex } from "./python-runner";
+import { PY_PDF_PAGE_PREVIEW } from "./pdf-preview-py";
 
 export { markdownMathToLatex };
 
@@ -207,6 +208,7 @@ async function inspectAndRenderPdf(
     `
 import sys, json, base64
 import pymupdf
+${PY_PDF_PAGE_PREVIEW}
 
 payload = json.load(sys.stdin)
 doc = pymupdf.open(payload["pdf"])
@@ -216,9 +218,7 @@ max_preview = min(len(doc), 8) if payload["preview"] else 0
 for idx, page in enumerate(doc):
     texts.append(page.get_text("text"))
     if idx < max_preview:
-        pix = page.get_pixmap(dpi=150, alpha=False)
-        b64 = base64.b64encode(pix.tobytes("png")).decode("ascii")
-        previews.append({"page": idx + 1, "dataUrl": f"data:image/png;base64,{b64}"})
+        previews.append({"page": idx + 1, "dataUrl": page_preview_data_url(page)})
 count = len(doc)
 doc.close()
 print(json.dumps({

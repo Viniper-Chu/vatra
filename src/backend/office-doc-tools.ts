@@ -6,6 +6,7 @@ import type { ToolSchemaDef } from "./providers/types";
 import { resolveXelatexBinary, runPythonJson, runXelatex } from "./python-runner";
 import { resolveWorkspaceTarget } from "./workspace-tools";
 import { escapeTexSpecialChars } from "./tex-escape";
+import { PY_PDF_PAGE_PREVIEW } from "./pdf-preview-py";
 
 export const OFFICE_DOCUMENT_TOOL_DEF: ToolSchemaDef = {
   name: "office_document_tool",
@@ -479,6 +480,7 @@ export async function executeOfficeDocumentTool(params: {
       `
 import sys, json, zipfile, base64
 import xml.etree.ElementTree as ET
+${PY_PDF_PAGE_PREVIEW}
 
 payload = json.load(sys.stdin)
 path = payload["path"]
@@ -492,9 +494,7 @@ if ext == ".pdf":
     for i, page in enumerate(doc):
         if i < 6:
             texts.append(f"### 第 {i+1} 页\\n" + page.get_text("text")[:1600])
-            pix = page.get_pixmap(dpi=130, alpha=False)
-            b64 = base64.b64encode(pix.tobytes("png")).decode("ascii")
-            previews.append({"page": i + 1, "dataUrl": f"data:image/png;base64,{b64}"})
+            previews.append({"page": i + 1, "dataUrl": page_preview_data_url(page, 130)})
     cnt = len(doc)
     doc.close()
     print(json.dumps({"ok": True, "pageCount": cnt, "summary": f"PDF 共 {cnt} 页：\\n\\n" + "\\n\\n".join(texts), "previews": previews}))
@@ -701,13 +701,13 @@ print(json.dumps({"ok": True}))
     }>(
       `
 import sys, json, base64, pymupdf
+${PY_PDF_PAGE_PREVIEW}
 payload = json.load(sys.stdin)
 doc = pymupdf.open(payload["pdf"])
 total = len(doc)
 previews = []
 for i in range(min(total, 6)):
-    pix = doc[i].get_pixmap(dpi=150, alpha=False)
-    previews.append({"page": i + 1, "dataUrl": "data:image/png;base64," + base64.b64encode(pix.tobytes("png")).decode("ascii")})
+    previews.append({"page": i + 1, "dataUrl": page_preview_data_url(doc[i])})
 doc.close()
 print(json.dumps({"ok": True, "pageCount": total, "previews": previews}))
       `,
@@ -1024,6 +1024,7 @@ print(json.dumps({"ok": True, "tableMarkdown": "\\n\\n".join(md_blocks)}))
 import sys, json, base64
 from pathlib import Path
 import pymupdf
+${PY_PDF_PAGE_PREVIEW}
 
 payload = json.load(sys.stdin)
 doc = pymupdf.open(payload["pdf"])
@@ -1047,11 +1048,11 @@ stem = Path(payload["pdf"]).stem
 rendered = []
 previews = []
 for pno in sel:
-    pix = doc[pno - 1].get_pixmap(dpi=150, alpha=False)
+    pix = render_page_pixmap(doc[pno - 1])
     png_path = str(out_dir / f"{stem}-page-{pno}.png")
     pix.save(png_path)
     rendered.append(png_path)
-    previews.append({"page": pno, "dataUrl": "data:image/png;base64," + base64.b64encode(pix.tobytes("png")).decode("ascii")})
+    previews.append({"page": pno, "dataUrl": pixmap_data_url(pix)})
 doc.close()
 print(json.dumps({"ok": True, "pageCount": total, "renderedPaths": rendered, "previews": previews}))
       `,

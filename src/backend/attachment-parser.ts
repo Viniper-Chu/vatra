@@ -3,6 +3,7 @@ import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { basename, extname, join } from "node:path";
 import type { AttachmentKind, ChatAttachment } from "../shared/protocol";
 import { runPythonJson } from "./python-runner";
+import { PY_PDF_PAGE_PREVIEW } from "./pdf-preview-py";
 
 const MAX_ATTACHMENT_BYTES = 15 * 1024 * 1024;
 
@@ -70,6 +71,7 @@ except Exception as exc:
 
 const PDF_PARSE_SCRIPT = String.raw`
 import base64, json, sys
+${PY_PDF_PAGE_PREVIEW}
 
 raw = json.load(sys.stdin)
 path = raw["filePath"]
@@ -91,9 +93,7 @@ try:
     if page_count > 0 and (always_preview or len(joined.replace("\n", "").strip()) < 80):
         max_render = min(page_count, max(1, render_limit))
         for p_idx in range(max_render):
-            pix = doc[p_idx].get_pixmap(dpi=150)
-            b64 = base64.b64encode(pix.tobytes("png")).decode("ascii")
-            url = f"data:image/png;base64,{b64}"
+            url = page_preview_data_url(doc[p_idx])
             if p_idx == 0:
                 preview_url = url
             preview_pages.append({"page": p_idx + 1, "dataUrl": url})
