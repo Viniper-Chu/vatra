@@ -1,6 +1,6 @@
 import { VENDOR_PRESETS, type ReasoningEffort } from "../../shared/model-presets";
 import type { ConnectionConfig, LocalModelStatus } from "../../shared/protocol";
-import { probeConnectionStatus, resolveLocalPolicy } from "../local-qwen-probe";
+import { mergeLocalPolicyIntoConnection, probeConnectionStatus } from "../local-qwen-probe";
 import type { RpcContext } from "./context";
 
 export async function resolveAllLocalStatuses(connections: ConnectionConfig[]): Promise<Record<string, LocalModelStatus>> {
@@ -8,25 +8,6 @@ export async function resolveAllLocalStatuses(connections: ConnectionConfig[]): 
     connections.map(async (conn) => [conn.id, await probeConnectionStatus(conn)] as const),
   );
   return Object.fromEntries(entries);
-}
-
-export function mergeLocalPolicyIntoConnection(conn: ConnectionConfig, status?: LocalModelStatus): ConnectionConfig {
-  if (!conn.isLocal) return conn;
-  const policy = resolveLocalPolicy(conn);
-  if (!policy) return conn;
-  return {
-    ...conn,
-    models: conn.models.map((m) =>
-      m.id === policy.apiModel || conn.models.length === 1
-        ? {
-            ...m,
-            supportedEfforts: status?.supportedEfforts ?? policy.supportedEfforts,
-            contextTokens: status?.contextTokens ?? policy.contextTokens,
-            maxOutputTokens: status?.outputLimit ?? policy.outputLimit,
-          }
-        : m,
-    ),
-  };
 }
 
 export function pickDefaultSelection(

@@ -198,6 +198,26 @@ export function resolveLocalPolicy(connection: ConnectionConfig): ResolvedLocalP
   }
 }
 
+/** 本地模型连接：把运行时探测状态（缺省时用本地策略）写回对应模型的思考档位与上下文/输出上限。云端连接原样返回。 */
+export function mergeLocalPolicyIntoConnection(conn: ConnectionConfig, status?: LocalModelStatus): ConnectionConfig {
+  if (!conn.isLocal) return conn;
+  const policy = resolveLocalPolicy(conn);
+  if (!policy) return conn;
+  return {
+    ...conn,
+    models: conn.models.map((m) =>
+      m.id === policy.apiModel || conn.models.length === 1
+        ? {
+            ...m,
+            supportedEfforts: status?.supportedEfforts ?? policy.supportedEfforts,
+            contextTokens: status?.contextTokens ?? policy.contextTokens,
+            maxOutputTokens: status?.outputLimit ?? policy.outputLimit,
+          }
+        : m,
+    ),
+  };
+}
+
 export async function probeConnectionStatus(connection: ConnectionConfig): Promise<LocalModelStatus> {
   const checkedAt = Date.now();
   const local = !connection.requiresApiKey && isLoopbackUrl(connection.baseUrl);

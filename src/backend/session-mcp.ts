@@ -12,7 +12,7 @@ import {
 } from "../shared/protocol";
 import type { VatraDatabase } from "./db";
 import type { SecretStore } from "./keychain";
-import { resolveLocalPolicy, type ResolvedLocalPolicy } from "./local-qwen-probe";
+import { mergeLocalPolicyIntoConnection, resolveLocalPolicy, type ResolvedLocalPolicy } from "./local-qwen-probe";
 import {
   MAX_CROSS_SESSION_DEPTH,
   SESSION_MCP_ALL_TOOL_DEFS,
@@ -139,11 +139,7 @@ function resolveModelSelectionForSession(
     throw new Error("未找到可用的模型连接。");
   }
   const localPolicy = resolveLocalPolicy(conn);
-  const models = conn.models.map((m) =>
-    conn.isLocal && localPolicy && (m.id === localPolicy.apiModel || conn.models.length === 1)
-      ? { ...m, supportedEfforts: localPolicy.supportedEfforts }
-      : m,
-  );
+  const models = mergeLocalPolicyIntoConnection(conn).models;
 
   let chosenModel = models.find((m) => m.id === conn.defaultModelId) ?? models[0];
   if (opts.modelId?.trim()) {
@@ -670,22 +666,16 @@ export async function executeSessionMcpToolCall(
         ? host.db
             .listConnections()
             .filter((c) => c.enabled)
-            .map((c) => {
-              const policy = resolveLocalPolicy(c);
-              return {
-                id: c.id,
-                name: c.name,
-                isLocal: c.isLocal,
-                models: c.models.map((m) => ({
-                  id: m.id,
-                  label: m.label,
-                  supportedEfforts:
-                    c.isLocal && policy && (m.id === policy.apiModel || c.models.length === 1)
-                      ? policy.supportedEfforts
-                      : m.supportedEfforts,
-                })),
-              };
-            })
+            .map((c) => ({
+              id: c.id,
+              name: c.name,
+              isLocal: c.isLocal,
+              models: mergeLocalPolicyIntoConnection(c).models.map((m) => ({
+                id: m.id,
+                label: m.label,
+                supportedEfforts: m.supportedEfforts,
+              })),
+            }))
         : undefined;
       const modelCombos = includeModels ? host.db.listModelCombos() : undefined;
 

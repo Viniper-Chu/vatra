@@ -2,13 +2,16 @@ import { randomUUID } from "node:crypto";
 import { assertAllowedConnectionModels, connectionKeyIssue } from "../../shared/model-presets";
 import type { ConnectionConfig } from "../../shared/protocol";
 import { sameKeyTarget, saveConnectionWithKey } from "../connection-credentials";
-import { probeConnectionStatus, resolveLocalPolicy } from "../local-qwen-probe";
+import {
+  mergeLocalPolicyIntoConnection,
+  probeConnectionStatus,
+  resolveLocalPolicy,
+} from "../local-qwen-probe";
 import { isLoopbackUrl } from "../net-policy";
 import { getProtocolAdapter } from "../providers";
 import { checkAppUpdate, installAppUpdate } from "../updater";
 import type { RpcHandlerTable } from "./context";
 import {
-  mergeLocalPolicyIntoConnection,
   pickDefaultSelection,
   resolveAllLocalStatuses,
   resolveValidatedModelSelection,
