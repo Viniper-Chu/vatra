@@ -1,14 +1,14 @@
 import assert from "node:assert/strict";
 import { rmSync } from "node:fs";
 import http from "node:http";
-import { join } from "node:path";
 import { after, before, test } from "node:test";
 import type { ChatStreamEvent } from "../src/shared/protocol";
 import { createMemorySecretStore } from "../src/backend/keychain";
 import { dispatchRpc } from "../src/backend/rpc-router";
 import { startVatraBackend, type StartedBackendServer } from "../src/backend/server";
+import { scratchPath } from "./helpers/scratch-dir";
 
-const tmpDir = join(process.cwd(), "开发维护", "运行残留", `test-unit-${Date.now()}`);
+const tmpDir = scratchPath("test-unit");
 const secrets = createMemorySecretStore();
 let mockServer: http.Server;
 let mockPort = 0;

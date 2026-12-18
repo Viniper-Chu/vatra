@@ -15,7 +15,8 @@ import type { ChatMessage, ChatStreamEvent, ConnectionSaveInput } from "../src/s
 import { splitMessageForInterleaving } from "../src/shared/turn-stream-split";
 
 import { requireHost } from "./helpers/host-capabilities";
-const work = join(process.cwd(), "开发维护", "运行残留");
+import { SCRATCH_ROOT } from "./helpers/scratch-dir";
+const work = SCRATCH_ROOT;
 mkdirSync(work, { recursive: true });
 const setup = () => {
   const root = mkdtempSync(join(work, "exam-test-"));

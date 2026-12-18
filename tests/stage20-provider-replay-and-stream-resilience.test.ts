@@ -12,6 +12,7 @@ import {
   type ProviderDeltaEvent,
   type ProviderStreamOptions,
 } from "../src/backend/providers/types";
+import { scratchPath } from "./helpers/scratch-dir";
 
 /**
  * 阶段 20：厂商推理签名回放（Anthropic thinking / Gemini thoughtSignature）、
@@ -281,11 +282,10 @@ test("6. 瞬时错误分类：过载/限流/断流可重试，鉴权与参数错
 
 test("7. 端到端：Claude 过载零产出自动重试 + 工具循环中 thinking 签名回放 + tool.preparing 即时播报", async () => {
   const { rmSync } = await import("node:fs");
-  const { join } = await import("node:path");
   const { createMemorySecretStore } = await import("../src/backend/keychain");
   const { dispatchRpc } = await import("../src/backend/rpc-router");
   const { startVatraBackend } = await import("../src/backend/server");
-  const dataDir = join(process.cwd(), "开发维护", "运行残留", `test-stage20-${Date.now()}`);
+  const dataDir = scratchPath("test-stage20");
   const secrets = createMemorySecretStore();
   const backend = await startVatraBackend({ dataDir, secrets });
   const ctx = { db: backend.db, secrets, runs: backend.runs };

@@ -13,8 +13,9 @@ import { executeSessionMcpToolCall } from "../src/backend/session-mcp";
 import { MAX_CROSS_SESSION_DEPTH } from "../src/backend/session-mcp-defs";
 import { startVatraBackend, type StartedBackendServer } from "../src/backend/server";
 import { formatVoiceElapsed, resolvePrimaryActionMode } from "../src/renderer/lib/voice-action";
+import { scratchPath } from "./helpers/scratch-dir";
 
-const tmpRoot = join(process.cwd(), "开发维护", "运行残留", `test-session-mcp-voice-${Date.now()}`);
+const tmpRoot = scratchPath("test-session-mcp-voice");
 mkdirSync(tmpRoot, { recursive: true });
 
 interface RecordedChatReq {

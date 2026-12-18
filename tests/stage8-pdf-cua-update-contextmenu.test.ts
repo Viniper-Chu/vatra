@@ -22,7 +22,8 @@ import { RunManager } from "../src/backend/run-manager";
 import { compareSemver } from "../src/backend/updater";
 
 import { requireHost } from "./helpers/host-capabilities";
-const tmpRoot = join(process.cwd(), "开发维护", "运行残留", `test-stage8-${Date.now()}`);
+import { scratchPath } from "./helpers/scratch-dir";
+const tmpRoot = scratchPath("test-stage8");
 const wsDir = join(tmpRoot, "workspace");
 const dbPath = join(tmpRoot, "vatra-stage8.db");
 

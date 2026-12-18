@@ -16,8 +16,9 @@ import { compactInFlightSteps } from "../src/backend/runtime/context-compactor";
 import { estimateMessageContextTokens } from "../src/backend/runtime/token-estimator";
 import { buildExtendedToolMetadata } from "../src/backend/tools/tool-metadata";
 import { executeShellCommandInWorkspace } from "../src/backend/workspace-edit-exec";
+import { scratchPath } from "./helpers/scratch-dir";
 
-const tmpRoot = join(process.cwd(), "开发维护", "运行残留", `test-stage13-${Date.now()}`);
+const tmpRoot = scratchPath("test-stage13");
 const wsDir = join(tmpRoot, "workspace");
 const dbPath = join(tmpRoot, "vatra-stage13.db");
 const secrets = createMemorySecretStore();

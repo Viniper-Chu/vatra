@@ -16,8 +16,9 @@ import { microcompactStaleToolOutputs } from "../src/backend/runtime/context-com
 import { extractInitialStepsFromPlanText } from "../src/backend/runtime/step-checklist";
 import { estimateMessageContextTokens } from "../src/backend/runtime/token-estimator";
 import { describeToolCall, executeWorkspaceTool } from "../src/backend/workspace-tools";
+import { scratchPath } from "./helpers/scratch-dir";
 
-const tmpRoot = join(process.cwd(), "开发维护", "运行残留", `test-stage7-${Date.now()}`);
+const tmpRoot = scratchPath("test-stage7");
 const wsDir = join(tmpRoot, "workspace");
 const dbPath = join(tmpRoot, "vatra-stage7.db");
 

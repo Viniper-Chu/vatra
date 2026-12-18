@@ -20,7 +20,8 @@ import { applySmartTextEdit, executeShellCommandInWorkspace } from "../src/backe
 import { withWorkspaceWriteLock } from "../src/backend/workspace-lock";
 
 import { requireHost } from "./helpers/host-capabilities";
-const tmpRoot = join(process.cwd(), "开发维护", "运行残留", `test-stage12-${Date.now()}`);
+import { scratchPath } from "./helpers/scratch-dir";
+const tmpRoot = scratchPath("test-stage12");
 const wsDir = join(tmpRoot, "workspace");
 const outsideDir = join(tmpRoot, "outside-sandbox");
 const dbPath = join(tmpRoot, "vatra-stage12.db");

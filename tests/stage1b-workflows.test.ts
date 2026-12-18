@@ -10,8 +10,9 @@ import { VatraDatabase } from "../src/backend/db";
 import { createMemorySecretStore } from "../src/backend/keychain";
 import { dispatchRpc } from "../src/backend/rpc-router";
 import { startVatraBackend, type StartedBackendServer } from "../src/backend/server";
+import { scratchPath } from "./helpers/scratch-dir";
 
-const tmpRoot = join(process.cwd(), "开发维护", "运行残留", `test-stage1b-${Date.now()}`);
+const tmpRoot = scratchPath("test-stage1b");
 const secrets = createMemorySecretStore();
 let mockServer: http.Server;
 let mockPort = 0;

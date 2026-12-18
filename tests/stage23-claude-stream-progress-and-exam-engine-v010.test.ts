@@ -2,7 +2,11 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
-import { collectExamWarnings, validateExamSections, type MathHandoutSectionInput } from "../src/backend/exam-validation";
+import {
+  collectExamWarnings,
+  validateExamSections,
+  type MathHandoutSectionInput,
+} from "../src/backend/exam-validation";
 import { compileDualHandout } from "../src/backend/math-doc-engine";
 import { executeMathGeneratePlot } from "../src/backend/math-plot-engine";
 import { normalizeMathTypography } from "../src/backend/math-typography";
@@ -10,7 +14,8 @@ import { runPythonJson } from "../src/backend/python-runner";
 import { VATRA_APP_VERSION } from "../src/shared/protocol";
 
 import { requireHost } from "./helpers/host-capabilities";
-const tmpRoot = join(process.cwd(), "开发维护", "运行残留", `test-stage23-${Date.now()}`);
+import { scratchPath } from "./helpers/scratch-dir";
+const tmpRoot = scratchPath("test-stage23");
 
 before(() => {
   mkdirSync(tmpRoot, { recursive: true });

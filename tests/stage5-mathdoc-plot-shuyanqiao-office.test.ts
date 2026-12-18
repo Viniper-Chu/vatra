@@ -19,7 +19,8 @@ import { probeShuyanqiaoHealth } from "../src/backend/shuyanqiao-bridge";
 import { executeWebFetch } from "../src/backend/web-tools";
 
 import { requireHost } from "./helpers/host-capabilities";
-const tmpRoot = join(process.cwd(), "开发维护", "运行残留", `test-stage5-${Date.now()}`);
+import { scratchPath } from "./helpers/scratch-dir";
+const tmpRoot = scratchPath("test-stage5");
 const wsDir = join(tmpRoot, "workspace");
 const dbPath = join(tmpRoot, "vatra-stage5.db");
 

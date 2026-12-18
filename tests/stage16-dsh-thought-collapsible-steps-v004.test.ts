@@ -15,8 +15,9 @@ import {
   shouldNudgeIncompleteSteps,
   type LinearContinuationSegment,
 } from "../src/backend/runtime/step-checklist";
+import { scratchPath } from "./helpers/scratch-dir";
 
-const tmpRoot = join(process.cwd(), "开发维护", "运行残留", `test-stage16-${Date.now()}`);
+const tmpRoot = scratchPath("test-stage16");
 const dbPath = join(tmpRoot, "stage16.sqlite");
 const wsDir = join(tmpRoot, "workspace");
 const secrets = createMemorySecretStore();

@@ -14,8 +14,9 @@ import {
   findLevelCrossings,
   numericDerivative,
 } from "../src/renderer/lib/math-expr";
+import { scratchPath } from "./helpers/scratch-dir";
 
-const tmpRoot = join(process.cwd(), "开发维护", "运行残留", `test-stage3-${Date.now()}`);
+const tmpRoot = scratchPath("test-stage3");
 const secrets = createMemorySecretStore();
 let mockServer: http.Server;
 let mockPort = 0;

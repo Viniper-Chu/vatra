@@ -9,7 +9,8 @@ import { startVatraBackend, type StartedBackendServer } from "../src/backend/ser
 import { expandCustomSlashCommand } from "../src/backend/slash-commands-store";
 
 import { requireHost } from "./helpers/host-capabilities";
-const tmpRoot = join(process.cwd(), "开发维护", "运行残留", `test-stage9-${Date.now()}`);
+import { scratchPath } from "./helpers/scratch-dir";
+const tmpRoot = scratchPath("test-stage9");
 const dataDir = join(tmpRoot, "data");
 const workspaceDir = join(tmpRoot, "workspace");
 const gitRepoDir = join(tmpRoot, "git-repo");

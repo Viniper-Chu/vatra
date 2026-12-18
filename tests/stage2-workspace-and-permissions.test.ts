@@ -11,8 +11,9 @@ import { createMemorySecretStore } from "../src/backend/keychain";
 import { dispatchRpc } from "../src/backend/rpc-router";
 import { startVatraBackend, type StartedBackendServer } from "../src/backend/server";
 import { isSafeAutoCommand, needsUserApproval } from "../src/backend/workspace-tools";
+import { scratchPath } from "./helpers/scratch-dir";
 
-const tmpRoot = join(process.cwd(), "开发维护", "运行残留", `test-stage2-${Date.now()}`);
+const tmpRoot = scratchPath("test-stage2");
 const secrets = createMemorySecretStore();
 let mockServer: http.Server;
 let mockPort = 0;

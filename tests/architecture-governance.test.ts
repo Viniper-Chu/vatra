@@ -353,6 +353,16 @@ test("单一权威来源门禁：更新仓库默认值只在 DEFAULT_APP_SETTING
   assert.deepEqual(hits, [], `请改用 DEFAULT_APP_SETTINGS.updateRepo:\n${hits.join("\n")}`);
 });
 
+test("单一权威来源门禁：测试临时目录一律经 tests/helpers/scratch-dir", () => {
+  const hits: string[] = [];
+  for (const f of walkFiles(join(ROOT, "tests"), new Set([".ts"]))) {
+    const rel = relative(ROOT, f).replace(/\\/gu, "/");
+    if (rel === "tests/helpers/scratch-dir.ts" || rel === "tests/architecture-governance.test.ts") continue;
+    if (/"开发维护"\s*,\s*"运行残留"/u.test(readFileSync(f, "utf8"))) hits.push(rel);
+  }
+  assert.deepEqual(hits, [], `请改用 SCRATCH_ROOT / scratchPath:\n${hits.join("\n")}`);
+});
+
 test("最小公开接口门禁：导出符号必须被其它模块或测试引用（协议契约除外）", () => {
   const srcFiles = walkFiles(SRC_ROOT, new Set([".ts", ".tsx"]));
   const testFiles = walkFiles(resolve(ROOT, "tests"), new Set([".ts"]));

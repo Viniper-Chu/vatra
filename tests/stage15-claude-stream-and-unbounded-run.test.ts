@@ -23,8 +23,9 @@ import {
   MAX_MID_TURN_COMPACTIONS,
   MAX_PLAN_STEPS,
 } from "../src/backend/runtime/runtime-helpers";
+import { scratchPath } from "./helpers/scratch-dir";
 
-const tmpRoot = join(process.cwd(), "开发维护", "运行残留", `test-stage15-${Date.now()}`);
+const tmpRoot = scratchPath("test-stage15");
 const dbPath = join(tmpRoot, "stage15.sqlite");
 const wsDir = join(tmpRoot, "workspace");
 const secrets = createMemorySecretStore();

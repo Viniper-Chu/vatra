@@ -12,8 +12,9 @@ import { VatraDatabase } from "../src/backend/db";
 import { createMemorySecretStore } from "../src/backend/keychain";
 import { dispatchRpc } from "../src/backend/rpc-router";
 import { RunManager } from "../src/backend/run-manager";
+import { scratchPath } from "./helpers/scratch-dir";
 
-const tmpRoot = join(process.cwd(), "开发维护", "运行残留", `test-stage22-${Date.now()}`);
+const tmpRoot = scratchPath("test-stage22");
 const dbPath = join(tmpRoot, "stage22.sqlite");
 const secrets = createMemorySecretStore();
 

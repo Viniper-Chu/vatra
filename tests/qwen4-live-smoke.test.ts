@@ -11,6 +11,7 @@ import { resolveLocalPolicy } from "../src/backend/local-qwen-probe";
 import { resolveModelSupportsVision } from "../src/backend/providers/types";
 import { dispatchRpc } from "../src/backend/rpc-router";
 import { startVatraBackend } from "../src/backend/server";
+import { scratchPath } from "./helpers/scratch-dir";
 
 const liveEnabled = process.env.VATRA_LIVE_QWEN_TEST === "1";
 
@@ -64,7 +65,7 @@ function createSolidPngDataUrl(width: number, height: number, rgb: [number, numb
 }
 
 test("本地 Qwen4 离线适配：原生视觉识别、@文件前缀不可变性与未启动提示", async () => {
-  const tmpDir = join(process.cwd(), "开发维护", "运行残留", `test-qwen4-offline-${Date.now()}`);
+  const tmpDir = scratchPath("test-qwen4-offline");
   const workDir = join(tmpDir, "work");
   mkdirSync(workDir, { recursive: true });
   const refFile = join(workDir, "spec.txt");
@@ -260,7 +261,7 @@ test(
   "真机本地 Qwen4-35B-A3B 流式思考、数学公式与两轮前缀缓存命中",
   { skip: !liveEnabled ? "仅在显式开启 VATRA_LIVE_QWEN_TEST=1 时执行真机模型冒烟" : false },
   async () => {
-    const tmpDir = join(process.cwd(), "开发维护", "运行残留", `test-qwen4-live-${Date.now()}`);
+    const tmpDir = scratchPath("test-qwen4-live");
     const secrets = createMemorySecretStore();
     const backend = await startVatraBackend({ dataDir: tmpDir, secrets });
 
@@ -347,7 +348,7 @@ test(
   "真机本地 Qwen4 工作区 read_file 原生工具调用与多轮 reply-end 缓存命中实测",
   { skip: !liveEnabled ? "仅在显式开启 VATRA_LIVE_QWEN_TEST=1 时执行真机模型冒烟" : false },
   async () => {
-    const tmpDir = join(process.cwd(), "开发维护", "运行残留", `test-qwen4-tool-${Date.now()}`);
+    const tmpDir = scratchPath("test-qwen4-tool");
     const workDir = join(tmpDir, "work");
     mkdirSync(workDir, { recursive: true });
     writeFileSync(
@@ -444,7 +445,7 @@ test(
   "真机本地 Qwen4 思考档位 off 覆盖与原生视觉识图实测",
   { skip: !liveEnabled ? "仅在显式开启 VATRA_LIVE_QWEN_TEST=1 时执行真机模型冒烟" : false },
   async () => {
-    const tmpDir = join(process.cwd(), "开发维护", "运行残留", `test-qwen4-vision-${Date.now()}`);
+    const tmpDir = scratchPath("test-qwen4-vision");
     const secrets = createMemorySecretStore();
     const backend = await startVatraBackend({ dataDir: tmpDir, secrets });
 

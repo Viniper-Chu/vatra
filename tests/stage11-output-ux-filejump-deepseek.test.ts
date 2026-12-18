@@ -19,6 +19,7 @@ import {
 } from "../src/renderer/lib/markdown";
 
 import { requireHost } from "./helpers/host-capabilities";
+import { scratchPath } from "./helpers/scratch-dir";
 test("1. 含空格本机路径、#L/:line 锚点解析与多页 PDF 预览渲染", { skip: requireHost("pymupdf") }, async () => {
   const spacePath = "/tmp/Vatra Space Dir/Application Support/test note.md#L12-L20";
   const normalized = normalizeMarkdownLocalLinks(`请查看 [测试文件](${spacePath}) 与 [源码](src/App.tsx:42)`);
@@ -45,7 +46,7 @@ test("1. 含空格本机路径、#L/:line 锚点解析与多页 PDF 预览渲染
   assert.equal(stripped2.focusLineRange, "L88");
 
   // 多页最小合法 PDF（2 页）验证 previewPages 与含空格路径预览
-  const tmpRoot = join(process.cwd(), "开发维护", "运行残留", `test-stage11-pdf-${Date.now()}`);
+  const tmpRoot = scratchPath("test-stage11-pdf");
   const spacedDir = join(tmpRoot, "Application Support", "vatra test");
   mkdirSync(spacedDir, { recursive: true });
   const pdfPath = join(spacedDir, "multi page.pdf");
@@ -91,7 +92,7 @@ test("2. buildUnifiedDiff 与 write_file/edit_file 行级 diffPatch 产出", asy
   assert.ok(parsed.some((l) => l.type === "del" && l.oldLine === 2 && l.text === "const b = 2;"));
   assert.ok(parsed.some((l) => l.type === "add" && l.newLine === 2 && l.text === "const b = 20;"));
 
-  const wsRoot = join(process.cwd(), "开发维护", "运行残留", `test-stage11-diff-${Date.now()}`);
+  const wsRoot = scratchPath("test-stage11-diff");
   mkdirSync(wsRoot, { recursive: true });
   try {
     const ac = new AbortController();
@@ -122,7 +123,7 @@ test("2. buildUnifiedDiff 与 write_file/edit_file 行级 diffPatch 产出", asy
 });
 
 test("3. 干净启动 DeepSeek 2026 默认连接、视觉判定、UUID 401 诊断与本地禁用预设", () => {
-  const tmpRoot = join(process.cwd(), "开发维护", "运行残留", `test-stage11-db-${Date.now()}`);
+  const tmpRoot = scratchPath("test-stage11-db");
   mkdirSync(tmpRoot, { recursive: true });
   const db = new VatraDatabase({ dbPath: join(tmpRoot, "vatra.sqlite") });
   try {
@@ -157,7 +158,7 @@ test("3. 干净启动 DeepSeek 2026 默认连接、视觉判定、UUID 401 诊�
 });
 
 test("4. telemetry.record（含评价持久化）与 telemetry.summary 聚合", async () => {
-  const tmpRoot = join(process.cwd(), "开发维护", "运行残留", `test-stage11-tel-${Date.now()}`);
+  const tmpRoot = scratchPath("test-stage11-tel");
   mkdirSync(tmpRoot, { recursive: true });
   const db = new VatraDatabase({ dbPath: join(tmpRoot, "vatra.sqlite") });
   const secrets = createMemorySecretStore();

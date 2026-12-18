@@ -13,7 +13,8 @@ import type { RpcContext } from "../src/backend/rpc/context";
 import { RunManager } from "../src/backend/run-manager";
 
 import { requireHost } from "./helpers/host-capabilities";
-const tmpRoot = join(process.cwd(), "开发维护", "运行残留", `test-stage6-${Date.now()}`);
+import { scratchPath } from "./helpers/scratch-dir";
+const tmpRoot = scratchPath("test-stage6");
 const wsDir = join(tmpRoot, "workspace");
 const projDir = join(tmpRoot, "auto-project");
 const dbPath = join(tmpRoot, "vatra-stage6.db");

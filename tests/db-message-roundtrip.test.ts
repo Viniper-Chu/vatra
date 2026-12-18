@@ -5,8 +5,9 @@ import test from "node:test";
 import { VatraDatabase } from "../src/backend/db";
 import { createChatMessage } from "../src/shared/chat-message";
 import type { ChatMessage } from "../src/shared/protocol";
+import { scratchPath } from "./helpers/scratch-dir";
 
-const tmpRoot = join(process.cwd(), "开发维护", "运行残留", `test-db-roundtrip-${Date.now()}`);
+const tmpRoot = scratchPath("test-db-roundtrip");
 
 // 消息列由 db.ts 的单一行构造器生成；此测试保证 INSERT / UPDATE 后所有持久化字段原样读回。
 test("消息 insert → update 往返：持久化字段完整读回，更新只改可变列", () => {

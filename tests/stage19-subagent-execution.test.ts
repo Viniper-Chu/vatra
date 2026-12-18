@@ -10,8 +10,15 @@ import { RunManager } from "../src/backend/run-manager";
 import { desktopOperationIssue, isMutatingToolCall } from "../src/backend/tools/tool-policy";
 import { executeWorkspaceTool } from "../src/backend/workspace-tools";
 import { fallbackPlan, planWasFulfilled } from "../src/backend/runtime/plan-execution";
-import type { ChatMessage, ChatStreamEvent, PendingToolApproval, PermissionMode, WorkbenchArtifact } from "../src/shared/protocol";
+import type {
+  ChatMessage,
+  ChatStreamEvent,
+  PendingToolApproval,
+  PermissionMode,
+  WorkbenchArtifact,
+} from "../src/shared/protocol";
 import { splitMessageForInterleaving } from "../src/shared/turn-stream-split";
+import { SCRATCH_ROOT } from "./helpers/scratch-dir";
 
 type Request = { system: string; tools: string[]; last: {role: string; content: string}; model: string };
 type Reply = string | { name: string; args: object };
@@ -22,7 +29,7 @@ const delegate = (titles = ["任务甲"]) => ({
 const write = (path: string) => ({ name:"write_file", args:{path, content:"test result"} });
 
 async function fixture(t: TestContext, respond: (r: Request) => Reply, mode: PermissionMode = "ask") {
-  const temp = join(process.cwd(),"开发维护","运行残留");
+  const temp = SCRATCH_ROOT;
   mkdirSync(temp,{recursive:true});
   const root = mkdtempSync(join(temp,"delegate-"));
   const ws = join(root,"workspace");

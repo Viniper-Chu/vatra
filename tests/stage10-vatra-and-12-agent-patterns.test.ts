@@ -16,8 +16,9 @@ import { classifyTurnIntent } from "../src/backend/runtime/intent-router";
 import { executePromptChainTool, executeEvaluateAndOptimizeTool } from "../src/backend/runtime/quality-loops";
 import { startVatraBackend } from "../src/backend/server";
 import { analyzeChecklistTransition, normalizeIncomingSteps } from "../src/backend/runtime/step-checklist";
+import { scratchPath } from "./helpers/scratch-dir";
 
-const tmpRoot = join(process.cwd(), "开发维护", "运行残留", `test-stage10-${Date.now()}`);
+const tmpRoot = scratchPath("test-stage10");
 const wsDir = join(tmpRoot, "workspace");
 const dbPath = join(tmpRoot, "vatra-stage10.db");
 const secrets = createMemorySecretStore();
