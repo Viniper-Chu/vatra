@@ -27,6 +27,11 @@ test("扩展工具文件目标：文档、代码智能、浏览器截图的读�
   );
   assert.deepEqual(toolFileTargets("browser_automate", { action: "screenshot", outputPath: "/tmp/s.png" }, "write").writes, ["/tmp/s.png"]);
   assert.deepEqual(toolFileTargets("web_search", { query: "x" }, "read"), { reads: [], writes: [] });
+  assert.deepEqual(
+    toolFileTargets("office_document_tool", { action: "create_pdf", outputPath: "out/a.pdf", keepTex: true }, "write").writes,
+    ["out/a.pdf", "out/a.tex"],
+    "keepTex 旁写的 .tex 同样列为写入目标",
+  );
 });
 
 test("写入目标敏感判定与 write_file 同一规则：工作区外 / 凭据路径为敏感", (t) => {

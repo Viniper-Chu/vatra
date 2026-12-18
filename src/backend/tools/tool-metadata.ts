@@ -18,6 +18,13 @@ const pathsOf = (items: unknown, key: string): string[] =>
     ? items.flatMap((it) => (it && typeof it === "object" ? strArg((it as Record<string, unknown>)[key]) : strArg(it)))
     : [];
 
+/** create_pdf 的 keepTex 在 PDF 旁另写同名 .tex。 */
+function keptTexPath(args: Record<string, unknown>): string | undefined {
+  return args.keepTex && typeof args.outputPath === "string" && /\.pdf$/iu.test(args.outputPath)
+    ? args.outputPath.replace(/\.pdf$/iu, ".tex")
+    : undefined;
+}
+
 /**
  * 扩展工具本次调用会读取 / 写入的本地路径（相对路径按工作区解析），
  * 供执行器以 read_file / write_file 同一规则判定敏感目标。按已判定的风险级别区分读写。
@@ -34,7 +41,7 @@ export function toolFileTargets(
       const writebackPath = wb && typeof wb === "object" ? (wb as Record<string, unknown>).path : undefined;
       return {
         reads: strArg(args.cropImagePath),
-        writes: [args.filePath, args.outputPath, args.outputDir, writebackPath].flatMap(strArg),
+        writes: [args.filePath, args.outputPath, args.outputDir, writebackPath, keptTexPath(args)].flatMap(strArg),
       };
     }
     return { reads: [args.filePath, args.cropImagePath].flatMap(strArg), writes: [] };

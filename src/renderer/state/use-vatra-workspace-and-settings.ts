@@ -321,12 +321,20 @@ export function useVatraWorkspaceAndSettings({
   };
 
   const handleUpdateModelConfig = async (patch: Partial<DraftModelConfig>) => {
+    const before = draftSelection;
     setDraftSelection((prev) => ({ ...prev, ...patch }));
     if (activeSession) {
-      const updated = await callRpc("sessions.updateModel", {
-        sessionId: activeSession.summary.id,
-        ...patch,
-      });
+      let updated;
+      try {
+        updated = await callRpc("sessions.updateModel", {
+          sessionId: activeSession.summary.id,
+          ...patch,
+        });
+      } catch (error) {
+        // 乐观更新失败（如组合已被删除）时回滚，避免选择器显示与会话实际模型不一致
+        setDraftSelection(before);
+        throw error;
+      }
       setSessions((prev) => replaceSessionSummary(prev, updated));
       setActiveSession((prev) => withSessionSummary(prev, updated));
     }

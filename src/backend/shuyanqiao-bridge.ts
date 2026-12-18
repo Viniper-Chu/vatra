@@ -1,6 +1,6 @@
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import http from "node:http";
-import { basename, join, resolve } from "node:path";
+import { basename, join, relative, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { OcrRepairMeta, OcrRepairTargetWriteback, WorkspaceCheckpoint } from "../shared/protocol";
 import { TurnCheckpointCollector } from "./checkpoint-store";
@@ -9,6 +9,7 @@ import { normalizeMathTypography, type TypographyMode } from "./math-typography"
 import { isLoopbackUrl } from "./net-policy";
 import type { ToolSchemaDef } from "./providers/types";
 import { resolveWorkspaceTarget } from "./workspace-tools";
+import { isInsideRealRoot } from "./real-path";
 
 export const DEFAULT_SHUYANQIAO_ENDPOINT = "http://127.0.0.1:18765";
 
@@ -352,6 +353,8 @@ export async function executeShuyanqiaoOcrRepair(params: {
     for (const [imgKey, imgObj] of Object.entries(parsed.images ?? {})) {
       if (!imgObj?.data_base64) continue;
       const outImg = resolve(assetDir, basename(imgKey));
+      // 按真实路径判定：工作区内的符号链接不得把识别图片写到工作区外
+      if (!isInsideRealRoot(params.workspaceRoot, relative(params.workspaceRoot, outImg))) continue;
       writeFileSync(outImg, Buffer.from(imgObj.data_base64, "base64"));
       if (!primaryCropPath) {
         primaryCropPath = outImg;
