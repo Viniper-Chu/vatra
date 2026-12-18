@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from "react";
-import { baseFileName, folderBaseName } from "../../../shared/path-utils";
+import { baseFileName } from "../../../shared/path-utils";
 import type {
   ChatMessage,
   PlanHandoffRecord,
@@ -256,7 +256,7 @@ export const WorkbenchProgressPane: React.FC<WorkbenchProgressPaneProps> = ({
                     </span>
                     <HoverScrollLabel
                       className="v-wb-used-right"
-                      text={`.../${folderBaseName(workspaceDir)}`}
+                      text={`.../${baseFileName(workspaceDir)}`}
                       title={workspaceDir}
                     />
                   </button>

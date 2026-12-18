@@ -296,3 +296,12 @@ export function countUnifiedDiffStats(patchText: string): { added: number; remov
   }
   return { added, removed };
 }
+
+const TOOL_DIFF_MAX_CHARS = 12000;
+
+/** 工具结果中回显的 diff 上限：超出部分截断并提示去工作台查看完整内容。 */
+export function truncateDiffForToolOutput(patch: string): string {
+  return patch.length > TOOL_DIFF_MAX_CHARS
+    ? `${patch.slice(0, TOOL_DIFF_MAX_CHARS)}\n...（Diff 已截断，完整内容请在右侧工作台查看）`
+    : patch;
+}

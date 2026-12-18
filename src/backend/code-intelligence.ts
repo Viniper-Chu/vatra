@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import type { WorkspaceCheckpoint } from "../shared/protocol";
-import { buildUnifiedDiff } from "../shared/unified-diff";
+import { buildUnifiedDiff, truncateDiffForToolOutput } from "../shared/unified-diff";
 import { computeLineDelta, type TurnCheckpointCollector } from "./checkpoint-store";
 import type { ToolSchemaDef } from "./providers/types";
 import { applySmartTextEdit } from "./workspace-edit-exec";
@@ -419,9 +419,7 @@ export async function executeCodeIntelligenceTool(opts: {
 
       const combinedPatch = patchSections.join("\n\n");
       const trimmedPatch =
-        combinedPatch.length > 12000
-          ? `${combinedPatch.slice(0, 12000)}\n...（Diff 已截断，完整内容请在右侧工作台查看）`
-          : combinedPatch;
+        truncateDiffForToolOutput(combinedPatch);
       const firstFile = [...stagedByAbs.values()][0]?.displayPath ?? "";
 
       return {

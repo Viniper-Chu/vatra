@@ -6,7 +6,7 @@ import type {
   ConnectionTestResult,
   TurnUsage,
 } from "../../shared/protocol";
-import { resolveLocalPolicy, type ResolvedLocalPolicy } from "../local-qwen-probe";
+import { DEFAULT_NON_THINKING_SAMPLING, resolveLocalPolicy, type ResolvedLocalPolicy } from "../local-qwen-probe";
 import { isLoopbackUrl } from "../net-policy";
 import { fetchWithTransientRetry } from "./fetch-retry";
 import { readSseFrames } from "./sse-reader";
@@ -160,7 +160,7 @@ function applyReasoningParams(
       };
     }
     if (validEffort === "off") {
-      Object.assign(body, localPolicy.nonThinkingSampling ?? { temperature: 0.6, top_p: 0.8, top_k: 20 });
+      Object.assign(body, localPolicy.nonThinkingSampling ?? DEFAULT_NON_THINKING_SAMPLING);
     } else if (localPolicy.thinkingSampling) {
       Object.assign(body, localPolicy.thinkingSampling);
     }

@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { folderBaseName } from "../../shared/path-utils";
+import { baseFileName } from "../../shared/path-utils";
 import type { MainSurface, ProjectIconKind, ProjectSummary, SessionSummary, SidebarSortMode } from "../../shared/protocol";
 import {
   AutomationClockIcon,
@@ -890,8 +890,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
                   {!isEditingProj && proj.collapsed && groupSessions.length > 0 ? (
                     <span className="v-section-count v-tabular">{groupSessions.length}</span>
-                  ) : !isEditingProj && proj.folderPath && folderBaseName(proj.folderPath) !== proj.name ? (
-                    <span className="v-project-dir-hint">{folderBaseName(proj.folderPath)}</span>
+                  ) : !isEditingProj && proj.folderPath && baseFileName(proj.folderPath) !== proj.name ? (
+                    <span className="v-project-dir-hint">{baseFileName(proj.folderPath)}</span>
                   ) : null}
 
                   <ChevronIcon size={11} rotated={!proj.collapsed} />

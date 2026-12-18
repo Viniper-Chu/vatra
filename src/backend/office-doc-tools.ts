@@ -5,6 +5,7 @@ import type { DocBundleMeta } from "../shared/protocol";
 import type { ToolSchemaDef } from "./providers/types";
 import { resolveXelatexBinary, runPythonJson, runXelatex } from "./python-runner";
 import { resolveWorkspaceTarget } from "./workspace-tools";
+import { escapeTexSpecialChars } from "./tex-escape";
 
 export const OFFICE_DOCUMENT_TOOL_DEF: ToolSchemaDef = {
   name: "office_document_tool",
@@ -293,11 +294,7 @@ function escapeTexText(raw: string): string {
       if ((part.startsWith("$$") && part.endsWith("$$")) || (part.startsWith("$") && part.endsWith("$"))) {
         return part;
       }
-      return part
-        .replace(/\\/gu, "\\textbackslash{}")
-        .replace(/([&%$#_{}])/gu, "\\$1")
-        .replace(/~/gu, "\\textasciitilde{}")
-        .replace(/\^/gu, "\\textasciicircum{}");
+      return escapeTexSpecialChars(part);
     })
     .join("");
 }

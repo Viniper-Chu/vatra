@@ -2,14 +2,10 @@ import { copyFileSync, existsSync, readFileSync } from "node:fs";
 import { extname, join, resolve } from "node:path";
 import type { MathHandoutSectionInput } from "./exam-validation";
 import { runPythonJson } from "./python-runner";
+import { escapeTexSpecialChars } from "./tex-escape";
 
 function escapeLatexProse(plain: string): string {
-  return plain
-    .replace(/\\/gu, "\\textbackslash{}")
-    .replace(/([%$&#_{}])/gu, "\\$1")
-    .replace(/~/gu, "\\textasciitilde{}")
-    .replace(/\^/gu, "\\textasciicircum{}")
-    .replace(/）\./gu, "）\\kern-0.32em.");
+  return escapeTexSpecialChars(plain).replace(/）\./gu, "）\\kern-0.32em.");
 }
 
 function measureFillBlankMm(answer: string): number {

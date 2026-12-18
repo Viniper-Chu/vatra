@@ -4,6 +4,7 @@ import { dirname, isAbsolute, relative, resolve } from "node:path";
 import type { CheckpointDetail, WorkspaceCheckpoint } from "../shared/protocol";
 import type { VatraDatabase } from "./db";
 import type { StoredFileSnapshot } from "./db/row-mappers";
+import { baseFileName } from "../shared/path-utils";
 
 function splitLines(text: string): string[] {
   if (!text) return [];
@@ -95,7 +96,7 @@ function buildPlainCheckpointLabel(
   const count = snapshots.length;
   if (count === 0) return syncPrefix ? `${syncPrefix} 0 个文件` : "未产生文件改动";
   const first = snapshots[0];
-  const baseName = first.relativePath.split(/[/\\]/u).pop() || first.relativePath;
+  const baseName = baseFileName(first.relativePath);
 
   if (syncPrefix) {
     return count === 1

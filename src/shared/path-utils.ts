@@ -8,10 +8,6 @@ export function baseFileName(filePath: string | null | undefined): string {
   return parts[parts.length - 1] || clean;
 }
 
-export function folderBaseName(folderPath: string | null | undefined): string {
-  return baseFileName(folderPath);
-}
-
 export function fileExtBadge(filePath: string): string {
   const name = baseFileName(filePath);
   const dot = name.lastIndexOf(".");

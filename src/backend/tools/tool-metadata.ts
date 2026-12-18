@@ -1,6 +1,7 @@
 import type { ExecutableToolName, ToolCallRecord } from "../../shared/protocol";
 import { isReadOnlyExternalMcpTool } from "../mcp-client";
 import { describeSessionMcpToolCall, isSessionMcpToolName } from "../session-mcp-defs";
+import { baseFileName } from "../../shared/path-utils";
 
 export function buildExtendedToolMetadata(
   name: ExecutableToolName,
@@ -95,19 +96,19 @@ export function buildExtendedToolMetadata(
         .join("、");
     }
     if (actionTag === "outline" && Array.isArray(args.paths)) {
-      return args.paths.slice(0, 2).map((p) => String(p).split(/[/\\]/u).pop() || String(p)).filter(Boolean).join("、");
+      return args.paths.slice(0, 2).map((p) => baseFileName(String(p))).filter(Boolean).join("、");
     }
     if (actionTag === "batch_read" && Array.isArray(args.slices)) {
       return args.slices
         .slice(0, 2)
-        .map((s) => (s && typeof s === "object" ? String((s as Record<string, unknown>).path ?? "").split(/[/\\]/u).pop() || "" : ""))
+        .map((s) => (s && typeof s === "object" ? baseFileName(String((s as Record<string, unknown>).path ?? "")) : ""))
         .filter(Boolean)
         .join("、");
     }
     if (actionTag === "multi_edit" && Array.isArray(args.edits)) {
       return args.edits
         .slice(0, 2)
-        .map((e) => (e && typeof e === "object" ? String((e as Record<string, unknown>).path ?? "").split(/[/\\]/u).pop() || "" : ""))
+        .map((e) => (e && typeof e === "object" ? baseFileName(String((e as Record<string, unknown>).path ?? "")) : ""))
         .filter(Boolean)
         .join("、");
     }

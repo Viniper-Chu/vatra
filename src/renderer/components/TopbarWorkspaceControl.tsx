@@ -1,5 +1,5 @@
 import React from "react";
-import { folderBaseName } from "../../shared/path-utils";
+import { baseFileName } from "../../shared/path-utils";
 import type {
   AppUpdateCheckResult,
   MainSurface,
@@ -142,7 +142,7 @@ export const TopbarWorkspaceControl: React.FC<TopbarWorkspaceControlProps> = ({
           inSandbox
             ? "安全副本沙盒中"
             : effectiveWorkspaceDir
-              ? folderBaseName(effectiveWorkspaceDir)
+              ? baseFileName(effectiveWorkspaceDir)
               : "绑定目录"
         }
       />

@@ -6,6 +6,9 @@ import { parseEffortName, REASONING_EFFORTS, type ReasoningEffort } from "../sha
 import type { ConnectionConfig, LocalModelStatus } from "../shared/protocol";
 import { isLoopbackUrl } from "./net-policy";
 
+/** 本地模型关闭思考时的默认采样参数（本地策略未声明时使用）。 */
+export const DEFAULT_NON_THINKING_SAMPLING = { temperature: 0.6, top_p: 0.8, top_k: 20 };
+
 export interface ResolvedLocalPolicy {
   endpointOrigin: string;
   apiModel: string;
@@ -99,7 +102,7 @@ export function resolveLocalPolicy(connection: ConnectionConfig): ResolvedLocalP
     preserveReasoningHistory: true,
     authPlaceholder: "local-qwen-only",
     parallelToolCalls: false,
-    nonThinkingSampling: { temperature: 0.6, top_p: 0.8, top_k: 20 },
+    nonThinkingSampling: DEFAULT_NON_THINKING_SAMPLING,
   };
 
   const raw = readProfileFileIfPresent();
@@ -145,7 +148,7 @@ export function resolveLocalPolicy(connection: ConnectionConfig): ResolvedLocalP
             ...(typeof rawNonThinking.top_p === "number" ? { top_p: rawNonThinking.top_p } : {}),
             ...(typeof rawNonThinking.top_k === "number" ? { top_k: rawNonThinking.top_k } : {}),
           }
-        : { temperature: 0.6, top_p: 0.8, top_k: 20 };
+        : DEFAULT_NON_THINKING_SAMPLING;
 
     const authPlaceholder =
       cfg.authentication?.kind === "local-placeholder" &&

@@ -1,5 +1,5 @@
 import React from "react";
-import { folderBaseName } from "../../../shared/path-utils";
+import { baseFileName } from "../../../shared/path-utils";
 import type { MainSurface, SidebarSortMode, ProjectIconKind, ProjectSummary, SessionSummary } from "../../../shared/protocol";
 import { formatRelativeCompletedAgo } from "../../../shared/turn-stream-split";
 import {
@@ -396,7 +396,7 @@ export const ProjectCreateForm: React.FC<ProjectCreateFormProps> = ({
       }}
     >
       <FolderIcon size={12} />
-      <span>{newProjectFolder ? folderBaseName(newProjectFolder) : "绑定目录"}</span>
+      <span>{newProjectFolder ? baseFileName(newProjectFolder) : "绑定目录"}</span>
     </button>
     <div style={{ display: "flex", gap: 4 }}>
       <button
