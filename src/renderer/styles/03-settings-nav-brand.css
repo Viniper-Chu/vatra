@@ -953,7 +953,7 @@ html[data-resolved-theme="dark"] {
   }
   50% {
     border-color: var(--border-stream-glass);
-    box-shadow: 0 2px 14px rgba(37, 75, 133, 0.08);
+    box-shadow: 0 2px 14px rgba(var(--accent-rgb), 0.08);
   }
 }
 @keyframes v-cursor-blink {

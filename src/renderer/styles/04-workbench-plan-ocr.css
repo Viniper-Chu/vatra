@@ -89,10 +89,10 @@
 }
 .v-question-option[data-selected="true"] {
   background: var(--accent-soft);
-  border-color: rgba(37, 75, 133, 0.22);
+  border-color: rgba(var(--accent-rgb), 0.22);
 }
 html[data-resolved-theme="dark"] .v-question-option[data-selected="true"] {
-  border-color: rgba(99, 149, 245, 0.30);
+  border-color: rgba(var(--accent-rgb), 0.30);
 }
 .v-question-indicator {
   width: 16px;

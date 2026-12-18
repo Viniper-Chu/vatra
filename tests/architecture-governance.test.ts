@@ -439,6 +439,16 @@ test("单一权威实现门禁：渲染层写回会话摘要一律校验会话 i
   assert.deepEqual(hits, [], `请改用 withSessionSummary / replaceSessionSummary:\n${hits.join("\n")}`);
 });
 
+test("单一权威来源门禁：主题强调色在令牌层之外一律经 --accent-rgb", () => {
+  const hits: string[] = [];
+  for (const f of walkFiles(join(SRC_ROOT, "renderer"), new Set([".css"]))) {
+    const rel = relative(ROOT, f).replace(/\\/gu, "/");
+    if (rel.endsWith("01-tokens-layout-chat.css")) continue;
+    if (/rgba\((37, ?75, ?133|99, ?149, ?245)\b/u.test(readFileSync(f, "utf8"))) hits.push(rel);
+  }
+  assert.deepEqual(hits, [], `请改用 rgba(var(--accent-rgb), α):\n${hits.join("\n")}`);
+});
+
 test("最小公开接口门禁：导出符号必须被其它模块或测试引用（协议契约除外）", () => {
   const srcFiles = walkFiles(SRC_ROOT, new Set([".ts", ".tsx"]));
   const testFiles = walkFiles(resolve(ROOT, "tests"), new Set([".ts"]));
