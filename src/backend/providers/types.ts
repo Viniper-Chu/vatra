@@ -165,10 +165,6 @@ export function resolveModelSupportsVision(
   return modelSupportsVision(modelId, meta);
 }
 
-export function formatUserMessageTextForProvider(msg: ChatMessage): string {
-  return extractMultimodalPayload(msg, false).text;
-}
-
 export function extractMultimodalPayload(
   msg: ChatMessage,
   supportsVision: boolean,

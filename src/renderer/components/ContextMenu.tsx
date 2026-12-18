@@ -44,10 +44,6 @@ export function openContextMenu(clientX: number, clientY: number, items: Context
   for (const fn of listeners) fn(nextState);
 }
 
-export function closeContextMenu(): void {
-  for (const fn of listeners) fn(null);
-}
-
 interface MenuSurfaceProps {
   items: ContextMenuItem[];
   anchorX: number;

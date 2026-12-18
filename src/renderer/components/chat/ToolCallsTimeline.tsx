@@ -1,20 +1,29 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import type { BranchSiblingInfo } from "../../../shared/branch-tree";
-import { baseFileName, fileExtBadge, isImagePath, safeJsonParseObj } from "../../../shared/path-utils";
+import { fileExtBadge, isImagePath } from "../../../shared/path-utils";
 import type {
   ApprovalDecision,
   PendingToolApproval,
   PlanHandoffRecord,
   TaskStepItem,
-  ThinkingSegment,
-  ToolCallRecord,
   WorkspaceCheckpoint,
 } from "../../../shared/protocol";
 import { renderMarkdownHtml } from "../../lib/markdown";
-import { openContextMenu, type ContextMenuItem } from "../ContextMenu";
-import { ArrowRightMiniIcon, AsymmetricInfinityMark, BookOpenIcon, ChevronIcon, ChevronLeftIcon, ChevronRightIcon, CodeOpenIcon, CopyIcon, ExternalOpenIcon, FileTextIcon, FolderIcon, FolderOpenIcon, HistoryUndoIcon, ImageFileIcon, MathDifferentialIcon, OpenInPanelIcon, SearchGlassIcon, ShieldIcon, SplitModelIcon, StepCheckIcon, StepDashedCircleIcon, StepFailedCircleIcon, TerminalIcon } from "../Icons";
-
-import { FILE_MUTATE_TOOLS, SEARCH_TOOLS, SHELL_TOOLS } from "../../../shared/tool-taxonomy";
+import {
+  ArrowRightMiniIcon,
+  AsymmetricInfinityMark,
+  ChevronIcon,
+  ChevronLeftIcon,
+  ChevronRightIcon,
+  FileTextIcon,
+  HistoryUndoIcon,
+  ImageFileIcon,
+  ShieldIcon,
+  SplitModelIcon,
+  StepCheckIcon,
+  StepDashedCircleIcon,
+  StepFailedCircleIcon,
+} from "../Icons";
 // 从用户划选的 Range 中精准提取含 KaTeX 原始 LaTeX 的文本，避免双层 MathML 重复
 export function extractSelectionWithLatex(containerRoot: HTMLElement): { text: string; rect: DOMRect } | null {
   const sel = window.getSelection();
@@ -55,13 +64,6 @@ export function formatDuration(ms: number): string {
   return `${sec.toFixed(1)}s`;
 }
 
-export function formatStepElapsed(ms: number): string {
-  const totalSec = Math.max(1, Math.round(ms / 1000));
-  if (totalSec < 60) return `${totalSec}秒`;
-  const mins = Math.floor(totalSec / 60);
-  return `${mins}分`;
-}
-
 export function resolveDeliverableImageUrl(filePath: string, workspaceDir?: string | null): string {
   if (/^(data:|https?:|file:)/iu.test(filePath)) return filePath;
   const norm = filePath.replace(/\\/gu, "/");
@@ -83,7 +85,6 @@ export function useLiveElapsedMs(startedAt: number | null): number | null {
   if (startedAt === null) return null;
   return Math.max(0, now - startedAt);
 }
-
 
 export const BranchSwitcher: React.FC<{
   info: BranchSiblingInfo;
@@ -160,87 +161,6 @@ export const LivePreviewBox: React.FC<{
   );
 };
 
-export const ThinkingBlock: React.FC<{
-  segments: ThinkingSegment[];
-  isStreaming: boolean;
-}> = ({ segments, isStreaming }) => {
-  const [expanded, setExpanded] = useState(false);
-
-  const liveTickMs = useLiveElapsedMs(
-    isStreaming && segments.some((s) => s.endedAt == null)
-      ? segments.find((s) => s.endedAt == null)?.startedAt ?? null
-      : null,
-  );
-
-  if (segments.length === 0) return null;
-
-  const activeSeg = isStreaming ? segments.find((s) => s.endedAt == null) : undefined;
-  const totalTokens = segments.reduce((sum, seg) => sum + seg.tokens, 0);
-  const totalMs = segments.reduce((sum, seg) => {
-    if (seg.endedAt != null) return sum + seg.durationMs;
-    return sum + (liveTickMs ?? seg.durationMs);
-  }, 0);
-
-  const headText = activeSeg
-    ? activeSeg.phase === "plan"
-      ? "正在规划思考"
-      : activeSeg.phase === "execute"
-        ? "正在执行思考"
-        : "正在思考"
-    : segments.length === 1
-      ? "思考了"
-      : `思考了 ${segments.length} 段`;
-
-  return (
-    <div className="v-thinking-block">
-      <button
-        type="button"
-        className="v-ghost-btn v-thinking-toggle v-tabular"
-        onClick={() => setExpanded((prev) => !prev)}
-      >
-        <ChevronIcon size={12} rotated={expanded} />
-        <AsymmetricInfinityMark size={16} active={Boolean(activeSeg)} />
-        <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
-          <span className={activeSeg ? "v-shimmer-text" : undefined}>{headText}</span>
-          <span>{formatDuration(totalMs)}</span>
-          <span>{totalTokens} tokens</span>
-        </span>
-      </button>
-
-      {activeSeg && !expanded ? (
-        <LivePreviewBox
-          text={activeSeg.text || "正在推理推演中…"}
-          label={activeSeg.modelLabel ? `${activeSeg.modelLabel}` : undefined}
-        />
-      ) : null}
-
-      {expanded ? (
-        <div className="v-thinking-body">
-          {segments.map((seg) => {
-            const segMs = seg.endedAt != null ? seg.durationMs : (liveTickMs ?? seg.durationMs);
-            const phaseLabel =
-              seg.phase === "plan" ? "规划思考" : seg.phase === "execute" ? "执行思考" : null;
-            return (
-              <div key={seg.index}>
-                {segments.length > 1 || phaseLabel ? (
-                  <div className="v-thinking-seg-tag v-tabular" style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-                    {phaseLabel ? <span style={{ color: "var(--accent)", fontWeight: 500 }}>{phaseLabel}</span> : null}
-                    {seg.modelLabel ? <span>{seg.modelLabel}</span> : null}
-                    {segments.length > 1 ? <span>第 {seg.index + 1} 段</span> : null}
-                    <span>{formatDuration(segMs)}</span>
-                    <span>{seg.tokens} tokens</span>
-                  </div>
-                ) : null}
-                <div className="v-thinking-seg-text">{seg.text}</div>
-              </div>
-            );
-          })}
-        </div>
-      ) : null}
-    </div>
-  );
-};
-
 export const PlanHandoffsBlock: React.FC<{
   handoffs: PlanHandoffRecord[];
   isStreaming: boolean;
@@ -313,14 +233,6 @@ export const PlanHandoffsBlock: React.FC<{
   );
 };
 
-const TOOL_STATUS_LABELS: Record<ToolCallRecord["status"], string> = {
-  running: "执行中",
-  awaiting_approval: "待确认",
-  completed: "完成",
-  denied: "已拒绝",
-  error: "失败",
-};
-
 export const FileTypeGlyph: React.FC<{ filePath: string }> = ({ filePath }) => {
   const ext = fileExtBadge(filePath).toLowerCase();
   if (ext === "tsx" || ext === "jsx") {
@@ -362,366 +274,6 @@ export const FileTypeGlyph: React.FC<{ filePath: string }> = ({ filePath }) => {
     return <ImageFileIcon size={12} />;
   }
   return <FileTextIcon size={12} />;
-};
-
-export const ToolCallsBlock: React.FC<{
-  toolCalls: ToolCallRecord[];
-  userImageCount?: number;
-  onFileAction?: (filePath: string, action: "preview" | "open" | "reveal") => Promise<void>;
-}> = ({ toolCalls, userImageCount = 0, onFileAction }) => {
-  const activeTool = toolCalls.find((tc) => tc.status === "running" || tc.status === "awaiting_approval");
-  const hasIssue = toolCalls.some((tc) => tc.status === "error" || tc.status === "denied");
-  const [expanded, setExpanded] = useState<boolean>(() => Boolean(activeTool || hasIssue));
-  const [userToggled, setUserToggled] = useState(false);
-  const [openOutputs, setOpenOutputs] = useState<Record<string, boolean>>({});
-
-  useEffect(() => {
-    if (!userToggled && (activeTool || hasIssue)) {
-      setExpanded(true);
-    }
-  }, [activeTool, hasIssue, userToggled]);
-
-  if (toolCalls.length === 0) return null;
-
-  const toggleRowOutput = (id: string) => {
-    setOpenOutputs((prev) => ({ ...prev, [id]: !prev[id] }));
-  };
-
-  let readCount = 0;
-  let searchCount = 0;
-  let listCount = 0;
-  let writeCount = 0;
-  let cmdCount = 0;
-  let mathOrOtherCount = 0;
-  let toolImageCount = 0;
-
-  for (const tc of toolCalls) {
-    if (tc.name === "read_file") {
-      readCount++;
-      const fp = tc.filePath || tc.target;
-      if (fp && isImagePath(fp)) toolImageCount++;
-    } else if (SEARCH_TOOLS.has(tc.name) || tc.name === "web_search") {
-      searchCount++;
-    } else if (tc.name === "list_files") {
-      listCount++;
-    } else if (FILE_MUTATE_TOOLS.has(tc.name)) {
-      writeCount++;
-    } else if (tc.name === "code_intelligence") {
-      if (tc.diffStat) writeCount++;
-      else searchCount++;
-    } else if (SHELL_TOOLS.has(tc.name)) {
-      cmdCount++;
-    } else {
-      mathOrOtherCount++;
-    }
-  }
-
-  const onlyExploration =
-    readCount + searchCount + listCount === toolCalls.length && toolCalls.length > 0;
-
-  let summaryLabel = `已执行 ${toolCalls.length} 项工作区操作`;
-  if (activeTool) {
-    const activeFp = activeTool.filePath || activeTool.target;
-    if (activeTool.name === "read_file" && activeFp) {
-      summaryLabel = `正在分析 ${baseFileName(activeFp)}${activeTool.lineRange ? ` #${activeTool.lineRange}` : ""}`;
-    } else if (activeTool.name === "search_text") {
-      const q = activeTool.searchQuery || "";
-      summaryLabel = `正在 ${baseFileName(activeFp || "工作区")} 中搜索${q ? `「${q.slice(0, 20)}」` : ""}`;
-    } else {
-      summaryLabel = activeTool.title;
-    }
-  } else if (onlyExploration) {
-    const expParts: string[] = [];
-    if (readCount > 0) expParts.push(`已分析 ${readCount} 个文件`);
-    if (searchCount > 0) expParts.push(`搜索 ${searchCount} 次`);
-    if (listCount > 0) expParts.push(`列出 ${listCount} 个目录`);
-    summaryLabel = toolCalls.length >= 2 ? `探索文件（${expParts.join("，")}）` : expParts[0] || "探索文件";
-  } else {
-    const parts: string[] = [];
-    if (readCount > 0) parts.push(`分析 ${readCount} 个文件`);
-    if (searchCount > 0) parts.push(`搜索 ${searchCount} 次`);
-    if (listCount > 0) parts.push(`列目录 ${listCount} 次`);
-    if (writeCount > 0) parts.push(`变更 ${writeCount} 个文件`);
-    if (cmdCount > 0) parts.push(`运行 ${cmdCount} 条命令`);
-    if (mathOrOtherCount > 0) parts.push(`专业协同 ${mathOrOtherCount} 项`);
-    summaryLabel = `已读取文件与执行动作（${parts.join("，")}）`;
-  }
-
-  const viewedImageCount = toolImageCount > 0 || userImageCount > 0 ? Math.max(toolImageCount, userImageCount) : 0;
-
-  return (
-    <div className="v-tools-block">
-      <button
-        type="button"
-        className="v-ghost-btn v-thinking-toggle"
-        onClick={() => {
-          setUserToggled(true);
-          setExpanded((o) => !o);
-        }}
-      >
-        <ChevronIcon size={12} rotated={expanded} />
-        {activeTool ? <AsymmetricInfinityMark size={15} active /> : null}
-        <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-          <span className={activeTool ? "v-shimmer-text" : undefined}>{summaryLabel}</span>
-        </span>
-      </button>
-
-      {activeTool && !expanded && activeTool.output ? (
-        <LivePreviewBox text={activeTool.output} label={activeTool.title} markdown={false} />
-      ) : null}
-
-      {expanded ? (
-        <div className="v-trace-list">
-          {toolCalls.map((tc) => {
-            const parsedArgs = !tc.filePath || !tc.searchQuery ? safeJsonParseObj(tc.argsJson) : null;
-            const filePath =
-              tc.filePath ||
-              (typeof parsedArgs?.path === "string" ? parsedArgs.path : "") ||
-              (typeof parsedArgs?.filePath === "string" ? parsedArgs.filePath : "") ||
-              (tc.target && tc.name !== "run_command" ? tc.target : "");
-            const searchQuery =
-              tc.searchQuery || (typeof parsedArgs?.pattern === "string" ? parsedArgs.pattern : "");
-            const lineRange = tc.lineRange;
-            const hasOutput = Boolean(tc.output?.trim());
-            const isRowOpen =
-              openOutputs[tc.id] ?? (tc.status === "error" || tc.status === "denied");
-            const fileDisplay = filePath === "." || !filePath ? "工作区" : baseFileName(filePath);
-            const canPreviewFile =
-              Boolean(onFileAction) &&
-              Boolean(filePath) &&
-              filePath !== "." &&
-              filePath !== "根目录" &&
-              filePath !== "工作区";
-
-            const isInlineGlyphTool =
-              tc.name === "read_file" || FILE_MUTATE_TOOLS.has(tc.name);
-
-            let leadingIcon: React.ReactNode = null;
-            if (tc.status === "running" || tc.status === "awaiting_approval") {
-              leadingIcon = <AsymmetricInfinityMark size={13} active />;
-            } else if (!isInlineGlyphTool) {
-              if (SEARCH_TOOLS.has(tc.name) || tc.name === "web_search") {
-                leadingIcon = <SearchGlassIcon size={12} />;
-              } else if (tc.name === "list_files") {
-                leadingIcon = <FolderIcon size={12} />;
-              } else if (SHELL_TOOLS.has(tc.name)) {
-                leadingIcon = <TerminalIcon size={12} />;
-              } else if (tc.name === "math_sympy_solve" || tc.name === "math_generate_plot") {
-                leadingIcon = <MathDifferentialIcon size={12} />;
-              } else if (tc.name === "math_doc_manage") {
-                leadingIcon = <BookOpenIcon size={12} />;
-              } else if (tc.name === "delegate_subagents") {
-                leadingIcon = <SplitModelIcon size={12} />;
-              } else if (tc.name === "code_intelligence") {
-                leadingIcon = tc.diffStat ? <FileTextIcon size={12} /> : <SearchGlassIcon size={12} />;
-              } else if (tc.name === "browser_automate") {
-                leadingIcon = <ExternalOpenIcon size={12} />;
-              } else if (tc.name === "mcp_call_tool") {
-                leadingIcon = <CodeOpenIcon size={12} />;
-              } else if (tc.name === "office_document_tool" && filePath) {
-                leadingIcon = <FileTypeGlyph filePath={filePath} />;
-              } else {
-                leadingIcon = <FileTextIcon size={12} />;
-              }
-            }
-
-            const renderFileTrigger = (label: string) =>
-              canPreviewFile ? (
-                <button
-                  type="button"
-                  className="v-trace-file-btn"
-                  title={`点击在工作台预览：${filePath}`}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    void onFileAction?.(filePath, "preview");
-                  }}
-                >
-                  {label}
-                </button>
-              ) : (
-                <span className="v-trace-target-name">{label}</span>
-              );
-
-            return (
-              <div
-                key={tc.id}
-                className="v-trace-row"
-                data-status={tc.status}
-                onContextMenu={(e) => {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  const items: ContextMenuItem[] = [];
-                  if (canPreviewFile && onFileAction) {
-                    items.push(
-                      {
-                        id: "trace-preview",
-                        label: "在右侧工作台预览",
-                        icon: <OpenInPanelIcon size={13} />,
-                        onSelect: () => onFileAction(filePath, "preview"),
-                      },
-                      {
-                        id: "trace-open",
-                        label: "用默认应用打开",
-                        icon: <ExternalOpenIcon size={13} />,
-                        onSelect: () => onFileAction(filePath, "open"),
-                      },
-                      {
-                        id: "trace-reveal",
-                        label: "在访达中显示",
-                        icon: <FolderOpenIcon size={13} />,
-                        onSelect: () => onFileAction(filePath, "reveal"),
-                      },
-                      {
-                        id: "trace-copy-path",
-                        label: "复制文件路径",
-                        icon: <CopyIcon size={13} />,
-                        onSelect: () => navigator.clipboard.writeText(filePath),
-                      },
-                    );
-                  } else if (tc.target) {
-                    items.push({
-                      id: "trace-copy-cmd",
-                      label: tc.name === "run_command" || tc.name === "job_start" ? "复制命令" : "复制目标文本",
-                      icon: <TerminalIcon size={13} />,
-                      onSelect: () => navigator.clipboard.writeText(tc.target || tc.title),
-                    });
-                  }
-                  if (tc.output?.trim()) {
-                    if (items.length > 0) items.push({ id: "trace-sep", separator: true });
-                    items.push({
-                      id: "trace-copy-out",
-                      label: "复制工具输出",
-                      icon: <CopyIcon size={13} />,
-                      onSelect: () => navigator.clipboard.writeText(tc.output!),
-                    });
-                  }
-                  openContextMenu(e.clientX, e.clientY, items);
-                }}
-              >
-                <div
-                  className="v-trace-row-head"
-                  role={hasOutput ? "button" : undefined}
-                  tabIndex={hasOutput ? 0 : undefined}
-                  onClick={() => {
-                    if (hasOutput) toggleRowOutput(tc.id);
-                  }}
-                  onKeyDown={(e) => {
-                    if (hasOutput && (e.key === "Enter" || e.key === " ")) {
-                      e.preventDefault();
-                      toggleRowOutput(tc.id);
-                    }
-                  }}
-                >
-                  {leadingIcon ? <span className="v-trace-icon">{leadingIcon}</span> : null}
-
-                  <span className="v-trace-content">
-                    {tc.name === "read_file" ? (
-                      <>
-                        <span className="v-trace-verb">
-                          {tc.status === "running" ? "正在分析" : "已分析"}
-                        </span>
-                        <FileTypeGlyph filePath={filePath} />
-                        {renderFileTrigger(fileDisplay)}
-                        {lineRange ? <span className="v-trace-range">#{lineRange}</span> : null}
-                      </>
-                    ) : tc.name === "search_text" ? (
-                      <>
-                        <span className="v-trace-verb">已在</span>
-                        {renderFileTrigger(fileDisplay)}
-                        <span className="v-trace-verb">中搜索</span>
-                        {searchQuery ? (
-                          <code className="v-trace-query">{searchQuery.slice(0, 48)}</code>
-                        ) : null}
-                      </>
-                    ) : tc.name === "list_files" ? (
-                      <>
-                        <span className="v-trace-verb">已列出</span>
-                        <span className="v-trace-target-name">{fileDisplay}</span>
-                        <span className="v-trace-verb">中的文件</span>
-                      </>
-                    ) : FILE_MUTATE_TOOLS.has(tc.name) ? (
-                      <>
-                        <span className="v-trace-verb">
-                          {tc.name === "write_file"
-                            ? tc.status === "running"
-                              ? "正在写入"
-                              : "已写入"
-                            : tc.status === "running"
-                              ? "正在修改"
-                              : "已修改"}
-                        </span>
-                        <FileTypeGlyph filePath={filePath} />
-                        {renderFileTrigger(fileDisplay)}
-                        {tc.diffStat && (tc.diffStat.added > 0 || tc.diffStat.removed > 0) ? (
-                          <span className="v-trace-diff v-tabular">
-                            {tc.diffStat.added > 0 ? (
-                              <span className="v-trace-diff-add">+{tc.diffStat.added}</span>
-                            ) : null}
-                            {tc.diffStat.removed > 0 ? (
-                              <span className="v-trace-diff-del">-{tc.diffStat.removed}</span>
-                            ) : null}
-                          </span>
-                        ) : null}
-                      </>
-                    ) : tc.name === "run_command" || tc.name === "job_start" ? (
-                      <>
-                        <span className="v-trace-verb">
-                          {tc.status === "running" ? "正在执行" : "已执行"}
-                        </span>
-                        <code className="v-trace-cmd" title={tc.target || tc.title}>
-                          {tc.target || tc.title}
-                        </code>
-                      </>
-                    ) : (
-                      <>
-                        <span className="v-trace-text">{tc.title}</span>
-                        {canPreviewFile ? renderFileTrigger(fileDisplay) : null}
-                        {tc.diffStat && (tc.diffStat.added > 0 || tc.diffStat.removed > 0) ? (
-                          <span className="v-trace-diff v-tabular">
-                            {tc.diffStat.added > 0 ? (
-                              <span className="v-trace-diff-add">+{tc.diffStat.added}</span>
-                            ) : null}
-                            {tc.diffStat.removed > 0 ? (
-                              <span className="v-trace-diff-del">-{tc.diffStat.removed}</span>
-                            ) : null}
-                          </span>
-                        ) : null}
-                      </>
-                    )}
-                  </span>
-
-                  <span className="v-trace-trail">
-                    {tc.status !== "completed" ? (
-                      <span className="v-tool-status" data-status={tc.status}>
-                        {TOOL_STATUS_LABELS[tc.status]}
-                      </span>
-                    ) : null}
-                    {hasOutput ? (
-                      <ChevronRightIcon
-                        size={11}
-                        className={isRowOpen ? "v-trace-chev is-open" : "v-trace-chev"}
-                      />
-                    ) : null}
-                  </span>
-                </div>
-
-                {isRowOpen && tc.output ? (
-                  <pre className="v-tool-output v-scroll">{tc.output.slice(0, 1200)}</pre>
-                ) : null}
-              </div>
-            );
-          })}
-
-          {viewedImageCount > 0 ? (
-            <div className="v-trace-image-row">
-              <ImageFileIcon size={12} />
-              <span>已查看 {viewedImageCount} 张图像</span>
-            </div>
-          ) : null}
-        </div>
-      ) : null}
-    </div>
-  );
 };
 
 function formatCrossStepDependencies(

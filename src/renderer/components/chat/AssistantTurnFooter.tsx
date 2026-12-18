@@ -30,32 +30,6 @@ export interface AssistantTurnFooterProps {
   onRecordTelemetry?: (input: InteractionTelemetryInput) => void;
 }
 
-export function formatAbsoluteTime(ts: number, nowTs = Date.now()): string {
-  const d = new Date(ts);
-  const now = new Date(nowTs);
-  const sameDay =
-    d.getFullYear() === now.getFullYear() &&
-    d.getMonth() === now.getMonth() &&
-    d.getDate() === now.getDate();
-  const hh = String(d.getHours()).padStart(2, "0");
-  const mm = String(d.getMinutes()).padStart(2, "0");
-  if (sameDay) return `${hh}:${mm}`;
-  const mo = String(d.getMonth() + 1).padStart(2, "0");
-  const dd = String(d.getDate()).padStart(2, "0");
-  return `${mo}-${dd} ${hh}:${mm}`;
-}
-
-export function formatRelativeModifiedAgo(modifiedAt: number, nowTs = Date.now()): string {
-  const diffMs = Math.max(0, nowTs - modifiedAt);
-  const mins = Math.floor(diffMs / 60_000);
-  if (mins < 1) return "刚刚修改";
-  if (mins < 60) return `${mins} 分钟前修改`;
-  const hours = Math.floor(mins / 60);
-  if (hours < 24) return `${hours} 小时前修改`;
-  const days = Math.floor(hours / 24);
-  return `${days} 天前修改`;
-}
-
 export const AssistantTurnFooter: React.FC<AssistantTurnFooterProps> = ({
   message,
   branchInfo,

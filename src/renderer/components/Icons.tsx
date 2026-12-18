@@ -223,12 +223,6 @@ export const FolderOpenIcon: React.FC<IconProps> = ({ size = 14 }) => (
   </svg>
 );
 
-export const MathSigmaIcon: React.FC<IconProps> = ({ size = 14 }) => (
-  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.7} strokeLinecap="round" strokeLinejoin="round">
-    <path d="M18 5H6l6.2 7L6 19h12" />
-  </svg>
-);
-
 export const MathDifferentialIcon: React.FC<IconProps> = ({ size = 14 }) => (
   <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.7} strokeLinecap="round" strokeLinejoin="round">
     <path d="M8.6 6.8C9.8 4.6 14.8 4.4 16.4 7.4c1.2 2.4 1.1 7.2-.6 10-1.5 2.4-6 2.6-8.1.4-1.6-1.7-1-5.2 1.9-6.2 2.9-1 6.2.2 7.3 2" />
@@ -240,12 +234,6 @@ export const MathIntegralIcon: React.FC<IconProps> = ({ size = 14 }) => (
     <path d="M16.6 5.6C16 3.7 13 3.8 12.4 7.4L11.4 16.6C10.8 20.2 7.8 20.3 7.2 18.4" />
     <circle cx="16.4" cy="5.8" r="0.95" fill="currentColor" stroke="none" />
     <circle cx="7.4" cy="18.2" r="0.95" fill="currentColor" stroke="none" />
-  </svg>
-);
-
-export const CodeBracketsIcon: React.FC<IconProps> = ({ size = 14 }) => (
-  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.7} strokeLinecap="round" strokeLinejoin="round">
-    <path d="m8 8-4 4 4 4M16 8l4 4-4 4M13.5 6l-3 12" />
   </svg>
 );
 
@@ -620,12 +608,6 @@ export const StepDoneCircleIcon: React.FC<IconProps> = ({ size = 16 }) => (
   </svg>
 );
 
-export const StepPendingCircleIcon: React.FC<IconProps> = ({ size = 16 }) => (
-  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.55}>
-    <circle cx="12" cy="12" r="8.4" />
-  </svg>
-);
-
 export const StepFailedCircleIcon: React.FC<IconProps> = ({ size = 16 }) => (
   <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.55} strokeLinecap="round">
     <circle cx="12" cy="12" r="8.4" />
@@ -670,13 +652,6 @@ export const MicIcon: React.FC<IconProps> = ({ size = 15 }) => (
   <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.7} strokeLinecap="round" strokeLinejoin="round">
     <rect x="9" y="3.5" width="6" height="11" rx="3" />
     <path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3.2M9 21.2h6" />
-  </svg>
-);
-
-export const CommandKeyIcon: React.FC<IconProps> = ({ size = 14 }) => (
-  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.7} strokeLinecap="round" strokeLinejoin="round">
-    <path d="M9 9h6v6H9z" />
-    <path d="M9 9V6.5a2.5 2.5 0 1 0-2.5 2.5H9Zm6 0h2.5a2.5 2.5 0 1 0-2.5-2.5V9ZM9 15H6.5a2.5 2.5 0 1 0 2.5 2.5V15Zm6 0v2.5a2.5 2.5 0 1 0 2.5-2.5H15Z" />
   </svg>
 );
 

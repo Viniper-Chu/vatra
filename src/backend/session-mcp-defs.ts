@@ -35,11 +35,6 @@ export function isSessionMcpToolName(name: string): boolean {
   return SESSION_MCP_TOOL_NAMES.has(normalizeSessionMcpToolName(name));
 }
 
-export function isReadOnlySessionMcpToolName(name: string): boolean {
-  const canonical = normalizeSessionMcpToolName(name);
-  return canonical === "list_sessions" || canonical === "read_session";
-}
-
 export const LIST_SESSIONS_TOOL_DEF: ToolSchemaDef = {
   name: "list_sessions",
   description:

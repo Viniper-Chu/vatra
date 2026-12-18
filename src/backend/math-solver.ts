@@ -1,16 +1,5 @@
 import type { ToolSchemaDef } from "./providers/types";
 import { runPythonJson } from "./python-runner";
-
-export type MathSympyOperation =
-  | "simplify"
-  | "solve"
-  | "derivative"
-  | "extrema"
-  | "limit"
-  | "integral"
-  | "check_equivalence"
-  | "evaluate";
-
 export const MATH_SYMPY_SOLVE_TOOL_DEF: ToolSchemaDef = {
   name: "math_sympy_solve",
   description:
