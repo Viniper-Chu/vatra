@@ -346,6 +346,16 @@ test("2. 四档权限网关判定矩阵与安全命令白名单", () => {
   }
   assert.equal(needsUserApproval("auto", "command", "echo hi > out.txt"), true);
   assert.equal(needsUserApproval("auto", "sensitive"), true);
+  // P-13：自动模式下敏感仅因读取时免审；敏感写入仍须审批；其余模式不变
+  assert.equal(needsUserApproval("auto", "sensitive", undefined, undefined, { readOnly: true }), false);
+  assert.equal(needsUserApproval("sensitive", "sensitive", undefined, undefined, { readOnly: true }), true);
+  assert.equal(needsUserApproval("ask", "sensitive", undefined, undefined, { readOnly: true }), true);
+  // P-14：定时自动化（无人值守）中运行项目代码的测试命令须审批；交互式自动模式照旧免审
+  for (const cmd of ["npm test", "npm run build", "pytest -q", "python3 -m pytest", "node --test"]) {
+    assert.equal(needsUserApproval("auto", "command", cmd), false, cmd);
+    assert.equal(needsUserApproval("auto", "command", cmd, undefined, { unattended: true }), true, cmd);
+  }
+  assert.equal(needsUserApproval("auto", "command", "git status", undefined, { unattended: true }), false);
 
   assert.equal(needsUserApproval("full", "write"), false);
   assert.equal(needsUserApproval("full", "command", "npm run build"), false);
@@ -506,11 +516,12 @@ test("3. 实时审批挂起、大白话检查点撤回、项目规范、@引用�
     void dispatchRpc(ctx, "chat.send", { sessionId: sid, content: "RUN_CMD_STATUS 查看路径" });
   });
 
-  await new Promise<void>((resolve) => {
-    let sawEnvApproval = false;
+  // P-13 决定：自动模式下读取一律免审（与 shell 只读命令一致），读取凭据文件不再弹审批。
+  const sawEnvApproval = await new Promise<boolean>((resolve) => {
+    let saw = false;
     const unsub = backend.runs.subscribe(sid, (ev) => {
       if (ev.type === "tool.approval.requested") {
-        sawEnvApproval = true;
+        saw = true;
         void dispatchRpc(ctx, "tools.respondApproval", {
           sessionId: sid,
           approvalId: ev.approval.id,
@@ -519,12 +530,12 @@ test("3. 实时审批挂起、大白话检查点撤回、项目规范、@引用�
       }
       if (ev.type === "run.completed") {
         unsub();
-        assert.equal(sawEnvApproval, true);
-        resolve();
+        resolve(saw);
       }
     });
     void dispatchRpc(ctx, "chat.send", { sessionId: sid, content: "READ_ENV 读取密钥" });
   });
+  assert.equal(sawEnvApproval, false, "自动模式读取凭据文件不应弹审批（P-13）");
 
   // E. 验证 Anthropic 与 Gemini 协议工具往返完整闭环
   const claudeConn = await dispatchRpc(ctx, "connections.save", {

@@ -4,8 +4,8 @@ import { basename, extname, join } from "node:path";
 import type { AttachmentKind, ChatAttachment } from "../shared/protocol";
 import { runPythonJson } from "./python-runner";
 import { PY_PDF_PAGE_PREVIEW } from "./pdf-preview-py";
+import { MAX_ATTACHMENT_BYTES } from "../shared/payload-limits";
 
-const MAX_ATTACHMENT_BYTES = 15 * 1024 * 1024;
 
 function sanitizeFileName(raw: string): string {
   const base = basename(raw || "attachment")

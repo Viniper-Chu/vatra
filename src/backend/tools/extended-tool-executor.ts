@@ -45,6 +45,7 @@ import {
   type ToolRuntimeHost,
 } from "./tool-runtime-host";
 import { isFileEditAction, toolAction } from "../../shared/tool-taxonomy";
+import { isMutatingToolCall } from "./tool-policy";
 
 export async function executeExtendedToolCall(
   host: ToolRuntimeHost,
@@ -91,6 +92,7 @@ export async function executeExtendedToolCall(
       record.riskLevel = "sensitive";
     }
   }
+  let sessionEscalated = false;
   {
     // 跨会话提权判定：直接调用与经 mcp_call_tool(vatra-app-tools) 调用共用 sessionMcpEscalates。
     const viaAppMcp =
@@ -105,7 +107,10 @@ export async function executeExtendedToolCall(
     if (sessionToolName) {
       const running = host.runningSessionIds();
       const lookup = (id: string) => host.db.getSessionSummary(id, running);
-      if (sessionMcpEscalates(lookup, sessionId, sessionToolName, sessionToolArgs)) record.riskLevel = "sensitive";
+      if (sessionMcpEscalates(lookup, sessionId, sessionToolName, sessionToolArgs)) {
+        record.riskLevel = "sensitive";
+        sessionEscalated = true;
+      }
     }
   }
   const isSensitiveTarget = record.riskLevel === "sensitive";
@@ -177,6 +182,7 @@ export async function executeExtendedToolCall(
       riskLevel: record.riskLevel,
       commandText: jobCmd,
       approvalCategory: approvalCat,
+      readOnly: !sessionEscalated && !isJobMutating && !isMutatingToolCall(call.name, args),
       previewText,
       denyMessage: isDocumentWrite ? "用户拒绝生成或修改文档。" : isSessionMcpWrite
         ? "用户拒绝跨会话操作。"

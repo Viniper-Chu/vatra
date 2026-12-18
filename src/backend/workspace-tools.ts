@@ -524,6 +524,15 @@ const GIT_BRANCH_LIST_FLAGS = new Set(["-a", "--all", "-r", "--remotes", "--list
 const FIND_UNSAFE_OPTIONS = new Set(["-delete", "-exec", "-execdir", "-ok", "-okdir", "-fprint", "-fprint0", "-fprintf", "-fls"]);
 const UNSAFE_LONG_OPTION_PREFIXES = ["--output", "--pre", "--ext-diff", "--textconv"];
 
+/** 免审白名单中会执行项目代码的命令（测试运行器）：模型可先写测试 / 脚本再运行。 */
+const PROJECT_CODE_RUNNERS = new Set(["npm", "node", "pytest", "python3"]);
+
+/** 命令是否会执行项目代码（按去引号后的 argv 判定，与 isSafeAutoCommand 同一解析）。 */
+function runsProjectCode(cmd: string): boolean {
+  const argv = parseLiteralArgv(cmd.trim());
+  return Boolean(argv && PROJECT_CODE_RUNNERS.has(argv[0] ?? ""));
+}
+
 export function isSafeAutoCommand(cmd: string): boolean {
   const trimmed = cmd.trim();
   if (!trimmed || isHardBlockedDestructiveCommand(trimmed)) return false;
@@ -689,11 +698,22 @@ export function describeToolCall(
   };
 }
 
+/**
+ * 审批闸门的调用上下文。
+ * - readOnly：本次调用只读取（敏感仅因读取工作区外 / 凭据路径）。P-13 决定：自动模式下读取一律免审（与 shell 只读命令一致）。
+ * - unattended：会话属于定时自动化。P-14 决定：无人值守时运行项目代码的测试命令须审批。
+ */
+export interface ApprovalContext {
+  readOnly?: boolean;
+  unattended?: boolean;
+}
+
 export function needsUserApproval(
   mode: PermissionMode,
   riskLevel: "read" | "write" | "command" | "sensitive",
   command?: string,
   approvedCategories?: ReadonlySet<string>,
+  context: ApprovalContext = {},
 ): boolean {
   if (command && isHardBlockedDestructiveCommand(command)) {
     return true;
@@ -712,7 +732,10 @@ export function needsUserApproval(
   }
   // mode === "auto"
   if (riskLevel === "read" || riskLevel === "write") return false;
-  if (riskLevel === "command" && command && isSafeAutoCommand(command)) return false;
+  if (riskLevel === "sensitive" && context.readOnly) return false;
+  if (riskLevel === "command" && command && isSafeAutoCommand(command)) {
+    return Boolean(context.unattended) && runsProjectCode(command);
+  }
   return true;
 }
 

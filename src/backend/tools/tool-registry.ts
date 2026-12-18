@@ -289,6 +289,7 @@ async function executeWorkspaceCall(
     denyMessage: "用户拒绝执行此工作区操作。",
     signal: controller.signal,
     maybeFlush,
+    readOnly: !isMutatingToolCall(wsName, meta.args),
   });
   if (!gate.allowed) return gate.deniedResult;
 

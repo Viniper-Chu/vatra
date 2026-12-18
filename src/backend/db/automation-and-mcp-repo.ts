@@ -226,6 +226,11 @@ export function listAutomationRunsSql(db: DatabaseSync, limit = 60): AutomationR
   return rows.map(rowToAutomationRun);
 }
 
+/** 会话是否由定时自动化创建（无人值守）。 */
+export function isAutomationSessionSql(db: DatabaseSync, sessionId: string): boolean {
+  return Boolean(db.prepare("SELECT 1 FROM automation_runs WHERE session_id = ? LIMIT 1").get(sessionId));
+}
+
 export function insertAutomationRunSql(db: DatabaseSync, run: AutomationRunItem): AutomationRunItem {
   db
     .prepare(`

@@ -180,6 +180,8 @@ export async function requestApprovalGate(
     denyMessage: string;
     signal: AbortSignal;
     maybeFlush: (force?: boolean) => void;
+    /** 本次调用只读取（见 ApprovalContext.readOnly）。 */
+    readOnly?: boolean;
   },
 ): Promise<{ allowed: true } | { allowed: false; deniedResult: AgentStepRecord["toolCalls"][number] }> {
   const {
@@ -193,12 +195,14 @@ export async function requestApprovalGate(
     denyMessage,
     signal,
     maybeFlush,
+    readOnly,
   } = opts;
   const scope = { host, sessionId, assistantMessage };
   // The UI has one approval slot per session. Queue only operations requiring review.
   const needsReview = () => needsUserApproval(
     host.db.getSessionSummary(sessionId, host.runningSessionIds())?.permissionMode ?? "ask",
     riskLevel, commandText, host.sessionApprovedCategories.get(sessionId),
+    { readOnly, unattended: host.db.isAutomationSession(sessionId) },
   );
   signal.throwIfAborted();
   if (!needsReview()) return { allowed: true };

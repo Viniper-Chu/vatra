@@ -43,6 +43,7 @@ import {
   getMcpServerSql,
   getModelComboSql,
   insertAutomationRunSql,
+  isAutomationSessionSql,
   listAutomationRunsSql,
   listAutomationsSql,
   listDisabledSkillPathsSql,
@@ -218,6 +219,9 @@ export class VatraDatabase {
   }
   deleteAutomation(id: string): void {
     deleteAutomationSql(this.db, id);
+  }
+  isAutomationSession(sessionId: string): boolean {
+    return isAutomationSessionSql(this.db, sessionId);
   }
   listAutomationRuns(limit = 60): AutomationRunItem[] {
     return listAutomationRunsSql(this.db, limit);

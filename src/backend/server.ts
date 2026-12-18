@@ -15,6 +15,7 @@ import {
   SESSION_ID_HEADER,
   type RuntimeEndpointRecord,
 } from "./runtime-endpoint";
+import { MAX_RPC_BODY_BYTES } from "../shared/payload-limits";
 
 interface BackendServerOptions {
   dataDir?: string;
@@ -217,7 +218,7 @@ function readBody(req: http.IncomingMessage): Promise<string> {
     let total = 0;
     req.on("data", (chunk: Buffer) => {
       total += chunk.length;
-      if (total > 8 * 1024 * 1024) {
+      if (total > MAX_RPC_BODY_BYTES) {
         reject(new Error("RPC 请求体过大。"));
         req.destroy();
         return;

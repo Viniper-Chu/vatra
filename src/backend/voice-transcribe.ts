@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { resolvePythonBinary } from "./python-runner";
 import { errorMessage } from "../shared/errors";
+import { MAX_VOICE_BYTES } from "../shared/payload-limits";
 
 const execFileAsync = promisify(execFile);
 
@@ -71,7 +72,7 @@ export async function transcribeOfflineWavBase64(wavBase64: string): Promise<{
     return { ok: false, transcript: "", engine: "offline-whisper", error: "未收到有效的音频数据。" };
   }
   const buf = Buffer.from(cleanB64, "base64");
-  if (buf.byteLength < 64 || buf.byteLength > 18 * 1024 * 1024) {
+  if (buf.byteLength < 64 || buf.byteLength > MAX_VOICE_BYTES) {
     return { ok: false, transcript: "", engine: "offline-whisper", error: "音频时长过短或超出单次 18 MB 限制。" };
   }
 
