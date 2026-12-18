@@ -19,7 +19,7 @@ import {
   resolveModelSupportsVision,
   trimBaseUrl,
   usableReplay,
-  VATRA_BASE_SYSTEM_PROMPT,
+  composeSystemPrompt,
   type ProtocolAdapter,
   type ProviderDeltaEvent,
   type ProviderStreamOptions,
@@ -189,9 +189,7 @@ function buildRequestBody(
   maxTokensOverride?: number,
 ): Record<string, unknown> {
   const { connection, modelId, reasoningEffort, messages, tools, toolChoice, extraSystemPrompt } = options;
-  const systemText = extraSystemPrompt?.trim()
-    ? `${VATRA_BASE_SYSTEM_PROMPT}\n\n${extraSystemPrompt.trim()}`
-    : VATRA_BASE_SYSTEM_PROMPT;
+  const systemText = composeSystemPrompt(extraSystemPrompt);
   const hasTools = Boolean(tools && tools.length > 0);
   const supportsVision = resolveModelSupportsVision(connection, modelId);
   const meta = connection.models.find((m) => m.id === modelId);

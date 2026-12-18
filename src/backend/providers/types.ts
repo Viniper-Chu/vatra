@@ -118,6 +118,14 @@ export const VATRA_BASE_SYSTEM_PROMPT = [
   "- 与用户使用同一种语言作答。",
 ].join("\n");
 
+/** 各厂商统一的系统提示拼装：基础提示 → 本地模型数学输出补充 → 本轮额外提示，空段跳过。 */
+export function composeSystemPrompt(extraSystemPrompt?: string, localMathGuidance?: string): string {
+  const parts = [VATRA_BASE_SYSTEM_PROMPT];
+  if (localMathGuidance?.trim()) parts.push(localMathGuidance.trim());
+  if (extraSystemPrompt?.trim()) parts.push(extraSystemPrompt.trim());
+  return parts.join("\n\n");
+}
+
 /** 只有「同协议 + 同模型」的签名才可回放；跨模型的签名会被厂商判定无效。 */
 export function usableReplay(
   replay: ProviderReplayState | undefined,

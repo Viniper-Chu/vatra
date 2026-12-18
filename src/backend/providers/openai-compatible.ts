@@ -19,7 +19,7 @@ import {
   readHttpErrorText,
   resolveModelSupportsVision,
   trimBaseUrl,
-  VATRA_BASE_SYSTEM_PROMPT,
+  composeSystemPrompt,
   type ProtocolAdapter,
   type ProviderDeltaEvent,
   type ProviderStreamOptions,
@@ -60,14 +60,6 @@ interface OpenAIChunk {
     predicted_ms?: number;
     predicted_per_second?: number;
   };
-}
-
-function buildSystemPrompt(localPolicy?: ResolvedLocalPolicy, extraSystemPrompt?: string): string {
-  const parts = [VATRA_BASE_SYSTEM_PROMPT];
-  const mathExtra = localPolicy?.mathOutputGuidance?.trim();
-  if (mathExtra) parts.push(mathExtra);
-  if (extraSystemPrompt?.trim()) parts.push(extraSystemPrompt.trim());
-  return parts.join("\n\n");
 }
 
 function buildOpenAIMessages(
@@ -261,7 +253,7 @@ export const openAICompatibleAdapter: ProtocolAdapter = {
     const hasTools = Boolean(tools && tools.length > 0);
     const preserveReasoning = isLocal ? (localPolicy?.preserveReasoningHistory ?? true) : isDeepSeek ? hasTools : false;
     const includeEmptyToolReasoning = isDeepSeek && hasTools && reasoningEffort !== "off";
-    const systemPrompt = buildSystemPrompt(localPolicy, extraSystemPrompt);
+    const systemPrompt = composeSystemPrompt(extraSystemPrompt, localPolicy?.mathOutputGuidance);
     const selectedModel = connection.models.find((m) => m.id === modelId);
     const supportsVision = resolveModelSupportsVision(connection, modelId, localPolicy);
     const effectiveMaxTokens =
