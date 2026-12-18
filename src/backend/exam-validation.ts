@@ -16,6 +16,7 @@ export interface MathHandoutSectionInput {
   questions: MathHandoutQuestionInput[];
 }
 
+/** 2024 新课标全国卷数学题型与分值蓝图：校验器、工具说明与工作流提示的唯一来源。 */
 const distribution = [
   ["single_choice", [5, 5, 5, 5, 5, 5, 5, 5]],
   ["multi_choice", [6, 6, 6]],
@@ -23,11 +24,30 @@ const distribution = [
   ["solution", [13, 15, 15, 17, 17]],
 ] as const;
 
+const BLUEPRINT_QUESTIONS = distribution.reduce((n, [, scores]) => n + scores.length, 0);
+const BLUEPRINT_TOTAL_SCORE = distribution.reduce((n, [, scores]) => n + scores.reduce((a, b) => a + b, 0), 0);
+
+/** 题量与总分，如「共 19 题、150 分」。 */
+export const NEW_CURRICULUM_TOTALS = `共 ${BLUEPRINT_QUESTIONS} 题、${BLUEPRINT_TOTAL_SCORE} 分`;
+/** 简式结构，如「8+3+3+5、150 分」。 */
+export const NEW_CURRICULUM_SHAPE = `${distribution.map(([, s]) => s.length).join("+")}、${BLUEPRINT_TOTAL_SCORE} 分`;
+/** 逐题型展开，如「8 道单选×5、3 道多选×6、3 道填空×5、5 道解答(13/15/15/17/17)」。 */
+export const NEW_CURRICULUM_BREAKDOWN = (() => {
+  const label = { single_choice: "单选", multi_choice: "多选", fill: "填空", solution: "解答" } as const;
+  return distribution
+    .map(([kind, scores]) =>
+      new Set(scores).size === 1
+        ? `${scores.length} 道${label[kind]}×${scores[0]}`
+        : `${scores.length} 道${label[kind]}(${scores.join("/")})`,
+    )
+    .join("、");
+})();
+
 export function validateExamSections(sections: MathHandoutSectionInput[], standard: boolean): string[] {
   const issues: string[] = [];
   const stems = new Set<string>();
   let number = 0;
-  if (standard && sections.length !== 4) issues.push("新课标全国卷需要单选、多选、填空、解答四大题。");
+  if (standard && sections.length !== distribution.length) issues.push("新课标全国卷需要单选、多选、填空、解答四大题。");
   for (const [index, section] of sections.entries()) {
     if (!Array.isArray(section?.questions) || !section.questions.length) {
       issues.push("第 " + (index + 1) + " 大题缺少试题。");
@@ -72,7 +92,9 @@ export function validateExamSections(sections: MathHandoutSectionInput[], standa
       }
     }
   }
-  if (standard && number !== 19) issues.push("共 " + number + " 题，目标为 19 题、150 分。");
+  if (standard && number !== BLUEPRINT_QUESTIONS) {
+    issues.push("共 " + number + " 题，目标为 " + BLUEPRINT_QUESTIONS + " 题、" + BLUEPRINT_TOTAL_SCORE + " 分。");
+  }
   return issues;
 }
 

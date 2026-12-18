@@ -3,6 +3,7 @@ import type { ReasoningEffort } from "../../shared/model-presets";
 import { safeJsonParseObj } from "../../shared/path-utils";
 
 import { FILE_MUTATE_TOOLS } from "../../shared/tool-taxonomy";
+import { NEW_CURRICULUM_BREAKDOWN, NEW_CURRICULUM_TOTALS } from "../exam-validation";
 const PAPER = /组卷|命卷|出卷|试卷|模拟卷|高考.{0,6}(?:卷|套题)|卷子|高考.{0,4}命题/u;
 const FOLLOW_UP = /^(?:继续|接着|再看|重做|重新|可是|不对)|题量|分值|题型|第?\s*\d+\s*题|[师生]版|页码/u;
 
@@ -18,7 +19,7 @@ export function isExamTurn(history: ChatMessage[]): boolean {
 
 export const EXAM_GUIDANCE = [
   "[试卷工作流程] 先判定用户要核对、局部修正还是新制整卷。核对时先读原卷和已有产物，明确原来与现在各是什么，不凭印象反驳用户，不重复做整卷。",
-  "先确定年份、地区、题型数量与总分。2024 新课标全国 I 卷数学整卷参考 8 道单选×5、3 道多选×6、3 道填空×5、5 道解答(13/15/15/17/17)，共 19 题 150 分。其他卷型、指定题量以用户要求和对应原卷为准。",
+  `先确定年份、地区、题型数量与总分。2024 新课标全国 I 卷数学整卷参考 ${NEW_CURRICULUM_BREAKDOWN}，${NEW_CURRICULUM_TOTALS}。其他卷型、指定题量以用户要求和对应原卷为准。`,
   "批量检索题库及原解，一次导出候选和出处。按题型去重、核对条件、选项、答案与图形；原题原解完整保留；新高考 8 道单选题的 A/B/C/D 选项应均衡分布（避免 0 次或 ≥5 次集中同一字母），多小问解答题的答案需逐问编号写出。",
   "涉及立体几何或函数配图时，用 math_generate_plot 的 solid_3d（传入 vertices 与 faces 数组）或图元生成高反差纯黑白印刷题图（学生图仅画题干已知顶点与几何轮廓，不含辅助线/红色结论点）；需要辅助线或建系示意时另绘 teacherFigurePath 仅放入教师版解析。",
   "工具可用时，师生卷优先用 math_doc_manage(action=compile_dual_handout, filePath=相对JSON路径)，符合上述整卷时指定 examProfile=new_curriculum_2024。原稿已存在则局部修改、只复查受影响部分和后续分页。",

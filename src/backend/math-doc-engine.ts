@@ -1,4 +1,11 @@
-import { collectExamWarnings, validateExamSections, type MathHandoutSectionInput, type MathHandoutQuestionInput } from "./exam-validation";
+import {
+  collectExamWarnings,
+  NEW_CURRICULUM_SHAPE,
+  NEW_CURRICULUM_TOTALS,
+  type MathHandoutQuestionInput,
+  type MathHandoutSectionInput,
+  validateExamSections,
+} from "./exam-validation";
 import { resolveWorkspaceTarget, isCredentialSecretPath } from "./workspace-tools";
 import { mkdtempSync, readdirSync, renameSync, rmSync, statSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
@@ -37,7 +44,7 @@ export const MATH_DOC_MANAGE_TOOL_DEF: ToolSchemaDef = {
       examProfile: {
         type: "string",
         enum: ["custom", "new_curriculum_2024"],
-        description: "新课标全国卷数学完整模拟卷选 new_curriculum_2024（自动检查 8+3+3+5、150 分），其他题量选 custom。",
+        description: `新课标全国卷数学完整模拟卷选 new_curriculum_2024（自动检查 ${NEW_CURRICULUM_SHAPE}），其他题量选 custom。`,
       },
       examInfo: {
         type: "array",
@@ -454,7 +461,7 @@ export async function compileDualHandout(params: {
       if (edition.docxPath) edition.docxPath = join(destination, basename(edition.docxPath));
     }
     result.output = result.output.replaceAll(stage, destination);
-    if (standard) result.output += "\n已核对题型、选项、题量与分值，共 19 题、150 分。数学正确性及图形需独立核验。";
+    if (standard) result.output += `\n已核对题型、选项、题量与分值，${NEW_CURRICULUM_TOTALS}。数学正确性及图形需独立核验。`;
     return result;
   } catch (error) {
     try {
