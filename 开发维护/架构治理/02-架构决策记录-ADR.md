@@ -128,3 +128,9 @@
 - **背景**：子智能体与盲算复核两个多步工具循环各自手写「驱动厂商流 → 收集正文/思考/工具调用/回放签名/用量」与逐字相同的用量累计和记账代码。
 - **决策**：`single-shot-completion.ts` 更名并扩展为 `runtime/model-step.ts`：`collectModelStep`（可选 onReasoning/onText 钩子供进度推送）、`UsageTally`（输入/缓存取最近、输出/思考累加并估算缺失）、`recordUsage`、`runSingleShotCompletion`、`recordSingleShotUsage`。子智能体保留自己的瞬时故障重试编排；盲算复核经钩子保留实时进度。
 - **边界**：主对话 `turn-runner` 需要逐事件向界面推流、处理工具参数流式预告与断流续写，保持独立；门禁仅允许它与 `model-step` 直接调用 `adapter.stream`。
+
+## ADR-021：外部进程收集统一为 `python-runner` 内部 `runCollected`（Round 2）
+- **背景**：`runXelatex` 与 `runPythonJson` 各自手写 spawn → 超时/中断 SIGTERM → 一次性结算 → 收集输出的同一套逻辑；两份拷贝共有两个潜伏缺陷：signal 已中断时 `finish()` 在 `const timer` 声明前读取它（TDZ → Promise 以 ReferenceError 拒绝），且提前返回导致子进程 `error` 事件无监听（缺失二进制时进程级未捕获异常）。
+- **决策**：文件内私有 `runCollected` 返回判别联合（exit / timeout / aborted / spawn-error / stdin-error），两个公开函数只负责各自的错误文案与输出解释；已中断时不再启动子进程。对外文案与返回形状不变。
+- **护栏**：`tests/python-runner-abort.test.ts` 覆盖预中断路径。
+- **未合并**：`workspace-edit-exec` 的 Shell 执行（流式推送、进程组查杀、排空计时）与 `job-manager` 后台任务语义不同，保持独立。
