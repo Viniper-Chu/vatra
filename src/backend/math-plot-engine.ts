@@ -3,6 +3,7 @@ import { basename, join, resolve } from "node:path";
 import type { ToolSchemaDef } from "./providers/types";
 import { runPythonJson } from "./python-runner";
 import { PY_SAFE_MATH_GUARD } from "./sympy-safety";
+import { toolPathArg } from "../shared/tool-taxonomy";
 
 export const MATH_GENERATE_PLOT_TOOL_DEF: ToolSchemaDef = {
   name: "math_generate_plot",
@@ -939,7 +940,7 @@ export async function executeMathGeneratePlot(params: {
   const { workspaceRoot, args, signal } = params;
   const slugRaw = String(args.slug ?? "math-plot").trim().replace(/[^a-zA-Z0-9\u4e00-\u9fff_-]+/gu, "-");
   const slug = slugRaw || "math-plot";
-  const outputRel = String(args.outputDir ?? "plots").trim() || "plots";
+  const outputRel = toolPathArg(args.outputDir) || "plots";
   const outDir = resolve(workspaceRoot, outputRel);
   mkdirSync(outDir, { recursive: true });
 

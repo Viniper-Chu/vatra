@@ -10,7 +10,7 @@ import { isLoopbackUrl } from "./net-policy";
 import type { ToolSchemaDef } from "./providers/types";
 import { resolveWorkspaceTarget } from "./workspace-tools";
 import { isInsideRealRoot } from "./real-path";
-import { toolAction } from "../shared/tool-taxonomy";
+import { toolAction, toolPathArg } from "../shared/tool-taxonomy";
 
 export const DEFAULT_SHUYANQIAO_ENDPOINT = "http://127.0.0.1:18765";
 
@@ -301,7 +301,7 @@ export async function executeShuyanqiaoOcrRepair(params: {
   }
 
   if (action === "ocr_and_normalize") {
-    const fp = String(params.args.filePath ?? "").trim();
+    const fp = toolPathArg(params.args.filePath);
     if (!fp) return { ok: false, output: "ocr_and_normalize 需要提供 filePath。" };
     const absFile = resolve(params.workspaceRoot, fp);
     if (!existsSync(absFile)) return { ok: false, output: `输入文件不存在：${absFile}` };

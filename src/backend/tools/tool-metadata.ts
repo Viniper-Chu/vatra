@@ -3,7 +3,7 @@ import { isReadOnlyExternalMcpTool } from "../mcp-client";
 import { describeSessionMcpToolCall, isSessionMcpToolName } from "../session-mcp-defs";
 import { baseFileName } from "../../shared/path-utils";
 import { isMutatingToolCall } from "./tool-policy";
-import { isFileEditAction, toolAction } from "../../shared/tool-taxonomy";
+import { isFileEditAction, toolAction, toolPathArg } from "../../shared/tool-taxonomy";
 
 /** 生成或修改本地文档的扩展工具（写入时须过审批闸门）。 */
 export const DOCUMENT_WRITE_TOOLS: ReadonlySet<string> = new Set([
@@ -13,10 +13,16 @@ export const DOCUMENT_WRITE_TOOLS: ReadonlySet<string> = new Set([
   "shuyanqiao_ocr_repair",
 ]);
 
-const strArg = (v: unknown): string[] => (typeof v === "string" && v.trim() ? [v.trim()] : []);
+const strArg = (v: unknown): string[] => {
+  const path = toolPathArg(v);
+  return path ? [path] : [];
+};
+/** 数组参数中的路径：元素为对象取其 key 字段，否则元素本身即路径（与执行器一致）。 */
 const pathsOf = (items: unknown, key: string): string[] =>
   Array.isArray(items)
-    ? items.flatMap((it) => (it && typeof it === "object" ? strArg((it as Record<string, unknown>)[key]) : strArg(it)))
+    ? items.flatMap((it) =>
+        it && typeof it === "object" && !Array.isArray(it) ? strArg((it as Record<string, unknown>)[key]) : strArg(it),
+      )
     : [];
 
 /** create_pdf 的 keepTex 在 PDF 旁另写同名 .tex。 */

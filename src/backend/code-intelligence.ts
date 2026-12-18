@@ -7,7 +7,7 @@ import { applySmartTextEdit } from "./workspace-edit-exec";
 import { withWorkspaceWriteLock } from "./workspace-lock";
 import { grepWorkspace, resolveWorkspaceTarget } from "./workspace-tools";
 import { clampIntArg, type IntArgSpec } from "./tools/int-arg";
-import { toolAction } from "../shared/tool-taxonomy";
+import { toolAction, toolPathArg } from "../shared/tool-taxonomy";
 
 const BATCH_SEARCH_RESULTS_ARG = { def: 20, min: 1, max: 50 } satisfies IntArgSpec;
 
@@ -157,7 +157,7 @@ function runSingleTextQuery(
   const pattern = String(q.pattern ?? "");
   if (!pattern) return ["(跳过空检索词)"];
   const maxResults = clampIntArg(q.maxResults, BATCH_SEARCH_RESULTS_ARG);
-  const target = resolveWorkspaceTarget(workspaceRoot, String(q.path ?? "."));
+  const target = resolveWorkspaceTarget(workspaceRoot, toolPathArg(q.path) || ".");
   if (!existsSync(target.absPath)) {
     return [`路径不存在：${target.displayPath}`];
   }
@@ -200,7 +200,7 @@ export async function executeCodeIntelligenceTool(opts: {
   const action = toolAction("code_intelligence", args);
 
   if (action === "outline") {
-    const rawPaths = Array.isArray(args.paths) ? args.paths.map((p) => String(p ?? "").trim()).filter(Boolean).slice(0, 20) : [];
+    const rawPaths = Array.isArray(args.paths) ? args.paths.map((p) => toolPathArg(p)).filter(Boolean).slice(0, 20) : [];
     if (rawPaths.length === 0) {
       return { output: "outline 需要提供 paths 文件路径数组。", isError: true };
     }
@@ -244,7 +244,7 @@ export async function executeCodeIntelligenceTool(opts: {
     for (const item of rawSlices) {
       if (signal.aborted) throw new DOMException("Aborted", "AbortError");
       const rec = item && typeof item === "object" ? (item as Record<string, unknown>) : {};
-      const rawPath = String(rec.path ?? "").trim();
+      const rawPath = toolPathArg(rec.path);
       if (!rawPath) continue;
       const target = resolveWorkspaceTarget(workspaceRoot, rawPath);
       const display = target.displayPath;
@@ -306,7 +306,7 @@ export async function executeCodeIntelligenceTool(opts: {
 
     const parsedEdits = rawEdits.map((ed) => {
       const rec = ed && typeof ed === "object" ? (ed as Record<string, unknown>) : {};
-      const rawPath = String(rec.path ?? "").trim();
+      const rawPath = toolPathArg(rec.path);
       const rawHunks = Array.isArray(rec.hunks) ? rec.hunks : [];
       const hunks = rawHunks.map((h) => {
         const hr = h && typeof h === "object" ? (h as Record<string, unknown>) : {};

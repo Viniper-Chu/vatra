@@ -15,7 +15,7 @@ import { buildHandoutTexBody, buildTexPreamble, markdownMathToLatex, prepareFigu
 import type { ToolSchemaDef } from "./providers/types";
 import { runPythonJson, runXelatex } from "./python-runner";
 import { PY_PDF_PAGE_PREVIEW } from "./pdf-preview-py";
-import { toolAction } from "../shared/tool-taxonomy";
+import { toolAction, toolPathArg } from "../shared/tool-taxonomy";
 
 export { markdownMathToLatex };
 
@@ -407,7 +407,7 @@ export async function compileDualHandout(params: {
   const { workspaceRoot, signal } = params;
   let args = params.args;
   if (args.filePath && !args.sections) {
-    const target = resolveWorkspaceTarget(workspaceRoot, String(args.filePath));
+    const target = resolveWorkspaceTarget(workspaceRoot, toolPathArg(args.filePath));
     if (!target.insideWorkspace || isCredentialSecretPath(target.absPath) || !/\.json$/iu.test(target.absPath)) {
       return { ok: false, output: "请提供工作区内的试卷 JSON 文件。" };
     }
@@ -421,7 +421,7 @@ export async function compileDualHandout(params: {
   }
   const slugRaw = String(args.slug ?? "math-handout").trim().replace(/[^a-zA-Z0-9\u4e00-\u9fff_-]+/gu, "-");
   const slug = slugRaw || "math-handout";
-  const outputRel = String(args.outputDir ?? "handouts").trim() || "handouts";
+  const outputRel = toolPathArg(args.outputDir) || "handouts";
   const target = resolveWorkspaceTarget(workspaceRoot, outputRel);
   if (!target.insideWorkspace) return { ok: false, output: "双版输出目录应在工作区内。" };
   const destination = target.absPath;
@@ -902,7 +902,7 @@ export async function executeMathDocManage(params: {
   }
 
   if (action === "docx_surgical_edit") {
-    const fp = String(params.args.filePath ?? "").trim();
+    const fp = toolPathArg(params.args.filePath);
     const replacements = Array.isArray(params.args.replacements)
       ? (params.args.replacements as Array<{ find: string; replace: string }>)
       : [];

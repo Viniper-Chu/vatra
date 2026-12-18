@@ -71,3 +71,28 @@ test("action 解析与执行器一致：数组、首尾空白、缺省动作都�
     ["/tmp/s.png"],
   );
 });
+
+test("路径参数解析与执行器一致：数组 / 嵌套数组 / 首尾空白写法同样计入读写目标", async () => {
+  const { toolFileTargets } = await import("../src/backend/tools/tool-metadata");
+  const { toolPathArg } = await import("../src/shared/tool-taxonomy");
+  assert.equal(toolPathArg(["~/.ssh/id_rsa"]), "~/.ssh/id_rsa");
+  assert.equal(toolPathArg(undefined), "");
+  assert.deepEqual(
+    toolFileTargets("code_intelligence", { action: "batch_read", slices: [{ path: ["~/.ssh/id_rsa"] }] }, "read").reads,
+    ["~/.ssh/id_rsa"],
+  );
+  assert.deepEqual(toolFileTargets("code_intelligence", { action: "outline", paths: [["~/.ssh/id_rsa"]] }, "read").reads, [
+    "~/.ssh/id_rsa",
+  ]);
+  assert.deepEqual(
+    toolFileTargets("code_intelligence", { action: "multi_edit", edits: [{ path: [" ~/.zshrc "] }] }, "write").writes,
+    ["~/.zshrc"],
+  );
+  assert.deepEqual(toolFileTargets("office_document_tool", { action: "inspect", filePath: ["~/.aws/credentials"] }, "read").reads, [
+    "~/.aws/credentials",
+  ]);
+  assert.deepEqual(
+    toolFileTargets("office_document_tool", { action: "create_pdf", outputPath: ["~/x.pdf"] }, "write").writes,
+    ["~/x.pdf"],
+  );
+});

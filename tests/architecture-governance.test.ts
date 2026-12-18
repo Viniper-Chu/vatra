@@ -505,11 +505,15 @@ test("PDF 页面预览唯一渲染规则：get_pixmap → data URL 只在 pdf-pr
   assert.deepEqual(hits, [], `请嵌入 PY_PDF_PAGE_PREVIEW 并调用 page_preview_data_url / pixmap_data_url:\n${hits.join("\n")}`);
 });
 
-test("工具 action 唯一解析：后端不得手写 args.action 的缺省 / 转换", () => {
+test("工具 action / 路径参数唯一解析：后端不得手写转换", () => {
   const hits: string[] = [];
   for (const f of walkFiles(join(SRC_ROOT, "backend"), new Set([".ts"]))) {
     const text = readFileSync(f, "utf8");
     if (/String\(\s*[\w.]*\.action\b|\.action === "string"/u.test(text)) hits.push(relative(ROOT, f).replace(/\\/gu, "/"));
+    // 扩展工具路径参数同理（内置 read_file 等在 workspace-tools 内两侧同用 String(path)；tool-metadata 的展示标签除外）
+    if (!/workspace-tools\.ts$|tool-metadata\.ts$/u.test(f) && /String\([^)]*\.(?:path|filePath|outputPath|outputDir|cropImagePath)\b/u.test(text)) {
+      hits.push(`${relative(ROOT, f).replace(/\\/gu, "/")}（路径参数请用 toolPathArg）`);
+    }
   }
   assert.deepEqual(hits, [], `请改用 shared/tool-taxonomy 的 toolAction(name, args):\n${hits.join("\n")}`);
 });

@@ -7,7 +7,7 @@ import { resolveXelatexBinary, runPythonJson, runXelatex } from "./python-runner
 import { resolveWorkspaceTarget } from "./workspace-tools";
 import { PY_PDF_PAGE_PREVIEW } from "./pdf-preview-py";
 import { markdownToPdfHtml, markdownToSimpleTex } from "./office-markdown";
-import { toolAction } from "../shared/tool-taxonomy";
+import { toolAction, toolPathArg } from "../shared/tool-taxonomy";
 
 export const OFFICE_DOCUMENT_TOOL_DEF: ToolSchemaDef = {
   name: "office_document_tool",
@@ -91,7 +91,7 @@ export async function executeOfficeDocumentTool(params: {
   const action = toolAction("office_document_tool", params.args);
 
   if (action === "inspect" || action === "read_xlsx") {
-    const fp = String(args.filePath ?? "").trim();
+    const fp = toolPathArg(args.filePath);
     if (!fp) return { ok: false, output: "缺少 filePath。" };
     const absPath = resolveWorkspaceTarget(workspaceRoot, fp).absPath;
     if (!existsSync(absPath)) return { ok: false, output: `文件不存在：${absPath}` };
@@ -262,7 +262,7 @@ else:
   }
 
   if (action === "create_pdf") {
-    const outRel = String(args.outputPath ?? "document.pdf").trim() || "document.pdf";
+    const outRel = toolPathArg(args.outputPath) || "document.pdf";
     const absOut = resolveWorkspaceTarget(workspaceRoot, outRel).absPath;
     mkdirSync(dirname(absOut), { recursive: true });
     const title = String(args.title ?? "文档").trim() || "文档";
@@ -369,7 +369,7 @@ print(json.dumps({"ok": True, "pageCount": total, "previews": previews}))
   }
 
   if (action === "create_pptx") {
-    const outRel = String(args.outputPath ?? "presentation.pptx").trim() || "presentation.pptx";
+    const outRel = toolPathArg(args.outputPath) || "presentation.pptx";
     const absOut = resolveWorkspaceTarget(workspaceRoot, outRel).absPath;
     mkdirSync(dirname(absOut), { recursive: true });
     const rawSlides = Array.isArray(args.slides) ? (args.slides as Array<Record<string, unknown>>) : [];
@@ -472,7 +472,7 @@ print(json.dumps({"ok": True, "outlineMarkdown": "\\n\\n".join(outline)}))
   }
 
   if (action === "create_docx") {
-    const outRel = String(args.outputPath ?? "document.docx").trim();
+    const outRel = (toolPathArg(args.outputPath) || "document.docx");
     const absOut = resolveWorkspaceTarget(workspaceRoot, outRel).absPath;
     mkdirSync(dirname(absOut), { recursive: true });
     const title = String(args.title ?? "文档文稿").trim();
@@ -536,7 +536,7 @@ print(json.dumps({"ok": True}))
   }
 
   if (action === "create_xlsx") {
-    const outRel = String(args.outputPath ?? "workbook.xlsx").trim();
+    const outRel = (toolPathArg(args.outputPath) || "workbook.xlsx");
     const absOut = resolveWorkspaceTarget(workspaceRoot, outRel).absPath;
     mkdirSync(dirname(absOut), { recursive: true });
     const sheets = Array.isArray(args.sheets) ? (args.sheets as Array<{ name: string; rows: unknown[][] }>) : [];
@@ -641,7 +641,7 @@ print(json.dumps({"ok": True, "tableMarkdown": "\\n\\n".join(md_blocks)}))
   }
 
   if (action === "render_pdf_pages") {
-    const fp = String(args.filePath ?? "").trim();
+    const fp = toolPathArg(args.filePath);
     if (!fp) return { ok: false, output: "缺少 filePath。" };
     const absPdf = resolveWorkspaceTarget(workspaceRoot, fp).absPath;
     if (!existsSync(absPdf)) return { ok: false, output: `PDF 不存在：${absPdf}` };

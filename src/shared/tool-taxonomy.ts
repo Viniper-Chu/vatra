@@ -99,3 +99,12 @@ export function toolAction(name: string, args: Record<string, unknown>): string 
 export function isExplorationCall(tc: ClassifiableCall): boolean {
   return EXPLORATION_TOOLS.has(tc.name) || (tc.name === "code_intelligence" && !isFileEditCall(tc));
 }
+
+/**
+ * 扩展工具路径类参数的唯一解析（filePath / outputPath / outputDir / paths[] / slices[].path / edits[].path 等）：
+ * 与执行器相同地转字符串并去首尾空白；缺省为空串。策略判定（读写目标、敏感路径）与执行器必须用同一解析，
+ * 否则 `["~/.ssh/id_rsa"]` 之类非字符串写法会让判定看不到目标、执行器却照常读写。
+ */
+export function toolPathArg(value: unknown): string {
+  return value === undefined || value === null ? "" : String(value).trim();
+}
