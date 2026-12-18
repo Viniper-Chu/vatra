@@ -1,7 +1,16 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import type { BranchSiblingInfo } from "../../../shared/branch-tree";
 import { baseFileName, fileExtBadge, isImagePath, shortenDisplayPath } from "../../../shared/path-utils";
-import type { ApprovalDecision, ChatMessage, InteractionTelemetryInput, PendingToolApproval, PendingUserQuestion, UserQuestionAnswer, WorkbenchArtifact, WorkspaceCheckpoint } from "../../../shared/protocol";
+import type {
+  ApprovalDecision,
+  ChatMessage,
+  InteractionTelemetryInput,
+  PendingToolApproval,
+  PendingUserQuestion,
+  UserQuestionAnswer,
+  WorkbenchArtifact,
+  WorkspaceCheckpoint,
+} from "../../../shared/protocol";
 import { renderMarkdownHtml } from "../../lib/markdown";
 import { AskUserQuestionCard, CompletedQuestionStrip } from "../AskUserQuestionCard";
 import { AssistantTurnFooter } from "./AssistantTurnFooter";
@@ -12,20 +21,30 @@ import { BlindVerificationsBlock } from "./UserAndBlindBlocks";
 import { ApprovalCard, extractSelectionWithLatex, resolveDeliverableImageUrl } from "./ToolCallsTimeline";
 import { openContextMenu, type ContextMenuItem } from "../ContextMenu";
 import { HoverScrollLabel } from "../HoverScrollLabel";
-import { AsymmetricInfinityMark, BlindVerifyIcon, CompassPlanIcon, CopyIcon, ExternalOpenIcon, FilePdfIcon, FileTextIcon, FolderOpenIcon, ImageFileIcon, MathCurveIcon, OpenInPanelIcon, QuoteAskIcon, RefreshIcon, ZoomExpandIcon } from "../Icons";
+import {
+  AsymmetricInfinityMark,
+  BlindVerifyIcon,
+  CompassPlanIcon,
+  CopyIcon,
+  ExternalOpenIcon,
+  FilePdfIcon,
+  FileTextIcon,
+  FolderOpenIcon,
+  ImageFileIcon,
+  MathCurveIcon,
+  OpenInPanelIcon,
+  QuoteAskIcon,
+  RefreshIcon,
+  ZoomExpandIcon,
+} from "../Icons";
 import { FILE_MUTATE_TOOLS } from "../../../shared/tool-taxonomy";
 import { collectChangedFiles } from "../../../shared/file-changes";
 
-const AssistantMessageItem: React.FC<{
-  message: ChatMessage;
-  userImageCount?: number;
-  branchInfo?: BranchSiblingInfo;
-  messageCheckpoints: WorkspaceCheckpoint[];
-  messageArtifacts: WorkbenchArtifact[];
+/** 消息列表透传给每条助手消息的共享状态与操作回调（列表与条目共用的唯一声明）。 */
+export interface AssistantMessageSharedProps {
   workspaceDir?: string | null;
   pendingApproval: PendingToolApproval | null;
   pendingQuestion: PendingUserQuestion | null;
-  isLastAssistant: boolean;
   isRunning: boolean;
   onRegenerate: (assistantMessageId: string) => Promise<void>;
   onBlindVerify: (assistantMessageId: string) => Promise<void>;
@@ -42,7 +61,6 @@ const AssistantMessageItem: React.FC<{
   onSaveCodeToWorkbench: (code: string, lang: string, messageId: string) => Promise<void>;
   onFileAction: (filePath: string, action: "preview" | "open" | "reveal", messageId?: string) => Promise<void>;
   onResolveImagePreview?: (filePath: string) => Promise<string | null>;
-  onOpenLightbox: (img: { src: string; alt: string; localFile?: string }) => void;
   onPreviewCheckpoint: (checkpointId: string) => Promise<void>;
   onRestoreCheckpoint: (checkpointId: string) => Promise<void>;
   onOpenWorkbenchDiff: () => void;
@@ -51,6 +69,16 @@ const AssistantMessageItem: React.FC<{
   onQuoteSelection: (quotedText: string) => void;
   onExportSessionPdf?: () => Promise<void>;
   onSelectSession?: (sessionId: string) => void;
+}
+
+const AssistantMessageItem: React.FC<AssistantMessageSharedProps & {
+  message: ChatMessage;
+  userImageCount?: number;
+  branchInfo?: BranchSiblingInfo;
+  messageCheckpoints: WorkspaceCheckpoint[];
+  messageArtifacts: WorkbenchArtifact[];
+  isLastAssistant: boolean;
+  onOpenLightbox: (img: { src: string; alt: string; localFile?: string }) => void;
 }> = ({
   message,
   userImageCount = 0,

@@ -1,50 +1,32 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { BranchSiblingInfo } from "../../shared/branch-tree";
-import type { ApprovalDecision, ChatMessage, InteractionTelemetryInput, PendingToolApproval, PendingUserQuestion, UserQuestionAnswer, WorkbenchArtifact, WorkspaceCheckpoint } from "../../shared/protocol";
+import type { ChatMessage, WorkbenchArtifact, WorkspaceCheckpoint } from "../../shared/protocol";
 import { renderMarkdownHtml } from "../lib/markdown";
 import { UserMessageItem } from "./chat/UserAndBlindBlocks";
 import { CheckpointBar, extractSelectionWithLatex } from "./chat/ToolCallsTimeline";
 import { DerivativeFieldCanvas, STARTER_DERIVATIVE_PROMPT } from "./DerivativeFieldCanvas";
-import { ArrowRightMiniIcon, ChevronIcon, CloseIcon, ExternalOpenIcon, FolderOpenIcon, OpenInPanelIcon, QuoteAskIcon, VatraMark } from "./Icons";
-import { MemoAssistantMessageItem } from "./chat/AssistantMessageItem";
+import {
+  ArrowRightMiniIcon,
+  ChevronIcon,
+  CloseIcon,
+  ExternalOpenIcon,
+  FolderOpenIcon,
+  OpenInPanelIcon,
+  QuoteAskIcon,
+  VatraMark,
+} from "./Icons";
+import { MemoAssistantMessageItem, type AssistantMessageSharedProps } from "./chat/AssistantMessageItem";
 
-interface MessageListProps {
+interface MessageListProps extends AssistantMessageSharedProps {
   messages: ChatMessage[];
   branchByMessageId: Record<string, BranchSiblingInfo>;
   checkpoints: WorkspaceCheckpoint[];
   artifacts: WorkbenchArtifact[];
-  workspaceDir?: string | null;
   userAvatarDataUrl?: string | null;
   contextSummary?: string | null;
-  pendingApproval: PendingToolApproval | null;
-  pendingQuestion: PendingUserQuestion | null;
   modelLabel?: string;
-  isRunning: boolean;
-  onRegenerate: (assistantMessageId: string) => Promise<void>;
-  onBlindVerify: (assistantMessageId: string) => Promise<void>;
   onEditAndResend: (userMessageId: string, newContent: string) => Promise<void>;
-  onSwitchBranch: (targetMessageId: string) => Promise<void>;
-  onResumeInterrupted: (assistantMessageId: string) => Promise<void>;
-  onRespondApproval: (approvalId: string, decision: ApprovalDecision, feedback?: string) => Promise<void>;
-  onRespondQuestion: (
-    questionRequestId: string,
-    answers: UserQuestionAnswer[],
-    skipped?: boolean,
-  ) => Promise<void>;
-  onOpenArtifact: (artifact: WorkbenchArtifact) => void;
-  onApprovePlan: (artifactId: string) => Promise<void>;
-  onSaveCodeToWorkbench: (code: string, lang: string, messageId: string) => Promise<void>;
-  onFileAction: (filePath: string, action: "preview" | "open" | "reveal", messageId?: string) => Promise<void>;
-  onResolveImagePreview?: (filePath: string) => Promise<string | null>;
-  onPreviewCheckpoint: (checkpointId: string) => Promise<void>;
-  onRestoreCheckpoint: (checkpointId: string) => Promise<void>;
-  onOpenWorkbenchDiff: () => void;
-  onMessageFeedback: (messageId: string, vote: "up" | "down") => Promise<void>;
-  onRecordTelemetry: (input: InteractionTelemetryInput) => Promise<unknown>;
-  onQuoteSelection: (quotedText: string) => void;
-  onExportSessionPdf?: () => Promise<void>;
   onFillStarterPrompt?: (promptText: string) => void;
-  onSelectSession?: (sessionId: string) => void;
 }
 
 const EMPTY_CHECKPOINTS: WorkspaceCheckpoint[] = [];
