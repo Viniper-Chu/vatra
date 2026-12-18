@@ -82,6 +82,7 @@ test("跨会话提权判定单源：权限 / 目录参数、向更高权限会�
   assert.equal(sessionMcpEscalates(lookup, "low", "send_session_message", { sessionId: "nope", message: "hi" }), true);
   assert.equal(sessionMcpEscalates(lookup, "low", "create_session", { title: "t" }), false);
   assert.equal(sessionMcpEscalates(lookup, "boxed", "create_session", { title: "t" }), true, "沙盒会话新建会话会落到真实目录");
+  assert.equal(sessionMcpEscalates(lookup, "boxed", "send_session_message", { sessionId: "peer", message: "hi" }), true);
   assert.equal(sessionMcpEscalates(lookup, "low", "list_sessions", { workspaceDir: "/x" }), false);
   assert.deepEqual(
     toolFileTargets("code_intelligence", { action: "batch_search", queries: [{ pattern: ".", path: "~/.aws" }] }, "read").reads,

@@ -21,7 +21,13 @@ import {
   executeEvaluateAndOptimizeTool,
   executePromptChainTool,
 } from "../runtime/quality-loops";
-import { BUILTIN_VATRA_APP_MCP_ID, isSessionMcpToolName, sessionMcpEscalates } from "../session-mcp-defs";
+import {
+  BUILTIN_VATRA_APP_MCP_ID,
+  isSessionMcpToolName,
+  normalizeSessionMcpToolName,
+  SESSION_MCP_ALL_TOOL_DEFS,
+  sessionMcpEscalates,
+} from "../session-mcp-defs";
 import { executeShuyanqiaoOcrRepair } from "../shuyanqiao-bridge";
 import { executeDelegateSubagents, type DelegateSubagentsParams } from "../subagent-runner";
 import { executeWebFetch, executeWebSearch } from "../web-tools";
@@ -464,7 +470,18 @@ export async function executeExtendedToolCall(
         args.arguments && typeof args.arguments === "object" && !Array.isArray(args.arguments)
           ? (args.arguments as Record<string, unknown>)
           : {};
-      execRes = opts.subagent ? { output: "子智能体不得通过 MCP 操控其他会话。", isError: true } : await host.executeSessionMcp({
+      execRes = externalInspectSchema
+        ? {
+            // 查参只返回工具定义，绝不执行（只读阶段与免审依赖这一点）。
+            output: JSON.stringify(
+              SESSION_MCP_ALL_TOOL_DEFS.filter(
+                (d) => toolName === "*" || d.name === normalizeSessionMcpToolName(toolName),
+              ),
+              null,
+              2,
+            ),
+          }
+        : opts.subagent ? { output: "子智能体不得通过 MCP 操控其他会话。", isError: true } : await host.executeSessionMcp({
         callerSessionId: sessionId,
         crossSessionDepth,
         toolName,

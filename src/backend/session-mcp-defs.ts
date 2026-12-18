@@ -210,7 +210,7 @@ export function describeSessionMcpToolCall(
 /**
  * 跨会话工具调用是否属于提权 / 越出访问范围（无论直接调用还是经 mcp_call_tool 调用都用此判定，命中即须人工批准）：
  * 任一工具携带 permissionMode / workspaceDir（send_session_message 也会套用这些配置）；
- * 向权限更高（或未知）的会话发消息；处于安全副本沙盒中的会话新建会话（新会话会落在真实目录）。
+ * 向权限更高（或未知）的会话发消息；处于安全副本沙盒中的会话新建会话或向其他会话发消息（可能改到真实目录）。
  */
 export function sessionMcpEscalates(
   lookup: (sessionId: string) => { permissionMode: PermissionMode; sandboxPath?: string | null } | undefined,
@@ -222,7 +222,9 @@ export function sessionMcpEscalates(
   if (name !== "configure_session" && name !== "create_session" && name !== "send_session_message") return false;
   if (args.permissionMode !== undefined || args.workspaceDir !== undefined) return true;
   const caller = lookup(callerSessionId);
-  if (name === "create_session") return Boolean(caller?.sandboxPath);
+  // 沙盒会话新建或驱动其他会话，都可能绕过「同步或丢弃副本」直接改真实目录。
+  if (caller?.sandboxPath && (name === "create_session" || name === "send_session_message")) return true;
+  if (name === "create_session") return false;
   if (name === "send_session_message") {
     const rank = (s: { permissionMode: PermissionMode } | undefined) =>
       s ? PERMISSION_MODES.indexOf(s.permissionMode) : PERMISSION_MODES.length;
