@@ -40,6 +40,23 @@ function assertRelativeInsideRepo(repoRoot: string, relPath: string): string {
   return rel;
 }
 
+/**
+ * `git status --porcelain=v1` 输出的唯一解析：两位状态码 + 路径（重命名取新路径，去掉 git 为特殊字符路径加的引号）。
+ * 状态码到领域状态的映射由各调用方决定。
+ */
+export function parsePorcelainV1(stdout: string): Array<{ xy: string; path: string }> {
+  const out: Array<{ xy: string; path: string }> = [];
+  for (const rawLine of stdout.split(/\r?\n/u)) {
+    if (!rawLine || rawLine.length < 4) continue;
+    let path = rawLine.slice(3).trim();
+    const arrowIdx = path.indexOf(" -> ");
+    if (arrowIdx >= 0) path = path.slice(arrowIdx + 4).trim();
+    if (path.length >= 2 && path.startsWith('"') && path.endsWith('"')) path = path.slice(1, -1);
+    out.push({ xy: rawLine.slice(0, 2), path });
+  }
+  return out;
+}
+
 export function inspectGitStatus(workspaceRoot: string | null): GitWorkspaceStatus {
   if (!workspaceRoot || !existsSync(workspaceRoot)) {
     return {
@@ -80,12 +97,7 @@ export function inspectGitStatus(workspaceRoot: string | null): GitWorkspaceStat
   const stRes = runGit(repoRoot, ["-c", "core.quotePath=false", "status", "--porcelain=v1", "-uall"]);
   const files: GitChangedFileItem[] = [];
   if (stRes.ok) {
-    for (const rawLine of stRes.stdout.split(/\r?\n/u)) {
-      if (!rawLine || rawLine.length < 4) continue;
-      const xy = rawLine.slice(0, 2);
-      const rawPath = rawLine.slice(3).trim();
-      const arrowIdx = rawPath.indexOf(" -> ");
-      const relPath = arrowIdx >= 0 ? rawPath.slice(arrowIdx + 4).trim() : rawPath;
+    for (const { xy, path: relPath } of parsePorcelainV1(stRes.stdout)) {
       files.push({
         relativePath: relPath,
         status: mapPorcelainStatus(xy),

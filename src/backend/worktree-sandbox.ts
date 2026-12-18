@@ -11,6 +11,7 @@ import type {
 } from "../shared/protocol";
 import { TurnCheckpointCollector } from "./checkpoint-store";
 import type { VatraDatabase } from "./db";
+import { parsePorcelainV1 } from "./git-ops";
 
 const execFileAsync = promisify(execFile);
 
@@ -112,16 +113,7 @@ export async function inspectSandbox(args: {
   );
 
   const changedFiles: SandboxChangedFile[] = [];
-  for (const rawLine of stdout.split(/\r?\n/u)) {
-    if (!rawLine || rawLine.length < 4) continue;
-    const xy = rawLine.slice(0, 2);
-    let relFromRoot = rawLine.slice(3).trim();
-    if (relFromRoot.includes(" -> ")) {
-      relFromRoot = relFromRoot.split(" -> ").pop()!.trim();
-    }
-    if (relFromRoot.startsWith('"') && relFromRoot.endsWith('"')) {
-      relFromRoot = relFromRoot.slice(1, -1);
-    }
+  for (const { xy, path: relFromRoot } of parsePorcelainV1(stdout)) {
 
     let relPath = relFromRoot;
     if (subOffset && subOffset !== ".") {
