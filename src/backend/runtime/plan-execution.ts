@@ -1,6 +1,7 @@
 import { isMutatingToolCall } from "../tools/tool-policy";
 import type { ChatMessage, WorkbenchArtifact } from "../../shared/protocol";
 import { safeJsonParseObj } from "../../shared/path-utils";
+import type { AgentToolName } from "../../shared/protocol";
 
 function chosenScope(message?: ChatMessage): string {
   return (message?.questionRecords ?? []).flatMap(record => record.skipped ? [] :
@@ -43,6 +44,12 @@ export function needsFileChange(text: string): boolean {
   return /(?:删除|删掉|移除|清理|清空|写入|写文件|创建文件|编辑文件|修改文件|重命名|移动文件|delete\s|remove\s|write\s+file)/iu.test(text);
 }
 
+/** 改动会落到文件上的工具（记忆、浏览器点击等有副作用但不产出文件，不算计划已执行的证据）。 */
+const FILE_PRODUCING_TOOLS: ReadonlySet<string> = new Set<AgentToolName>([
+  "write_file", "edit_file", "mcp_call_tool", "code_intelligence", "math_doc_manage",
+  "math_generate_plot", "office_document_tool", "shuyanqiao_ocr_repair",
+]);
+
 // A successful directory check alone does not substantiate a file change.
 export function canChangeFiles(name: string, args: Record<string, unknown>): boolean {
   if (name === "run_command") {
@@ -53,9 +60,7 @@ export function canChangeFiles(name: string, args: Record<string, unknown>): boo
       !/^(?:(?:\/(?:usr\/)?bin\/)?(?:cd|pwd|ls|du|stat|test|find|cat|head|tail|wc|rg|grep|echo|printf|true|false)|git\s+(?:status|log|diff|show)|\[{1,2})(?:\s|$)/u.test(part));
   }
   if (name === "mcp_call_tool" && args.serverId === "local-cua-driver") return false;
-  return ["write_file", "edit_file", "mcp_call_tool", "code_intelligence", "math_doc_manage",
-    "math_generate_plot", "office_document_tool", "shuyanqiao_ocr_repair"].includes(name) &&
-    isMutatingToolCall(name, args);
+  return FILE_PRODUCING_TOOLS.has(name) && isMutatingToolCall(name, args);
 }
 
 export function planHasExecutionEvidence(plan: WorkbenchArtifact, message: ChatMessage): boolean {

@@ -4,6 +4,7 @@ import { safeJsonParseObj } from "../../shared/path-utils";
 
 import { FILE_MUTATE_TOOLS } from "../../shared/tool-taxonomy";
 import { NEW_CURRICULUM_BREAKDOWN, NEW_CURRICULUM_TOTALS } from "../exam-validation";
+import { isExplorationCall, WEB_TOOLS } from "../../shared/tool-taxonomy";
 const PAPER = /组卷|命卷|出卷|试卷|模拟卷|高考.{0,6}(?:卷|套题)|卷子|高考.{0,4}命题/u;
 const FOLLOW_UP = /^(?:继续|接着|再看|重做|重新|可是|不对)|题量|分值|题型|第?\s*\d+\s*题|[师生]版|页码/u;
 
@@ -52,7 +53,7 @@ export class ExamWorkflow {
     const proof = /验算|证明|推导|解题|数学复核/u.test(checklist) || last?.name === "math_sympy_solve";
     const compiled = last?.name === "math_doc_manage" &&
       safeJsonParseObj(last.argsJson).action === "compile_dual_handout" && last.status === "completed";
-    const mechanical = last && ["read_file","list_files","search_text","web_search","web_fetch","code_intelligence","search_question_bank"].includes(last.name);
+    const mechanical = last && (isExplorationCall(last) || WEB_TOOLS.has(last.name));
     const pressure = this.requests >= 40 || this.reasoning >= 30_000 || this.modelMs >= 22 * 60_000;
     const brief = !proof && (mechanical || pressure || Boolean(this.consecutiveOverruns));
     const effort = requested === "off" || requested === "minimal" ? requested :
