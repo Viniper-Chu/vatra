@@ -50,7 +50,7 @@ import {
 } from "./ToolCallsTimeline";
 import { UnifiedDiffView } from "./UnifiedDiffView";
 
-import { FILE_MUTATE_TOOLS, SEARCH_TOOLS, EXPLORATION_TOOLS, SHELL_TOOLS, SESSION_TOOLS, HIDDEN_ORCHESTRATION_TOOLS, RAW_ACTION_TARGETS } from "../../../shared/tool-taxonomy";
+import { SEARCH_TOOLS, WEB_TOOLS, WEB_ACTIVITY_TOOLS, isExplorationCall, isFileEditCall, SHELL_TOOLS, SESSION_TOOLS, HIDDEN_ORCHESTRATION_TOOLS, RAW_ACTION_TARGETS } from "../../../shared/tool-taxonomy";
 import { DiffCounts } from "../DiffCounts";
 interface InterleavedTurnStreamProps {
   message: ChatMessage;
@@ -72,16 +72,6 @@ function formatTurnWallDuration(ms: number): string {
   return formatClaudeDuration(safeMs);
 }
 
-function isExploreTraceTool(tc: ToolCallRecord): boolean {
-  if (EXPLORATION_TOOLS.has(tc.name)) return true;
-  return tc.name === "code_intelligence" && tc.riskLevel === "read" && !tc.diffStat && !tc.diffPatch;
-}
-
-function isFileMutateTraceTool(tc: ToolCallRecord): boolean {
-  if (FILE_MUTATE_TOOLS.has(tc.name)) return true;
-  return tc.name === "code_intelligence" && Boolean(tc.diffStat || tc.diffPatch || tc.riskLevel === "write");
-}
-
 function renderToolIcon(tc: ToolCallRecord): React.ReactNode {
   if (tc.name === "write_file") {
     return tc.fileActionKind === "created" ? <ToolCreateSparkIcon size={13} /> : <ToolEditDiffIcon size={13} />;
@@ -90,7 +80,7 @@ function renderToolIcon(tc: ToolCallRecord): React.ReactNode {
     return <ToolEditDiffIcon size={13} />;
   }
   if (tc.name === "code_intelligence") {
-    return isFileMutateTraceTool(tc) ? <ToolEditDiffIcon size={13} /> : <ToolSearchRadarIcon size={13} />;
+    return isFileEditCall(tc) ? <ToolEditDiffIcon size={13} /> : <ToolSearchRadarIcon size={13} />;
   }
   if (SHELL_TOOLS.has(tc.name)) {
     return tc.status === "error" || tc.isError ? (
@@ -102,7 +92,7 @@ function renderToolIcon(tc: ToolCallRecord): React.ReactNode {
   if (tc.name === "read_file") return <ToolReadEyeIcon size={13} />;
   if (tc.name === "list_files") return <ToolDirTreeIcon size={13} />;
   if (SEARCH_TOOLS.has(tc.name)) return <ToolSearchRadarIcon size={13} />;
-  if (tc.name === "web_search" || tc.name === "web_fetch" || tc.name === "browser_automate") return <ToolWebGlobeIcon size={13} />;
+  if (WEB_ACTIVITY_TOOLS.has(tc.name)) return <ToolWebGlobeIcon size={13} />;
   if (tc.name === "memory_manage") return <ToolMemoryPinIcon size={13} />;
   if (SESSION_TOOLS.has(tc.name)) return <SplitModelIcon size={13} />;
   return <ToolMcpCubeIcon size={13} />;
@@ -154,7 +144,7 @@ function segmentToolsChronologically(items: ToolCallRecord[]): ToolRenderSegment
   };
 
   for (const tc of items) {
-    if (isExploreTraceTool(tc)) {
+    if (isExplorationCall(tc)) {
       exploreBuf.push(tc);
     } else {
       flushExplore();
@@ -272,11 +262,11 @@ function iconKindForTools(items: ToolCallRecord[]): TimelineIconKind {
   if (visible.some((tc) => tc.status === "error" || tc.isError) && visible.every((tc) => tc.status !== "running")) {
     if (visible.every((tc) => tc.status === "error" || tc.isError)) return "error";
   }
-  if (visible.some((tc) => isFileMutateTraceTool(tc))) return "edit";
+  if (visible.some((tc) => isFileEditCall(tc))) return "edit";
   if (visible.some((tc) => SHELL_TOOLS.has(tc.name))) return "shell";
-  if (visible.some((tc) => tc.name === "web_search" || tc.name === "web_fetch" || tc.name === "browser_automate")) return "web";
+  if (visible.some((tc) => WEB_ACTIVITY_TOOLS.has(tc.name))) return "web";
   if (visible.some((tc) => SEARCH_TOOLS.has(tc.name))) return "search";
-  if (visible.some((tc) => isExploreTraceTool(tc))) return "read";
+  if (visible.some((tc) => isExplorationCall(tc))) return "read";
   return "other";
 }
 
@@ -383,7 +373,7 @@ export const InterleavedTurnStream: React.FC<InterleavedTurnStreamProps> = ({
     const args = safeJsonParseObj(tc.argsJson);
     const fp = tc.filePath || (typeof args.path === "string" ? args.path : "");
     const items: ContextMenuItem[] = [];
-    if (fp && (tc.name === "read_file" || isFileMutateTraceTool(tc) || tc.name === "browser_automate")) {
+    if (fp && (tc.name === "read_file" || isFileEditCall(tc) || tc.name === "browser_automate")) {
       items.push(
         {
           id: "it-preview",
@@ -435,7 +425,7 @@ export const InterleavedTurnStream: React.FC<InterleavedTurnStreamProps> = ({
     const args = safeJsonParseObj(tc.argsJson);
     const filePath = tc.filePath || (typeof args.path === "string" ? args.path : tc.target || "");
     const displayFile = filePath ? baseFileName(filePath) : tc.target;
-    const isFileEdit = isFileMutateTraceTool(tc);
+    const isFileEdit = isFileEditCall(tc);
     const isShell = SHELL_TOOLS.has(tc.name);
 
     if (isShell) {
@@ -646,7 +636,7 @@ export const InterleavedTurnStream: React.FC<InterleavedTurnStreamProps> = ({
           </>
         );
       }
-      if (tc.name === "web_search" || tc.name === "web_fetch") {
+      if (WEB_TOOLS.has(tc.name)) {
         const targetText = String(args.query ?? args.url ?? tc.target ?? "").slice(0, 60);
         return (
           <>
@@ -809,7 +799,7 @@ export const InterleavedTurnStream: React.FC<InterleavedTurnStreamProps> = ({
           out.push({ kind: "children", key: tc.id, at: tc.startedAt });
           continue;
         }
-        const kind = tc.name === "web_search" || tc.name === "web_fetch" ? "web" : "tools";
+        const kind = WEB_TOOLS.has(tc.name) ? "web" : "tools";
         const last = out.at(-1);
         if (last && last.kind === kind) last.items.push(tc);
         else out.push({ kind, key: tc.id, items: [tc], at: tc.startedAt });

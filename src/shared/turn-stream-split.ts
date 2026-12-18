@@ -2,7 +2,7 @@ import { baseFileName, safeJsonParseObj, shortenDisplayPath } from "./path-utils
 import type { AgentStepRecord, ChatMessage, ToolCallRecord } from "./protocol";
 
 
-import { FILE_MUTATE_TOOLS, SEARCH_TOOLS, WEB_TOOLS, SHELL_TOOLS, SESSION_TOOLS, HIDDEN_ORCHESTRATION_TOOLS, RAW_ACTION_TARGETS } from "./tool-taxonomy";
+import { FILE_MUTATE_TOOLS, SEARCH_TOOLS, WEB_TOOLS, WEB_ACTIVITY_TOOLS, SHELL_TOOLS, isFileEditCall, SESSION_TOOLS, HIDDEN_ORCHESTRATION_TOOLS, RAW_ACTION_TARGETS } from "./tool-taxonomy";
 export interface StreamSplitResult {
   interleavedSteps: Array<{
     stepIndex: number;
@@ -383,7 +383,7 @@ function summarizeSingleAction(tc: ToolCallRecord, workspaceDir?: string | null)
       primaryFilePath: fp || undefined,
     };
   }
-  if (FILE_MUTATE_TOOLS.has(tc.name) || (tc.name === "code_intelligence" && tc.riskLevel === "write")) {
+  if (isFileEditCall(tc)) {
     const verb = running
       ? "正在更新"
       : tc.fileActionKind === "created"
@@ -486,7 +486,7 @@ export function summarizeClaudeActionBatch(
     if (tc.status === "error" || tc.isError) failedCount += 1;
     if (SHELL_TOOLS.has(tc.name)) {
       cmdCount += 1;
-    } else if (FILE_MUTATE_TOOLS.has(tc.name) || (tc.name === "code_intelligence" && tc.riskLevel === "write")) {
+    } else if (isFileEditCall(tc)) {
       editCount += 1;
       if (!firstEditFile && tc.filePath) firstEditFile = baseFileName(tc.filePath);
     } else if (tc.name === "read_file" || tc.name === "code_intelligence") {
@@ -495,7 +495,7 @@ export function summarizeClaudeActionBatch(
       searchCount += 1;
     } else if (tc.name === "list_files") {
       listCount += 1;
-    } else if (tc.name === "web_search" || tc.name === "web_fetch" || tc.name === "browser_automate") {
+    } else if (WEB_ACTIVITY_TOOLS.has(tc.name)) {
       webCount += 1;
     } else if (SESSION_TOOLS.has(tc.name)) {
       sessionCount += 1;
@@ -598,7 +598,7 @@ export function summarizeTurnActions(toolCalls: ToolCallRecord[]): string {
   let other = 0;
   for (const tc of visible) {
     if (SHELL_TOOLS.has(tc.name)) cmds += 1;
-    else if (FILE_MUTATE_TOOLS.has(tc.name) || (tc.name === "code_intelligence" && tc.riskLevel === "write")) {
+    else if (isFileEditCall(tc)) {
       edits += 1;
       if (tc.filePath) editFiles.add(tc.filePath);
     } else if (tc.name === "read_file" || tc.name === "code_intelligence") {
@@ -606,7 +606,7 @@ export function summarizeTurnActions(toolCalls: ToolCallRecord[]): string {
       if (tc.filePath) readFiles.add(tc.filePath);
     } else if (SEARCH_TOOLS.has(tc.name)) searches += 1;
     else if (tc.name === "list_files") lists += 1;
-    else if (tc.name === "web_search" || tc.name === "web_fetch" || tc.name === "browser_automate") web += 1;
+    else if (WEB_ACTIVITY_TOOLS.has(tc.name)) web += 1;
     else other += 1;
   }
   // 产生副作用的动作（改文件、跑命令）优先，其次才是查看类动作
@@ -654,10 +654,7 @@ export function deriveLiveStreamingVerb(message: ChatMessage): string {
     if (SEARCH_TOOLS.has(runningTool.name) || WEB_TOOLS.has(runningTool.name)) {
       return "正在检索";
     }
-    if (
-      FILE_MUTATE_TOOLS.has(runningTool.name) ||
-      (runningTool.name === "code_intelligence" && runningTool.riskLevel === "write")
-    ) {
+    if (isFileEditCall(runningTool)) {
       return "正在编辑";
     }
     if (SHELL_TOOLS.has(runningTool.name)) return "正在运行命令";

@@ -20,7 +20,7 @@ import {
   QuoteAskIcon,
 } from "../Icons";
 
-import { FILE_MUTATE_TOOLS, EXPLORATION_TOOLS, WEB_TOOLS, HIDDEN_ORCHESTRATION_TOOLS } from "../../../shared/tool-taxonomy";
+import { isExplorationCall, isFileEditCall, WEB_TOOLS, HIDDEN_ORCHESTRATION_TOOLS } from "../../../shared/tool-taxonomy";
 import { collectChangedFiles } from "../../../shared/file-changes";
 const PLAN_APPROVAL_LABELS: Record<string, string> = {
   draft: "草稿方案",
@@ -60,10 +60,10 @@ function deriveToolActivitySteps(messages: ChatMessage[], isRunning: boolean): T
   if (visibleCalls.length === 0) return [];
 
   const stages: TaskStepItem[] = [];
-  const isReadLike = (tc: { name: string }) => EXPLORATION_TOOLS.has(tc.name) || WEB_TOOLS.has(tc.name);
+  const isReadLike = (tc: (typeof visibleCalls)[number]) => isExplorationCall(tc) || WEB_TOOLS.has(tc.name);
   const readCalls = visibleCalls.filter(isReadLike);
-  const editCalls = visibleCalls.filter((tc) => FILE_MUTATE_TOOLS.has(tc.name));
-  const execCalls = visibleCalls.filter((tc) => !isReadLike(tc) && !FILE_MUTATE_TOOLS.has(tc.name));
+  const editCalls = visibleCalls.filter(isFileEditCall);
+  const execCalls = visibleCalls.filter((tc) => !isReadLike(tc) && !isFileEditCall(tc));
 
   const stageStatus = (items: typeof visibleCalls): TaskStepItem["status"] => {
     if (items.some((i) => i.status === "running")) return "in_progress";

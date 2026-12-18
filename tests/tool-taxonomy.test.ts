@@ -1,0 +1,40 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import type { ToolCallRecord } from "../src/shared/protocol";
+import { isExplorationCall, isFileEditCall, WEB_ACTIVITY_TOOLS } from "../src/shared/tool-taxonomy";
+import { summarizeTurnActions } from "../src/shared/turn-stream-split";
+
+const call = (name: string, args: Record<string, unknown>, extra: Partial<ToolCallRecord> = {}): ToolCallRecord => ({
+  id: `${name}-${JSON.stringify(args)}`,
+  name: name as ToolCallRecord["name"],
+  argsJson: JSON.stringify(args),
+  title: name,
+  target: "",
+  riskLevel: "read",
+  status: "completed",
+  startedAt: 0,
+  ...extra,
+});
+
+test("工具活动分类：code_intelligence 按动作语义判定改写，不看风险级别", () => {
+  assert.equal(isFileEditCall(call("write_file", { path: "a" })), true);
+  assert.equal(isFileEditCall(call("code_intelligence", { action: "multi_edit" }, { riskLevel: "write" })), true);
+  assert.equal(
+    isFileEditCall(call("code_intelligence", { action: "multi_edit" }, { riskLevel: "sensitive" })),
+    true,
+    "敏感目标提升为 sensitive 的写入仍是改写",
+  );
+  assert.equal(isFileEditCall(call("code_intelligence", { action: "outline" }, { diffStat: { added: 1, removed: 0 } })), true);
+  assert.equal(isFileEditCall(call("code_intelligence", { action: "batch_read" }, { riskLevel: "sensitive" })), false);
+  assert.equal(isExplorationCall(call("code_intelligence", { action: "batch_read" }, { riskLevel: "sensitive" })), true);
+  assert.equal(isExplorationCall(call("code_intelligence", { action: "multi_edit" })), false);
+  assert.equal(isExplorationCall(call("list_files", {})), true);
+  assert.equal(WEB_ACTIVITY_TOOLS.has("browser_automate"), true);
+});
+
+test("回合摘要与分类同源：敏感级 multi_edit 计入改写", () => {
+  const summary = summarizeTurnActions([
+    call("code_intelligence", { action: "multi_edit" }, { riskLevel: "sensitive", filePath: "a.ts" }),
+  ]);
+  assert.doesNotMatch(summary, /读/u, summary);
+});

@@ -484,6 +484,17 @@ test("渲染层安全门禁：dangerouslySetInnerHTML 不得以 || / ?? 回退�
   assert.deepEqual(hits, [], `渲染结果为空时请按纯文本显示:\n${hits.join("\n")}`);
 });
 
+test("工具活动分类唯一来源：改写 / 联网判定只在 shared/tool-taxonomy", () => {
+  const hits: string[] = [];
+  for (const f of walkFiles(SRC_ROOT, new Set([".ts", ".tsx"]))) {
+    const rel = relative(ROOT, f).replace(/\\/gu, "/");
+    if (rel === "src/shared/tool-taxonomy.ts") continue;
+    const text = readFileSync(f, "utf8");
+    if (/name === "code_intelligence" && \w+\.riskLevel|name === "web_search" \|\| \w+\.name === "web_fetch"/u.test(text)) hits.push(rel);
+  }
+  assert.deepEqual(hits, [], `请改用 isFileEditCall / isExplorationCall / WEB_TOOLS / WEB_ACTIVITY_TOOLS:\n${hits.join("\n")}`);
+});
+
 test("最小公开接口门禁：导出符号必须被其它模块或测试引用（协议契约除外）", () => {
   const srcFiles = walkFiles(SRC_ROOT, new Set([".ts", ".tsx"]));
   const testFiles = walkFiles(resolve(ROOT, "tests"), new Set([".ts"]));
