@@ -12,7 +12,7 @@ import type { VatraDatabase } from "../db";
 import type { ResolvedLocalPolicy } from "../local-qwen-probe";
 import { getProtocolAdapter } from "../providers";
 import type { ProviderStreamOptions } from "../providers/types";
-import { estimateTokens } from "./token-estimator";
+import { estimateTokens } from "../../shared/token-estimator";
 
 /**
  * 后台模型调用（不直接向界面推流）的唯一实现：

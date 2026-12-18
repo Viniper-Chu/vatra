@@ -1,4 +1,21 @@
-import type { ChatMessage } from "../../shared/protocol";
+import type { ChatMessage } from "./protocol";
+
+/**
+ * 上下文预算的唯一来源（前后端共用）：模型未声明窗口时的回退值、系统提示开销估算、
+ * 自动压缩与微压缩触发比例。调整任何一项只改此处。
+ */
+export const DEFAULT_CONTEXT_WINDOW_TOKENS = 65536;
+export const SYSTEM_PROMPT_OVERHEAD_TOKENS = 1200;
+
+/** 自动压缩触发线：窗口的 75%。 */
+export function compactionTriggerFor(windowTokens: number): number {
+  return Math.floor(windowTokens * 0.75);
+}
+
+/** 轮前微压缩触发线：窗口的 70%。 */
+export function microCompactionTriggerFor(windowTokens: number): number {
+  return Math.floor(windowTokens * 0.7);
+}
 
 export function estimateTokens(text: string): number {
   if (!text) return 0;

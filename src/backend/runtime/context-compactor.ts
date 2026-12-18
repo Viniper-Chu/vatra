@@ -9,7 +9,7 @@ import type { VatraDatabase } from "../db";
 import type { SecretStore } from "../keychain";
 import type { ActiveRun } from "./runtime-helpers";
 import type { LinearContinuationSegment } from "./step-checklist";
-import { measureMessageEffectiveTokens } from "./token-estimator";
+import { DEFAULT_CONTEXT_WINDOW_TOKENS, measureMessageEffectiveTokens } from "../../shared/token-estimator";
 
 import { runSingleShotCompletion } from "./model-step";
 import { createChatMessage } from "../../shared/chat-message";
@@ -514,7 +514,7 @@ deps: { db: VatraDatabase; secrets: SecretStore; activeRuns: Map<string, ActiveR
   }
   const conn = deps.db.getConnection(detail.summary.connectionId);
   const apiKey = conn?.requiresApiKey ? (await deps.secrets.get(conn.id)) ?? undefined : undefined;
-  const modelLimit = conn?.models.find((m) => m.id === detail.summary.modelId)?.contextTokens ?? 65536;
+  const modelLimit = conn?.models.find((m) => m.id === detail.summary.modelId)?.contextTokens ?? DEFAULT_CONTEXT_WINDOW_TOKENS;
   const tailCapTokens = Math.floor(modelLimit * 0.45);
   let keepTail = visible.length <= 2 ? 0 : visible.length > 4 ? 4 : Math.max(0, visible.length - 1);
   while (keepTail > 0) {

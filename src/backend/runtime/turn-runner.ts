@@ -32,7 +32,15 @@ import {
 import { executeDualModelTurn } from "./dual-model-turn";
 import { classifyTurnIntent, validateRoutedOutput } from "./intent-router";
 import { buildLinearContinuationMessages } from "./step-checklist";
-import { estimateMessageContextTokens, estimateTokens, measureMessageEffectiveTokens } from "./token-estimator";
+import {
+  compactionTriggerFor,
+  DEFAULT_CONTEXT_WINDOW_TOKENS,
+  estimateMessageContextTokens,
+  estimateTokens,
+  measureMessageEffectiveTokens,
+  microCompactionTriggerFor,
+  SYSTEM_PROMPT_OVERHEAD_TOKENS,
+} from "../../shared/token-estimator";
 import {
   formatConnectionError,
   resolveModelLabel,
@@ -208,11 +216,10 @@ args: {
   const activeModelTokens =
     connection.models.find((m) => m.id === modelId)?.contextTokens ??
     localPolicy?.contextTokens ??
-    65536;
-  const compactionTrigger =
-    localPolicy?.compactionTriggerTokens ?? Math.floor(activeModelTokens * 0.75);
-  const microTrigger = Math.min(compactionTrigger, Math.floor(activeModelTokens * 0.70));
-  const sysOverheadTokens = estimateTokens(extraSystemPrompt ?? "") + 1200;
+    DEFAULT_CONTEXT_WINDOW_TOKENS;
+  const compactionTrigger = localPolicy?.compactionTriggerTokens ?? compactionTriggerFor(activeModelTokens);
+  const microTrigger = Math.min(compactionTrigger, microCompactionTriggerFor(activeModelTokens));
+  const sysOverheadTokens = estimateTokens(extraSystemPrompt ?? "") + SYSTEM_PROMPT_OVERHEAD_TOKENS;
   const lastRealUncompactedIn =
     [...compactedHistory]
       .reverse()
@@ -894,8 +901,8 @@ args: {
           compactOpts.contextLimit ??
           compactOpts.stepConnection.models.find((m) => m.id === compactOpts.stepModelId)?.contextTokens ??
           localPolicy?.contextTokens ??
-          65536;
-        const trigger = Math.floor(limit * 0.75);
+          DEFAULT_CONTEXT_WINDOW_TOKENS;
+        const trigger = compactionTriggerFor(limit);
         const realIn = compactOpts.stepUsage?.inputTokens ?? 0;
         const promptPreview = buildLinearContinuationMessages(
           compactOpts.workingHistory,

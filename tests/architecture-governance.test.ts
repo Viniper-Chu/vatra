@@ -395,6 +395,17 @@ test("单一权威实现门禁：工作区路径展示形式一律取 resolveWor
   assert.deepEqual(hits, [], `请改用 displayPath:\n${hits.join("\n")}`);
 });
 
+test("单一权威来源门禁：Token 估算与上下文预算常量只在 shared/token-estimator", () => {
+  const hits: string[] = [];
+  for (const f of walkFiles(SRC_ROOT, new Set([".ts", ".tsx"]))) {
+    const rel = relative(ROOT, f).replace(/\\/gu, "/");
+    if (rel === "src/shared/token-estimator.ts" || rel === "src/shared/model-presets.ts") continue;
+    const text = readFileSync(f, "utf8");
+    if (/ascii \/ 3\.8|\?\? 65536\b|\* 0\.75\)/u.test(text)) hits.push(rel);
+  }
+  assert.deepEqual(hits, [], `请改用 shared/token-estimator 的估算函数与预算常量:\n${hits.join("\n")}`);
+});
+
 test("最小公开接口门禁：导出符号必须被其它模块或测试引用（协议契约除外）", () => {
   const srcFiles = walkFiles(SRC_ROOT, new Set([".ts", ".tsx"]));
   const testFiles = walkFiles(resolve(ROOT, "tests"), new Set([".ts"]));

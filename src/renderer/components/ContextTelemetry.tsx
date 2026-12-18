@@ -1,17 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import type { ModelDescriptor } from "../../shared/model-presets";
 import type { ChatMessage, TurnUsage } from "../../shared/protocol";
-
-function estimateUiTokens(text: string): number {
-  if (!text) return 0;
-  let ascii = 0;
-  let nonAscii = 0;
-  for (let i = 0; i < text.length; i++) {
-    if (text.charCodeAt(i) < 128) ascii++;
-    else nonAscii++;
-  }
-  return Math.max(1, Math.round(ascii / 3.8 + nonAscii * 0.72));
-}
+import {
+  estimateMessageContextTokens,
+  estimateTokens,
+  SYSTEM_PROMPT_OVERHEAD_TOKENS,
+} from "../../shared/token-estimator";
 
 interface ContextTelemetryProps {
   messages: ChatMessage[];
@@ -99,9 +93,9 @@ export const ContextTelemetry: React.FC<ContextTelemetryProps> = ({
     const contextLimit = model?.contextTokens ?? null;
     const estimatedCompactedTokens =
       compactedIdx >= 0
-        ? 1200 +
-          estimateUiTokens(contextSummary ?? "") +
-          activeMsgs.reduce((sum, m) => sum + estimateUiTokens(m.content) + 16, 0)
+        ? SYSTEM_PROMPT_OVERHEAD_TOKENS +
+          estimateTokens(contextSummary ?? "") +
+          activeMsgs.reduce((sum, m) => sum + estimateMessageContextTokens(m), 0)
         : 0;
     const latestContext = last ? last.inputTokens : estimatedCompactedTokens;
     const ratio =

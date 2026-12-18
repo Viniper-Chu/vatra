@@ -14,7 +14,7 @@ import type { RpcContext } from "../src/backend/rpc/context";
 import { RunManager } from "../src/backend/run-manager";
 import { microcompactStaleToolOutputs } from "../src/backend/runtime/context-compactor";
 import { extractInitialStepsFromPlanText } from "../src/backend/runtime/step-checklist";
-import { estimateMessageContextTokens } from "../src/backend/runtime/token-estimator";
+import { estimateMessageContextTokens } from "../src/shared/token-estimator";
 import { describeToolCall, executeWorkspaceTool } from "../src/backend/workspace-tools";
 import { scratchPath } from "./helpers/scratch-dir";
 

@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { compactionTriggerFor, DEFAULT_CONTEXT_WINDOW_TOKENS } from "../shared/token-estimator";
 import { parseEffortName, REASONING_EFFORTS, type ReasoningEffort } from "../shared/model-presets";
 import type { ConnectionConfig, LocalModelStatus } from "../shared/protocol";
 import { isLoopbackUrl } from "./net-policy";
@@ -88,8 +89,8 @@ export function resolveLocalPolicy(connection: ConnectionConfig): ResolvedLocalP
     endpointOrigin: connOrigin,
     apiModel: primaryModel?.id ?? connection.defaultModelId,
     modelDisplay: primaryModel?.label ?? connection.name,
-    contextTokens: primaryModel?.contextTokens ?? 65536,
-    compactionTriggerTokens: Math.floor((primaryModel?.contextTokens ?? 65536) * 0.75),
+    contextTokens: primaryModel?.contextTokens ?? DEFAULT_CONTEXT_WINDOW_TOKENS,
+    compactionTriggerTokens: compactionTriggerFor(primaryModel?.contextTokens ?? DEFAULT_CONTEXT_WINDOW_TOKENS),
     outputLimit: primaryModel?.maxOutputTokens ?? 16384,
     visionEnabled: true,
     supportedEfforts: primaryModel?.supportedEfforts ?? ["off", "low", "high", "xhigh"],
@@ -160,7 +161,7 @@ export function resolveLocalPolicy(connection: ConnectionConfig): ResolvedLocalP
     const compactionTriggerTokens =
       Number.isInteger(cfg.compaction_trigger_tokens) && cfg.compaction_trigger_tokens > 0
         ? cfg.compaction_trigger_tokens
-        : Math.floor(contextTokens * 0.75);
+        : compactionTriggerFor(contextTokens);
     const visionEnabled =
       cfg.vision && typeof cfg.vision === "object"
         ? cfg.vision.enabled !== false
