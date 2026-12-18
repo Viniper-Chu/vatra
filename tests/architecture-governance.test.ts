@@ -431,6 +431,14 @@ test("单一权威实现门禁：会话访问修改经 session-access，默认�
   assert.deepEqual(hits, []);
 });
 
+test("单一权威实现门禁：渲染层写回会话摘要一律校验会话 id", () => {
+  const hits: string[] = [];
+  for (const f of walkFiles(join(SRC_ROOT, "renderer"), new Set([".ts", ".tsx"]))) {
+    if (/prev \? \{ \.\.\.prev, summary: /u.test(readFileSync(f, "utf8"))) hits.push(relative(ROOT, f).replace(/\\/gu, "/"));
+  }
+  assert.deepEqual(hits, [], `请改用 withSessionSummary / replaceSessionSummary:\n${hits.join("\n")}`);
+});
+
 test("最小公开接口门禁：导出符号必须被其它模块或测试引用（协议契约除外）", () => {
   const srcFiles = walkFiles(SRC_ROOT, new Set([".ts", ".tsx"]));
   const testFiles = walkFiles(resolve(ROOT, "tests"), new Set([".ts"]));

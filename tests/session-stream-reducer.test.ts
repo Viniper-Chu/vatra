@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { reduceActiveSessionOnEvent, reduceSessionListOnEvent } from "../src/renderer/state/session-stream-reducer";
+import {
+  reduceActiveSessionOnEvent,
+  reduceSessionListOnEvent,
+  replaceSessionSummary,
+  withSessionSummary,
+} from "../src/renderer/state/session-stream-reducer";
 import { createChatMessage } from "../src/shared/chat-message";
 import { DEFAULT_APP_SETTINGS, type SessionDetail, type SessionSummary } from "../src/shared/protocol";
 
@@ -118,4 +123,16 @@ test("会话详情归约：非本会话事件原样返回，运行开始与结�
 
   const resolvedOther = reduceActiveSessionOnEvent(running, { type: "tool.approval.resolved", sessionId: "a", approvalId: "zz" } as never);
   assert.equal(resolvedOther, running, "审批 id 不匹配时不改动");
+});
+
+test("RPC 返回摘要写回：仅替换同 id 会话，请求途中切换会话不串改", () => {
+  const a = detail("a");
+  const fresh = summary("a", { title: "新标题" });
+  assert.equal(withSessionSummary(a, fresh)!.summary.title, "新标题");
+  assert.equal(withSessionSummary(a, summary("b")), a, "已切到别的会话时保持不变");
+  assert.equal(withSessionSummary(null, fresh), null);
+  const list = [summary("a"), summary("b")];
+  const next = replaceSessionSummary(list, fresh);
+  assert.equal(next[0]!.title, "新标题");
+  assert.equal(next[1], list[1]);
 });

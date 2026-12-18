@@ -34,7 +34,13 @@ import type {
   RpcResult,
 } from "../../shared/protocol";
 import { callRpc } from "../lib/desktop-api";
-import { upsertArtifact, upsertCheckpoint, upsertSessionSummary } from "./session-stream-reducer";
+import {
+  replaceSessionSummary,
+  upsertArtifact,
+  upsertCheckpoint,
+  upsertSessionSummary,
+  withSessionSummary,
+} from "./session-stream-reducer";
 import { errorMessage } from "../../shared/errors";
 import { comboDraftSelection } from "../../shared/model-combo";
 
@@ -148,8 +154,8 @@ export function useVatraDomainActions({
       workflowMode: mode,
       ...(clearGoal ? { clearGoal: true } : {}),
     });
-    setSessions((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
-    setActiveSession((prev) => (prev ? { ...prev, summary: updated } : null));
+    setSessions((prev) => replaceSessionSummary(prev, updated));
+    setActiveSession((prev) => withSessionSummary(prev, updated));
   };
 
   const handleRespondQuestion = async (
@@ -180,9 +186,9 @@ export function useVatraDomainActions({
       ...input,
     });
     setActiveSession((prev) =>
-      prev ? { ...prev, artifacts: res.artifacts, summary: res.summary } : null,
+      prev && prev.summary.id === res.summary.id ? { ...prev, artifacts: res.artifacts, summary: res.summary } : prev,
     );
-    setSessions((prev) => prev.map((s) => (s.id === res.summary.id ? res.summary : s)));
+    setSessions((prev) => replaceSessionSummary(prev, res.summary));
     setSelectedArtifactId(res.artifact.id);
     if (res.artifact.kind === "plan") setWorkbenchTab("plan");
     else if (res.artifact.kind === "math-canvas") setWorkbenchTab("canvas");
@@ -197,9 +203,9 @@ export function useVatraDomainActions({
       artifactId,
     });
     setActiveSession((prev) =>
-      prev ? { ...prev, artifacts: res.artifacts, summary: res.summary } : null,
+      prev && prev.summary.id === res.summary.id ? { ...prev, artifacts: res.artifacts, summary: res.summary } : prev,
     );
-    setSessions((prev) => prev.map((s) => (s.id === res.summary.id ? res.summary : s)));
+    setSessions((prev) => replaceSessionSummary(prev, res.summary));
     if (selectedArtifactId === artifactId) {
       setSelectedArtifactId(res.artifacts[0]?.id ?? null);
     }
@@ -521,7 +527,7 @@ export function useVatraDomainActions({
     setSettings(res.settings);
     setSessions(res.sessions);
     const updatedActive = activeSessionId ? res.sessions.find((s) => s.id === activeSessionId) : undefined;
-    if (updatedActive) setActiveSession((prev) => (prev ? { ...prev, summary: updatedActive } : null));
+    if (updatedActive) setActiveSession((prev) => withSessionSummary(prev, updatedActive));
     return updatedActive;
   };
 

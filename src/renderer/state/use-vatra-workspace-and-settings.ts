@@ -19,7 +19,11 @@ import {
   type ThemeMode,
 } from "../../shared/protocol";
 import { callRpc, pickProjectDirectory, setDesktopTheme } from "../lib/desktop-api";
-import { upsertCheckpoint } from "./session-stream-reducer";
+import {
+  replaceSessionSummary,
+  upsertCheckpoint,
+  withSessionSummary,
+} from "./session-stream-reducer";
 import { errorMessage } from "../../shared/errors";
 import { beginColumnDrag } from "../lib/column-drag";
 
@@ -263,7 +267,7 @@ export function useVatraWorkspaceAndSettings({
     if (activeSessionId) {
       const updatedActive = nextSessions.find((s) => s.id === activeSessionId);
       if (updatedActive) {
-        setActiveSession((prev) => (prev ? { ...prev, summary: updatedActive } : null));
+        setActiveSession((prev) => withSessionSummary(prev, updatedActive));
       }
     }
   };
@@ -306,7 +310,7 @@ export function useVatraWorkspaceAndSettings({
     if (activeSessionId) {
       const updatedActive = res.sessions.find((s) => s.id === activeSessionId);
       if (updatedActive) {
-        setActiveSession((prev) => (prev ? { ...prev, summary: updatedActive } : null));
+        setActiveSession((prev) => withSessionSummary(prev, updatedActive));
       }
     }
   };
@@ -323,8 +327,8 @@ export function useVatraWorkspaceAndSettings({
         sessionId: activeSession.summary.id,
         ...patch,
       });
-      setSessions((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
-      setActiveSession((prev) => (prev ? { ...prev, summary: updated } : null));
+      setSessions((prev) => replaceSessionSummary(prev, updated));
+      setActiveSession((prev) => withSessionSummary(prev, updated));
     }
   };
 
@@ -337,8 +341,8 @@ export function useVatraWorkspaceAndSettings({
       sessionId: activeSession.summary.id,
       permissionMode: mode,
     });
-    setSessions((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
-    setActiveSession((prev) => (prev ? { ...prev, summary: updated } : null));
+    setSessions((prev) => replaceSessionSummary(prev, updated));
+    setActiveSession((prev) => withSessionSummary(prev, updated));
   };
 
   const handleQuickBindDirectory = useCallback(async () => {
@@ -359,8 +363,8 @@ export function useVatraWorkspaceAndSettings({
       sessionId: activeSession.summary.id,
       workspaceDir: dir,
     });
-    setSessions((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
-    setActiveSession((prev) => (prev ? { ...prev, summary: updated } : null));
+    setSessions((prev) => replaceSessionSummary(prev, updated));
+    setActiveSession((prev) => withSessionSummary(prev, updated));
   }, [activeSession, draftPermissionMode, draftSelection]);
 
   const handleClearSessionDirectory = async () => {
@@ -369,8 +373,8 @@ export function useVatraWorkspaceAndSettings({
       sessionId: activeSession.summary.id,
       workspaceDir: null,
     });
-    setSessions((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
-    setActiveSession((prev) => (prev ? { ...prev, summary: updated } : null));
+    setSessions((prev) => replaceSessionSummary(prev, updated));
+    setActiveSession((prev) => withSessionSummary(prev, updated));
     if (!updated.effectiveWorkspaceDir) {
       setWorkspaceMenuOpen(false);
     }
@@ -382,8 +386,8 @@ export function useVatraWorkspaceAndSettings({
     setSandboxError(null);
     try {
       const res = await callRpc("sandbox.enable", { sessionId: activeSession.summary.id });
-      setSessions((prev) => prev.map((s) => (s.id === res.summary.id ? res.summary : s)));
-      setActiveSession((prev) => (prev ? { ...prev, summary: res.summary } : null));
+      setSessions((prev) => replaceSessionSummary(prev, res.summary));
+      setActiveSession((prev) => withSessionSummary(prev, res.summary));
       setSandboxInfo(res.sandbox);
     } catch (err) {
       setSandboxError(errorMessage(err));
@@ -401,9 +405,9 @@ export function useVatraWorkspaceAndSettings({
         sessionId: activeSession.summary.id,
         action,
       });
-      setSessions((prev) => prev.map((s) => (s.id === res.summary.id ? res.summary : s)));
+      setSessions((prev) => replaceSessionSummary(prev, res.summary));
       setActiveSession((prev) =>
-        prev
+        prev && prev.summary.id === res.summary.id
           ? {
               ...prev,
               summary: res.summary,
@@ -411,7 +415,7 @@ export function useVatraWorkspaceAndSettings({
                 ? upsertCheckpoint(prev.checkpoints, res.appliedCheckpoint)
                 : prev.checkpoints,
             }
-          : null,
+          : prev,
       );
       setSandboxInfo(null);
       setWorkspaceMenuOpen(false);

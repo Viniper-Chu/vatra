@@ -288,6 +288,16 @@ function applyStreamEventToAllMessages(
   });
 }
 
+/** RPC 返回的会话摘要写回列表：按 id 替换，未命中时列表不变。 */
+export function replaceSessionSummary(list: SessionSummary[], summary: SessionSummary): SessionSummary[] {
+  return list.map((s) => (s.id === summary.id ? summary : s));
+}
+
+/** RPC 返回的会话摘要写回当前会话：仅当仍是同一会话时替换（请求途中切换会话不串改）。 */
+export function withSessionSummary(prev: SessionDetail | null, summary: SessionSummary): SessionDetail | null {
+  return prev && prev.summary.id === summary.id ? { ...prev, summary } : prev;
+}
+
 const isRunEnd = (event: ChatStreamEvent) =>
   event.type === "run.completed" || event.type === "run.stopped" || event.type === "run.error";
 

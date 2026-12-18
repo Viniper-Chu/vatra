@@ -50,7 +50,9 @@ import {
 import {
   reduceActiveSessionOnEvent,
   reduceSessionListOnEvent,
+  replaceSessionSummary,
   upsertBackgroundJob,
+  withSessionSummary,
 } from "./state/session-stream-reducer";
 import { useVatraChatActions } from "./state/use-vatra-chat-actions";
 import { useVatraDomainActions } from "./state/use-vatra-domain-actions";
@@ -373,10 +375,8 @@ export const App: React.FC = () => {
 
   const handleRenameSession = async (sessionId: string, title: string) => {
     const updated = await callRpc("sessions.rename", { sessionId, title });
-    setSessions((prev) => prev.map((s) => (s.id === sessionId ? updated : s)));
-    setActiveSession((prev) =>
-      prev && prev.summary.id === sessionId ? { ...prev, summary: updated } : prev,
-    );
+    setSessions((prev) => replaceSessionSummary(prev, updated));
+    setActiveSession((prev) => withSessionSummary(prev, updated));
   };
 
   const handleDeleteSession = async (sessionId: string) => {
