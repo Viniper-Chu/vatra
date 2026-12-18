@@ -1,3 +1,4 @@
+import type { TypographyRuleId } from "../shared/typography-rules";
 export type TypographyMode = "text" | "formula" | "table";
 
 interface TypographyNormalizeResult {
@@ -50,7 +51,7 @@ const ORPHAN_DISPLAY_PUNCT_RE = /(\$\$[\s\S]*?\$\$|\\\[[\s\S]*?\\\])[ \t]*\n+[ \
 const LATEX_BLANK_RE = /\\underline\s*\{\s*(?:\\(?:quad|qquad|hspace\{[^{}]*\}|phantom\{[^{}]*\}|\s|~))+\s*\}/gu;
 const UNDERSCORE_RUN_RE = /(?<!_)_(?:_{1,2}|_{4,})(?!_)/gu;
 
-function bump(counts: Record<string, number>, key: string, delta = 1): void {
+function bump(counts: Record<string, number>, key: TypographyRuleId, delta = 1): void {
   if (delta <= 0) return;
   counts[key] = (counts[key] ?? 0) + delta;
 }

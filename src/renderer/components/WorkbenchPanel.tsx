@@ -42,23 +42,7 @@ import { errorMessage } from "../../shared/errors";
 
 import { collectChangedFiles } from "../../shared/file-changes";
 import { beginColumnDrag } from "../lib/column-drag";
-const TYPOGRAPHY_RULE_LABELS: Record<string, string> = {
-  upright_log_operator: "直立对数算子",
-  glued_factor_log: "粘连对数修正",
-  complex_isin_fix: "复数符号归一",
-  upright_math_func: "正体函数名",
-  parallel_double_slash: "平行双斜杠",
-  stacked_fraction: "上下分式",
-  blank_underline_unified: "填空下划线",
-  choice_parens_aligned: "选括对齐题尾",
-  choice_parens_moved_off_ref: "选括移回题干",
-  choice_parens_unified: "选括统一全角",
-  orphan_display_punct_fixed: "行间标点修正",
-  section_parens_fullwidth: "大题全角括号",
-  score_prefix_unified: "分值统一格式",
-  subquestion_parens_unified: "小题序号括弧",
-  prose_solid_period: "题号实心句点",
-};
+import { typographyRuleLabel } from "../../shared/typography-rules";
 
 interface WorkbenchPanelProps extends WorkbenchGitProps {
   open: boolean;
@@ -742,7 +726,7 @@ export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
                                 <div className="v-doc-rule-chips">
                                   {ruleHits.map(([k, v]) => (
                                     <span key={k} className="v-mcp-tool-pill">
-                                      {TYPOGRAPHY_RULE_LABELS[k] || k}: {v}
+                                      {typographyRuleLabel(k)}: {v}
                                     </span>
                                   ))}
                                 </div>
