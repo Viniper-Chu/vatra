@@ -8,7 +8,7 @@ import type {
 /** 新建会话的默认标题；首轮对话后仍为此标题的会话会被自动命名。 */
 export const DEFAULT_SESSION_TITLE = "新对话";
 
-export const VATRA_APP_VERSION = "0.0.11";
+export const VATRA_APP_VERSION = "0.1.0";
 
 export type ThemeMode = "light" | "dark" | "system";
 /** 取值是否属于给定枚举表（各枚举类型以 `as const` 表为唯一来源，归一函数一律经此判定）。 */
