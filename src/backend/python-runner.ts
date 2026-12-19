@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { errorMessage } from "../shared/errors";
 import { userPythonBinDirs, userTexliveBinDirs } from "./macos-env";
@@ -174,8 +175,10 @@ export async function runPythonJson<TRes = Record<string, unknown>>(
   signal?: AbortSignal,
 ): Promise<{ ok: boolean; data?: TRes; error?: string }> {
   const pythonBin = resolvePythonBinary();
+  // 固定工作目录并启用 PYTHONSAFEPATH，避免后端当前目录（开发时为仓库 / 工作区）里的同名模块被导入。
   const res = await runCollected(pythonBin, ["-c", script], {
-    env: process.env,
+    cwd: tmpdir(),
+    env: { ...process.env, PYTHONSAFEPATH: "1" },
     stdin: JSON.stringify(payload),
     timeoutMs,
     signal,

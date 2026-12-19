@@ -526,6 +526,27 @@ const GIT_BRANCH_LIST_FLAGS = new Set(["-a", "--all", "-r", "--remotes", "--list
 /** 白名单命令中能写文件或执行外部程序的选项（按去引号后的参数判定，避免 '-exec' 之类绕过）。 */
 const FIND_UNSAFE_OPTIONS = new Set(["-delete", "-exec", "-execdir", "-ok", "-okdir", "-fprint", "-fprint0", "-fprintf", "-fls"]);
 const UNSAFE_LONG_OPTION_PREFIXES = ["--output", "--pre", "--ext-diff", "--textconv"];
+/**
+ * rg / grep 免审允许的长选项（白名单：rg 的 --pre、--hostname-bin 等会执行外部程序，黑名单屡被绕过）。
+ * `--` 之后均为模式或路径，不再判定。
+ */
+const SEARCH_SAFE_LONG_OPTIONS = new Set([
+  "after-context", "before-context", "binary", "case-sensitive", "color", "colour", "column", "context", "count",
+  "count-matches", "encoding", "exclude", "exclude-dir", "extended-regexp", "files", "files-with-matches",
+  "files-without-match", "fixed-strings", "follow", "glob", "heading", "help", "hidden", "iglob", "ignore-case",
+  "include", "invert-match", "json", "line-number", "line-regexp", "max-columns", "max-count", "max-depth",
+  "max-filesize", "multiline", "no-filename", "no-heading", "no-ignore", "no-line-number", "null", "only-matching",
+  "perl-regexp", "quiet", "recursive", "regexp", "smart-case", "sort", "sortr", "stats", "text", "trim", "type",
+  "type-list", "type-not", "unrestricted", "version", "vimgrep", "with-filename", "word-regexp",
+]);
+
+function searchArgsAreSafe(args: readonly string[]): boolean {
+  for (const a of args) {
+    if (a === "--") return true;
+    if (a.startsWith("--") && !SEARCH_SAFE_LONG_OPTIONS.has(a.slice(2).split("=")[0] ?? "")) return false;
+  }
+  return true;
+}
 
 /** 免审白名单中会执行项目代码的命令（测试运行器）：模型可先写测试 / 脚本再运行。 */
 const PROJECT_CODE_RUNNERS = new Set(["npm", "node", "pytest", "python3"]);
@@ -553,8 +574,6 @@ export function isSafeAutoCommand(cmd: string): boolean {
     case "head":
     case "tail":
     case "cat":
-    case "rg":
-    case "grep":
     case "which":
     case "uname":
     case "sw_vers":
@@ -568,6 +587,9 @@ export function isSafeAutoCommand(cmd: string): boolean {
       return !rest.some(
         (a) => a === "-s" || a.startsWith("--set") || /^-[A-Za-z]*s/u.test(a) || !(a.startsWith("-") || a.startsWith("+")),
       );
+    case "rg":
+    case "grep":
+      return searchArgsAreSafe(rest);
     case "find":
       return !rest.some((a) => FIND_UNSAFE_OPTIONS.has(a));
     case "git":

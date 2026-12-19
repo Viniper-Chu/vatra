@@ -102,11 +102,13 @@ export async function transcribeOfflineWavBase64(wavBase64: string): Promise<{
     ].join("\n");
 
     const { stdout } = await execFileAsync(pyBin, ["-c", pyScript, wavPath], {
+      cwd: workDir,
       timeout: 45000,
       maxBuffer: 4 * 1024 * 1024,
       env: {
         ...process.env,
         PYTHONDONTWRITEBYTECODE: "1",
+        PYTHONSAFEPATH: "1",
         HF_HUB_OFFLINE: "1",
         TRANSFORMERS_OFFLINE: "1",
       },

@@ -51,3 +51,13 @@ test("date 只读：拒绝设置时间的位置参数", () => {
   assert.equal(isSafeAutoCommand("date -u"), true);
   assert.equal(isSafeAutoCommand("date 0101000025"), false);
 });
+
+test("rg / grep 长选项白名单：拒绝会执行外部程序的选项", () => {
+  assert.equal(isSafeAutoCommand("rg -n --glob '*.ts' foo src"), true);
+  assert.equal(isSafeAutoCommand("rg --ignore-case --max-count=3 foo"), true);
+  assert.equal(isSafeAutoCommand("grep -rn --include='*.md' TODO ."), true);
+  assert.equal(isSafeAutoCommand("rg --hostname-bin=./x --hyperlink-format=default x"), false);
+  assert.equal(isSafeAutoCommand("rg --pre=./x foo"), false);
+  assert.equal(isSafeAutoCommand("rg --hostname-b=./x foo"), false);
+  assert.equal(isSafeAutoCommand("rg -- --hostname-bin=x"), true, "-- 之后为模式");
+});
