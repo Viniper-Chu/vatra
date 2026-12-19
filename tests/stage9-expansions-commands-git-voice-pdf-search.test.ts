@@ -92,6 +92,7 @@ test("Stage 9：全文检索、XeLaTeX PDF 导出、离线语音、Git  Diff/Com
   // 2. 验证 sessions.exportPdf 生成真实 PDF (%PDF-) 与保留的 .tex 源文件
   const exported = await dispatchRpc(ctx, "sessions.exportPdf", { sessionId: created.summary.id });
   assert.equal(exported.ok, true);
+  assert.match(exported.artifact.content, /XeLaTeX 公式精排/u, "含公式的会话不能仅凭 PDF 文件头通过验收");
   assert.ok(existsSync(exported.pdfPath), `PDF 文件应存在: ${exported.pdfPath}`);
   const pdfHead = readFileSync(exported.pdfPath).subarray(0, 5).toString("latin1");
   assert.equal(pdfHead, "%PDF-", "导出产物必须为真实 PDF 文件头");

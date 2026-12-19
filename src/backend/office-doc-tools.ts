@@ -279,9 +279,6 @@ else:
 
     let compiledByTex = false;
     const texSource = markdownToSimpleTex(rawMd, title, subtitle, author);
-    if (args.keepTex) {
-      writeFileSync(absOut.replace(/\.pdf$/iu, ".tex"), texSource, "utf8");
-    }
     const hasFormula = /\$[^$\n]+\$|\$\$[\s\S]+?\$\$|\\(?:frac|dfrac|int|sum|sqrt|begin\{)/u.test(rawMd);
     if (hasFormula && resolveXelatexBinary()) {
       const tmpBuildDir = mkdtempSync(join(tmpdir(), "vatra-pdf-"));
@@ -290,10 +287,11 @@ else:
         writeFileSync(texFile, texSource, "utf8");
         const texRes = await runXelatex(texFile, tmpBuildDir, 25000, signal);
         const builtPdf = join(tmpBuildDir, "doc.pdf");
-        if (texRes.ok && existsSync(builtPdf)) {
-          copyFileSync(builtPdf, absOut);
-          compiledByTex = true;
+        if (!texRes.ok || !existsSync(builtPdf)) {
+          return { ok: false, output: texRes.error || "XeLaTeX 未生成公式 PDF，请检查公式和中文字体。" };
         }
+        copyFileSync(builtPdf, absOut);
+        compiledByTex = true;
       } finally {
         rmSync(tmpBuildDir, { recursive: true, force: true });
       }
@@ -327,6 +325,9 @@ print(json.dumps({"ok": True}))
       if (!pyWrite.ok) return { ok: false, output: pyWrite.error || "PDF 生成失败。" };
     }
 
+    if (args.keepTex) {
+      writeFileSync(absOut.replace(/\.pdf$/iu, ".tex"), texSource, "utf8");
+    }
     const pyPreview = await runPythonJson<{
       ok: boolean;
       pageCount: number;
@@ -352,7 +353,7 @@ print(json.dumps({"ok": True, "pageCount": total, "previews": previews}))
     const previews = pyPreview.ok && pyPreview.data ? pyPreview.data.previews : [];
     return {
       ok: true,
-      output: `已生成 PDF 文档 [${basename(absOut)}](${absOut})（${compiledByTex ? "XeLaTeX 公式精排" : "中文矢量排版"}，共 ${pageCount} 页，已推送右侧工作台预览）。`,
+      output: `已生成 PDF 文档 [${basename(absOut)}](${absOut})（${compiledByTex ? "XeLaTeX 公式精排" : hasFormula ? "未找到 XeLaTeX，公式保留为源码" : "中文矢量排版"}，共 ${pageCount} 页，已推送右侧工作台预览）。`,
       bundleTitle: basename(absOut),
       docBundle: {
         editions: [

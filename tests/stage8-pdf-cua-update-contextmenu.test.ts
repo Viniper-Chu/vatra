@@ -46,6 +46,24 @@ after(() => {
   rmSync(tmpRoot, { recursive: true, force: true });
 });
 
+test("公式 PDF 经 XeLaTeX 实编，编译失败不覆盖原 PDF", { skip: requireHost("pymupdf", "xelatex") }, async () => {
+  const outputPath = "formula.pdf";
+  const render = (markdown: string) => executeOfficeDocumentTool({
+    workspaceRoot: wsDir, args: { action: "create_pdf", outputPath, markdown, keepTex: true },
+  });
+  const good = await render("平方非负性\n\n$$\n\\frac{x^2}{2} \\ge 0\n$$");
+  assert.equal(good.ok, true, good.output);
+  assert.match(good.output, /XeLaTeX 公式精排/u);
+  assert.ok(readFileSync(join(wsDir, "formula.tex"), "utf8").includes("$$\n\\frac{x^2}{2} \\ge 0\n$$"));
+  const original = readFileSync(join(wsDir, outputPath));
+  const source = readFileSync(join(wsDir, "formula.tex"));
+  const bad = await render("不完整的分式 $\\frac{1}{2$");
+  assert.equal(bad.ok, false);
+  assert.match(bad.output, /XeLaTeX/u);
+  assert.deepEqual(readFileSync(join(wsDir, outputPath)), original);
+  assert.deepEqual(readFileSync(join(wsDir, "formula.tex")), source);
+});
+
 test("1. 原生 create_pdf 与 create_pptx 生成、预览渲染及 inspect 结构校验", { skip: requireHost("pymupdf") }, async () => {
   const pdfOut = join(wsDir, "docs", "vatra-demo.pdf");
   const pdfRes = await executeOfficeDocumentTool({

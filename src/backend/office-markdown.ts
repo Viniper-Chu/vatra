@@ -263,6 +263,16 @@ export function markdownToSimpleTex(markdown: string, title: string, subtitle: s
       i += 1;
       continue;
     }
+    // 多行独立公式作为一个片段交给同一白名单，避免逐行转义为源码。
+    if (trimmed === "$$") {
+      let end = i + 1;
+      while (end < lines.length && lines[end]!.trim() !== "$$" && !lines[end]!.trim().startsWith("```")) end++;
+      if (end > i + 1 && lines[end]?.trim() === "$$") {
+        out.push(sanitizeModelTexMath(lines.slice(i, end + 1).join("\n")));
+        i = end + 1;
+        continue;
+      }
+    }
     if (trimmed.startsWith("```")) {
       out.push("\\begin{verbatim}");
       i += 1;
@@ -360,7 +370,8 @@ export function markdownToSimpleTex(markdown: string, title: string, subtitle: s
     "\\usepackage{amsmath,amssymb}",
     "\\usepackage{fontspec}",
     "\\usepackage{xeCJK}",
-    "\\setCJKmainfont{PingFang SC}",
+    // 部分 macOS 的系统字体仅供原生界面使用，XeTeX 无法按字体名加载。
+    "\\IfFontExistsTF{PingFang SC}{\\setCJKmainfont{PingFang SC}}{\\IfFontExistsTF{FandolSong-Regular.otf}{\\setCJKmainfont{FandolSong-Regular.otf}[BoldFont=FandolSong-Bold.otf]}{\\setCJKmainfont{Songti SC}}}",
     "\\linespread{1.35}",
     `\\title{${escapeTexText(title)}${subtitle ? `\\\\\\large ${escapeTexText(subtitle)}` : ""}}`,
     `\\author{${escapeTexText(author)}}`,
