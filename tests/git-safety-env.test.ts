@@ -50,6 +50,13 @@ test("date 只读：拒绝设置时间的位置参数", () => {
   assert.equal(isSafeAutoCommand("date +%Y-%m-%d"), true);
   assert.equal(isSafeAutoCommand("date -u"), true);
   assert.equal(isSafeAutoCommand("date 0101000025"), false);
+  assert.equal(isSafeAutoCommand("date --se=2020-01-01"), false);
+  assert.equal(isSafeAutoCommand("date -Iseconds"), true);
+  assert.equal(isSafeAutoCommand("tail -n 20 a.log"), true);
+  assert.equal(isSafeAutoCommand("tail -f a.log"), false);
+  assert.equal(isSafeAutoCommand("tail -nf 5 a.log"), false);
+  assert.equal(isSafeAutoCommand("git log --show-signature"), false);
+  assert.equal(isSafeAutoCommand("git log --oneline -5"), true);
 });
 
 test("rg / grep 长选项白名单：拒绝会执行外部程序的选项", () => {

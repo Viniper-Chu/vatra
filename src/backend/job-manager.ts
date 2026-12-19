@@ -2,11 +2,10 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import type { BackgroundJobItem } from "../shared/protocol";
-import { hydrateMacGuiPath } from "./macos-env";
 import type { ToolSchemaDef } from "./providers/types";
 import { isHardBlockedDestructiveCommand, resolveWorkspaceTarget } from "./workspace-tools";
 import { clampIntArg, type IntArgSpec } from "./tools/int-arg";
-import { withGitSafetyEnv } from "./git-env";
+import { agentCommandEnv } from "./git-env";
 
 const JOB_TAIL_CHARS_ARG = { def: 4000, min: 200, max: 32000 } satisfies IntArgSpec;
 
@@ -133,7 +132,7 @@ export class BackgroundJobManager {
       cwd: target.absPath,
       detached: process.platform !== "win32",
       stdio: ["ignore", "pipe", "pipe"],
-      env: withGitSafetyEnv({ ...process.env, PATH: hydrateMacGuiPath(process.env) }),
+      env: agentCommandEnv(),
     });
 
     const item: BackgroundJobItem = {

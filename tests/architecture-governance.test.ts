@@ -629,7 +629,7 @@ test("git 调用一律经 git-env.withGitSafetyEnv 加固（禁止隐式裸仓�
     const content = readFileSync(f, "utf8");
     const gitCalls = content.match(/(?:execFile(?:Sync|Async)?|spawn(?:Sync)?)\(\s*"git"/gu)?.length ?? 0;
     const shellSpawns = /spawn\(spawnCmd|spawn\(shellBin/u.test(content) ? 1 : 0;
-    const guarded = content.match(/withGitSafetyEnv\(/gu)?.length ?? 0;
+    const guarded = content.match(/(?:withGitSafetyEnv|agentCommandEnv)\(/gu)?.length ?? 0;
     if (gitCalls + shellSpawns > guarded) hits.push(`${rel}: ${gitCalls + shellSpawns} 处 git / shell 调用，仅 ${guarded} 处加固`);
   }
   assert.deepEqual(hits, [], hits.join("\n"));

@@ -451,12 +451,12 @@ function isSensitiveReadTarget(res: ResolvedTarget, hasBoundWorkspace: boolean):
   return isSecretTarget(res) || (!res.insideWorkspace && hasBoundWorkspace && !isTrustedSkillReadPath(res.absPath));
 }
 
-/** 写入类工具的敏感判定：凭据路径或工作区外。 */
-/** 写入 `.git/`（配置、钩子、属性驱动）可让后续免审的只读 git 命令执行任意程序，按敏感写入处理。 */
-const isGitInternalsTarget = (res: ResolvedTarget) => res.relativePath.split(/[\\/]/u).includes(".git");
-
+/**
+ * 写入类工具的敏感判定：凭据路径（含任意层级 `.git/`，大小写不敏感，见 isCredentialSecretPath）或工作区外。
+ * 写入 `.git/`（配置、钩子、属性驱动）可让后续免审的只读 git 命令执行任意程序。
+ */
 function isSensitiveWriteTarget(res: ResolvedTarget): boolean {
-  return isSecretTarget(res) || !res.insideWorkspace || isGitInternalsTarget(res);
+  return isSecretTarget(res) || !res.insideWorkspace;
 }
 
 /**
@@ -540,6 +540,8 @@ const SEARCH_SAFE_LONG_OPTIONS = new Set([
   "type-list", "type-not", "unrestricted", "version", "vimgrep", "with-filename", "word-regexp",
 ]);
 
+const DATE_SAFE_OPTIONS = new Set(["-u", "--utc", "--universal", "-R", "--rfc-email", "--iso-8601", "--rfc-3339"]);
+
 function searchArgsAreSafe(args: readonly string[]): boolean {
   for (const a of args) {
     if (a === "--") return true;
@@ -565,6 +567,9 @@ export function isSafeAutoCommand(cmd: string): boolean {
   const [program, sub] = argv;
   const rest = argv.slice(1);
   if (rest.some((a) => UNSAFE_LONG_OPTION_PREFIXES.some((p) => a.startsWith(p)))) return false;
+  // tail -f 会常驻；git --show-signature 会拉起 gpg。
+  if (program === "tail" && rest.some((a) => /^-[A-Za-z0-9]*[fF]/u.test(a) || a.startsWith("--follow") || a === "--retry")) return false;
+  if (program === "git" && rest.some((a) => a.startsWith("--show-signature"))) return false;
   switch (program) {
     case "pwd":
     case "whoami":
@@ -582,11 +587,8 @@ export function isSafeAutoCommand(cmd: string): boolean {
     case "pytest":
       return true;
     case "date":
-      // 只读：不得设置系统时间
-      // macOS 的 `date 0101000025` 这类无前缀位置参数也会设置时间：只允许选项与 `+格式`。
-      return !rest.some(
-        (a) => a === "-s" || a.startsWith("--set") || /^-[A-Za-z]*s/u.test(a) || !(a.startsWith("-") || a.startsWith("+")),
-      );
+      // 只读：选项白名单（GNU 接受 --se 之类缩写、macOS 接受数字位置参数，均会设置系统时间）。
+      return rest.every((a) => a.startsWith("+") || DATE_SAFE_OPTIONS.has(a.split("=")[0] ?? "") || /^-I[a-z]*$/u.test(a));
     case "rg":
     case "grep":
       return searchArgsAreSafe(rest);
