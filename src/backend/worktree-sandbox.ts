@@ -13,11 +13,13 @@ import { TurnCheckpointCollector } from "./checkpoint-store";
 import type { VatraDatabase } from "./db";
 import { parsePorcelainV1 } from "./git-ops";
 import { isInsideRealRoot } from "./real-path";
+import { withGitSafetyEnv } from "./git-env";
 
 const execFileAsync = promisify(execFile);
 
 async function runGit(cwd: string, args: string[]): Promise<string> {
   const { stdout } = await execFileAsync("git", ["-C", cwd, ...args], {
+    env: withGitSafetyEnv(process.env),
     maxBuffer: 8 * 1024 * 1024,
   });
   return stdout.trim();
@@ -110,7 +112,7 @@ export async function inspectSandbox(args: {
   const { stdout } = await execFileAsync(
     "git",
     ["-C", wtRoot, "-c", "core.quotePath=false", "status", "--porcelain=v1", "-uall"],
-    { maxBuffer: 8 * 1024 * 1024 },
+    { env: withGitSafetyEnv(process.env), maxBuffer: 8 * 1024 * 1024 },
   );
 
   const changedFiles: SandboxChangedFile[] = [];

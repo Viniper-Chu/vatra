@@ -621,3 +621,16 @@ test("单一权威实现门禁：界面耗时与 K 换算只经 shared/display-u
   }
   assert.deepEqual(hits, [], `发现手写耗时 / K 换算，请改用 display-units:\n${hits.join("\n")}`);
 });
+
+test("git 调用一律经 git-env.withGitSafetyEnv 加固（禁止隐式裸仓库）", () => {
+  const hits: string[] = [];
+  for (const f of walkFiles(resolve(SRC_ROOT, "backend"), new Set([".ts"]))) {
+    const rel = relative(ROOT, f).replace(/\\/gu, "/");
+    const content = readFileSync(f, "utf8");
+    const gitCalls = content.match(/(?:execFile(?:Sync|Async)?|spawn(?:Sync)?)\(\s*"git"/gu)?.length ?? 0;
+    const shellSpawns = /spawn\(spawnCmd|spawn\(shellBin/u.test(content) ? 1 : 0;
+    const guarded = content.match(/withGitSafetyEnv\(/gu)?.length ?? 0;
+    if (gitCalls + shellSpawns > guarded) hits.push(`${rel}: ${gitCalls + shellSpawns} 处 git / shell 调用，仅 ${guarded} 处加固`);
+  }
+  assert.deepEqual(hits, [], hits.join("\n"));
+});

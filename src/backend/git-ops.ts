@@ -2,11 +2,13 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import type { GitChangedFileItem, GitWorkspaceStatus } from "../shared/protocol";
+import { withGitSafetyEnv } from "./git-env";
 
 function runGit(cwd: string, args: string[]): { ok: boolean; stdout: string; stderr: string } {
   try {
     const stdout = execFileSync("git", args, {
       cwd,
+      env: withGitSafetyEnv(process.env),
       encoding: "utf8",
       timeout: 10000,
       maxBuffer: 4 * 1024 * 1024,

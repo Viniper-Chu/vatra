@@ -564,7 +564,10 @@ export function isSafeAutoCommand(cmd: string): boolean {
       return true;
     case "date":
       // 只读：不得设置系统时间
-      return !rest.some((a) => a === "-s" || a.startsWith("--set") || /^-[A-Za-z]*s/u.test(a));
+      // macOS 的 `date 0101000025` 这类无前缀位置参数也会设置时间：只允许选项与 `+格式`。
+      return !rest.some(
+        (a) => a === "-s" || a.startsWith("--set") || /^-[A-Za-z]*s/u.test(a) || !(a.startsWith("-") || a.startsWith("+")),
+      );
     case "find":
       return !rest.some((a) => FIND_UNSAFE_OPTIONS.has(a));
     case "git":

@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { existsSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { hydrateMacGuiPath } from "./macos-env";
+import { withGitSafetyEnv } from "./git-env";
 
 interface SmartEditResult {
   ok: boolean;
@@ -284,7 +285,7 @@ export function executeShellCommandInWorkspace(
       cwd,
       detached: process.platform !== "win32",
       stdio: ["ignore", "pipe", "pipe"],
-      env: { ...process.env, PATH: hydrateMacGuiPath(process.env) },
+      env: withGitSafetyEnv({ ...process.env, PATH: hydrateMacGuiPath(process.env) }),
     });
 
     const HEAD_LIMIT = 6144;
