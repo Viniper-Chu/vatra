@@ -111,5 +111,6 @@ test("写入 .git/ 内部按敏感写入（防止经 git 配置让免审 git 命
   assert.equal(isSensitiveWritePath(root, ".gitignore"), false);
   assert.equal(isSensitiveWritePath(root, "sub/.git"), true, "子目录 gitfile");
   assert.equal(isSensitiveWritePath(root, "a/b/.GIT/hooks/x"), true);
+  assert.equal(isSensitiveWritePath(root, "repo.git/config"), true, "工作区内裸仓库配置");
   assert.equal(isSensitiveWritePath(root, "sub/.github/workflows/ci.yml"), false);
 });

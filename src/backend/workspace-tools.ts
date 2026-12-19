@@ -432,6 +432,7 @@ export function isCredentialSecretPath(rawOrRelPath: string): boolean {
     base.endsWith(".p12") ||
     // 任意层级的 .git 条目（目录或 gitfile）及其内部
     normalized.split("/").includes(".git") ||
+    normalized.includes(".git/config") ||
     normalized.includes(".ssh/") ||
     normalized.includes("library/keychains") ||
     normalized.includes("secret") ||
@@ -539,7 +540,7 @@ const SEARCH_SAFE_LONG_OPTIONS = new Set([
 ]);
 
 const DATE_SAFE_OPTIONS = new Set([
-  "-u", "--utc", "--universal", "-R", "--rfc-email", "--iso-8601", "--rfc-3339", "-d", "--date", "-r", "--reference", "-j", "-f",
+  "-u", "--utc", "--universal", "-R", "--rfc-email", "--iso-8601", "--rfc-3339", "-d", "--date", "-r", "--reference",
 ]);
 
 function searchArgsAreSafe(args: readonly string[]): boolean {
@@ -593,7 +594,7 @@ export function isSafeAutoCommand(cmd: string): boolean {
         const a = rest[i]!;
         if (a.startsWith("+") || /^-I[a-z]*$/u.test(a) || DATE_SAFE_OPTIONS.has(a.split("=")[0] ?? "") && a.includes("=")) continue;
         if (!DATE_SAFE_OPTIONS.has(a)) return false;
-        if (["-d", "--date", "-r", "--reference", "-f"].includes(a)) i++;
+        if (["-d", "--date", "-r", "--reference"].includes(a)) i++;
       }
       return true;
     case "rg":
