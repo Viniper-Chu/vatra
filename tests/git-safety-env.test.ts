@@ -56,6 +56,10 @@ test("date 只读：拒绝设置时间的位置参数", () => {
   assert.equal(isSafeAutoCommand("tail -f a.log"), false);
   assert.equal(isSafeAutoCommand("tail -nf 5 a.log"), false);
   assert.equal(isSafeAutoCommand("git log --show-signature"), false);
+  assert.equal(isSafeAutoCommand("git log --format=%G?"), false);
+  assert.equal(isSafeAutoCommand("date -d tomorrow"), true);
+  assert.equal(isSafeAutoCommand("date -r a.txt"), true);
+  assert.equal(isSafeAutoCommand("date -u 0101000025"), false);
   assert.equal(isSafeAutoCommand("git log --oneline -5"), true);
 });
 

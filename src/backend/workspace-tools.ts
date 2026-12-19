@@ -430,10 +430,8 @@ export function isCredentialSecretPath(rawOrRelPath: string): boolean {
     base.endsWith(".pem") ||
     base.endsWith(".key") ||
     base.endsWith(".p12") ||
-    normalized.includes(".git/config") ||
-    normalized === ".git" ||
-    normalized.startsWith(".git/") ||
-    normalized.includes("/.git/") ||
+    // 任意层级的 .git 条目（目录或 gitfile）及其内部
+    normalized.split("/").includes(".git") ||
     normalized.includes(".ssh/") ||
     normalized.includes("library/keychains") ||
     normalized.includes("secret") ||
@@ -540,7 +538,9 @@ const SEARCH_SAFE_LONG_OPTIONS = new Set([
   "type-list", "type-not", "unrestricted", "version", "vimgrep", "with-filename", "word-regexp",
 ]);
 
-const DATE_SAFE_OPTIONS = new Set(["-u", "--utc", "--universal", "-R", "--rfc-email", "--iso-8601", "--rfc-3339"]);
+const DATE_SAFE_OPTIONS = new Set([
+  "-u", "--utc", "--universal", "-R", "--rfc-email", "--iso-8601", "--rfc-3339", "-d", "--date", "-r", "--reference", "-j", "-f",
+]);
 
 function searchArgsAreSafe(args: readonly string[]): boolean {
   for (const a of args) {
@@ -569,7 +569,7 @@ export function isSafeAutoCommand(cmd: string): boolean {
   if (rest.some((a) => UNSAFE_LONG_OPTION_PREFIXES.some((p) => a.startsWith(p)))) return false;
   // tail -f 会常驻；git --show-signature 会拉起 gpg。
   if (program === "tail" && rest.some((a) => /^-[A-Za-z0-9]*[fF]/u.test(a) || a.startsWith("--follow") || a === "--retry")) return false;
-  if (program === "git" && rest.some((a) => a.startsWith("--show-signature"))) return false;
+  if (program === "git" && rest.some((a) => a.startsWith("--show-signature") || /%G/u.test(a))) return false;
   switch (program) {
     case "pwd":
     case "whoami":
@@ -588,7 +588,14 @@ export function isSafeAutoCommand(cmd: string): boolean {
       return true;
     case "date":
       // 只读：选项白名单（GNU 接受 --se 之类缩写、macOS 接受数字位置参数，均会设置系统时间）。
-      return rest.every((a) => a.startsWith("+") || DATE_SAFE_OPTIONS.has(a.split("=")[0] ?? "") || /^-I[a-z]*$/u.test(a));
+      // -d / -r / -j -f 的取值紧随其后，按位置放行一个值；其余位置参数（macOS 设时间）一律拒绝。
+      for (let i = 0; i < rest.length; i++) {
+        const a = rest[i]!;
+        if (a.startsWith("+") || /^-I[a-z]*$/u.test(a) || DATE_SAFE_OPTIONS.has(a.split("=")[0] ?? "") && a.includes("=")) continue;
+        if (!DATE_SAFE_OPTIONS.has(a)) return false;
+        if (["-d", "--date", "-r", "--reference", "-f"].includes(a)) i++;
+      }
+      return true;
     case "rg":
     case "grep":
       return searchArgsAreSafe(rest);
