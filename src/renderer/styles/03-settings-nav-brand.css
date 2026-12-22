@@ -527,7 +527,7 @@ html[data-reduce-motion="off"] *::after {
   transition-duration: 0.01ms !important;
 }
 
-/* 2. 左上角主导航（Claude 式：强调色圆形「+」新对话，无分隔线） */
+/* 2. 左上角主导航（统一线性图标，无分隔线） */
 .v-sidebar-nav {
   position: relative;
   padding: 2px 8px 8px;
@@ -558,25 +558,17 @@ html[data-reduce-motion="off"] *::after {
 .v-nav-item-left > svg {
   width: 20px;
   flex-shrink: 0;
+  color: var(--text-secondary);
+  transition: color 120ms ease;
+}
+.v-nav-item:hover .v-nav-item-left > svg,
+.v-nav-item[data-active="true"] .v-nav-item-left > svg,
+.v-nav-item-new .v-nav-item-left > svg {
+  color: var(--text-primary);
 }
 .v-nav-item-new {
   color: var(--text-primary);
   font-weight: 550;
-}
-.v-nav-new-icon {
-  width: 20px;
-  height: 20px;
-  border-radius: 50%;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  background: var(--accent);
-  color: #fff;
-  flex-shrink: 0;
-  transition: transform 160ms var(--ease-spring);
-}
-.v-nav-item-new:hover .v-nav-new-icon {
-  transform: rotate(90deg) scale(1.06);
 }
 .v-nav-kbd {
   font-size: 10.5px;

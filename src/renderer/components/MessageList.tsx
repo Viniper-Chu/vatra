@@ -6,6 +6,7 @@ import { UserMessageItem } from "./chat/UserAndBlindBlocks";
 import { CheckpointBar, extractSelectionWithLatex } from "./chat/ToolCallsTimeline";
 import { DerivativeFieldCanvas, STARTER_DERIVATIVE_PROMPT } from "./DerivativeFieldCanvas";
 import {
+  ArrowDownIcon,
   ArrowRightMiniIcon,
   ChevronIcon,
   CloseIcon,
@@ -15,6 +16,7 @@ import {
   QuoteAskIcon,
   VatraMark,
 } from "./Icons";
+import { TurnRail, toTurnRailItem } from "./chat/TurnRail";
 import { MemoAssistantMessageItem, type AssistantMessageSharedProps } from "./chat/AssistantMessageItem";
 
 interface MessageListProps extends AssistantMessageSharedProps {
@@ -76,6 +78,8 @@ export const MessageList: React.FC<MessageListProps> = ({
   const scrollRef = useRef<HTMLDivElement>(null);
   const levelSliderRef = useRef<HTMLInputElement>(null);
   const stickToBottomRef = useRef(true);
+  const lastScrollTopRef = useRef(0);
+  const [awayFromBottom, setAwayFromBottom] = useState(false);
   const [activeTurnIdx, setActiveTurnIdx] = useState(0);
   const [selectionBubble, setSelectionBubble] = useState<{
     text: string;
@@ -83,9 +87,11 @@ export const MessageList: React.FC<MessageListProps> = ({
     y: number;
   } | null>(null);
   const [lightbox, setLightbox] = useState<{ src: string; alt: string; localFile?: string } | null>(null);
+  const [lightboxActual, setLightboxActual] = useState(false);
   const [summaryExpanded, setSummaryExpanded] = useState(false);
 
   useEffect(() => {
+    setLightboxActual(false);
     if (!lightbox) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") setLightbox(null);
@@ -96,6 +102,14 @@ export const MessageList: React.FC<MessageListProps> = ({
 
   const currentSessionId = messages[0]?.sessionId ?? null;
   const userTurns = useMemo(() => messages.filter((m) => m.role === "user"), [messages]);
+  const railTurns = useMemo(
+    () =>
+      messages.flatMap((m, i) => {
+        const reply = messages[i + 1];
+        return m.role === "user" ? [toTurnRailItem(m, reply?.role === "assistant" ? reply.content : "")] : [];
+      }),
+    [messages],
+  );
   const lastAssistantId = useMemo(
     () => messages.filter((m) => m.role === "assistant").at(-1)?.id ?? null,
     [messages],
@@ -195,7 +209,11 @@ export const MessageList: React.FC<MessageListProps> = ({
     const el = scrollRef.current;
     if (!el) return;
     const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
-    stickToBottomRef.current = distance < 72;
+    // 只有用户向上滚动才取消贴底；图片加载撑高内容不算，否则新消息会停在屏幕外
+    if (distance < 72) stickToBottomRef.current = true;
+    else if (el.scrollTop < lastScrollTopRef.current - 1) stickToBottomRef.current = false;
+    lastScrollTopRef.current = el.scrollTop;
+    setAwayFromBottom(!stickToBottomRef.current && distance > 240);
     updateActiveTurnFromScroll();
   };
 
@@ -262,6 +280,14 @@ export const MessageList: React.FC<MessageListProps> = ({
       document.removeEventListener("selectionchange", onSelectionChange);
     };
   }, []);
+
+  const scrollToLatest = () => {
+    const el = scrollRef.current;
+    if (!el) return;
+    stickToBottomRef.current = true;
+    setAwayFromBottom(false);
+    el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+  };
 
   const scrollToTurn = (messageId: string, idx: number) => {
     const el = scrollRef.current;
@@ -334,29 +360,7 @@ export const MessageList: React.FC<MessageListProps> = ({
       ) : null}
 
       {userTurns.length >= 2 ? (
-        <nav className="v-turn-rail" aria-label="对话轮次导轨">
-          {userTurns.map((turn, idx) => {
-            const clean = turn.content.replace(/[#>*_`~]+/gu, "").replace(/\s+/gu, " ").trim();
-            const label = clean
-              ? clean.length > 42
-                ? `${clean.slice(0, 42)}…`
-                : clean
-              : turn.attachments?.[0]?.name || "图片或附件提问";
-            return (
-              <button
-                key={turn.id}
-                type="button"
-                className="v-turn-tick"
-                data-active={idx === activeTurnIdx ? "true" : "false"}
-                aria-label={label}
-                onClick={() => scrollToTurn(turn.id, idx)}
-              >
-                <span className="v-turn-dot" />
-                <span className="v-turn-tooltip">{label}</span>
-              </button>
-            );
-          })}
-        </nav>
+        <TurnRail turns={railTurns} activeIdx={activeTurnIdx} onJump={scrollToTurn} />
       ) : null}
 
       <div ref={scrollRef} className="v-messages-scroll v-scroll" onScroll={handleScroll}>
@@ -444,6 +448,12 @@ export const MessageList: React.FC<MessageListProps> = ({
         </div>
       </div>
 
+      {awayFromBottom ? (
+        <button type="button" className="v-jump-latest" title="回到最新" aria-label="回到最新" onClick={scrollToLatest}>
+          <ArrowDownIcon size={15} />
+        </button>
+      ) : null}
+
       {lightbox ? (
         <div
           className="v-lightbox-backdrop"
@@ -504,7 +514,14 @@ export const MessageList: React.FC<MessageListProps> = ({
               </div>
             </div>
             <div className="v-lightbox-stage">
-              <img src={lightbox.src} alt={lightbox.alt} className="v-lightbox-img" />
+              <img
+                src={lightbox.src}
+                alt={lightbox.alt}
+                className="v-lightbox-img"
+                data-actual={lightboxActual ? "true" : "false"}
+                title={lightboxActual ? "点击适应窗口" : "点击查看原始大小"}
+                onClick={() => setLightboxActual((v) => !v)}
+              />
             </div>
           </div>
         </div>

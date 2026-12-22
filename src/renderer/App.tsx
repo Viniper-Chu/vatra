@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { isArtifactHeld, streamingAssistantId } from "../shared/artifact-visibility";
 import { resolveBranchView } from "../shared/branch-tree";
 import {
   DEFAULT_APP_SETTINGS,
@@ -54,6 +55,7 @@ import {
   upsertBackgroundJob,
   withSessionSummary,
 } from "./state/session-stream-reducer";
+import { useBrowserPanel } from "./state/use-browser-panel";
 import { useVatraChatActions } from "./state/use-vatra-chat-actions";
 import { useVatraDomainActions } from "./state/use-vatra-domain-actions";
 import {
@@ -139,6 +141,18 @@ export const App: React.FC = () => {
   const workbenchOpenRef = useRef(false);
   workbenchOpenRef.current = workbenchOpen;
   const userClosedProgressForRunRef = useRef(false);
+  const activeSessionRef = useRef(activeSession);
+  activeSessionRef.current = activeSession;
+  const heldArtifactRef = useRef<WorkbenchArtifact | null>(null);
+
+  const showWorkbenchTab = useCallback((tab: WorkbenchTab) => {
+    setProgressOpen(false);
+    setWorkbenchTab(tab);
+    setWorkbenchOpen(true);
+  }, []);
+  const { browserRequest, openInBrowser, trackBrowserUrl } = useBrowserPanel(
+    useCallback(() => showWorkbenchTab("browser"), [showWorkbenchTab]),
+  );
 
   useEffect(() => {
     if (workbenchOpen) setProgressOpen(false);
@@ -231,6 +245,11 @@ export const App: React.FC = () => {
           setProgressOpen(true);
         }
       };
+      const revealArtifact = (artifact: WorkbenchArtifact) => {
+        setSelectedArtifactId(artifact.id);
+        const tab = autoOpenWorkbenchTab(artifact);
+        if (tab) showWorkbenchTab(tab);
+      };
       switch (event.type) {
         case "automation.updated":
           setAutomations(event.automations);
@@ -245,13 +264,19 @@ export const App: React.FC = () => {
           }
           return;
         case "artifact.upserted": {
-          setSelectedArtifactId(event.artifact.id);
-          const tab = autoOpenWorkbenchTab(event.artifact);
-          if (tab) {
-            setProgressOpen(false);
-            setWorkbenchTab(tab);
-            setWorkbenchOpen(true);
-          }
+          const current = activeSessionRef.current;
+          if (current?.summary.id !== event.sessionId) return;
+          if (isArtifactHeld(event.artifact, streamingAssistantId(current.messages))) heldArtifactRef.current = event.artifact;
+          else revealArtifact(event.artifact);
+          return;
+        }
+        case "run.completed":
+        case "run.stopped":
+        case "run.error": {
+          const held = heldArtifactRef.current;
+          if (held?.sessionId !== event.sessionId) return;
+          heldArtifactRef.current = null;
+          if (activeSessionRef.current?.summary.id === event.sessionId) revealArtifact(held);
           return;
         }
         case "goal.updated":
@@ -268,7 +293,7 @@ export const App: React.FC = () => {
       }
     });
     return unsub;
-  }, []);
+  }, [showWorkbenchTab]);
 
   const activeSessionId = activeSession?.summary.id ?? null;
 
@@ -540,6 +565,7 @@ export const App: React.FC = () => {
     setSelectedArtifactId,
     setMainSurface,
     onSelectSession: handleSelectSession,
+    openInBrowser,
   });
 
   const {
@@ -593,6 +619,11 @@ export const App: React.FC = () => {
     () => [...branchView.visibleMessages].reverse().find((m) => (m.taskSteps?.length ?? 0) > 0)?.taskSteps ?? [],
     [branchView.visibleMessages],
   );
+
+  const visibleArtifacts = useMemo(() => {
+    const streamingId = streamingAssistantId(activeSession?.messages ?? []);
+    return (activeSession?.artifacts ?? []).filter((a) => a.id === selectedArtifactId || !isArtifactHeld(a, streamingId));
+  }, [activeSession?.messages, activeSession?.artifacts, selectedArtifactId]);
 
   if (!ready) {
     return <div className="v-app" />;
@@ -790,11 +821,7 @@ export const App: React.FC = () => {
               onPreviewCheckpoint={handlePreviewCheckpoint}
               onSelectSession={(sid) => void handleSelectSession(sid)}
               onRestoreCheckpoint={handleRestoreCheckpoint}
-              onOpenWorkbenchDiff={() => {
-                setProgressOpen(false);
-                setWorkbenchTab("diff");
-                setWorkbenchOpen(true);
-              }}
+              onOpenWorkbenchDiff={() => showWorkbenchTab("diff")}
               onMessageFeedback={handleMessageFeedback}
               onRecordTelemetry={handleRecordTelemetry}
               onExportSessionPdf={activeSession ? () => handleExportSessionPdf(activeSession.summary.id) : undefined}
@@ -858,7 +885,7 @@ export const App: React.FC = () => {
           activeTab={workbenchTab}
           hasSession={Boolean(activeSession)}
           isRunning={Boolean(activeSession?.summary.isRunning)}
-          artifacts={activeSession?.artifacts ?? []}
+          artifacts={visibleArtifacts}
           selectedArtifactId={selectedArtifactId}
           checkpoints={activeSession?.checkpoints ?? []}
           diffDetail={diffDetail}
@@ -875,11 +902,7 @@ export const App: React.FC = () => {
           backgroundJobs={backgroundJobs}
           currentSessionId={activeSessionId}
           onResizeWidth={setWorkbenchWidth}
-          onChangeTab={(tab) => {
-            setProgressOpen(false);
-            setWorkbenchTab(tab);
-            setWorkbenchOpen(true);
-          }}
+          onChangeTab={showWorkbenchTab}
           onSelectArtifact={setSelectedArtifactId}
           onClose={() => setWorkbenchOpen(false)}
           onCloseProgress={() => {
@@ -904,6 +927,13 @@ export const App: React.FC = () => {
           onCommitGitChanges={handleCommitGitChanges}
           onQuotePlanToComposer={(text) => {
             handleDraftChange(text);
+            setComposerFocusKey((k) => k + 1);
+          }}
+          browserRequest={browserRequest}
+          onOpenInBrowser={openInBrowser}
+          onBrowserUrlChange={trackBrowserUrl}
+          onQuotePage={(text) => {
+            setQuotedText(text);
             setComposerFocusKey((k) => k + 1);
           }}
         />
@@ -970,9 +1000,7 @@ export const App: React.FC = () => {
         onOpenSurface={setMainSurface}
         onOpenWorkbenchTab={(tab) => {
           setMainSurface("chat");
-          setProgressOpen(false);
-          setWorkbenchTab(tab);
-          setWorkbenchOpen(true);
+          showWorkbenchTab(tab);
         }}
         onOpenSettings={() => openSettingsAt("general")}
         onUpdateTheme={handleUpdateTheme}

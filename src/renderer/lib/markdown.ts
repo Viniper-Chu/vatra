@@ -155,11 +155,38 @@ const ZOOM_SVG =
 const FOLDER_SVG =
   '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4.2a2 2 0 0 1 1.56.75L12 7.3h7a2 2 0 0 1 2 2v8.2a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z"/></svg>';
 
+const PLAY_SVG =
+  '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M8 5.6v12.8a.8.8 0 0 0 1.22.68l10.3-6.4a.8.8 0 0 0 0-1.36l-10.3-6.4A.8.8 0 0 0 8 5.6Z"/></svg>';
+
 interface RenderMarkdownOptions {
   workspaceDir?: string | null;
+  /** 正文仍在输出：末尾尚未写完的图片 / 链接语法先不显示，避免闪现源码。 */
+  streaming?: boolean;
 }
 
-function toFileUrl(absPath: string): string {
+const INLINE_IMAGE_MAX_HEIGHT = 420;
+const knownImageSizes = new Map<string, { width: number; height: number }>();
+
+/** 记住已加载图片的原始尺寸，再次渲染同一图片时先占位，版面不跳动。 */
+export function rememberImageSize(key: string, width: number, height: number): void {
+  if (width > 0 && height > 0) knownImageSizes.set(key, { width, height });
+}
+
+function reservedSizeStyle(key: string): string {
+  const size = knownImageSizes.get(key);
+  if (!size) return "";
+  const shown = Math.round(Math.min(size.width, (INLINE_IMAGE_MAX_HEIGHT * size.width) / size.height));
+  return ` style="width:${shown}px;aspect-ratio:${size.width}/${size.height}"`;
+}
+
+export function trimUnfinishedTail(source: string): string {
+  if ((source.match(/^\s*(?:```|~~~)/gmu)?.length ?? 0) % 2 === 1) return source;
+  return source
+    .replace(/!(?:\[[^\]\n]*(?:\](?:\([^)\n]*)?)?)?$/u, "")
+    .replace(/\[([^\]\n]+)\]\([^)\n]*$/u, "$1");
+}
+
+export function toFileUrl(absPath: string): string {
   const norm = absPath.replace(/\\/gu, "/");
   const prefixed = norm.startsWith("/") ? norm : `/${norm}`;
   return `file://${encodeURI(prefixed)}`;
@@ -261,6 +288,25 @@ const md = new MarkdownIt({
 md.inline.ruler.before("escape", "math_inline", inlineMathRule);
 md.block.ruler.before("fence", "math_block", blockMathRule, { alt: ["paragraph", "reference", "blockquote", "list"] });
 
+// 仅含图片的段落改为图片组容器（<p> 内不能放 <figure>），多图时并排
+md.core.ruler.push("figure_group", (state) => {
+  state.tokens.forEach((open, idx) => {
+    const inline = state.tokens[idx + 1];
+    const close = state.tokens[idx + 2];
+    if (open.type !== "paragraph_open" || open.hidden || !inline?.children || !close) return;
+    const images = inline.children.filter((t) => t.type === "image");
+    const onlyImages = inline.children.every(
+      (t) => t.type === "image" || t.type === "softbreak" || t.type === "hardbreak" || (t.type === "text" && !t.content.trim()),
+    );
+    if (images.length === 0 || !onlyImages) return;
+    inline.children = images;
+    open.tag = "div";
+    close.tag = "div";
+    open.attrSet("class", "v-ans-figs");
+    if (images.length > 1) open.attrSet("data-multi", "true");
+  });
+});
+
 md.renderer.rules.math_inline = (tokens: TokenList, idx: number) => renderLatex(tokens[idx].content, false);
 md.renderer.rules.math_block = (tokens: TokenList, idx: number) =>
   `<div class="katex-display">${renderLatex(tokens[idx].content, true)}</div>`;
@@ -308,14 +354,14 @@ md.renderer.rules.image = (tokens, idx, _options, env) => {
   const caption = altText.trim();
   const dataLocalAttr = local ? ` data-local-file="${escapeAttr(local.localPath)}"` : "";
   const revealBtn = local
-    ? `<button type="button" class="v-ans-img-btn" data-reveal-file="${escapeAttr(local.localPath)}" title="在访达中显示">${FOLDER_SVG}<span>访达</span></button>`
+    ? `<button type="button" class="v-ans-img-btn" data-reveal-file="${escapeAttr(local.localPath)}" title="在访达中显示" aria-label="在访达中显示">${FOLDER_SVG}</button>`
     : "";
   return (
     `<figure class="v-ans-figure">` +
     `<div class="v-ans-img-wrap">` +
-    `<img src="${escapeAttr(resolvedSrc)}" alt="${escapeAttr(caption)}" loading="lazy" class="v-ans-img" data-zoom-src="${escapeAttr(resolvedSrc)}" data-zoom-alt="${escapeAttr(caption)}"${dataLocalAttr} />` +
+    `<img src="${escapeAttr(resolvedSrc)}" alt="${escapeAttr(caption)}" decoding="sync" class="v-ans-img" data-img-key="${escapeAttr(resolvedSrc)}"${reservedSizeStyle(resolvedSrc)} data-zoom-src="${escapeAttr(resolvedSrc)}" data-zoom-alt="${escapeAttr(caption)}"${dataLocalAttr} />` +
     `<div class="v-ans-img-actions">` +
-    `<button type="button" class="v-ans-img-btn" data-zoom-src="${escapeAttr(resolvedSrc)}" data-zoom-alt="${escapeAttr(caption)}"${dataLocalAttr} title="放大查看">${ZOOM_SVG}</button>` +
+    `<button type="button" class="v-ans-img-btn" data-zoom-src="${escapeAttr(resolvedSrc)}" data-zoom-alt="${escapeAttr(caption)}"${dataLocalAttr} title="放大查看" aria-label="放大查看">${ZOOM_SVG}</button>` +
     revealBtn +
     `</div>` +
     `</div>` +
@@ -340,6 +386,9 @@ md.renderer.rules.fence = (tokens, idx) => {
     `<div class="v-code-wrap">` +
     `<div class="v-code-head"><span>${escapeHtml(info || "code")}</span>` +
     `<div class="v-code-head-actions">` +
+    (/^html?$/iu.test(info)
+      ? `<button type="button" class="v-code-copy-btn" data-run-html="${encoded}" title="在内置浏览器中运行并交互">${PLAY_SVG}</button>`
+      : "") +
     `<button type="button" class="v-code-copy-btn" data-open-workbench="${encoded}" data-code-lang="${lang}" title="发送到右侧工作台">${WORKBENCH_SVG}</button>` +
     `<button type="button" class="v-code-copy-btn" data-copy-code="${encoded}" title="复制代码">${COPY_SVG}</button>` +
     `</div></div>` +
@@ -360,6 +409,17 @@ export function svgArtifactDataUrl(raw: string): string {
 }
 
 export function renderMarkdownHtml(source: string, options?: RenderMarkdownOptions): string {
-  const normalized = normalizeMarkdownLocalLinks(source || "");
+  const normalized = normalizeMarkdownLocalLinks(options?.streaming ? trimUnfinishedTail(source || "") : source || "");
   return md.render(normalized, options ? { workspaceDir: options.workspaceDir } : undefined);
+}
+
+/** 正文内嵌的本机图片路径（与图片渲染同一解析规则）。 */
+export function listMarkdownImagePaths(source: string, workspaceDir?: string | null): string[] {
+  if (!source.includes("![")) return [];
+  return md
+    .parse(normalizeMarkdownLocalLinks(source), {})
+    .flatMap((t) => t.children ?? [])
+    .filter((t) => t.type === "image")
+    .map((t) => resolveLocalHrefTarget(String(t.attrGet("src") ?? ""), workspaceDir)?.localPath)
+    .filter((p): p is string => Boolean(p));
 }

@@ -11,10 +11,11 @@ import type {
   WorkbenchArtifact,
   WorkspaceCheckpoint,
 } from "../../../shared/protocol";
-import { renderMarkdownHtml } from "../../lib/markdown";
+import { listMarkdownImagePaths, rememberImageSize } from "../../lib/markdown";
 import { AskUserQuestionCard, CompletedQuestionStrip } from "../AskUserQuestionCard";
 import { AssistantTurnFooter } from "./AssistantTurnFooter";
 import { splitMessageForInterleaving } from "../../../shared/turn-stream-split";
+import { MarkdownView } from "./MarkdownView";
 import { InterleavedTurnStream } from "./InterleavedTurnStream";
 import { TurnChangesReviewBar } from "./TurnChangesReviewBar";
 import { BlindVerificationsBlock } from "./UserAndBlindBlocks";
@@ -37,6 +38,7 @@ import {
   RefreshIcon,
   ZoomExpandIcon,
 } from "../Icons";
+import { isArtifactHeld } from "../../../shared/artifact-visibility";
 import { FILE_MUTATE_TOOLS } from "../../../shared/tool-taxonomy";
 import { collectChangedFiles } from "../../../shared/file-changes";
 
@@ -131,10 +133,6 @@ const AssistantMessageItem: React.FC<AssistantMessageSharedProps & {
   }, [isMsgStreaming]);
 
   const streamSplit = useMemo(() => splitMessageForInterleaving(message), [message]);
-  const renderedHtml = useMemo(
-    () => renderMarkdownHtml(streamSplit.concludingMarkdown, { workspaceDir }),
-    [streamSplit.concludingMarkdown, workspaceDir],
-  );
   const fileModInfo = useMemo(() => {
     let lastTs: number | null = null;
     for (const cp of messageCheckpoints) {
@@ -194,10 +192,17 @@ const AssistantMessageItem: React.FC<AssistantMessageSharedProps & {
     return list;
   }, [isMsgStreaming, messageCheckpoints, message.toolCalls]);
 
-  const deliverableImages = useMemo(
-    () => (isMsgStreaming ? [] : deliverables.filter((d) => d.isImage)),
-    [isMsgStreaming, deliverables],
-  );
+  // 过程中展示过的图片会随过程栏收起，输出结束后补到图库；正文已内嵌的不重复
+  const deliverableImages = useMemo(() => {
+    if (isMsgStreaming) return [];
+    const inline = listMarkdownImagePaths(streamSplit.concludingMarkdown, workspaceDir);
+    const isInline = (p: string) => inline.some((i) => i === p || i.endsWith(`/${p}`) || p.endsWith(`/${i}`));
+    const fromProcess = streamSplit.interleavedSteps.flatMap((st) =>
+      listMarkdownImagePaths(st.narration ?? "", workspaceDir),
+    );
+    const paths = [...deliverables.filter((d) => d.isImage).map((d) => d.path), ...fromProcess];
+    return [...new Set(paths)].filter((p) => !isInline(p)).map((path) => ({ path }));
+  }, [isMsgStreaming, deliverables, streamSplit, workspaceDir]);
   const deliverableFiles = useMemo(() => {
     if (isMsgStreaming) return [];
     const coveredByReviewBar = new Set(
@@ -230,7 +235,7 @@ const AssistantMessageItem: React.FC<AssistantMessageSharedProps & {
     window.setTimeout(() => setCopiedReply(false), 1500);
   };
 
-  const handleProseClick = async (e: React.MouseEvent<HTMLDivElement>) => {
+  const handleContentClick = async (e: React.MouseEvent<HTMLDivElement>) => {
     const el = e.target as HTMLElement | null;
     const revealTarget = el?.closest<HTMLButtonElement>("[data-reveal-file]");
     if (revealTarget) {
@@ -295,25 +300,41 @@ const AssistantMessageItem: React.FC<AssistantMessageSharedProps & {
     }, 1500);
   };
 
-  const handleProseImageError = (e: React.SyntheticEvent<HTMLDivElement>) => {
+  const handleImageLoad = (e: React.SyntheticEvent<HTMLDivElement>) => {
+    const img = e.target;
+    if (!(img instanceof HTMLImageElement)) return;
+    const key = img.getAttribute("data-img-key");
+    if (!key) return;
+    img.setAttribute("data-loaded", "true");
+    rememberImageSize(key, img.naturalWidth, img.naturalHeight);
+  };
+
+  const handleImageError = (e: React.SyntheticEvent<HTMLDivElement>) => {
     const target = e.target as HTMLElement | null;
     if (!(target instanceof HTMLImageElement)) return;
     const localFile = target.getAttribute("data-local-file");
-    if (!localFile || target.dataset.fallbackTried === "1" || !onResolveImagePreview) return;
+    if (!target.hasAttribute("data-img-key")) return;
+    if (!localFile || target.dataset.fallbackTried === "1" || !onResolveImagePreview) {
+      target.setAttribute("data-loaded", "error");
+      return;
+    }
     target.dataset.fallbackTried = "1";
     void onResolveImagePreview(localFile)
       .then((dataUrl) => {
         if (dataUrl && target.isConnected) {
           target.src = dataUrl;
           target.setAttribute("data-zoom-src", dataUrl);
+        } else {
+          target.setAttribute("data-loaded", "error");
         }
       })
-      .catch(() => undefined);
+      .catch(() => target.setAttribute("data-loaded", "error"));
   };
 
   const hasRunningBlind =
     blindTriggering || Boolean(message.blindVerifications?.some((b) => b.status === "running"));
 
+  const shownArtifacts = messageArtifacts.filter((art) => !isArtifactHeld(art, isMsgStreaming ? message.id : null));
   const showApprovalHere = pendingApproval && pendingApproval.messageId === message.id;
   const showQuestionHere = pendingQuestion && pendingQuestion.messageId === message.id;
 
@@ -459,7 +480,14 @@ const AssistantMessageItem: React.FC<AssistantMessageSharedProps & {
   };
 
   return (
-    <div ref={msgRootRef} className="v-msg-assistant" onContextMenu={handleAssistantContextMenu}>
+    <div
+      ref={msgRootRef}
+      className="v-msg-assistant"
+      onContextMenu={handleAssistantContextMenu}
+      onClick={(e) => void handleContentClick(e)}
+      onLoadCapture={handleImageLoad}
+      onErrorCapture={handleImageError}
+    >
       <InterleavedTurnStream
         message={message}
         workspaceDir={workspaceDir}
@@ -485,15 +513,13 @@ const AssistantMessageItem: React.FC<AssistantMessageSharedProps & {
       ) : null}
 
       {streamSplit.concludingMarkdown ? (
-        <div
-          ref={proseRef}
-          className={message.status === "streaming" ? "v-prose v-final-output v-prose-streaming" : "v-prose v-final-output"}
-          data-after-process={
-            processOpen && (userImageCount > 0 || streamSplit.hasProcessContent) ? "true" : "false"
-          }
-          onClick={(e) => void handleProseClick(e)}
-          onErrorCapture={handleProseImageError}
-          dangerouslySetInnerHTML={{ __html: renderedHtml }}
+        <MarkdownView
+          rootRef={proseRef}
+          source={streamSplit.concludingMarkdown}
+          workspaceDir={workspaceDir}
+          streaming={isMsgStreaming}
+          className={isMsgStreaming ? "v-prose v-final-output v-prose-streaming" : "v-prose v-final-output"}
+          afterProcess={processOpen && (userImageCount > 0 || streamSplit.hasProcessContent)}
         />
       ) : message.status === "streaming" &&
         userImageCount === 0 &&
@@ -613,9 +639,9 @@ const AssistantMessageItem: React.FC<AssistantMessageSharedProps & {
         </div>
       ) : null}
 
-      {messageArtifacts.length > 0 ? (
+      {shownArtifacts.length > 0 ? (
         <div className="v-artifact-cards">
-          {messageArtifacts.map((art) => (
+          {shownArtifacts.map((art) => (
             <div key={art.id} className="v-artifact-card">
               <button
                 type="button"

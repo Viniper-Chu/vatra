@@ -34,6 +34,7 @@ import type {
   RpcResult,
 } from "../../shared/protocol";
 import { callRpc } from "../lib/desktop-api";
+import { toFileUrl } from "../lib/markdown";
 import {
   replaceSessionSummary,
   upsertArtifact,
@@ -85,6 +86,7 @@ interface UseVatraDomainActionsParams {
   setSelectedArtifactId: React.Dispatch<React.SetStateAction<string | null>>;
   setMainSurface: React.Dispatch<React.SetStateAction<MainSurface>>;
   onSelectSession: (sessionId: string) => Promise<void>;
+  openInBrowser: (url: string) => void;
 }
 
 export function useVatraDomainActions({
@@ -122,6 +124,7 @@ export function useVatraDomainActions({
   setSelectedArtifactId,
   setMainSurface,
   onSelectSession,
+  openInBrowser,
 }: UseVatraDomainActionsParams) {
   const handleRespondApproval = async (
     approvalId: string,
@@ -416,7 +419,12 @@ export function useVatraDomainActions({
       filePath,
       action,
     });
-    if (action !== "preview" || !activeSession) return;
+    if (action !== "preview") return;
+    if (/\.html?$/iu.test(res.absPath)) {
+      openInBrowser(toFileUrl(res.absPath));
+      return;
+    }
+    if (!activeSession) return;
 
     if (res.fileKind === "pdf" && res.previewPages && res.previewPages.length > 0) {
       const existing = activeSession.artifacts.find((a) => a.meta?.filePath === res.absPath);

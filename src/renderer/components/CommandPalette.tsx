@@ -204,6 +204,14 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         run: () => onOpenWorkbenchTab("preview"),
       },
       {
+        id: "act:wb-browser",
+        section: "快捷操作",
+        title: "工作台：打开内置浏览器",
+        keywords: "browser web 浏览器 网页 链接",
+        icon: <CompassPlanIcon size={13} />,
+        run: () => onOpenWorkbenchTab("browser"),
+      },
+      {
         id: "act:ext",
         section: "快捷操作",
         title: "打开能力扩展中心（Skills / 指令模板 / MCP）",

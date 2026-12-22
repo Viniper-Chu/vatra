@@ -6,6 +6,7 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { resolveDataDir, VATRA_APP_NAME } from "../backend/data-dir";
 import { hydrateMacGuiPath } from "../backend/macos-env";
+import { installBrowserGuestGuards } from "./browser-guest";
 import { VATRA_APP_VERSION, type ChatStreamEvent, type RpcMethod, type ThemeMode } from "../shared/protocol";
 
 interface BackendConnectionInfo {
@@ -257,8 +258,10 @@ async function createMainWindow(): Promise<void> {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
+      webviewTag: true,
     },
   });
+  installBrowserGuestGuards(mainWindow);
 
   // 产物中的链接等不得把主窗口导航走：外链交给系统浏览器，其余一律拦截。
   const blockForeignNavigation = (event: { preventDefault(): void; url: string }) => {

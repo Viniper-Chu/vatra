@@ -13,7 +13,7 @@ import {
   ClaudeProgressListIcon,
   FolderIcon,
   GitBranchSandboxIcon,
-  PlusIcon,
+  ComposeNewIcon,
   SidebarToggleIcon,
   WorkbenchToggleIcon,
 } from "./Icons";
@@ -110,7 +110,7 @@ export const TopbarWorkspaceControl: React.FC<TopbarWorkspaceControlProps> = ({
           aria-label="新建对话"
           onClick={() => void onNewSession(null)}
         >
-          <PlusIcon size={16} />
+          <ComposeNewIcon size={16} />
         </button>
       </div>
     ) : null}

@@ -309,6 +309,11 @@ export function discoverContextRuleFiles(workspaceRoot?: string | null): Discove
     }
   };
 
+  // 0. 随应用内置的工作准则（最先注入，后续更具体的规则可覆盖）
+  for (const root of [resolve(__dirname, "..", ".."), process.cwd()]) {
+    if (results.length === 0) tryAdd(join(root, "skills", "AGENT.md"), "builtin", "Vatra 内置准则");
+  }
+
   // 1. 全局用户级 AGENT.md / AGENTS.md
   const home = homedir();
   if (home) {

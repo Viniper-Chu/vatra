@@ -11,7 +11,7 @@ import {
   FolderClosedIcon,
   FolderIcon,
   FolderOpenIcon,
-  MathDifferentialIcon,
+  MathSigmaIcon,
   MathIntegralIcon,
   MoreDotsIcon,
   PinIcon,
@@ -69,15 +69,15 @@ export const PROJECT_ICON_OPTIONS: Array<{ id: ProjectIconKind; label: string }>
 
 export function renderProjectGlyph(kind: ProjectIconKind, collapsed: boolean): React.ReactNode {
   if (kind === "math") {
-    return collapsed ? <MathDifferentialIcon size={13} /> : <MathIntegralIcon size={13} />;
+    return collapsed ? <MathSigmaIcon size={15} /> : <MathIntegralIcon size={15} />;
   }
   if (kind === "code") {
-    return collapsed ? <CodeClosedIcon size={13} /> : <CodeOpenIcon size={13} />;
+    return collapsed ? <CodeClosedIcon size={15} /> : <CodeOpenIcon size={15} />;
   }
   if (kind === "book") {
-    return collapsed ? <BookClosedIcon size={13} /> : <BookOpenIcon size={13} />;
+    return collapsed ? <BookClosedIcon size={15} /> : <BookOpenIcon size={15} />;
   }
-  return collapsed ? <FolderClosedIcon size={13} /> : <FolderOpenIcon size={13} />;
+  return collapsed ? <FolderClosedIcon size={15} /> : <FolderOpenIcon size={15} />;
 }
 
 

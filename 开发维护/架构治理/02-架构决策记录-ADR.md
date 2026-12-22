@@ -140,3 +140,14 @@
 - **决策**：`step-checklist.pickNoToolCallNudge` 只做决策（返回催促文案与应递增的计数），`runtime-helpers.compactPhaseInFlight` 只做压缩与片段替换（返回新历史或 null）。各阶段保留自己的计数器、续写文案、`maybeFlush` 与 `continue/break` 控制流——这些是阶段语义差异，不再抽象。
 - **护栏**：`ctx.compactInFlightIfNeeded` 只允许在 `runtime-helpers.ts` 内调用（治理门禁）；催促优先级/开关/计数上限有单测。
 - **未合并**：6 个阶段循环本体（工具集、退出条件、计划发布、交接）语义不同，不合并为通用循环引擎——Deletion Test 下通用引擎会把差异变成大量配置参数，复杂度不降反升。
+
+## ADR-023：对话正文增量更新、产物延后展示与内置浏览器边界（v0.1.1）
+- **正文渲染**：流式期间每次整段重写 `innerHTML` 会重建全部 `<img>`，造成闪烁。改由 `MarkdownView` + `dom-morph` 只改动变化的节点，同一 `data-img-key` 的图片保留原节点。门禁：对话组件不得直接使用 `dangerouslySetInnerHTML`。
+- **产物时机**：`artifact-visibility` 是唯一判定，本轮回答仍在输出时不展示、不自动展开工作台；方案需要用户审批，不受此限。
+- **内置浏览器**：采用 `<webview>`，安全配置只在 `browser-guest.ts`：独立会话分区、无预加载脚本、无 Node、强制沙盒，地址经 `browser-url` 白名单校验，弹窗在面板内打开，系统权限默认拒绝。
+- **内置准则**：`skills/AGENT.md` 随应用分发，以 `builtin` 作用域最先注入；用户级与项目级规则在其后，冲突时以更具体的为准。
+
+### 待同步到 Obsidian（目标：`~/obsidian/个人知识库/知识笔记/项目/Vatra.md`）
+- 2026-12-22 v0.1.1：修复输出时图片闪烁；产物在回答结束后展示；新增内置浏览器；侧栏图标与对话导轨重绘；内置 `AGENT.md`。
+- 实测范围：类型检查、186 项测试、无头浏览器中的浅色与深色界面。未验：Electron 内 `<webview>` 的真实加载。
+- 下一步：在 Mac 上打包、安装并实测，再创建 GitHub Release。

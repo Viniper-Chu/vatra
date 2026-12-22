@@ -8,7 +8,7 @@ import type {
 /** 新建会话的默认标题；首轮对话后仍为此标题的会话会被自动命名。 */
 export const DEFAULT_SESSION_TITLE = "新对话";
 
-export const VATRA_APP_VERSION = "0.1.0";
+export const VATRA_APP_VERSION = "0.1.1";
 
 export type ThemeMode = "light" | "dark" | "system";
 /** 取值是否属于给定枚举表（各枚举类型以 `as const` 表为唯一来源，归一函数一律经此判定）。 */
@@ -965,7 +965,7 @@ export interface MemoryEntryItem {
 }
 
 export interface DiscoveredContextRuleItem {
-  scope: "global" | "ancestor" | "workspace" | "local";
+  scope: "builtin" | "global" | "ancestor" | "workspace" | "local";
   label: string;
   filePath: string;
   preview: string;
@@ -1092,7 +1092,7 @@ export interface VoiceTranscribeResult {
 }
 
 export type MainSurface = "chat" | "automations" | "extensions";
-export type WorkbenchTab = "preview" | "canvas" | "diff" | "plan" | "jobs";
+export type WorkbenchTab = "preview" | "browser" | "canvas" | "diff" | "plan" | "jobs";
 export type SettingsTab = "general" | "appearance" | "memory" | "combos" | "connections" | "usage";
 
 export interface DraftModelConfig {

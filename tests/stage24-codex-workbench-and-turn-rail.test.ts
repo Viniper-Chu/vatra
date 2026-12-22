@@ -104,12 +104,12 @@ test("2. 右侧辅助工作台（Codex 风格）与悬浮进度解耦及去重�
 test("3. 历史对话圆点导轨左置且悬浮摘要卡片对齐反重力风格", () => {
   const msgList = readSrc("src/renderer/components/MessageList.tsx");
   assert.match(msgList, /userTurns\.length >= 2/);
-  assert.equal(msgList.includes("第 ${idx + 1} 轮"), false, "悬浮提示应去除机械的「第 N 轮」前缀");
+  const rail = readSrc("src/renderer/components/chat/TurnRail.tsx");
+  assert.equal(rail.includes("第 ${idx + 1} 轮"), false, "悬浮提示应去除机械的「第 N 轮」前缀");
 
   const diffCss = readSrc("src/renderer/styles/02-composer-trace-diff.css");
   assert.match(diffCss, /\.v-messages-area:has\(\.v-turn-rail\)\s*\.v-messages-scroll\s*\{[^}]*padding-left:\s*38px;/s);
   assert.match(diffCss, /\.v-turn-rail\s*\{[^}]*left:\s*10px;[^}]*right:\s*auto;/s);
-  assert.match(diffCss, /\.v-turn-tooltip\s*\{[^}]*left:\s*24px;[^}]*right:\s*auto;/s);
-  assert.match(diffCss, /\.v-turn-tooltip\s*\{[^}]*border-radius:\s*10px;/s);
-  assert.match(diffCss, /\.v-turn-tooltip\s*\{[^}]*box-shadow:\s*var\(--shadow-popover\);/s);
+  assert.match(diffCss, /\.v-turn-card\s*\{[^}]*left:\s*30px;[^}]*border-radius:\s*10px;[^}]*box-shadow:\s*var\(--shadow-popover\);/s);
+  assert.match(diffCss, /\.v-turn-rail-track\s*\{[^}]*max-height:[^}]*overflow-y:\s*auto;/s, "轮次很多时导轨须可滚动，不得溢出窗口");
 });

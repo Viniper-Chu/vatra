@@ -538,7 +538,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   <div className="v-grouped-panel">
                     <div className="v-grouped-row">
                     <div>
-                      <div style={{ fontWeight: 500 }}>新对话默认模式</div>
+                      <div style={{ fontWeight: 500 }}>新建对话默认模式</div>
                       <div
                         style={{
                           fontSize: 12.5,
@@ -548,7 +548,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         {PERMISSION_MODE_DESCRIPTIONS[settings.defaultPermissionMode]}
                       </div>
                     </div>
-                    <div className="v-segmented" role="group" aria-label="新对话默认模式">
+                    <div className="v-segmented" role="group" aria-label="新建对话默认模式">
                       {PERMISSION_MODES.map((mode) => (
                         <button
                           key={mode}
@@ -579,7 +579,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       <div>
                         <div style={{ fontWeight: 500 }}>默认启用规划与执行</div>
                         <div style={{ fontSize: 12, color: "var(--text-muted)" }}>
-                          开启后新对话自动使用默认自定义组合，关闭则以单模型直答发起
+                          开启后新建的对话自动使用默认自定义组合，关闭则以单模型直答发起
                         </div>
                       </div>
                       <button
@@ -989,7 +989,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
                       <div className="v-grouped-row">
                         <div>
-                          <div style={{ fontSize: 13, fontWeight: 500 }}>设为新对话默认组合</div>
+                          <div style={{ fontSize: 13, fontWeight: 500 }}>设为新建对话默认组合</div>
                           <div style={{ fontSize: 11.5, color: "var(--text-muted)" }}>
                             新开会话时自动选用本组合进行任务拆分与执行
                           </div>
@@ -997,7 +997,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         <button
                           type="button"
                           role="switch"
-                          aria-label="设为新对话默认组合"
+                          aria-label="设为新建对话默认组合"
                           aria-checked={comboSetAsDefault}
                           className="v-switch"
                           data-checked={comboSetAsDefault ? "true" : "false"}

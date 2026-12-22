@@ -381,7 +381,7 @@ test("4. 版本一致性、DSH 限高滚窗、可收缩规划卡与容器防重�
   assert.ok(tokensCss.includes("--link-blue:") && tokensCss.includes("--diff-add-fg:"));
   assert.equal(tokensCss.includes("--live-red:"), false, "运行态不再使用刺眼红 Token");
   assert.equal(streamCss.includes("v-live-red-dot"), false, "运行态不再渲染红点");
-  assert.ok(composerCss.includes("container-name: chat-stage;") && composerCss.includes("@container chat-stage (max-width: 860px)"));
+  assert.ok(composerCss.includes("container-name: chat-stage;") && composerCss.includes("@container chat-stage (max-width: 520px)"));
   assert.ok(planCss.includes(".v-steps-collapse-head") && planCss.includes(".v-steps-panel"));
   // v0.0.8：思考不再集中在顶部方框里，而是按时间穿插进 Claude 式过程时间线（「思考了 N 秒」可折叠行）
   assert.ok(

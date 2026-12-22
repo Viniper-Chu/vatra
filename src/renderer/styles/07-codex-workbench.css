@@ -575,3 +575,123 @@
   height: 22px;
   color: var(--text-muted);
 }
+
+/* 内置浏览器：隐藏时保持挂载，切换页签不丢失页面状态 */
+.v-browser {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.v-browser[data-hidden="true"] {
+  position: absolute;
+  inset: 48px 0 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+.v-workbench-body[hidden] {
+  display: none;
+}
+.v-browser-bar {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 42px;
+  padding: 0 8px;
+  border-bottom: 1px solid var(--border-hairline);
+  flex-shrink: 0;
+}
+.v-browser-btn {
+  width: 28px;
+  height: 28px;
+}
+.v-browser-address {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  margin: 0 4px;
+  padding: 0 4px 0 9px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  border-radius: 8px;
+  background: var(--bg-segment);
+  color: var(--text-muted);
+  border: 1px solid transparent;
+  transition: border-color 120ms ease, background-color 120ms ease;
+}
+.v-browser-address:focus-within {
+  border-color: var(--accent);
+  background: var(--bg-elevated);
+}
+.v-browser-address input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 12.5px;
+  text-overflow: ellipsis;
+}
+.v-browser-go {
+  width: 22px;
+  height: 22px;
+}
+.v-browser-stage {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.v-browser-view {
+  flex: 1;
+  min-height: 0;
+  background: #fff;
+}
+.v-browser-progress {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 2;
+  height: 2px;
+  width: 40%;
+  background: var(--accent);
+  animation: v-browser-load 1.1s ease-in-out infinite;
+}
+@keyframes v-browser-load {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(260%); }
+}
+.v-browser-notice {
+  padding: 8px 12px;
+  font-size: 12px;
+  color: var(--danger);
+  background: var(--danger-soft);
+}
+.v-browser-links {
+  width: 100%;
+  max-width: 360px;
+  margin-top: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  text-align: left;
+}
+.v-browser-links-title {
+  padding: 0 8px 4px;
+  font-size: 11.5px;
+}
+.v-browser-link {
+  justify-content: flex-start;
+  gap: 8px;
+  padding: 6px 8px;
+  font-size: 12.5px;
+}
+.v-browser-link > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

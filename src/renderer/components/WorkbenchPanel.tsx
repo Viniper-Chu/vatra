@@ -30,17 +30,20 @@ import {
   MathCurveIcon,
   RefreshIcon,
   TerminalIcon,
+  ToolWebGlobeIcon,
   TrashDeleteIcon,
   UndoIcon,
 } from "./Icons";
 import { openContextMenu, type ContextMenuItem } from "./ContextMenu";
 import { HoverScrollLabel } from "./HoverScrollLabel";
+import { WorkbenchBrowserPane } from "./workbench/WorkbenchBrowserPane";
 import { WorkbenchCanvasPane } from "./workbench/WorkbenchCanvasPane";
 import { WorkbenchDiffPane, WorkbenchJobsPane, type WorkbenchGitProps } from "./workbench/WorkbenchDiffAndJobsPanes";
 import { WorkbenchProgressPane } from "./workbench/WorkbenchProgressPane";
 import { errorMessage } from "../../shared/errors";
 
 import { collectChangedFiles } from "../../shared/file-changes";
+import type { BrowserRequest } from "../state/use-browser-panel";
 import { beginColumnDrag } from "../lib/column-drag";
 import { typographyRuleLabel } from "../../shared/typography-rules";
 
@@ -92,6 +95,15 @@ interface WorkbenchPanelProps extends WorkbenchGitProps {
     targetWriteback?: OcrRepairTargetWriteback;
   }) => Promise<{ ok: boolean; writtenTarget?: string }>;
   onQuotePlanToComposer: (text: string) => void;
+  browserRequest: BrowserRequest | null;
+  onOpenInBrowser: (url: string) => void;
+  onBrowserUrlChange: (url: string) => void;
+  onQuotePage: (text: string) => void;
+}
+
+/** 面板最宽不超过窗口的六成，保证对话区始终可读。 */
+function clampWorkbenchWidth(width: number): number {
+  return Math.max(340, Math.min(width, 1100, Math.round(window.innerWidth * 0.6)));
 }
 
 export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
@@ -135,6 +147,10 @@ export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
   onSelectGitFileDiff,
   onCommitGitChanges,
   onQuotePlanToComposer,
+  browserRequest,
+  onOpenInBrowser,
+  onBrowserUrlChange,
+  onQuotePage,
 }) => {
   const [sourceMode, setSourceMode] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -220,7 +236,7 @@ export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
   const startResize = (e: React.MouseEvent<HTMLDivElement>) => {
     const startWidth = width;
     // 面板在右侧：向左拖动（dx < 0）为加宽
-    beginColumnDrag(e, (dx) => onResizeWidth(Math.min(620, Math.max(340, startWidth - dx))));
+    beginColumnDrag(e, (dx) => onResizeWidth(clampWorkbenchWidth(startWidth - dx)));
   };
 
   const checkpointFileCount = useMemo(
@@ -373,6 +389,18 @@ export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
               <button
                 type="button"
                 role="tab"
+                aria-selected={effectiveTab === "browser"}
+                className="v-codex-wb-tab"
+                data-active={effectiveTab === "browser" ? "true" : "false"}
+                onClick={() => onChangeTab("browser")}
+              >
+                <ToolWebGlobeIcon size={13} />
+                <span>浏览器</span>
+              </button>
+
+              <button
+                type="button"
+                role="tab"
                 aria-selected={effectiveTab === "canvas"}
                 className="v-codex-wb-tab"
                 data-active={effectiveTab === "canvas" ? "true" : "false"}
@@ -429,7 +457,18 @@ export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
         </>
       ) : null}
 
-      <div className="v-workbench-body v-scroll">
+      {!isFloatingProgress && (browserRequest || effectiveTab === "browser") ? (
+        <WorkbenchBrowserPane
+          active={effectiveTab === "browser"}
+          request={browserRequest}
+          messages={messages}
+          onOpen={onOpenInBrowser}
+          onUrlChange={onBrowserUrlChange}
+          onQuotePage={onQuotePage}
+        />
+      ) : null}
+
+      <div className="v-workbench-body v-scroll" hidden={!isFloatingProgress && effectiveTab === "browser"}>
         {isFloatingProgress ? (
           progressPaneEl
         ) : effectiveTab === "preview" ? (

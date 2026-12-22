@@ -15,7 +15,7 @@ import {
   summarizeTurnActions,
   type StreamSplitResult,
 } from "../../../shared/turn-stream-split";
-import { renderMarkdownHtml } from "../../lib/markdown";
+import { MarkdownView } from "./MarkdownView";
 import { openContextMenu, type ContextMenuItem } from "../ContextMenu";
 import {
   AsymmetricInfinityMark,
@@ -192,10 +192,9 @@ const ThoughtRow: React.FC<{
 
 /** 中途叙述：与 Claude 一致直接以正文呈现在时间线里，不再加折叠箭头。 */
 const TimelineNarration: React.FC<{ text: string; workspaceDir?: string | null }> = React.memo(
-  ({ text, workspaceDir }) => {
-    const html = useMemo(() => renderMarkdownHtml(text, { workspaceDir }), [text, workspaceDir]);
-    return <div className="v-prose v-tl-narration" dangerouslySetInnerHTML={{ __html: html }} />;
-  },
+  ({ text, workspaceDir }) => (
+    <MarkdownView source={text} workspaceDir={workspaceDir} className="v-prose v-tl-narration" />
+  ),
 );
 
 type TimelineIconKind = "thought" | "narration" | "read" | "search" | "edit" | "shell" | "web" | "plan" | "agents" | "error" | "other";

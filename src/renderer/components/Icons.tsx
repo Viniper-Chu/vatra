@@ -210,7 +210,7 @@ export const SortModeIcon: React.FC<IconProps> = ({ size = 16 }) => (
 
 export const FolderIcon: React.FC<IconProps> = ({ size = 14 }) => (
   <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.65} strokeLinecap="round" strokeLinejoin="round">
-    <path d="M3 7a2 2 0 0 1 2-2h4.2a2 2 0 0 1 1.56.75L12 7.3h7a2 2 0 0 1 2 2v8.2a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z" />
+    <path d="M19.5 19.5a2 2 0 0 0 2-2V8.2a2 2 0 0 0-2-2h-7.2a2 2 0 0 1-1.7-.9l-.7-1a2 2 0 0 0-1.7-.9H4.5a2 2 0 0 0-2 2v12.1a2 2 0 0 0 2 2h15Z" />
   </svg>
 );
 
@@ -218,65 +218,58 @@ export const FolderClosedIcon = FolderIcon;
 
 export const FolderOpenIcon: React.FC<IconProps> = ({ size = 14 }) => (
   <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.65} strokeLinecap="round" strokeLinejoin="round">
-    <path d="M3 7a2 2 0 0 1 2-2h4l1.6 2H19a2 2 0 0 1 2 2v1.2" />
-    <path d="M3 10.5h15.2a1.8 1.8 0 0 1 1.74 2.24l-1.45 5.4A2 2 0 0 1 16.56 19.6H4.8a1.8 1.8 0 0 1-1.8-1.8v-7.3Z" />
+    <path d="m6 13.6 1.3-2.6A2 2 0 0 1 9.1 10h10.8a2 2 0 0 1 1.9 2.5l-1.4 5.5a2 2 0 0 1-1.9 1.5H4.4a2 2 0 0 1-2-2v-12a2 2 0 0 1 2-2h3.7a2 2 0 0 1 1.7.9l.7 1a2 2 0 0 0 1.7.9h5.6a2 2 0 0 1 2 2V10" />
   </svg>
 );
 
-export const MathDifferentialIcon: React.FC<IconProps> = ({ size = 14 }) => (
-  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.7} strokeLinecap="round" strokeLinejoin="round">
-    <path d="M8.6 6.8C9.8 4.6 14.8 4.4 16.4 7.4c1.2 2.4 1.1 7.2-.6 10-1.5 2.4-6 2.6-8.1.4-1.6-1.7-1-5.2 1.9-6.2 2.9-1 6.2.2 7.3 2" />
+export const MathSigmaIcon: React.FC<IconProps> = ({ size = 14 }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.65} strokeLinecap="round" strokeLinejoin="round">
+    <path d="M17.5 7.2V5.6a1.1 1.1 0 0 0-1.1-1.1H6.9a.5.5 0 0 0-.4.8l4.4 5.6a1.8 1.8 0 0 1 0 2.2l-4.4 5.6a.5.5 0 0 0 .4.8h9.5a1.1 1.1 0 0 0 1.1-1.1v-1.6" />
   </svg>
 );
 
 export const MathIntegralIcon: React.FC<IconProps> = ({ size = 14 }) => (
-  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round">
-    <path d="M16.6 5.6C16 3.7 13 3.8 12.4 7.4L11.4 16.6C10.8 20.2 7.8 20.3 7.2 18.4" />
-    <circle cx="16.4" cy="5.8" r="0.95" fill="currentColor" stroke="none" />
-    <circle cx="7.4" cy="18.2" r="0.95" fill="currentColor" stroke="none" />
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.65} strokeLinecap="round" strokeLinejoin="round">
+    <path d="M17 5.2c-2.9-1.7-4.4-.3-4.8 2.6l-1.2 8.4c-.4 2.9-1.3 4.3-4 2.6" />
   </svg>
 );
 
 export const CodeClosedIcon: React.FC<IconProps> = ({ size = 14 }) => (
-  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.7} strokeLinecap="round" strokeLinejoin="round">
-    <path d="M10 5.5c-1.7 0-2.5.9-2.5 2.4v2.3c0 1.1-.6 1.7-1.6 1.8 1 .1 1.6.7 1.6 1.8v2.3c0 1.5.8 2.4 2.5 2.4" />
-    <path d="M14 5.5c1.7 0 2.5.9 2.5 2.4v2.3c0 1.1.6 1.7 1.6 1.8-1 .1-1.6.7-1.6 1.8v2.3c0 1.5-.8 2.4-2.5 2.4" />
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.65} strokeLinecap="round" strokeLinejoin="round">
+    <path d="m8 7-5 5 5 5M16 7l5 5-5 5" />
   </svg>
 );
 
 export const CodeOpenIcon: React.FC<IconProps> = ({ size = 14 }) => (
   <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.65} strokeLinecap="round" strokeLinejoin="round">
-    <path d="M7 5.5c-1.4 0-2.1.8-2.1 2.2v2.4c0 1.1-.5 1.7-1.5 1.9 1 .2 1.5.8 1.5 1.9v2.4c0 1.4.7 2.2 2.1 2.2" />
-    <path d="M17 5.5c1.4 0 2.1.8 2.1 2.2v2.4c0 1.1.5 1.7 1.5 1.9-1 .2-1.5.8-1.5 1.9v2.4c0 1.4-.7 2.2-2.1 2.2" />
-    <path d="M9.4 9.2h5.2M10.4 12h4.2M9.4 14.8h3.4" />
+    <path d="m7.5 7-5 5 5 5M16.5 7l5 5-5 5M13.8 4.8l-3.6 14.4" />
   </svg>
 );
 
 export const BookClosedIcon: React.FC<IconProps> = ({ size = 14 }) => (
   <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.65} strokeLinecap="round" strokeLinejoin="round">
-    <path d="M5.5 18.2V6.3A2.3 2.3 0 0 1 7.8 4h9.7a1.5 1.5 0 0 1 1.5 1.5v11.2a1 1 0 0 1-1 1H7.8a2.3 2.3 0 0 0-2.3 2.3Z" />
-    <path d="M7.8 17.7H19M7.8 20H18" />
-    <path d="M13 4v5l-1.5-1.1L10 9V4" />
+    <path d="M5 18.8V5.4a2.2 2.2 0 0 1 2.2-2.2h10.7a1.1 1.1 0 0 1 1.1 1.1v15.4a1.1 1.1 0 0 1-1.1 1.1H7a2 2 0 0 1 0-4h12" />
   </svg>
 );
 
 export const BookOpenIcon: React.FC<IconProps> = ({ size = 14 }) => (
   <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.65} strokeLinecap="round" strokeLinejoin="round">
-    <path d="M12 6.8C9.8 5.2 6.8 4.8 4 5.4v12.4c2.8-.6 5.8-.2 8 1.4 2.2-1.6 5.2-2 8-1.4V5.4c-2.8-.6-5.8-.2-8 1.4Z" />
-    <path d="M12 6.8v12.4M6.8 9.6h2.8M6.8 12.6h2.4M14.4 9.6h2.8M14.4 12.6h2.4" />
+    <path d="M12 7v13" />
+    <path d="M12 7a3.6 3.6 0 0 0-3.6-3.2H3.6a1.1 1.1 0 0 0-1.1 1.1v11.7a1.1 1.1 0 0 0 1.1 1.1h5.2A3.2 3.2 0 0 1 12 20a3.2 3.2 0 0 1 3.2-2.3h5.2a1.1 1.1 0 0 0 1.1-1.1V4.9a1.1 1.1 0 0 0-1.1-1.1h-4.8A3.6 3.6 0 0 0 12 7Z" />
   </svg>
 );
 
 export const FolderPlusIcon: React.FC<IconProps> = ({ size = 14 }) => (
   <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.65} strokeLinecap="round" strokeLinejoin="round">
-    <path d="M3 7a2 2 0 0 1 2-2h4.2a2 2 0 0 1 1.56.75L12 7.3h7a2 2 0 0 1 2 2v8.2a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z" />
-    <path d="M12 11v5M9.5 13.5h5" />
+    <path d="M19.5 19.5a2 2 0 0 0 2-2V8.2a2 2 0 0 0-2-2h-7.2a2 2 0 0 1-1.7-.9l-.7-1a2 2 0 0 0-1.7-.9H4.5a2 2 0 0 0-2 2v12.1a2 2 0 0 0 2 2h15Z" />
+    <path d="M12 10v5.6M9.2 12.8h5.6" />
   </svg>
 );
 
 export const PinIcon: React.FC<IconProps> = ({ size = 12 }) => (
-  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.7} strokeLinecap="round" strokeLinejoin="round">
-    <path d="M15 4.5 19.5 9l-3.8 3.8v4.2L12 13.3l-4.5 4.5-.8-2.3 4.5-4.5L7.5 7.3h4.2L15 4.5Z" />
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.65} strokeLinecap="round" strokeLinejoin="round">
+    <path d="M12 16.5v4.7" />
+    <path d="M9 4h6M9.6 4v5.4a2 2 0 0 1-1 1.7l-1.2.7a2.8 2.8 0 0 0-1.4 2.4v1.1a1.2 1.2 0 0 0 1.2 1.2h9.6a1.2 1.2 0 0 0 1.2-1.2v-1.1a2.8 2.8 0 0 0-1.4-2.4l-1.2-.7a2 2 0 0 1-1-1.7V4" />
   </svg>
 );
 
@@ -327,6 +320,12 @@ export const ChevronIcon: React.FC<IconProps & { rotated?: boolean }> = ({ size 
     style={{ transform: rotated ? "rotate(90deg)" : "rotate(0deg)", transition: "transform 130ms ease" }}
   >
     <path d="M9 6l6 6-6 6" />
+  </svg>
+);
+
+export const ArrowDownIcon: React.FC<IconProps> = ({ size = 15 }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round">
+    <path d="M12 5v14M6 13l6 6 6-6" />
   </svg>
 );
 
@@ -474,25 +473,22 @@ export const ArrowRightMiniIcon: React.FC<IconProps> = ({ size = 12 }) => (
 
 export const ComposeNewIcon: React.FC<IconProps> = ({ size = 15 }) => (
   <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.65} strokeLinecap="round" strokeLinejoin="round">
-    <path d="M12 5H6.5A2.5 2.5 0 0 0 4 7.5v10A2.5 2.5 0 0 0 6.5 20h10a2.5 2.5 0 0 0 2.5-2.5V12" />
-    <path d="M18.2 3.8a1.9 1.9 0 0 1 2.7 2.7L12 15.4l-3.4.8.8-3.4 8.8-9Z" />
+    <path d="M12 3.5H6A2.5 2.5 0 0 0 3.5 6v12A2.5 2.5 0 0 0 6 20.5h12a2.5 2.5 0 0 0 2.5-2.5v-6" />
+    <path d="M18.4 2.9a2 2 0 0 1 2.8 2.8l-8.9 8.9a2 2 0 0 1-.8.5l-2.9.8.8-2.9a2 2 0 0 1 .5-.8l8.5-9.3Z" />
   </svg>
 );
 
 export const AutomationClockIcon: React.FC<IconProps> = ({ size = 15 }) => (
   <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.65} strokeLinecap="round" strokeLinejoin="round">
-    <circle cx="12" cy="12" r="8.2" />
-    <path d="M12 7.6v4.6l3 1.8" />
-    <path d="M4.6 5.6 6.8 3.6M19.4 5.6 17.2 3.6" />
+    <circle cx="12" cy="12" r="8.7" />
+    <path d="M12 7v5l3.3 1.9" />
   </svg>
 );
 
 export const ExtensionsPuzzleIcon: React.FC<IconProps> = ({ size = 15 }) => (
   <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.65} strokeLinecap="round" strokeLinejoin="round">
-    <rect x="4" y="4" width="6.5" height="6.5" rx="1.6" />
-    <rect x="13.5" y="4" width="6.5" height="6.5" rx="1.6" />
-    <rect x="4" y="13.5" width="6.5" height="6.5" rx="1.6" />
-    <path d="M16.75 13.5v6.5M13.5 16.75H20" />
+    <path d="M10 20.5V8.2A1.2 1.2 0 0 0 8.8 7H4.7a1.2 1.2 0 0 0-1.2 1.2v11.1a1.2 1.2 0 0 0 1.2 1.2h11.1a1.2 1.2 0 0 0 1.2-1.2v-4.1a1.2 1.2 0 0 0-1.2-1.2H3.5" />
+    <rect x="14" y="3.5" width="6.5" height="6.5" rx="1.3" />
   </svg>
 );
 
@@ -541,7 +537,7 @@ export const MathCurveIcon: React.FC<IconProps> = ({ size = 14 }) => (
 
 export const DiffSplitIcon: React.FC<IconProps> = ({ size = 14 }) => (
   <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.65} strokeLinecap="round" strokeLinejoin="round">
-    <path d="M7 7h10M12 4.5v5M7 17h10" />
+    <path d="M12 4v9.5M7.2 8.7h9.6M7.2 19.5h9.6" />
   </svg>
 );
 
@@ -573,9 +569,9 @@ export const BlindVerifyIcon: React.FC<IconProps> = ({ size = 13 }) => (
 );
 
 export const SearchGlassIcon: React.FC<IconProps> = ({ size = 14 }) => (
-  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.7} strokeLinecap="round" strokeLinejoin="round">
-    <circle cx="11" cy="11" r="6.8" />
-    <path d="m20 20-4.2-4.2" />
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.65} strokeLinecap="round" strokeLinejoin="round">
+    <circle cx="10.8" cy="10.8" r="7" />
+    <path d="m20.3 20.3-4.5-4.5" />
   </svg>
 );
 
@@ -728,10 +724,9 @@ export const ToolShellFailIcon: React.FC<IconProps> = ({ size = 13 }) => (
 );
 
 export const ToolWebGlobeIcon: React.FC<IconProps> = ({ size = 13 }) => (
-  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.7} strokeLinecap="round" strokeLinejoin="round">
-    <circle cx="12" cy="12" r="8.5" />
-    <ellipse cx="12" cy="12" rx="3.8" ry="8.5" />
-    <path d="M4 12h16M5.5 7.6h13M5.5 16.4h13" />
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.65} strokeLinecap="round" strokeLinejoin="round">
+    <circle cx="12" cy="12" r="8.7" />
+    <path d="M3.3 12h17.4M12 3.3c2.4 2.5 3.6 5.4 3.6 8.7s-1.2 6.2-3.6 8.7c-2.4-2.5-3.6-5.4-3.6-8.7S9.6 5.8 12 3.3Z" />
   </svg>
 );
 

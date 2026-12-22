@@ -3,7 +3,7 @@
 html[data-resolved-theme="light"] {
   color-scheme: light;
   --bg-canvas: #FCFDFF;
-  --bg-topbar: rgba(252, 253, 255, 0.80);
+  --bg-topbar: rgba(252, 253, 255, 0.92);
   --bg-sidebar: #F1F4F9;
   --bg-elevated: #FFFFFF;
   --bg-popover: rgba(255, 255, 255, 0.99);
@@ -69,7 +69,7 @@ html[data-resolved-theme="light"] {
 html[data-resolved-theme="dark"] {
   color-scheme: dark;
   --bg-canvas: #12151E;
-  --bg-topbar: rgba(18, 21, 30, 0.78);
+  --bg-topbar: rgba(18, 21, 30, 0.92);
   --bg-sidebar: #0D1017;
   --bg-elevated: #191E2B;
   --bg-popover: rgba(29, 35, 50, 0.99);
@@ -1271,7 +1271,7 @@ body[data-col-resizing="true"] * {
   .v-primary-btn,
   .v-danger-btn,
   .v-turn-dot,
-  .v-turn-tooltip,
+  .v-turn-card,
   .v-telemetry-bar-fill,
   .v-goal-progress-line,
   .v-question-option {
@@ -1290,7 +1290,7 @@ body[data-col-resizing="true"] * {
   .v-popover,
   .v-modal-backdrop,
   .v-drag-pill,
-  .v-turn-tooltip,
+  .v-turn-card,
   .v-selection-pill,
   .v-codex-live-preview,
   .v-goal-banner,
@@ -1304,7 +1304,7 @@ body[data-col-resizing="true"] * {
   }
   .v-popover,
   .v-drag-pill,
-  .v-turn-tooltip,
+  .v-turn-card,
   .v-selection-pill,
   .v-codex-live-preview,
   .v-goal-popover {

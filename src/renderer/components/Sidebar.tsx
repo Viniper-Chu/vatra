@@ -572,7 +572,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     openContextMenu(e.clientX, e.clientY, [
       {
         id: "sb-new-chat",
-        label: "发起新对话",
+        label: "新建对话",
         icon: <ComposeNewIcon size={13} />,
         shortcut: "⌘N",
         onSelect: () => {
@@ -683,13 +683,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
         </button>
       </div>
 
-      {/* 左上角全局入口：新对话、自动化、技能与插件 */}
+      {/* 左上角全局入口：新建对话、自动化、技能与插件 */}
       <nav className="v-sidebar-nav" aria-label="工作区主导航" onContextMenu={openSidebarBlankContextMenu}>
         <button
           type="button"
           className="v-ghost-btn v-nav-item v-nav-item-new"
           data-active={mainSurface === "chat" && !activeSessionId ? "true" : "false"}
-          data-tip="发起新对话"
+          data-tip="新建对话"
           data-kbd="⌘N"
           onClick={() => {
             onChangeMainSurface("chat");
@@ -697,10 +697,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
           }}
         >
           <span className="v-nav-item-left">
-            <span className="v-nav-new-icon" aria-hidden="true">
-              <PlusIcon size={12} />
-            </span>
-            <span>新对话</span>
+            <ComposeNewIcon size={16} />
+            <span>新建对话</span>
           </span>
           <span className="v-nav-kbd">⌘N</span>
         </button>
@@ -714,7 +712,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           onClick={() => onOpenSearch?.()}
         >
           <span className="v-nav-item-left">
-            <SearchGlassIcon size={14} />
+            <SearchGlassIcon size={16} />
             <span>搜索</span>
           </span>
           <span className="v-nav-kbd">⌘K</span>
@@ -728,7 +726,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           onClick={() => onChangeMainSurface("automations")}
         >
           <span className="v-nav-item-left">
-            <AutomationClockIcon size={15} />
+            <AutomationClockIcon size={16} />
             <span>自动化</span>
           </span>
           {unreadAutomationCount > 0 ? (
@@ -746,7 +744,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           onClick={() => onChangeMainSurface("extensions")}
         >
           <span className="v-nav-item-left">
-            <ExtensionsPuzzleIcon size={15} />
+            <ExtensionsPuzzleIcon size={16} />
             <span>技能与插件</span>
           </span>
         </button>
@@ -854,7 +852,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     className="v-project-folder-icon"
                     data-expanded={!proj.collapsed ? "true" : "false"}
                     style={{
-                      color: !proj.collapsed || proj.folderPath ? "var(--accent)" : "var(--text-muted)",
+                      color: proj.collapsed ? "var(--text-muted)" : "var(--text-secondary)",
                     }}
                     title={proj.collapsed ? "点击展开项目" : "点击收起项目"}
                   >
