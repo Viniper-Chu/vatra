@@ -1,10 +1,11 @@
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, dirname, extname, join, resolve } from "node:path";
+import { basename, dirname, extname, join } from "node:path";
 import type { DocBundleMeta } from "../shared/protocol";
 import type { ToolSchemaDef } from "./providers/types";
 import { resolveXelatexBinary, runPythonJson, runXelatex } from "./python-runner";
-import { resolveWorkspaceTarget } from "./workspace-tools";
+import { isCredentialSecretPath, resolveWorkspaceTarget } from "./workspace-tools";
+import { deriveKeptTexPath } from "./tools/tool-metadata";
 import { PY_PDF_PAGE_PREVIEW } from "./pdf-preview-py";
 import { markdownToPdfHtml, markdownToSimpleTex } from "./office-markdown";
 import { toolAction, toolPathArg } from "../shared/tool-taxonomy";
@@ -326,7 +327,7 @@ print(json.dumps({"ok": True}))
     }
 
     if (args.keepTex) {
-      writeFileSync(absOut.replace(/\.pdf$/iu, ".tex"), texSource, "utf8");
+      writeFileSync(deriveKeptTexPath(absOut), texSource, "utf8");
     }
     const pyPreview = await runPythonJson<{
       ok: boolean;
@@ -646,7 +647,11 @@ print(json.dumps({"ok": True, "tableMarkdown": "\\n\\n".join(md_blocks)}))
     if (!fp) return { ok: false, output: "缺少 filePath。" };
     const absPdf = resolveWorkspaceTarget(workspaceRoot, fp).absPath;
     if (!existsSync(absPdf)) return { ok: false, output: `PDF 不存在：${absPdf}` };
-    const outDir = resolve(workspaceRoot, "pdf-renders");
+    const outTarget = resolveWorkspaceTarget(workspaceRoot, "pdf-renders");
+    if (!outTarget.insideWorkspace || isCredentialSecretPath(outTarget.relativePath)) {
+      return { ok: false, output: "安全拦截：pdf-renders 渲染目录指向工作区外或敏感路径。" };
+    }
+    const outDir = outTarget.absPath;
     mkdirSync(outDir, { recursive: true });
     const py = await runPythonJson<{
       ok: boolean;

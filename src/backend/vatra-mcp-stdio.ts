@@ -5,7 +5,7 @@ import { VatraDatabase } from "./db";
 import { createMacKeychainStore } from "./keychain";
 import { handleSessionMcpJsonRpc, type SessionMcpHost } from "./session-mcp";
 import { errorMessage } from "../shared/errors";
-import { readLiveRuntimeEndpoint, SESSION_ID_HEADER } from "./runtime-endpoint";
+import { CROSS_SESSION_DEPTH_HEADER, readLiveRuntimeEndpoint, SESSION_ID_HEADER } from "./runtime-endpoint";
 
 async function tryProxyToLiveBackend(
   dataDir: string,
@@ -22,6 +22,10 @@ async function tryProxyToLiveBackend(
     if (callerSid) {
       headers[SESSION_ID_HEADER] = callerSid;
     }
+    const crossDepth = process.env.VATRA_CROSS_SESSION_DEPTH?.trim();
+    if (crossDepth) {
+      headers[CROSS_SESSION_DEPTH_HEADER] = crossDepth;
+    }
     let timeoutMs = 5000;
     try {
       const parsedReq = JSON.parse(rawLine) as { method?: string };
@@ -33,13 +37,18 @@ async function tryProxyToLiveBackend(
     }
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
-    const res = await fetch(endpoint.mcpUrl, {
-      method: "POST",
-      headers,
-      body: rawLine,
-      signal: controller.signal,
-    });
-    clearTimeout(timer);
+    timer.unref?.();
+    let res: Response;
+    try {
+      res = await fetch(endpoint.mcpUrl, {
+        method: "POST",
+        headers,
+        body: rawLine,
+        signal: controller.signal,
+      });
+    } finally {
+      clearTimeout(timer);
+    }
     if (res.status === 204) {
       return { handled: true };
     }

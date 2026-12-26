@@ -1,4 +1,4 @@
-import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import { basename, join, relative, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -8,7 +8,7 @@ import type { VatraDatabase } from "./db";
 import { normalizeMathTypography, type TypographyMode } from "./math-typography";
 import { isLoopbackUrl } from "./net-policy";
 import type { ToolSchemaDef } from "./providers/types";
-import { resolveWorkspaceTarget } from "./workspace-tools";
+import { isCredentialSecretPath, resolveWorkspaceTarget } from "./workspace-tools";
 import { isInsideRealRoot } from "./real-path";
 import { toolAction, toolPathArg } from "../shared/tool-taxonomy";
 
@@ -25,10 +25,6 @@ export const SHUYANQIAO_OCR_REPAIR_TOOL_DEF: ToolSchemaDef = {
         type: "string",
         enum: ["health", "ocr_and_normalize", "repair_text"],
         description: "操作类型",
-      },
-      endpointUrl: {
-        type: "string",
-        description: "可选本机 OCR 地址（默认 http://127.0.0.1:18765）",
       },
       filePath: { type: "string", description: "ocr_and_normalize 的输入图片或 PDF 路径" },
       mode: {
@@ -286,10 +282,7 @@ export async function executeShuyanqiaoOcrRepair(params: {
   args: Record<string, unknown>;
   signal?: AbortSignal;
 }): Promise<{ ok: boolean; output: string; ocrRepair?: OcrRepairMeta; artifactTitle?: string }> {
-  const base = String(params.args.endpointUrl || params.endpointUrl || DEFAULT_SHUYANQIAO_ENDPOINT).replace(
-    /\/+$/u,
-    "",
-  );
+  const base = String(params.endpointUrl || DEFAULT_SHUYANQIAO_ENDPOINT).replace(/\/+$/u, "");
   const action = toolAction("shuyanqiao_ocr_repair", params.args);
 
   if (action === "health") {
@@ -503,6 +496,9 @@ export async function applyShuyanqiaoRepair(params: {
       if (!target.insideWorkspace) {
         throw new Error(`安全拒绝：写回文件越界出工作区 (${nextWriteback.path})。`);
       }
+      if (isCredentialSecretPath(target.relativePath) || isCredentialSecretPath(target.absPath)) {
+        throw new Error(`安全拒绝：禁止写回凭据或敏感路径 (${target.relativePath})。`);
+      }
       const collector = new TurnCheckpointCollector(
         params.db,
         params.sessionId,
@@ -516,14 +512,23 @@ export async function applyShuyanqiaoRepair(params: {
       checkpoint = rec.checkpoint;
       writtenTarget = target.absPath;
     } else if (nextWriteback.kind === "sqlite") {
-      const dbFile = workspaceRoot
+      const dbFileRaw = workspaceRoot
         ? resolve(workspaceRoot, nextWriteback.path)
         : resolve(nextWriteback.path);
-      if (!existsSync(dbFile)) {
-        throw new Error(`目标 SQLite 题库不存在：${dbFile}`);
+      if (!existsSync(dbFileRaw)) {
+        throw new Error(`目标 SQLite 题库不存在：${dbFileRaw}`);
       }
-      if (resolve(dbFile) === resolve(params.db.dbPath)) {
+      const dbFile = realpathSync(dbFileRaw);
+      const mainDbReal = existsSync(params.db.dbPath) ? realpathSync(params.db.dbPath) : resolve(params.db.dbPath);
+      if (dbFile.toLowerCase() === mainDbReal.toLowerCase()) {
         throw new Error("禁止通过修复接口直接覆写 Vatra 主数据库。");
+      }
+      const allowedRoots = [
+        ...(workspaceRoot && existsSync(workspaceRoot) ? [workspaceRoot] : []),
+        ...params.db.getSettings().questionBankDirs.filter((d) => existsSync(d)),
+      ];
+      if (!allowedRoots.some((root) => isInsideRealRoot(root, dbFile))) {
+        throw new Error("安全拒绝：目标 SQLite 题库必须位于当前工作区或设置中的题库目录内。");
       }
       const backupDir = join(params.db.dataDir, "backups");
       mkdirSync(backupDir, { recursive: true });

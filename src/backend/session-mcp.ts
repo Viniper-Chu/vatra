@@ -30,6 +30,8 @@ import { errorMessage } from "../shared/errors";
 import { comboDualSelection } from "../shared/model-combo";
 import { clampIntArg } from "./tools/int-arg";
 import { updateSessionAccessChecked } from "./session-access";
+import { isBuiltinEngineEnabled } from "./tools/builtin-engines";
+import { expandHomePath } from "./workspace-tools";
 
 export interface SelfSessionOverride {
   connection: ConnectionConfig;
@@ -341,7 +343,7 @@ async function applySessionConfiguration(
         const callerPerm = callerSessionId
           ? host.db.getSessionSummary(callerSessionId, runningIds)?.permissionMode
           : undefined;
-        if (callerSessionId && callerPerm !== "full") {
+        if (!callerSessionId || callerPerm !== "full") {
           throw new Error("安全策略禁止通过工具调用将目标会话提权为「完全访问（full）」。");
         }
       }
@@ -757,12 +759,13 @@ export async function executeSessionMcpToolCall(
           : typeof args.projectId === "string" && args.projectId.trim()
             ? args.projectId.trim()
             : (callerSummary?.projectId ?? null);
-      const workspaceDir =
+      const rawWsDir =
         args.workspaceDir === null
           ? null
           : typeof args.workspaceDir === "string" && args.workspaceDir.trim()
-            ? args.workspaceDir.trim()
+            ? expandHomePath(args.workspaceDir.trim())
             : (callerSummary?.workspaceDir ?? null);
+      const workspaceDir = rawWsDir;
 
       if (typeof args.workspaceDir === "string" && workspaceDir && !existsSync(workspaceDir)) {
         throw new Error("指定的本地目录不存在，请重新选择。");
@@ -948,6 +951,19 @@ export async function handleSessionMcpJsonRpc(
   }
 
   if (method === "tools/call") {
+    if (!isBuiltinEngineEnabled(host.db.listMcpServers(), "vatra-app-tools")) {
+      return {
+        status: 200,
+        body: {
+          jsonrpc: "2.0",
+          id,
+          result: {
+            content: [{ type: "text", text: "Vatra 内置跨会话引擎已在设置中关闭，无法调用。" }],
+            isError: true,
+          },
+        },
+      };
+    }
     const rawParams = payload?.params ?? {};
     const toolName = String(rawParams.name ?? "").trim();
     const rawArgs =
@@ -955,7 +971,7 @@ export async function handleSessionMcpJsonRpc(
         ? (rawParams.arguments as Record<string, unknown>)
         : {};
     const callerSessionId =
-      typeof rawArgs.callerSessionId === "string" ? rawArgs.callerSessionId : defaults?.callerSessionId;
+      defaults?.callerSessionId || (typeof rawArgs.callerSessionId === "string" && rawArgs.callerSessionId.trim() ? rawArgs.callerSessionId.trim() : undefined);
     const res = await executeSessionMcpToolCall(host, {
       callerSessionId,
       crossSessionDepth: defaults?.crossSessionDepth,

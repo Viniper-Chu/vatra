@@ -426,6 +426,9 @@ export function isCredentialSecretPath(rawOrRelPath: string): boolean {
     base.startsWith(".env.") ||
     base === ".npmrc" ||
     base === ".pypirc" ||
+    base === "runtime-endpoint.json" ||
+    base === "vatra.sqlite" ||
+    base.startsWith("vatra.sqlite-") ||
     base.startsWith("id_rsa") ||
     base.startsWith("id_ed25519") ||
     base.endsWith(".pem") ||

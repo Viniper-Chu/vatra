@@ -8,7 +8,7 @@ import {
 } from "./exam-validation";
 import { resolveWorkspaceTarget, isCredentialSecretPath } from "./workspace-tools";
 import { mkdtempSync, readdirSync, renameSync, rmSync, statSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, join } from "node:path";
 import type { DocBundleEdition, DocBundleMeta } from "../shared/protocol";
 import { auditStudentEditionLeak, normalizeMathTypography, type TypographyMode } from "./math-typography";
 import { buildHandoutTexBody, buildTexPreamble, prepareFigureForTex } from "./math-handout-tex";
@@ -421,7 +421,9 @@ export async function compileDualHandout(params: {
   const slug = slugRaw || "math-handout";
   const outputRel = toolPathArg(args.outputDir) || "handouts";
   const target = resolveWorkspaceTarget(workspaceRoot, outputRel);
-  if (!target.insideWorkspace) return { ok: false, output: "双版输出目录应在工作区内。" };
+  if (!target.insideWorkspace || isCredentialSecretPath(target.relativePath) || isCredentialSecretPath(target.absPath)) {
+    return { ok: false, output: "双版输出目录应在工作区内且不得指向敏感目录。" };
+  }
   const destination = target.absPath;
   const sections = Array.isArray(args.sections) ? args.sections as MathHandoutSectionInput[] : [];
   if (!sections.length) return { ok: false, output: "缺少 sections 题目分区数据。" };
@@ -430,7 +432,11 @@ export async function compileDualHandout(params: {
   const issues = validateExamSections(sections, standard);
   for (const q of sections.flatMap(s => s?.questions ?? [])) {
     for (const path of [q?.figurePath, q?.teacherFigurePath]) {
-      if (path && !resolveWorkspaceTarget(workspaceRoot, path).insideWorkspace) issues.push("引用的配图应在工作区内。");
+      if (!path) continue;
+      const figTarget = resolveWorkspaceTarget(workspaceRoot, toolPathArg(path));
+      if (!figTarget.insideWorkspace || isCredentialSecretPath(figTarget.relativePath) || isCredentialSecretPath(figTarget.absPath)) {
+        issues.push("引用的配图应在工作区内且不得指向敏感路径。");
+      }
     }
   }
   if (issues.length) return { ok: false, output: "编译前检查未通过：" + issues.join(" ") };
@@ -567,13 +573,13 @@ async function renderHandout(
     for (const q of sec.questions) {
       figQIdx++;
       if (q.figurePath) {
-        const abs = resolve(workspaceRoot, q.figurePath);
+        const abs = resolveWorkspaceTarget(workspaceRoot, toolPathArg(q.figurePath)).absPath;
         const ready = await prepareFigureForTex(abs, outDir, `${slug}-fig-${figQIdx}`);
         if (!ready) return { ok: false, output: "第 " + figQIdx + " 题配图不存在或无法转换。" };
         figureMap.set(`fig_${figQIdx}`, basename(ready));
       }
       if (q.teacherFigurePath) {
-        const abs = resolve(workspaceRoot, q.teacherFigurePath);
+        const abs = resolveWorkspaceTarget(workspaceRoot, toolPathArg(q.teacherFigurePath)).absPath;
         const ready = await prepareFigureForTex(abs, outDir, `${slug}-tfig-${figQIdx}`);
         if (!ready) return { ok: false, output: "第 " + figQIdx + " 题解析配图不存在或无法转换。" };
         figureMap.set(`tfig_${figQIdx}`, basename(ready));
@@ -749,11 +755,14 @@ async function runDocxSurgicalEdit(params: {
   replacements: Array<{ find: string; replace: string }>;
   signal?: AbortSignal;
 }): Promise<{ ok: boolean; output: string; savedPath?: string; backupPath?: string; replacedCount?: number }> {
-  const absIn = resolve(params.workspaceRoot, params.filePath);
+  const inTarget = resolveWorkspaceTarget(params.workspaceRoot, toolPathArg(params.filePath));
+  const absIn = inTarget.absPath;
   if (!existsSync(absIn)) {
     return { ok: false, output: `找不到目标 DOCX 文件：${absIn}` };
   }
-  const absOut = params.outputPath ? resolve(params.workspaceRoot, params.outputPath) : absIn;
+  const absOut = params.outputPath
+    ? resolveWorkspaceTarget(params.workspaceRoot, toolPathArg(params.outputPath)).absPath
+    : absIn;
   mkdirSync(dirname(absOut), { recursive: true });
   const backupDir = join(params.dataDir, "backups");
   mkdirSync(backupDir, { recursive: true });
@@ -870,8 +879,8 @@ export async function executeMathDocManage(params: {
     const mode = (params.args.mode as TypographyMode) || "text";
     let input = typeof params.args.text === "string" ? params.args.text : "";
     let absPath: string | null = null;
-    if (!input && typeof params.args.filePath === "string" && params.args.filePath.trim()) {
-      absPath = resolve(params.workspaceRoot, params.args.filePath.trim());
+    if (!input && toolPathArg(params.args.filePath)) {
+      absPath = resolveWorkspaceTarget(params.workspaceRoot, toolPathArg(params.args.filePath)).absPath;
       if (!existsSync(absPath)) {
         return { ok: false, output: `找不到文件：${absPath}`, error: "file not found" };
       }
@@ -911,7 +920,7 @@ export async function executeMathDocManage(params: {
       dataDir: params.dataDir,
       workspaceRoot: params.workspaceRoot,
       filePath: fp,
-      outputPath: typeof params.args.outputPath === "string" ? params.args.outputPath : undefined,
+      outputPath: toolPathArg(params.args.outputPath) || undefined,
       replacements,
       signal: params.signal,
     });

@@ -32,7 +32,13 @@ import {
 import { executeShuyanqiaoOcrRepair } from "../shuyanqiao-bridge";
 import { executeDelegateSubagents, type DelegateSubagentsParams } from "../subagent-runner";
 import { executeWebFetch, executeWebSearch } from "../web-tools";
-import { isHardBlockedDestructiveCommand, isSensitiveReadPath, isSensitiveWritePath } from "../workspace-tools";
+import {
+  isCredentialSecretPath,
+  isHardBlockedDestructiveCommand,
+  isSensitiveReadPath,
+  isSensitiveWritePath,
+  resolveWorkspaceTarget,
+} from "../workspace-tools";
 import { desktopOperationIssue } from "./tool-policy";
 import { buildExtendedToolMetadata, DOCUMENT_WRITE_TOOLS, toolFileTargets } from "./tool-metadata";
 import {
@@ -82,6 +88,7 @@ export async function executeExtendedToolCall(
   const args = parsedArgsRes.value;
   const record = buildExtendedToolMetadata(call.name, args, call.argsJson, call.id);
   const isDocumentWrite = record.riskLevel === "write" && DOCUMENT_WRITE_TOOLS.has(call.name);
+  let resolvedJobCwd: string | undefined;
   {
     // 与 read_file / write_file 同一规则：读写工作区外或凭据路径一律升为敏感，自动 / 敏感模式下也须人工批准。
     const targets = toolFileTargets(call.name, args, record.riskLevel);
@@ -90,6 +97,21 @@ export async function executeExtendedToolCall(
       targets.reads.some((p) => isSensitiveReadPath(agentWorkspaceRoot, p, Boolean(boundWorkspaceRoot)))
     ) {
       record.riskLevel = "sensitive";
+    }
+    if (call.name === "job_start") {
+      const rawJobCwd = String(args.cwd ?? "").trim();
+      if (rawJobCwd) {
+        try {
+          const jt = resolveWorkspaceTarget(agentWorkspaceRoot, rawJobCwd);
+          resolvedJobCwd = jt.displayPath;
+          if (!jt.insideWorkspace || isCredentialSecretPath(jt.relativePath) || isCredentialSecretPath(jt.absPath)) {
+            record.riskLevel = "sensitive";
+          }
+        } catch {
+          resolvedJobCwd = rawJobCwd;
+          record.riskLevel = "sensitive";
+        }
+      }
     }
   }
   let sessionEscalated = false;
@@ -167,11 +189,11 @@ export async function executeExtendedToolCall(
         : "command";
     const previewText = isSessionMcpWrite
       ? `${record.title}\n参数：\n${JSON.stringify(args, null, 2).slice(0, 600)}`
-      : isSensitiveTarget && !isDocumentWrite && !isCodeWrite && !isBrowserWriteOrEval
+      : isSensitiveTarget && !isDocumentWrite && !isCodeWrite && !isBrowserWriteOrEval && !isJobMutating
       ? `${record.title}\n涉及工作区外或凭据路径：${record.target || ""}`
       : isDocumentWrite ? record.title + "\n" + (args.outputDir || args.outputPath || record.target || agentWorkspaceRoot) : isJobMutating
       ? call.name === "job_start"
-        ? `启动后台进程：\n工作目录：${agentWorkspaceRoot}\n命令：${String(args.command ?? "")}`
+        ? `启动后台进程：\n工作目录：${resolvedJobCwd || agentWorkspaceRoot}\n命令：${String(args.command ?? "")}`
         : `终止后台进程：${String(args.jobId ?? "")}`
       : isCodeWrite
         ? `原子批量编辑 ${Array.isArray(args.edits) ? args.edits.length : 0} 个工作区文件`

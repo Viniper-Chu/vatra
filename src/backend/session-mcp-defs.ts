@@ -213,7 +213,12 @@ export function describeSessionMcpToolCall(
  * 向权限更高（或未知）的会话发消息；处于安全副本沙盒中的会话新建会话或向其他会话发消息（可能改到真实目录）。
  */
 export function sessionMcpEscalates(
-  lookup: (sessionId: string) => { permissionMode: PermissionMode; sandboxPath?: string | null; unattended?: boolean } | undefined,
+  lookup: (sessionId: string) => {
+    permissionMode: PermissionMode;
+    sandboxPath?: string | null;
+    unattended?: boolean;
+    projectId?: string | null;
+  } | undefined,
   callerSessionId: string,
   rawName: string,
   args: Record<string, unknown>,
@@ -222,11 +227,18 @@ export function sessionMcpEscalates(
   if (name !== "configure_session" && name !== "create_session" && name !== "send_session_message") return false;
   if (args.permissionMode !== undefined || args.workspaceDir !== undefined) return true;
   const caller = lookup(callerSessionId);
-  // 沙盒会话新建或驱动其他会话，都可能绕过「同步或丢弃副本」直接改真实目录。
-  if (caller?.sandboxPath && (name === "create_session" || name === "send_session_message")) return true;
-  // 定时自动化（无人值守）新建或驱动其他会话，会绕开「运行项目代码须审批」（P-14）。
-  if (caller?.unattended && (name === "create_session" || name === "send_session_message")) return true;
-  if (name === "create_session") return false;
+  // 沙盒或无人值守定时会话不得免审配置其他会话或新建/驱动其他会话（防绕开副本隔离与 P-14）。
+  if (caller?.sandboxPath || caller?.unattended) {
+    if (name === "create_session" || name === "send_session_message") return true;
+    const targetId = String(args.sessionId ?? "").trim();
+    if (name === "configure_session" && targetId && targetId !== "self" && targetId !== callerSessionId) return true;
+  }
+  if (name === "create_session") {
+    if (typeof args.projectId === "string" && args.projectId.trim() && args.projectId.trim() !== (caller?.projectId ?? "")) {
+      return true;
+    }
+    return false;
+  }
   if (name === "send_session_message") {
     const rank = (s: { permissionMode: PermissionMode } | undefined) =>
       s ? PERMISSION_MODES.indexOf(s.permissionMode) : PERMISSION_MODES.length;

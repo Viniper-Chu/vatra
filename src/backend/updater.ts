@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -147,16 +147,55 @@ export async function installAppUpdate(opts: {
     const unpackDir = join(stageDir, "unpacked");
     mkdirSync(unpackDir, { recursive: true });
 
+    const MAX_UPDATE_BYTES = 350 * 1024 * 1024;
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), 120000);
     try {
-      const res = await fetch(opts.downloadUrl, {
-        headers: { "User-Agent": `Vatra/${VATRA_APP_VERSION}` },
-        signal: ctrl.signal,
-      });
+      let currentUrl = opts.downloadUrl;
+      let res: Response | null = null;
+      for (let hop = 0; hop < 6; hop += 1) {
+        assertSafeExternalFetchUrl(currentUrl, { requireHttps: true, allowLoopback: false });
+        const attempt = await fetch(currentUrl, {
+          headers: { "User-Agent": `Vatra/${VATRA_APP_VERSION}` },
+          redirect: "manual",
+          signal: ctrl.signal,
+        });
+        if (attempt.status >= 300 && attempt.status < 400) {
+          const loc = attempt.headers.get("location");
+          if (!loc) throw new Error("更新包重定向缺少 Location 头。");
+          currentUrl = new URL(loc, currentUrl).toString();
+          continue;
+        }
+        res = attempt;
+        break;
+      }
+      if (!res) throw new Error("更新包重定向次数过多。");
       if (!res.ok) throw new Error(`下载更新包失败（HTTP ${res.status}）。`);
-      const buf = Buffer.from(await res.arrayBuffer());
-      writeFileSync(zipPath, buf);
+      const declaredLen = Number(res.headers.get("content-length") ?? "0");
+      if (Number.isFinite(declaredLen) && declaredLen > MAX_UPDATE_BYTES) {
+        throw new Error("更新包体积超出安全上限（350 MB）。");
+      }
+      const reader = res.body?.getReader();
+      if (!reader) {
+        const buf = Buffer.from(await res.arrayBuffer());
+        if (buf.byteLength > MAX_UPDATE_BYTES) throw new Error("更新包体积超出安全上限（350 MB）。");
+        writeFileSync(zipPath, buf);
+      } else {
+        const chunks: Uint8Array[] = [];
+        let total = 0;
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (!value) continue;
+          total += value.byteLength;
+          if (total > MAX_UPDATE_BYTES) {
+            await reader.cancel().catch(() => undefined);
+            throw new Error("更新包体积超出安全上限（350 MB）。");
+          }
+          chunks.push(value);
+        }
+        writeFileSync(zipPath, Buffer.concat(chunks));
+      }
     } finally {
       clearTimeout(timer);
     }
@@ -178,13 +217,35 @@ export async function installAppUpdate(opts: {
     execFileSync("/usr/bin/codesign", ["--verify", "--deep", "--strict", candApp], { stdio: "pipe" });
 
     const destApp = "/Applications/Vatra.app";
+    const readTeamId = (appPath: string): string => {
+      try {
+        const info = execFileSync("/usr/bin/codesign", ["-dv", "--verbose=2", appPath], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+        return /^TeamIdentifier=(.+)$/mu.exec(info)?.[1]?.trim() ?? "";
+      } catch {
+        return "";
+      }
+    };
+    if (existsSync(destApp)) {
+      const oldTeam = readTeamId(destApp);
+      const newTeam = readTeamId(candApp);
+      if (oldTeam && oldTeam !== "not set" && oldTeam !== newTeam) {
+        throw new Error(`更新包签名团队（${newTeam || "未签名"}）与现行应用（${oldTeam}）不一致，已中止替换。`);
+      }
+    }
+
     const stagedDest = `/Applications/.Vatra-upd-${Date.now()}.app`;
     execFileSync("/usr/bin/ditto", [candApp, stagedDest], { stdio: "pipe" });
     if (existsSync(destApp)) {
-      const backupDest = join(stageDir, "Vatra-prev.app");
-      renameSync(destApp, backupDest);
+      const backupDest = `/Applications/.Vatra-prev-${Date.now()}.app`;
+      try {
+        renameSync(destApp, backupDest);
+      } catch {
+        cpSync(destApp, backupDest, { recursive: true, verbatimSymlinks: true });
+        rmSync(destApp, { recursive: true, force: true });
+      }
       try {
         renameSync(stagedDest, destApp);
+        rmSync(backupDest, { recursive: true, force: true });
       } catch (err) {
         renameSync(backupDest, destApp);
         throw err;

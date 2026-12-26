@@ -6,7 +6,7 @@ import { isBlockedPrivateUrl } from "./net-policy";
 import type { ToolSchemaDef } from "./providers/types";
 import { resolveWorkspaceTarget } from "./workspace-tools";
 import { clampIntArg, type IntArgSpec } from "./tools/int-arg";
-import { toolAction } from "../shared/tool-taxonomy";
+import { toolAction, toolPathArg } from "../shared/tool-taxonomy";
 
 const BROWSER_WAIT_ARG = { def: 300, min: 0, max: 10000 } satisfies IntArgSpec;
 
@@ -217,7 +217,11 @@ function validateBrowserUrl(rawUrl: string, excludedLocalPorts?: ReadonlySet<num
   return parsed;
 }
 
-async function launchSessionBrowser(sessionId: string, signal: AbortSignal): Promise<BrowserSessionState> {
+async function launchSessionBrowser(
+  sessionId: string,
+  signal: AbortSignal,
+  excludedLocalPorts?: ReadonlySet<number>,
+): Promise<BrowserSessionState> {
   const existing = sessions.get(sessionId);
   if (existing && existing.child.exitCode === null && !existing.child.killed) {
     refreshIdleTimer(existing);
@@ -302,6 +306,13 @@ async function launchSessionBrowser(sessionId: string, signal: AbortSignal): Pro
   const cdpSessionId = attached.sessionId;
   await client.call("Page.enable", {}, cdpSessionId);
   await client.call("Runtime.enable", {}, cdpSessionId);
+  await client.call("Network.enable", {}, cdpSessionId);
+  const blockedUrls = ["file://*"];
+  for (const port of excludedLocalPorts ?? []) {
+    blockedUrls.push(`http://127.0.0.1:${port}/*`, `http://localhost:${port}/*`, `http://[::1]:${port}/*`);
+    blockedUrls.push(`https://127.0.0.1:${port}/*`, `https://localhost:${port}/*`, `https://[::1]:${port}/*`);
+  }
+  await client.call("Network.setBlockedURLs", { urls: blockedUrls }, cdpSessionId);
   await client.call("Emulation.setDeviceMetricsOverride", {
     width: 1280,
     height: 860,
@@ -432,7 +443,7 @@ export async function executeBrowserAutomateTool(opts: {
     return { output: "已关闭当前会话的无头 Chrome 实例并清理临时配置目录。" };
   }
 
-  const st = await launchSessionBrowser(sessionId, signal);
+  const st = await launchSessionBrowser(sessionId, signal, excludedLocalPorts);
   const runTask = st.tailLock.then(async () => {
     refreshIdleTimer(st);
     const waitMs = clampIntArg(args.waitMs, BROWSER_WAIT_ARG);
@@ -583,9 +594,7 @@ export async function executeBrowserAutomateTool(opts: {
         { format: "png", captureBeyondViewport: Boolean(args.fullPage) },
         st.cdpSessionId,
       );
-      const rawOut = typeof args.outputPath === "string" && args.outputPath.trim()
-        ? args.outputPath.trim()
-        : join(".vatra-browser", `shot-${Date.now()}.png`);
+      const rawOut = toolPathArg(args.outputPath) || join(".vatra-browser", `shot-${Date.now()}.png`);
       const target = resolveWorkspaceTarget(workspaceRoot, rawOut);
       mkdirSync(join(target.absPath, ".."), { recursive: true });
       writeFileSync(target.absPath, Buffer.from(shotRes.data, "base64"));

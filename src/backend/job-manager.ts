@@ -6,6 +6,7 @@ import type { ToolSchemaDef } from "./providers/types";
 import { isHardBlockedDestructiveCommand, resolveWorkspaceTarget } from "./workspace-tools";
 import { clampIntArg, type IntArgSpec } from "./tools/int-arg";
 import { agentCommandEnv } from "./git-env";
+import { toolPathArg } from "../shared/tool-taxonomy";
 
 const JOB_TAIL_CHARS_ARG = { def: 4000, min: 200, max: 32000 } satisfies IntArgSpec;
 
@@ -118,8 +119,9 @@ export class BackgroundJobManager {
       };
     }
 
-    const target = params.cwd?.trim()
-      ? resolveWorkspaceTarget(params.workspaceRoot, params.cwd.trim())
+    const rawCwd = toolPathArg(params.cwd);
+    const target = rawCwd
+      ? resolveWorkspaceTarget(params.workspaceRoot, rawCwd)
       : resolveWorkspaceTarget(params.workspaceRoot, ".");
     if (!existsSync(target.absPath)) {
       return { ok: false, output: `后台命令工作目录不存在：${target.absPath}` };

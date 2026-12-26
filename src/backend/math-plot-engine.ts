@@ -1,8 +1,9 @@
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
-import { basename, join, resolve } from "node:path";
+import { basename, join } from "node:path";
 import type { ToolSchemaDef } from "./providers/types";
 import { runPythonJson } from "./python-runner";
 import { PY_SAFE_MATH_GUARD } from "./sympy-safety";
+import { isCredentialSecretPath, resolveWorkspaceTarget } from "./workspace-tools";
 import { toolPathArg } from "../shared/tool-taxonomy";
 
 export const MATH_GENERATE_PLOT_TOOL_DEF: ToolSchemaDef = {
@@ -941,7 +942,11 @@ export async function executeMathGeneratePlot(params: {
   const slugRaw = String(args.slug ?? "math-plot").trim().replace(/[^a-zA-Z0-9\u4e00-\u9fff_-]+/gu, "-");
   const slug = slugRaw || "math-plot";
   const outputRel = toolPathArg(args.outputDir) || "plots";
-  const outDir = resolve(workspaceRoot, outputRel);
+  const outTarget = resolveWorkspaceTarget(workspaceRoot, outputRel);
+  if (!outTarget.insideWorkspace || isCredentialSecretPath(outTarget.relativePath)) {
+    return { ok: false, output: `安全拦截：配图输出目录越界或指向敏感路径（${outputRel}）。` };
+  }
+  const outDir = outTarget.absPath;
   mkdirSync(outDir, { recursive: true });
 
   const svgPath = join(outDir, `${slug}.svg`);
