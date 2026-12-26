@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import type { ArtifactKind, WorkbenchArtifact, WorkbenchArtifactMeta } from "../../../shared/protocol";
+import type { WorkbenchArtifact, RpcParams } from "../../../shared/protocol";
 import { compileMathExpression, findLevelCrossings, numericDerivative } from "../../lib/math-expr";
 import { HoverScrollLabel } from "../HoverScrollLabel";
 import { MathCurveIcon } from "../Icons";
@@ -12,13 +12,7 @@ interface WorkbenchCanvasPaneProps {
   canvasArtifacts: WorkbenchArtifact[];
   activeCanvasArtifact: WorkbenchArtifact | null;
   onSelectArtifact: (id: string | null) => void;
-  onSaveArtifact: (input: {
-    id?: string;
-    kind: ArtifactKind;
-    title: string;
-    content: string;
-    meta?: WorkbenchArtifactMeta;
-  }) => Promise<void>;
+  onSaveArtifact: (input: Omit<RpcParams<"artifacts.save">, "sessionId">) => Promise<void>;
 }
 
 export const WorkbenchCanvasPane: React.FC<WorkbenchCanvasPaneProps> = ({

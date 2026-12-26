@@ -16,6 +16,7 @@ import {
   rowToMcpServer,
   rowToModelCombo,
 } from "./row-mappers";
+import { inTransaction } from "./transaction";
 
 export function listModelCombosSql(db: DatabaseSync): ModelCombo[] {
   const rows = db
@@ -105,16 +106,11 @@ export function upsertModelComboSql(db: DatabaseSync, params: {
 }
 
 export function deleteModelComboSql(db: DatabaseSync, id: string): void {
-  db.exec("BEGIN");
-  try {
+  inTransaction(db, () => {
     db.prepare("UPDATE sessions SET combo_id = NULL, dual_model_enabled = 0 WHERE combo_id = ?").run(id);
     db.prepare("UPDATE settings SET default_combo_id = NULL WHERE default_combo_id = ?").run(id);
     db.prepare("DELETE FROM model_combos WHERE id = ?").run(id);
-    db.exec("COMMIT");
-  } catch (err) {
-    db.exec("ROLLBACK");
-    throw err;
-  }
+  });
 }
 
 // ---- 定时自动化任务与收件箱记录 ----

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { test } from "node:test";
+import * as ts from "typescript";
 
 const ROOT = process.cwd();
 const SRC_ROOT = resolve(ROOT, "src");
@@ -633,4 +634,47 @@ test("git 调用一律经 git-env.withGitSafetyEnv 加固（禁止隐式裸仓�
     if (gitCalls + shellSpawns > guarded) hits.push(`${rel}: ${gitCalls + shellSpawns} 处 git / shell 调用，仅 ${guarded} 处加固`);
   }
   assert.deepEqual(hits, [], hits.join("\n"));
+});
+
+test("单一权威来源门禁：RPC 参数形状只在 rpc-contract 声明，其余一律用 RpcParams 派生", () => {
+  const parse = (file: string) => ts.createSourceFile(file, readFileSync(file, "utf8"), ts.ScriptTarget.Latest, true);
+  /** 类型字面量 → 归一化成员集合；含方法 / 索引签名等非普通属性的不参与比较。 */
+  const shapeOf = (node: ts.TypeLiteralNode, without?: string): string | null => {
+    const parts: string[] = [];
+    for (const m of node.members) {
+      if (!ts.isPropertySignature(m) || !m.type) return null;
+      if (m.name.getText() === without) continue;
+      parts.push(`${m.name.getText()}${m.questionToken ? "?" : ""}:${m.type.getText().replace(/\s+/gu, "")}`);
+    }
+    return parts.length >= 3 ? parts.sort().join(";") : null;
+  };
+  const visitLiterals = (node: ts.Node, fn: (lit: ts.TypeLiteralNode) => void) => {
+    if (ts.isTypeLiteralNode(node)) fn(node);
+    ts.forEachChild(node, (c) => visitLiterals(c, fn));
+  };
+
+  const contract = new Map<string, string>();
+  const contractFile = resolve(SRC_ROOT, "shared", "protocol", "rpc-contract.ts");
+  visitLiterals(parse(contractFile), (lit) => {
+    if (!ts.isPropertySignature(lit.parent) || lit.parent.name.getText() !== "params") return;
+    const method = (lit.parent.parent.parent as ts.PropertySignature).name.getText();
+    for (const without of [undefined, "sessionId", "projectId"]) {
+      const shape = shapeOf(lit, without);
+      if (shape) contract.set(shape, method);
+    }
+  });
+  assert.ok(contract.size > 20, "未能从 rpc-contract 解析出参数形状");
+
+  const copies: string[] = [];
+  for (const file of walkFiles(SRC_ROOT, new Set([".ts", ".tsx"]))) {
+    if (file.includes(join("shared", "protocol"))) continue;
+    const source = parse(file);
+    visitLiterals(source, (lit) => {
+      const method = contract.get(shapeOf(lit) ?? "");
+      if (!method) return;
+      const line = source.getLineAndCharacterOfPosition(lit.getStart()).line + 1;
+      copies.push(`${relative(ROOT, file)}:${line} 应为 RpcParams<${method}>`);
+    });
+  }
+  assert.deepEqual(copies, [], `手写了 RPC 参数形状的副本:\n${copies.join("\n")}`);
 });

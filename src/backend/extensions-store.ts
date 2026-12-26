@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join, relative, resolve } from "node:path";
-import type { DiscoveredSkillItem } from "../shared/protocol";
+import type { DiscoveredSkillItem, RpcParams, RpcResult } from "../shared/protocol";
 import type { VatraDatabase } from "./db";
 
 function parseSkillFrontmatter(raw: string, fallbackName: string): { name: string; description: string } {
@@ -138,14 +138,9 @@ export function readWorkspaceRuleFile(workspaceDir: string | null): {
   return { filePath: primary, content: "", exists: false };
 }
 
-export function saveWorkspaceRuleOrSkill(params: {
-  db: VatraDatabase;
-  targetKind: "rule" | "skill";
-  workspaceDir: string;
-  name?: string;
-  description?: string;
-  content: string;
-}): { filePath: string; skills: DiscoveredSkillItem[] } {
+export function saveWorkspaceRuleOrSkill(
+  params: RpcParams<"extensions.saveRuleOrSkill"> & { db: VatraDatabase },
+): RpcResult<"extensions.saveRuleOrSkill"> {
   const root = resolve(params.workspaceDir);
   if (!root || !existsSync(root)) {
     throw new Error("请先为当前对话绑定有效的本地工作区目录。");

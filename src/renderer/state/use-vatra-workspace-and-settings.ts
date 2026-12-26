@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type React from "react";
-import type { ReasoningEffort } from "../../shared/model-presets";
+import { defaultModelSessionPatch } from "../../shared/model-combo";
 import {
   DEFAULT_APP_SETTINGS,
   SIDEBAR_WIDTH_RANGE,
@@ -17,6 +17,7 @@ import {
   type SettingsTab,
   type SidebarSortMode,
   type ThemeMode,
+  type RpcParams,
 } from "../../shared/protocol";
 import { callRpc, pickProjectDirectory, setDesktopTheme } from "../lib/desktop-api";
 import {
@@ -191,57 +192,7 @@ export function useVatraWorkspaceAndSettings({
     const updated = await callRpc("settings.update", patch);
     setSettings(updated);
 
-    const orchPatch: Partial<DraftModelConfig> & {
-      comboId?: string | null;
-      dualModelEnabled?: boolean;
-      plannerConnectionId?: string;
-      plannerModelId?: string;
-      plannerReasoningEffort?: ReasoningEffort;
-      executorConnectionId?: string;
-      executorModelId?: string;
-      executorReasoningEffort?: ReasoningEffort;
-    } = {};
-    if (patch.defaultDualModelEnabled !== undefined) {
-      orchPatch.dualModelEnabled = updated.defaultDualModelEnabled;
-      if (!updated.defaultDualModelEnabled) {
-        orchPatch.comboId = null;
-      } else if (updated.defaultComboId) {
-        orchPatch.comboId = updated.defaultComboId;
-      }
-    }
-    if (patch.defaultComboId !== undefined) {
-      orchPatch.comboId = updated.defaultDualModelEnabled ? updated.defaultComboId : null;
-      if (updated.defaultComboId && updated.defaultDualModelEnabled) {
-        const matchedCombo = modelCombos.find((c) => c.id === updated.defaultComboId);
-        if (matchedCombo) {
-          orchPatch.plannerConnectionId = matchedCombo.plannerConnectionId;
-          orchPatch.plannerModelId = matchedCombo.plannerModelId;
-          orchPatch.plannerReasoningEffort = matchedCombo.plannerEffort;
-          orchPatch.executorConnectionId = matchedCombo.executorConnectionId;
-          orchPatch.executorModelId = matchedCombo.executorModelId;
-          orchPatch.executorReasoningEffort = matchedCombo.executorEffort;
-        }
-      }
-    }
-    if (patch.defaultPlannerConnectionId !== undefined) {
-      orchPatch.plannerConnectionId = updated.defaultPlannerConnectionId;
-    }
-    if (patch.defaultPlannerModelId !== undefined) {
-      orchPatch.plannerModelId = updated.defaultPlannerModelId;
-    }
-    if (patch.defaultPlannerEffort !== undefined) {
-      orchPatch.plannerReasoningEffort = updated.defaultPlannerEffort;
-    }
-    if (patch.defaultExecutorConnectionId !== undefined) {
-      orchPatch.executorConnectionId = updated.defaultExecutorConnectionId;
-    }
-    if (patch.defaultExecutorModelId !== undefined) {
-      orchPatch.executorModelId = updated.defaultExecutorModelId;
-    }
-    if (patch.defaultExecutorEffort !== undefined) {
-      orchPatch.executorReasoningEffort = updated.defaultExecutorEffort;
-    }
-
+    const orchPatch = defaultModelSessionPatch(patch, updated, modelCombos);
     if (Object.keys(orchPatch).length > 0) {
       setDraftSelection((prev) => ({ ...prev, ...orchPatch }));
       setSessions((prev) => prev.map((s) => ({ ...s, ...orchPatch })));
@@ -256,12 +207,7 @@ export function useVatraWorkspaceAndSettings({
     setSettingsOpen(true);
   }, []);
 
-  const handleOrganizeSessions = async (params: {
-    sessionId?: string;
-    pinned?: boolean;
-    projectId?: string | null;
-    orderedSessionIds?: string[];
-  }) => {
+  const handleOrganizeSessions = async (params: RpcParams<"sessions.organize">) => {
     const nextSessions = await callRpc("sessions.organize", params);
     setSessions(nextSessions);
     if (activeSessionId) {
@@ -283,13 +229,7 @@ export function useVatraWorkspaceAndSettings({
 
   const handleUpdateProject = async (
     projectId: string,
-    patch: {
-      name?: string;
-      folderPath?: string | null;
-      collapsed?: boolean;
-      iconKind?: ProjectIconKind;
-      customInstructions?: string;
-    },
+    patch: Omit<RpcParams<"projects.update">, "projectId">,
   ) => {
     const updated = await callRpc("projects.update", { projectId, ...patch });
     setProjects((prev) => prev.map((p) => (p.id === projectId ? updated : p)));

@@ -16,10 +16,8 @@ import type {
   InteractionTelemetryInput,
   LocalModelStatus,
   McpServerConfig,
-  McpTransport,
   ModelCombo,
   ModelComboSaveInput,
-  OcrRepairTargetWriteback,
   SessionDetail,
   SessionSearchHit,
   SessionSummary,
@@ -28,10 +26,10 @@ import type {
   MainSurface,
   UserQuestionAnswer,
   WorkbenchArtifact,
-  WorkbenchArtifactMeta,
   WorkbenchTab,
   WorkflowMode,
   RpcResult,
+  RpcParams,
 } from "../../shared/protocol";
 import { callRpc } from "../lib/desktop-api";
 import { toFileUrl } from "../lib/markdown";
@@ -175,14 +173,7 @@ export function useVatraDomainActions({
     });
   };
 
-  const handleSaveArtifact = async (input: {
-    id?: string;
-    messageId?: string | null;
-    kind: ArtifactKind;
-    title: string;
-    content: string;
-    meta?: WorkbenchArtifactMeta;
-  }) => {
+  const handleSaveArtifact = async (input: Omit<RpcParams<"artifacts.save">, "sessionId">) => {
     if (!activeSession) return;
     const res = await callRpc("artifacts.save", {
       sessionId: activeSession.summary.id,
@@ -233,11 +224,7 @@ export function useVatraDomainActions({
     return callRpc("shuyanqiao.normalize", { text, mode });
   };
 
-  const handleApplyOcrRepair = async (input: {
-    artifactId: string;
-    repairedText: string;
-    targetWriteback?: OcrRepairTargetWriteback;
-  }) => {
+  const handleApplyOcrRepair = async (input: Omit<RpcParams<"shuyanqiao.applyRepair">, "sessionId">) => {
     if (!activeSession) {
       throw new Error("当前没有选中的对话会话。");
     }
@@ -639,23 +626,12 @@ export function useVatraDomainActions({
     };
   }, [ready, effectiveWorkspaceDir]);
 
-  const handleSaveCustomCommand = async (input: {
-    scope: "workspace" | "user";
-    workspaceDir?: string | null;
-    name: string;
-    description?: string;
-    argumentHint?: string;
-    content: string;
-  }) => {
+  const handleSaveCustomCommand = async (input: RpcParams<"commands.save">) => {
     const res = await callRpc("commands.save", input);
     setCustomCommands(res.commands);
   };
 
-  const handleDeleteCustomCommand = async (input: {
-    scope: "workspace" | "user";
-    workspaceDir?: string | null;
-    name: string;
-  }) => {
+  const handleDeleteCustomCommand = async (input: RpcParams<"commands.delete">) => {
     const res = await callRpc("commands.delete", input);
     setCustomCommands(res.commands);
   };
@@ -716,28 +692,13 @@ export function useVatraDomainActions({
     return callRpc("extensions.readRule", { workspaceDir });
   };
 
-  const handleSaveRuleOrSkill = async (input: {
-    targetKind: "rule" | "skill";
-    workspaceDir: string;
-    name?: string;
-    description?: string;
-    content: string;
-  }) => {
+  const handleSaveRuleOrSkill = async (input: RpcParams<"extensions.saveRuleOrSkill">) => {
     const res = await callRpc("extensions.saveRuleOrSkill", input);
     setSkills(res.skills);
     return res.filePath;
   };
 
-  const handleSaveMcp = async (input: {
-    id?: string;
-    name: string;
-    description?: string;
-    transport: McpTransport;
-    command?: string;
-    args?: string[];
-    url?: string;
-    enabled: boolean;
-  }) => {
+  const handleSaveMcp = async (input: RpcParams<"mcp.save">) => {
     const res = await callRpc("mcp.save", input);
     setMcpServers(res.mcpServers);
     return res.server;

@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { basename, extname, join } from "node:path";
-import type { AttachmentKind, ChatAttachment } from "../shared/protocol";
+import type { AttachmentKind, ChatAttachment, RpcParams } from "../shared/protocol";
 import { runPythonJson } from "./python-runner";
 import { PY_PDF_PAGE_PREVIEW } from "./pdf-preview-py";
 import { MAX_ATTACHMENT_BYTES } from "../shared/payload-limits";
@@ -223,7 +223,7 @@ except Exception as exc:
 
 export async function ingestAttachment(
   dataDir: string,
-  input: { name: string; mimeType: string; base64Data: string },
+  input: RpcParams<"attachments.ingest">,
 ): Promise<ChatAttachment> {
   const cleanB64 = input.base64Data.includes(",")
     ? input.base64Data.slice(input.base64Data.indexOf(",") + 1)

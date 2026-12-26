@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
+import { defaultModelSessionPatch } from "../../shared/model-combo";
 import { safeJsonParse } from "../../shared/path-utils";
 import {
   DEFAULT_APP_SETTINGS,
@@ -8,8 +9,10 @@ import {
   normalizeResponseStyle,
   normalizeUserAvatarDataUrl,
   type AppSettings,
+  type DraftModelConfig,
   type ThemeMode,
 } from "../../shared/protocol";
+import { listModelCombosSql } from "./automation-and-mcp-repo";
 import {
   normalizeEffort,
   normalizeFontScale,
@@ -56,6 +59,20 @@ export function readSettingsFromDb(db: DatabaseSync): AppSettings {
     updateRepo: (row?.update_repo == null ? "" : String(row.update_repo).trim()) || DEFAULT_APP_SETTINGS.updateRepo,
   };
 }
+
+const SESSION_MODEL_COLUMNS: Record<keyof DraftModelConfig, string> = {
+  comboId: "combo_id",
+  connectionId: "connection_id",
+  modelId: "model_id",
+  reasoningEffort: "reasoning_effort",
+  dualModelEnabled: "dual_model_enabled",
+  plannerConnectionId: "planner_connection_id",
+  plannerModelId: "planner_model_id",
+  plannerReasoningEffort: "planner_reasoning_effort",
+  executorConnectionId: "executor_connection_id",
+  executorModelId: "executor_model_id",
+  executorReasoningEffort: "executor_reasoning_effort",
+};
 
 export function updateSettingsInDb(db: DatabaseSync, patch: Partial<AppSettings>): AppSettings {
   const current = readSettingsFromDb(db);
@@ -132,42 +149,11 @@ export function updateSettingsInDb(db: DatabaseSync, patch: Partial<AppSettings>
     next.updateRepo,
   );
 
-  const syncClauses: string[] = [];
-  const syncValues: Array<string | number | null> = [];
-  if (patch.defaultDualModelEnabled !== undefined) {
-    syncClauses.push("dual_model_enabled = ?");
-    syncValues.push(next.defaultDualModelEnabled ? 1 : 0);
-  }
-  if (patch.defaultComboId !== undefined) {
-    syncClauses.push("combo_id = ?");
-    syncValues.push(next.defaultComboId);
-  }
-  if (patch.defaultPlannerConnectionId !== undefined) {
-    syncClauses.push("planner_connection_id = ?");
-    syncValues.push(next.defaultPlannerConnectionId);
-  }
-  if (patch.defaultPlannerModelId !== undefined) {
-    syncClauses.push("planner_model_id = ?");
-    syncValues.push(next.defaultPlannerModelId);
-  }
-  if (patch.defaultPlannerEffort !== undefined) {
-    syncClauses.push("planner_reasoning_effort = ?");
-    syncValues.push(next.defaultPlannerEffort);
-  }
-  if (patch.defaultExecutorConnectionId !== undefined) {
-    syncClauses.push("executor_connection_id = ?");
-    syncValues.push(next.defaultExecutorConnectionId);
-  }
-  if (patch.defaultExecutorModelId !== undefined) {
-    syncClauses.push("executor_model_id = ?");
-    syncValues.push(next.defaultExecutorModelId);
-  }
-  if (patch.defaultExecutorEffort !== undefined) {
-    syncClauses.push("executor_reasoning_effort = ?");
-    syncValues.push(next.defaultExecutorEffort);
-  }
-  if (syncClauses.length > 0) {
-    db.prepare(`UPDATE sessions SET ${syncClauses.join(", ")}`).run(...syncValues);
+  const entries = Object.entries(defaultModelSessionPatch(patch, next, listModelCombosSql(db)));
+  if (entries.length > 0) {
+    const clauses = entries.map(([key]) => `${SESSION_MODEL_COLUMNS[key as keyof DraftModelConfig]} = ?`);
+    const values = entries.map(([, value]) => (typeof value === "boolean" ? Number(value) : value));
+    db.prepare(`UPDATE sessions SET ${clauses.join(", ")}`).run(...values);
   }
 
   return next;

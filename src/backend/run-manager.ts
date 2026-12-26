@@ -59,6 +59,8 @@ import {
   type UserQuestionAnswer,
   type WorkbenchArtifact,
   type WorkflowMode,
+  type RpcParams,
+  type RpcResult,
 } from "../shared/protocol";
 export class RunManager {
   readonly jobs: BackgroundJobManager;
@@ -722,14 +724,8 @@ export class RunManager {
 
   async steer(
     sessionId: string,
-    params: {
-      content?: string;
-      queueItemId?: string;
-      quotedText?: string;
-      workflowMode?: WorkflowMode;
-      attachments?: ChatAttachment[];
-    },
-  ): Promise<{ runId: string; sessionId: string; assistantMessageId: string }> {
+    params: Omit<RpcParams<"chat.steer">, "sessionId">,
+  ): Promise<RpcResult<"chat.steer">> {
     let text = "";
     if (params.queueItemId) {
       const item = this.db.getQueuedMessage(sessionId, params.queueItemId);

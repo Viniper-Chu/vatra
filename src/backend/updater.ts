@@ -7,6 +7,7 @@ import {
   VATRA_APP_VERSION,
   type AppUpdateCheckResult,
   type AppUpdateInstallResult,
+  type RpcParams,
 } from "../shared/protocol";
 import { assertSafeExternalFetchUrl } from "./net-policy";
 
@@ -123,11 +124,7 @@ export async function checkAppUpdate(opts: {
   }
 }
 
-export async function installAppUpdate(opts: {
-  downloadUrl: string;
-  targetVersion: string;
-  dryRun?: boolean;
-}): Promise<AppUpdateInstallResult> {
+export async function installAppUpdate(opts: RpcParams<"app.installUpdate">): Promise<AppUpdateInstallResult> {
   const targetVersion = opts.targetVersion.trim().replace(/^v/iu, "") || VATRA_APP_VERSION;
   if (opts.dryRun) {
     return {

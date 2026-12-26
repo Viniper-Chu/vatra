@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { baseFileName } from "../../shared/path-utils";
-import type { MainSurface, ProjectIconKind, ProjectSummary, SessionSummary, SidebarSortMode } from "../../shared/protocol";
+import type { MainSurface, ProjectIconKind, ProjectSummary, SessionSummary, SidebarSortMode, RpcParams } from "../../shared/protocol";
 import {
   AutomationClockIcon,
   CheckIcon,
@@ -53,12 +53,7 @@ interface SidebarProps {
   onSelectSession: (sessionId: string) => void;
   onRenameSession: (sessionId: string, title: string) => Promise<void>;
   onDeleteSession: (sessionId: string) => Promise<void>;
-  onOrganizeSessions: (params: {
-    sessionId?: string;
-    pinned?: boolean;
-    projectId?: string | null;
-    orderedSessionIds?: string[];
-  }) => Promise<void>;
+  onOrganizeSessions: (params: RpcParams<"sessions.organize">) => Promise<void>;
   onCreateProject: (name: string, folderPath?: string | null, iconKind?: ProjectIconKind) => Promise<void>;
   onUpdateProject: (
     projectId: string,

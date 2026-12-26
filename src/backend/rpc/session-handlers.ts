@@ -10,7 +10,7 @@ import {
 } from "./model-selection";
 import { comboDualSelection } from "../../shared/model-combo";
 import { updateSessionAccessChecked } from "../session-access";
-import { DEFAULT_SESSION_TITLE, type ProjectIconKind } from "../../shared/protocol";
+import { DEFAULT_SESSION_TITLE, type RpcParams } from "../../shared/protocol";
 
 export const sessionHandlers = {
   "projects.create": (ctx, p) => {
@@ -27,13 +27,7 @@ export const sessionHandlers = {
   },
 
   "projects.update": (ctx, p) => {
-    const patch: {
-      name?: string;
-      folderPath?: string | null;
-      collapsed?: boolean;
-      customInstructions?: string;
-      iconKind?: ProjectIconKind;
-    } = {};
+    const patch: Omit<RpcParams<"projects.update">, "projectId"> = {};
     if (p.name !== undefined) {
       const trimmed = p.name.trim();
       if (!trimmed) throw new Error("项目名称不能为空。");

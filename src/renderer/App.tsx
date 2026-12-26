@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { isArtifactHeld, streamingAssistantId } from "../shared/artifact-visibility";
 import { resolveBranchView } from "../shared/branch-tree";
+import { comboDraftSelection } from "../shared/model-combo";
 import {
   DEFAULT_APP_SETTINGS,
   SIDEBAR_WIDTH_RANGE,
@@ -210,23 +211,24 @@ export const App: React.FC = () => {
             : data.settings.defaultDualModelEnabled
               ? combos[0]
               : undefined;
-        setDraftSelection({
-          comboId: defaultCombo?.id ?? null,
-          connectionId: defaultCombo ? defaultCombo.plannerConnectionId : c?.id ?? DEFAULT_APP_SETTINGS.defaultPlannerConnectionId,
-          modelId: defaultCombo ? defaultCombo.plannerModelId : m?.id ?? DEFAULT_APP_SETTINGS.defaultPlannerModelId,
-          reasoningEffort: defaultCombo
-            ? defaultCombo.plannerEffort
-            : m
-              ? (m.supportedEfforts.includes("high") ? "high" : m.supportedEfforts.includes("low") ? "low" : m.supportedEfforts[0])
-              : "high",
-          dualModelEnabled: Boolean(defaultCombo) || data.settings.defaultDualModelEnabled,
-          plannerConnectionId: defaultCombo?.plannerConnectionId ?? data.settings.defaultPlannerConnectionId,
-          plannerModelId: defaultCombo?.plannerModelId ?? data.settings.defaultPlannerModelId,
-          plannerReasoningEffort: defaultCombo?.plannerEffort ?? data.settings.defaultPlannerEffort,
-          executorConnectionId: defaultCombo?.executorConnectionId ?? data.settings.defaultExecutorConnectionId,
-          executorModelId: defaultCombo?.executorModelId ?? data.settings.defaultExecutorModelId,
-          executorReasoningEffort: defaultCombo?.executorEffort ?? data.settings.defaultExecutorEffort,
-        });
+        const effort = (["high", "low"] as const).find((e) => m?.supportedEfforts.includes(e)) ?? m?.supportedEfforts[0];
+        setDraftSelection(
+          defaultCombo
+            ? comboDraftSelection(defaultCombo)
+            : {
+                comboId: null,
+                connectionId: c?.id ?? DEFAULT_APP_SETTINGS.defaultPlannerConnectionId,
+                modelId: m?.id ?? DEFAULT_APP_SETTINGS.defaultPlannerModelId,
+                reasoningEffort: effort ?? "high",
+                dualModelEnabled: data.settings.defaultDualModelEnabled,
+                plannerConnectionId: data.settings.defaultPlannerConnectionId,
+                plannerModelId: data.settings.defaultPlannerModelId,
+                plannerReasoningEffort: data.settings.defaultPlannerEffort,
+                executorConnectionId: data.settings.defaultExecutorConnectionId,
+                executorModelId: data.settings.defaultExecutorModelId,
+                executorReasoningEffort: data.settings.defaultExecutorEffort,
+              },
+        );
       }
       setReady(true);
     })();

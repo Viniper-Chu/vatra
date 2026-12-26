@@ -1,19 +1,17 @@
 import React, { useEffect, useMemo, useState } from "react";
 import type {
-  ArtifactKind,
   BackgroundJobItem,
   ChatMessage,
   CheckpointDetail,
-  OcrRepairTargetWriteback,
   PlanHandoffRecord,
   RpcResult,
   SandboxStatusDetail,
   SessionGoalState,
   TaskStepItem,
   WorkbenchArtifact,
-  WorkbenchArtifactMeta,
   WorkbenchTab,
   WorkspaceCheckpoint,
+  RpcParams,
 } from "../../shared/protocol";
 import { renderMarkdownHtml, svgArtifactDataUrl } from "../lib/markdown";
 import {
@@ -71,13 +69,7 @@ interface WorkbenchPanelProps extends WorkbenchGitProps {
   onSelectArtifact: (id: string | null) => void;
   onClose: () => void;
   onCloseProgress?: () => void;
-  onSaveArtifact: (input: {
-    id?: string;
-    kind: ArtifactKind;
-    title: string;
-    content: string;
-    meta?: WorkbenchArtifactMeta;
-  }) => Promise<void>;
+  onSaveArtifact: (input: Omit<RpcParams<"artifacts.save">, "sessionId">) => Promise<void>;
   onDeleteArtifact: (artifactId: string) => Promise<void>;
   onPreviewCheckpoint: (checkpointId: string) => Promise<void>;
   onRestoreCheckpoint: (checkpointId: string) => Promise<void>;
@@ -89,11 +81,7 @@ interface WorkbenchPanelProps extends WorkbenchGitProps {
     text: string,
     mode?: "text" | "formula" | "table",
   ) => Promise<RpcResult<"shuyanqiao.normalize">>;
-  onApplyOcrRepair?: (input: {
-    artifactId: string;
-    repairedText: string;
-    targetWriteback?: OcrRepairTargetWriteback;
-  }) => Promise<{ ok: boolean; writtenTarget?: string }>;
+  onApplyOcrRepair?: (input: Omit<RpcParams<"shuyanqiao.applyRepair">, "sessionId">) => Promise<{ ok: boolean; writtenTarget?: string }>;
   onQuotePlanToComposer: (text: string) => void;
   browserRequest: BrowserRequest | null;
   onOpenInBrowser: (url: string) => void;

@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join, relative, resolve } from "node:path";
-import type { CustomSlashCommandItem } from "../shared/protocol";
+import type { CustomSlashCommandItem, RpcParams, RpcResult } from "../shared/protocol";
 
 function sanitizeCommandSlug(rawName: string): string {
   const cleaned = rawName
@@ -100,14 +100,7 @@ export function scanCustomSlashCommands(workspaceDir?: string | null): CustomSla
   return out;
 }
 
-export function saveCustomSlashCommand(params: {
-  scope: "workspace" | "user";
-  workspaceDir?: string | null;
-  name: string;
-  description?: string;
-  argumentHint?: string;
-  content: string;
-}): { command: CustomSlashCommandItem; commands: CustomSlashCommandItem[] } {
+export function saveCustomSlashCommand(params: RpcParams<"commands.save">): RpcResult<"commands.save"> {
   const rootDir = resolveCommandsDir(params.scope, params.workspaceDir);
   mkdirSync(rootDir, { recursive: true });
   const slug = sanitizeCommandSlug(params.name);
@@ -142,11 +135,7 @@ export function saveCustomSlashCommand(params: {
   return { command: saved, commands };
 }
 
-export function deleteCustomSlashCommand(params: {
-  scope: "workspace" | "user";
-  workspaceDir?: string | null;
-  name: string;
-}): { deletedName: string; commands: CustomSlashCommandItem[] } {
+export function deleteCustomSlashCommand(params: RpcParams<"commands.delete">): RpcResult<"commands.delete"> {
   const rootDir = resolveCommandsDir(params.scope, params.workspaceDir);
   const slug = sanitizeCommandSlug(params.name);
   const filePath = resolve(rootDir, `${slug}.md`);

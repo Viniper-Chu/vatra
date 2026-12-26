@@ -13,6 +13,7 @@ import {
   BUILTIN_VATRA_APP_MCP_ID,
   SESSION_MCP_ALL_TOOL_DEFS,
 } from "../session-mcp-defs";
+import { inTransaction } from "./transaction";
 
 function ensureColumn(db: DatabaseSync, table: string, column: string, definitionSql: string): void {
   const cols = db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
@@ -408,16 +409,11 @@ function backfillLegacyMessageParents(db: DatabaseSync): void {
     if (!hasAnyParent && !sess.active_leaf_id) {
       if (msgs.length > 1) {
         const updateStmt = db.prepare("UPDATE messages SET parent_id = ? WHERE id = ?");
-        db.exec("BEGIN");
-        try {
+        inTransaction(db, () => {
           for (let i = 1; i < msgs.length; i++) {
             updateStmt.run(msgs[i - 1].id, msgs[i].id);
           }
-          db.exec("COMMIT");
-        } catch (err) {
-          db.exec("ROLLBACK");
-          throw err;
-        }
+        });
       }
       const lastId = msgs[msgs.length - 1].id;
       db.prepare("UPDATE sessions SET active_leaf_id = ? WHERE id = ?").run(lastId, sess.id);
@@ -451,8 +447,7 @@ function backfillLegacyUsageEvents(db: DatabaseSync): void {
     ) VALUES (?, ?, ?, ?, ?, ?, 'single', ?, ?, ?, ?, ?, ?, ?)
   `);
 
-  db.exec("BEGIN");
-  try {
+  inTransaction(db, () => {
     for (const r of rows) {
       const usage = safeJsonParse<TurnUsage | null>(r.usage_json, null);
       if (!usage) continue;
@@ -475,11 +470,7 @@ function backfillLegacyUsageEvents(db: DatabaseSync): void {
         Number(r.created_at ?? Date.now()),
       );
     }
-    db.exec("COMMIT");
-  } catch (err) {
-    db.exec("ROLLBACK");
-    throw err;
-  }
+  });
 }
 
 export function ensureDatabaseDefaults(db: DatabaseSync): void {

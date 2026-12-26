@@ -3,10 +3,8 @@ import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { resolveBranchView } from "../shared/branch-tree";
-import type { ReasoningEffort } from "../shared/model-presets";
 import {
   type AppSettings,
-  type ArtifactKind,
   type AutomationItem,
   type AutomationRunItem,
   type BlindVerificationRecord,
@@ -33,6 +31,8 @@ import {
   type WorkbenchArtifactMeta,
   type WorkflowMode,
   type WorkspaceCheckpoint,
+  type DraftModelConfig,
+  type RpcParams,
 } from "../shared/protocol";
 import {
   deleteAutomationRunSql,
@@ -72,6 +72,7 @@ import {
 } from "./db/row-mappers";
 import { ensureDatabaseDefaults, migrateSchema } from "./db/schema-migrations";
 import { readSettingsFromDb, updateSettingsInDb } from "./db/settings-repo";
+import { inTransaction } from "./db/transaction";
 import { queryInteractionTelemetrySummarySql, recordInteractionTelemetrySql } from "./telemetry-store";
 import {
   getCheckpointDetailSql,
@@ -164,7 +165,7 @@ export class VatraDatabase {
   }
 
   updateSettings(patch: Partial<AppSettings>): AppSettings {
-    return updateSettingsInDb(this.db, patch);
+    return inTransaction(this.db, () => updateSettingsInDb(this.db, patch));
   }
 
   // ---- 自定义规划/执行模型组合管理 ----
@@ -176,20 +177,22 @@ export class VatraDatabase {
     return getModelComboSql(this.db, id);
   }
   upsertModelCombo(params: Parameters<typeof upsertModelComboSql>[1]): ModelCombo {
-    const combo = upsertModelComboSql(this.db, params);
-    if (params.setAsDefault) {
-      this.updateSettings({
-        defaultDualModelEnabled: true,
-        defaultComboId: params.id,
-        defaultPlannerConnectionId: params.plannerConnectionId,
-        defaultPlannerModelId: params.plannerModelId,
-        defaultPlannerEffort: params.plannerEffort,
-        defaultExecutorConnectionId: params.executorConnectionId,
-        defaultExecutorModelId: params.executorModelId,
-        defaultExecutorEffort: params.executorEffort,
-      });
-    }
-    return combo;
+    return inTransaction(this.db, () => {
+      const combo = upsertModelComboSql(this.db, params);
+      if (params.setAsDefault) {
+        this.updateSettings({
+          defaultDualModelEnabled: true,
+          defaultComboId: params.id,
+          defaultPlannerConnectionId: params.plannerConnectionId,
+          defaultPlannerModelId: params.plannerModelId,
+          defaultPlannerEffort: params.plannerEffort,
+          defaultExecutorConnectionId: params.executorConnectionId,
+          defaultExecutorModelId: params.executorModelId,
+          defaultExecutorEffort: params.executorEffort,
+        });
+      }
+      return combo;
+    });
   }
   deleteModelCombo(id: string): void {
     deleteModelComboSql(this.db, id);
@@ -367,13 +370,7 @@ export class VatraDatabase {
 
   updateProject(
     projectId: string,
-    patch: {
-      name?: string;
-      folderPath?: string | null;
-      collapsed?: boolean;
-      customInstructions?: string;
-      iconKind?: ProjectIconKind;
-    },
+    patch: Omit<RpcParams<"projects.update">, "projectId">,
   ): ProjectSummary | undefined {
     const existing = this.getProject(projectId);
     if (!existing) return undefined;
@@ -396,28 +393,18 @@ export class VatraDatabase {
   }
 
   deleteProject(projectId: string): void {
-    this.db.exec("BEGIN");
-    try {
+    inTransaction(this.db, () => {
       this.db.prepare("UPDATE sessions SET project_id = NULL WHERE project_id = ?").run(projectId);
       this.db.prepare("DELETE FROM projects WHERE id = ?").run(projectId);
-      this.db.exec("COMMIT");
-    } catch (err) {
-      this.db.exec("ROLLBACK");
-      throw err;
-    }
+    });
   }
 
   reorderProjects(projectIds: string[]): ProjectSummary[] {
     if (projectIds.length > 0) {
       const stmt = this.db.prepare("UPDATE projects SET sort_order = ? WHERE id = ?");
-      this.db.exec("BEGIN");
-      try {
+      inTransaction(this.db, () => {
         projectIds.forEach((pid, idx) => stmt.run(idx * 10, pid));
-        this.db.exec("COMMIT");
-      } catch (err) {
-        this.db.exec("ROLLBACK");
-        throw err;
-      }
+      });
     }
     return this.listProjects();
   }
@@ -544,24 +531,10 @@ export class VatraDatabase {
     );
   }
 
-  createSession(params: {
-    id: string;
-    title: string;
-    connectionId: string;
-    modelId: string;
-    reasoningEffort: ReasoningEffort;
-    dualModelEnabled?: boolean;
-    comboId?: string | null;
-    plannerConnectionId?: string;
-    plannerModelId?: string;
-    plannerReasoningEffort?: ReasoningEffort;
-    executorConnectionId?: string;
-    executorModelId?: string;
-    executorReasoningEffort?: ReasoningEffort;
-    projectId?: string | null;
-    permissionMode?: PermissionMode;
-    workspaceDir?: string | null;
-  }): SessionSummary {
+  createSession(
+    params: RpcParams<"sessions.create"> &
+      Pick<DraftModelConfig, "connectionId" | "modelId" | "reasoningEffort"> & { id: string; title: string },
+  ): SessionSummary {
     const now = Date.now();
     const minRow = this.db.prepare("SELECT MIN(sort_order) AS minOrder FROM sessions").get() as {
       minOrder: number | null;
@@ -640,19 +613,7 @@ export class VatraDatabase {
 
   updateSessionModel(
     sessionId: string,
-    patch: {
-      connectionId?: string;
-      modelId?: string;
-      reasoningEffort?: ReasoningEffort;
-      dualModelEnabled?: boolean;
-      comboId?: string | null;
-      plannerConnectionId?: string;
-      plannerModelId?: string;
-      plannerReasoningEffort?: ReasoningEffort;
-      executorConnectionId?: string;
-      executorModelId?: string;
-      executorReasoningEffort?: ReasoningEffort;
-    },
+    patch: Partial<DraftModelConfig>,
     runningSessionIds: ReadonlySet<string>,
   ): SessionSummary | undefined {
     const existing = this.getSessionSummary(sessionId, runningSessionIds);
@@ -771,15 +732,7 @@ export class VatraDatabase {
     return row ? rowToArtifact(row) : undefined;
   }
 
-  upsertArtifact(input: {
-    id?: string;
-    sessionId: string;
-    messageId?: string | null;
-    kind: ArtifactKind;
-    title: string;
-    content: string;
-    meta?: WorkbenchArtifactMeta;
-  }): WorkbenchArtifact {
+  upsertArtifact(input: RpcParams<"artifacts.save">): WorkbenchArtifact {
     const now = Date.now();
     const existing = input.id ? this.getArtifact(input.id) : undefined;
     const id = existing ? existing.id : (input.id?.trim() || `art_${randomUUID().slice(0, 10)}`);
@@ -817,16 +770,10 @@ export class VatraDatabase {
   }
 
   organizeSessions(
-    params: {
-      sessionId?: string;
-      pinned?: boolean;
-      projectId?: string | null;
-      orderedSessionIds?: string[];
-    },
+    params: RpcParams<"sessions.organize">,
     runningSessionIds: ReadonlySet<string>,
   ): SessionSummary[] {
-    this.db.exec("BEGIN");
-    try {
+    inTransaction(this.db, () => {
       if (params.sessionId) {
         if (params.pinned !== undefined) {
           this.db.prepare("UPDATE sessions SET pinned = ? WHERE id = ?").run(params.pinned ? 1 : 0, params.sessionId);
@@ -841,11 +788,7 @@ export class VatraDatabase {
         const stmt = this.db.prepare("UPDATE sessions SET sort_order = ? WHERE id = ?");
         params.orderedSessionIds.forEach((sid, idx) => stmt.run(idx * 10, sid));
       }
-      this.db.exec("COMMIT");
-    } catch (err) {
-      this.db.exec("ROLLBACK");
-      throw err;
-    }
+    });
     return this.listSessions(runningSessionIds);
   }
 

@@ -5,6 +5,7 @@ import type {
   McpServerConfig,
   McpTransport,
   QuestionBankHit,
+  RpcParams,
 } from "../../shared/protocol";
 import {
   CheckIcon,
@@ -30,23 +31,8 @@ interface ExtensionsViewProps {
   onReadRule: (
     workspaceDir: string | null,
   ) => Promise<RpcResult<"extensions.readRule">>;
-  onSaveRuleOrSkill: (input: {
-    targetKind: "rule" | "skill";
-    workspaceDir: string;
-    name?: string;
-    description?: string;
-    content: string;
-  }) => Promise<string>;
-  onSaveMcp: (input: {
-    id?: string;
-    name: string;
-    description?: string;
-    transport: McpTransport;
-    command?: string;
-    args?: string[];
-    url?: string;
-    enabled: boolean;
-  }) => Promise<McpServerConfig>;
+  onSaveRuleOrSkill: (input: RpcParams<"extensions.saveRuleOrSkill">) => Promise<string>;
+  onSaveMcp: (input: RpcParams<"mcp.save">) => Promise<McpServerConfig>;
   onDeleteMcp: (id: string) => Promise<void>;
   onProbeMcp: (id: string) => Promise<McpServerConfig>;
   onUpdateQuestionBankDirs: (dirs: string[]) => void;
@@ -56,19 +42,8 @@ interface ExtensionsViewProps {
     query: string,
   ) => Promise<RpcResult<"questionBank.search">>;
   customCommands?: CustomSlashCommandItem[];
-  onSaveCustomCommand?: (input: {
-    scope: "workspace" | "user";
-    workspaceDir?: string | null;
-    name: string;
-    description?: string;
-    argumentHint?: string;
-    content: string;
-  }) => Promise<void>;
-  onDeleteCustomCommand?: (input: {
-    scope: "workspace" | "user";
-    workspaceDir?: string | null;
-    name: string;
-  }) => Promise<void>;
+  onSaveCustomCommand?: (input: RpcParams<"commands.save">) => Promise<void>;
+  onDeleteCustomCommand?: (input: RpcParams<"commands.delete">) => Promise<void>;
   onBackToChat: () => void;
 }
 

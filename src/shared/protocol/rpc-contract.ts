@@ -1,7 +1,4 @@
 import type {
-  ReasoningEffort,
-} from "../model-presets";
-import type {
   ProjectIconKind,
   WorkflowMode,
   PermissionMode,
@@ -51,6 +48,7 @@ import type {
   InteractionTelemetrySummary,
   CustomSlashCommandItem,
   VoiceTranscribeResult,
+  DraftModelConfig,
 } from "./domain-types";
 
 export const RPC_METHODS = [
@@ -373,18 +371,7 @@ export interface VatraRpcMap {
     result: ProjectSummary[];
   };
   "sessions.create": {
-    params: {
-      connectionId?: string;
-      modelId?: string;
-      reasoningEffort?: ReasoningEffort;
-      dualModelEnabled?: boolean;
-      comboId?: string | null;
-      plannerConnectionId?: string;
-      plannerModelId?: string;
-      plannerReasoningEffort?: ReasoningEffort;
-      executorConnectionId?: string;
-      executorModelId?: string;
-      executorReasoningEffort?: ReasoningEffort;
+    params: Partial<DraftModelConfig> & {
       projectId?: string | null;
       permissionMode?: PermissionMode;
       workspaceDir?: string | null;
@@ -404,20 +391,7 @@ export interface VatraRpcMap {
     result: { deletedId: string };
   };
   "sessions.updateModel": {
-    params: {
-      sessionId: string;
-      connectionId?: string;
-      modelId?: string;
-      reasoningEffort?: ReasoningEffort;
-      dualModelEnabled?: boolean;
-      comboId?: string | null;
-      plannerConnectionId?: string;
-      plannerModelId?: string;
-      plannerReasoningEffort?: ReasoningEffort;
-      executorConnectionId?: string;
-      executorModelId?: string;
-      executorReasoningEffort?: ReasoningEffort;
-    };
+    params: { sessionId: string } & Partial<DraftModelConfig>;
     result: SessionSummary;
   };
   "sessions.updateAccess": {
