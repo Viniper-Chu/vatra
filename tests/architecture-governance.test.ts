@@ -677,3 +677,20 @@ test("单一权威实现门禁：行级 LCS Diff 算法只在 shared/unified-dif
   }
   assert.deepEqual(hits, [], `发现平行行级 LCS Diff 实现:\n${hits.join("\n")}`);
 });
+
+test("单一权威实现门禁：思考强度回退一律经 nearestSupportedEffort，本地离线错误文案只在 providers/types", () => {
+  const effortHits: string[] = [];
+  const errorMsgHits: string[] = [];
+  for (const f of walkFiles(SRC_ROOT, new Set([".ts", ".tsx"]))) {
+    const rel = relative(ROOT, f).replace(/\\/gu, "/");
+    const content = readFileSync(f, "utf8");
+    if (rel !== "src/shared/model-presets.ts" && /efforts\.includes\([^)]+\)\s*\?/u.test(content)) {
+      effortHits.push(rel);
+    }
+    if (rel !== "src/backend/providers/types.ts" && content.includes("本地模型当前未启动")) {
+      errorMsgHits.push(rel);
+    }
+  }
+  assert.deepEqual(effortHits, [], `发现手写思考强度回退，请改用 nearestSupportedEffort:\n${effortHits.join("\n")}`);
+  assert.deepEqual(errorMsgHits, [], `发现重复本地离线错误文案，请改用 formatConnectionError:\n${errorMsgHits.join("\n")}`);
+});

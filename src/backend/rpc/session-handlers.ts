@@ -296,6 +296,10 @@ export const sessionHandlers = {
   },
 
   "checkpoints.restore": (ctx, p) => {
+    const ck = ctx.db.getCheckpointDetail(p.checkpointId)?.checkpoint;
+    if (ck && ctx.runs.isRunning(ck.sessionId)) {
+      throw new Error("会话仍在运行中，请先停止当前回答再操作。");
+    }
     return restoreCheckpoint(ctx.db, p.checkpointId);
   },
 

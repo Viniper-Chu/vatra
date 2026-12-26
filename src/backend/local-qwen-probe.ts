@@ -2,7 +2,7 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { compactionTriggerFor, DEFAULT_CONTEXT_WINDOW_TOKENS } from "../shared/token-estimator";
-import { parseEffortName, REASONING_EFFORTS, type ReasoningEffort } from "../shared/model-presets";
+import { nearestSupportedEffort, parseEffortName, REASONING_EFFORTS, type ReasoningEffort } from "../shared/model-presets";
 import type { ConnectionConfig, LocalModelStatus } from "../shared/protocol";
 import { isLocalConnectionEndpoint, trimBaseUrl } from "./net-policy";
 
@@ -182,7 +182,7 @@ export function resolveLocalPolicy(connection: ConnectionConfig): ResolvedLocalP
       outputLimit: Number.isInteger(cfg.output_limit) && cfg.output_limit > 0 ? cfg.output_limit : fallback.outputLimit,
       visionEnabled,
       supportedEfforts,
-      defaultEffort: supportedEfforts.includes(resolvedDefault) ? resolvedDefault : supportedEfforts[0],
+      defaultEffort: nearestSupportedEffort(supportedEfforts, resolvedDefault),
       effortWireInTemplate: control.wire_parameter === "chat_template_kwargs.reasoning_effort",
       templateKwargs: cfg.chat_template_kwargs && typeof cfg.chat_template_kwargs === "object" ? cfg.chat_template_kwargs : undefined,
       preserveReasoningHistory: cfg.preserve_reasoning_history !== false,

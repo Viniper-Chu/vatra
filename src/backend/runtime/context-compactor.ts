@@ -14,6 +14,23 @@ import { resolveLocalPolicy, type ResolvedLocalPolicy } from "../local-qwen-prob
 
 import { runSingleShotCompletion } from "./model-step";
 import { createChatMessage } from "../../shared/chat-message";
+function truncateStepToolOutput(
+  output: string,
+  isDeepOld: boolean,
+  maxOutputChars: number,
+  normalLabel: string,
+  tailLen: number,
+): string | null {
+  const limit = isDeepOld ? 560 : maxOutputChars;
+  if (output.length <= limit) return null;
+  if (isDeepOld) {
+    const omitted = output.length - 480;
+    return `${output.slice(0, 320)}\n...[极早步骤输出已二次摘要，省去 ${omitted} 字符]...\n${output.slice(-160)}`;
+  }
+  const omitted = output.length - (700 + tailLen);
+  return `${output.slice(0, 700)}\n...[${normalLabel} ${omitted} 字符；如需重查可按行号 read_file]...\n${output.slice(-tailLen)}`;
+}
+
 /**
  * 单轮长链路执行期间的滚动微压缩：在步骤数与累计工具输出/思考超过安全水位时，
  * 清理较早步骤的思考过程（仅保留最近 2 步思考）并折叠较早步骤超过阈值的工具输出（保留最近 keepRecentSteps 步完整输出）。
@@ -58,21 +75,18 @@ export function compactInFlightSteps(
     const st = steps[i];
     if (!st?.toolCalls?.length) continue;
     const isDeepOld = i < deepCutoff;
-    const limit = isDeepOld ? 560 : maxOutputChars;
     for (let j = 0; j < st.toolCalls.length; j++) {
       const tc = st.toolCalls[j]!;
-      if (typeof tc.output !== "string" || tc.output.length <= limit) continue;
-      if (isDeepOld) {
-        const omitted = tc.output.length - 480;
-        const head = tc.output.slice(0, 320);
-        const tail = tc.output.slice(-160);
-        tc.output = `${head}\n...[极早步骤输出已二次摘要，省去 ${omitted} 字符]...\n${tail}`;
-      } else {
-        const omitted = tc.output.length - 1200;
-        const head = tc.output.slice(0, 700);
-        const tail = tc.output.slice(-500);
-        tc.output = `${head}\n...[本轮前序步骤输出已折叠 ${omitted} 字符以保护上下文窗口；如需重查可按行号 read_file]...\n${tail}`;
-      }
+      if (typeof tc.output !== "string") continue;
+      const nextOut = truncateStepToolOutput(
+        tc.output,
+        isDeepOld,
+        maxOutputChars,
+        "本轮前序步骤输出已折叠",
+        500,
+      );
+      if (nextOut === null) continue;
+      tc.output = nextOut;
       compactedTools += 1;
     }
   }
@@ -124,19 +138,20 @@ export function compactContinuationSegmentsBatch(
     if (seg.kind !== "agent_step") continue;
     const orig = seg.step;
     const isDeepOld = pos < deepPos;
-    const limit = isDeepOld ? 560 : maxOutputChars;
-
     const stripReasoning = Boolean(orig.reasoning);
     let toolsChanged = false;
     const nextCalls = orig.toolCalls.map((tc) => {
-      if (typeof tc.output !== "string" || tc.output.length <= limit) {
-        return tc;
-      }
+      if (typeof tc.output !== "string") return tc;
+      const nextOut = truncateStepToolOutput(
+        tc.output,
+        isDeepOld,
+        maxOutputChars,
+        "早先步骤输出已批压缩，省去",
+        450,
+      );
+      if (nextOut === null) return tc;
       toolsChanged = true;
       compactedTools += 1;
-      const nextOut = isDeepOld
-        ? `${tc.output.slice(0, 320)}\n...[极早步骤输出已二次摘要，省去 ${tc.output.length - 480} 字符]...\n${tc.output.slice(-160)}`
-        : `${tc.output.slice(0, 700)}\n...[早先步骤输出已批压缩，省去 ${tc.output.length - 1150} 字符；如需重查可按行号 read_file]...\n${tc.output.slice(-450)}`;
       return { ...tc, output: nextOut };
     });
 
@@ -164,7 +179,7 @@ export function microcompactStaleToolOutputs(
   messages: ChatMessage[],
   keepRecentAssistantTurns = 2,
   maxToolOutputChars = 1800,
-): { messages: ChatMessage[]; compactedTools: number } {
+): { messages: ChatMessage[]; compactedTools: number; compactedReasoning: number } {
   const assistantIndices: number[] = [];
   for (let i = 0; i < messages.length; i++) {
     if (messages[i]?.role === "assistant") {
@@ -172,12 +187,13 @@ export function microcompactStaleToolOutputs(
     }
   }
   if (keepRecentAssistantTurns >= assistantIndices.length) {
-    return { messages, compactedTools: 0 };
+    return { messages, compactedTools: 0, compactedReasoning: 0 };
   }
   const protectedSet = new Set(
     keepRecentAssistantTurns > 0 ? assistantIndices.slice(-keepRecentAssistantTurns) : [],
   );
   let compactedTools = 0;
+  let compactedReasoning = 0;
   const nextMessages = messages.map((msg, idx) => {
     if (msg.role !== "assistant" || protectedSet.has(idx) || !msg.agentSteps || msg.agentSteps.length === 0) {
       return msg;
@@ -198,7 +214,9 @@ export function microcompactStaleToolOutputs(
           output: `${head}\n...[历史工具输出已微压缩，原长 ${tc.output.length} 字符；如需最新全文可重新按行读取]...\n${tail}`,
         };
       });
-      if (!stepChanged && !step.reasoning && !step.replay) return step;
+      const clearedStepReasoning = Boolean(step.reasoning);
+      if (clearedStepReasoning) compactedReasoning += 1;
+      if (!stepChanged && !clearedStepReasoning && !step.replay) return step;
       msgChanged = true;
       return {
         ...step,
@@ -208,7 +226,10 @@ export function microcompactStaleToolOutputs(
       };
     });
     const clearedRawReasoning = Boolean(msg.reasoningRaw);
-    if (clearedRawReasoning) msgChanged = true;
+    if (clearedRawReasoning) {
+      msgChanged = true;
+      compactedReasoning += 1;
+    }
     return msgChanged
       ? {
           ...msg,
@@ -218,8 +239,9 @@ export function microcompactStaleToolOutputs(
       : msg;
   });
   return {
-    messages: compactedTools > 0 ? nextMessages : messages,
+    messages: compactedTools > 0 || compactedReasoning > 0 ? nextMessages : messages,
     compactedTools,
+    compactedReasoning,
   };
 }
 
@@ -494,7 +516,15 @@ export async function autoCompactInFlightTurn(params: {
 }
 
 export async function runCompactSession(
-deps: { db: VatraDatabase; secrets: SecretStore; activeRuns: Map<string, ActiveRun>; runningSessionIds: () => ReadonlySet<string>; emit?: (ev: ChatStreamEvent) => void },
+deps: {
+  db: VatraDatabase;
+  secrets: SecretStore;
+  activeRuns: Map<string, ActiveRun>;
+  claimingSessions: Set<string>;
+  isRunning: (sessionId: string) => boolean;
+  runningSessionIds: () => ReadonlySet<string>;
+  emit?: (ev: ChatStreamEvent) => void;
+},
 
   sessionId: string,
   focusHint?: string,
@@ -504,49 +534,54 @@ deps: { db: VatraDatabase; secrets: SecretStore; activeRuns: Map<string, ActiveR
   compactedCount: number;
   session: NonNullable<ReturnType<VatraDatabase["getSessionDetail"]>>;
 }> {
-  if (deps.activeRuns.has(sessionId)) {
+  if (deps.isRunning(sessionId)) {
     throw new Error("当前会话正在生成中，请先停止或等待完成后再压缩上下文。");
   }
-  const detail = deps.db.getSessionDetail(sessionId, deps.runningSessionIds());
-  if (!detail) throw new Error("会话不存在。");
-  const visible = detail.messages.filter((m) => !m.id.startsWith("ctx_sum_"));
-  if (visible.length === 0) {
-    throw new Error("当前对话尚无历史消息，无需压缩。");
-  }
-  const conn = deps.db.getConnection(detail.summary.connectionId);
-  const apiKey = conn?.requiresApiKey ? (await deps.secrets.get(conn.id)) ?? undefined : undefined;
-  const modelLimit = contextBudgetFor(conn, detail.summary.modelId, conn ? resolveLocalPolicy(conn) : undefined).windowTokens;
-  const tailCapTokens = Math.floor(modelLimit * 0.45);
-  let keepTail = visible.length <= 2 ? 0 : visible.length > 4 ? 4 : Math.max(0, visible.length - 1);
-  while (keepTail > 0) {
-    const tailSlice = visible.slice(-keepTail);
-    const tailTokens = tailSlice.reduce((sum, m) => sum + measureMessageEffectiveTokens(m), 0);
-    if (tailTokens <= tailCapTokens) break;
-    keepTail -= 1;
-  }
+  deps.claimingSessions.add(sessionId);
+  try {
+    const detail = deps.db.getSessionDetail(sessionId, deps.runningSessionIds());
+    if (!detail) throw new Error("会话不存在。");
+    const visible = detail.messages.filter((m) => !m.id.startsWith("ctx_sum_"));
+    if (visible.length === 0) {
+      throw new Error("当前对话尚无历史消息，无需压缩。");
+    }
+    const conn = deps.db.getConnection(detail.summary.connectionId);
+    const apiKey = conn?.requiresApiKey ? (await deps.secrets.get(conn.id)) ?? undefined : undefined;
+    const modelLimit = contextBudgetFor(conn, detail.summary.modelId, conn ? resolveLocalPolicy(conn) : undefined).windowTokens;
+    const tailCapTokens = Math.floor(modelLimit * 0.45);
+    let keepTail = visible.length <= 2 ? 0 : visible.length > 4 ? 4 : Math.max(0, visible.length - 1);
+    while (keepTail > 0) {
+      const tailSlice = visible.slice(-keepTail);
+      const tailTokens = tailSlice.reduce((sum, m) => sum + measureMessageEffectiveTokens(m), 0);
+      if (tailTokens <= tailCapTokens) break;
+      keepTail -= 1;
+    }
 
-  const res = await compactMessagesInternal(deps.db, {
-    sessionId,
-    messages: visible,
-    keepTail,
-    focusHint,
-    connection: conn ?? undefined,
-    apiKey,
-    modelId: detail.summary.modelId,
-  });
-  deps.emit?.({
-    type: "session.compacted",
-    sessionId,
-    contextSummary: res.summaryText,
-    compactedUntilMessageId: res.lastCompactedId,
-  });
-  const updated = deps.db.getSessionDetail(sessionId, deps.runningSessionIds())!;
-  return {
-    ok: true,
-    summaryText: res.summaryText,
-    compactedCount: res.compactedCount,
-    session: updated,
-  };
+    const res = await compactMessagesInternal(deps.db, {
+      sessionId,
+      messages: visible,
+      keepTail,
+      focusHint,
+      connection: conn ?? undefined,
+      apiKey,
+      modelId: detail.summary.modelId,
+    });
+    deps.emit?.({
+      type: "session.compacted",
+      sessionId,
+      contextSummary: res.summaryText,
+      compactedUntilMessageId: res.lastCompactedId,
+    });
+    const updated = deps.db.getSessionDetail(sessionId, deps.runningSessionIds())!;
+    return {
+      ok: true,
+      summaryText: res.summaryText,
+      compactedCount: res.compactedCount,
+      session: updated,
+    };
+  } finally {
+    deps.claimingSessions.delete(sessionId);
+  }
 }
 
 /**

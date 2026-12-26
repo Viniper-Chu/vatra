@@ -64,6 +64,7 @@ export async function executeDualModelTurn(ctx: TurnModeRuntimeContext): Promise
   const plannerLabel = resolveModelLabel(plannerConnection, plannerModelId);
   const executorLabel = resolveModelLabel(executorConnection, executorModelId);
 
+  const allSteps: AgentStepRecord[] = [...(assistantMessage.agentSteps ?? [])];
   const handoffs: PlanHandoffRecord[] = assistantMessage.planHandoffs ?? [];
   assistantMessage.planHandoffs = handoffs;
   let replanCount = 0;
@@ -112,13 +113,12 @@ export async function executeDualModelTurn(ctx: TurnModeRuntimeContext): Promise
       PUBLISH_ARTIFACT_TOOL_DEF,
       EXIT_PLAN_MODE_TOOL_DEF,
     ];
-    const planStepsSoFar: AgentStepRecord[] = [];
     let planHistory = [...frozenHistory];
     const planSegments: LinearContinuationSegment[] = [];
     let planCompactions = 0;
     let planTransferred = false;
 
-    for (let pStep = 0; ; pStep++) {
+    for (;;) {
       if (controller.signal.aborted) {
         throw new DOMException("Aborted", "AbortError");
       }
@@ -189,12 +189,19 @@ export async function executeDualModelTurn(ctx: TurnModeRuntimeContext): Promise
           });
         }
         const nextPlanStep: AgentStepRecord = {
-          stepIndex: pStep,
+          stepIndex: allSteps.length,
           ...stepRecordMeta,
           content: stepText,
           toolCalls: stepToolResults,
         };
-        planStepsSoFar.push(nextPlanStep);
+        allSteps.push(nextPlanStep);
+        assistantMessage.agentSteps = [...allSteps];
+        ctx.emit({
+          type: "trace.updated",
+          sessionId,
+          messageId: assistantMessage.id,
+          agentSteps: [...allSteps],
+        });
         planSegments.push({ kind: "agent_step", step: nextPlanStep });
         compactContinuationSegmentsBatch(planSegments);
         if (!exitCall) {
@@ -292,7 +299,7 @@ export async function executeDualModelTurn(ctx: TurnModeRuntimeContext): Promise
     let execCompactions = 0;
     let requestedReplan = false;
 
-    for (let eStep = 0; ; eStep++) {
+    for (;;) {
       if (controller.signal.aborted) {
         throw new DOMException("Aborted", "AbortError");
       }
@@ -375,13 +382,21 @@ export async function executeDualModelTurn(ctx: TurnModeRuntimeContext): Promise
           continue;
         }
         if (execStepsSoFar.length > 0) {
-          execStepsSoFar.push({
-            stepIndex: eStep,
+          const closingExecStep: AgentStepRecord = {
+            stepIndex: allSteps.length,
             ...stepRecordMeta,
             content: stepText,
             toolCalls: [],
+          };
+          execStepsSoFar.push(closingExecStep);
+          allSteps.push(closingExecStep);
+          assistantMessage.agentSteps = [...allSteps];
+          ctx.emit({
+            type: "trace.updated",
+            sessionId,
+            messageId: assistantMessage.id,
+            agentSteps: [...allSteps],
           });
-          assistantMessage.agentSteps = execStepsSoFar;
         }
         break;
       }
@@ -412,12 +427,13 @@ export async function executeDualModelTurn(ctx: TurnModeRuntimeContext): Promise
       );
 
       const nextExecStep: AgentStepRecord = {
-        stepIndex: eStep,
+        stepIndex: allSteps.length,
         ...stepRecordMeta,
         content: stepText,
         toolCalls: stepToolResults,
       };
       execStepsSoFar.push(nextExecStep);
+      allSteps.push(nextExecStep);
       execIncompleteNudges = 0;
       execTransitionNudges = 0;
       execContinuationSegments.push({ kind: "agent_step", step: nextExecStep });
@@ -431,12 +447,12 @@ export async function executeDualModelTurn(ctx: TurnModeRuntimeContext): Promise
         execHistory = nextHistory;
         execCompactions += 1;
       }
-      assistantMessage.agentSteps = execStepsSoFar;
+      assistantMessage.agentSteps = [...allSteps];
       ctx.emit({
         type: "trace.updated",
         sessionId,
         messageId: assistantMessage.id,
-        agentSteps: [...execStepsSoFar],
+        agentSteps: [...allSteps],
       });
       maybeFlush(true);
     }

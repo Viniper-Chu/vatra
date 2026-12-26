@@ -64,9 +64,10 @@ export class UsageTally {
 
   addStep(step: Pick<CollectedModelStep, "text" | "reasoning" | "usage">): void {
     if (!step.usage && !step.text && !step.reasoning) return;
+    const estReason = step.usage?.reasoningTokens || estimateTokens(step.reasoning);
     this.inputTokens = step.usage?.inputTokens || this.inputTokens;
-    this.outputTokens += step.usage?.outputTokens || estimateTokens(step.text);
-    this.reasoningTokens += step.usage?.reasoningTokens || estimateTokens(step.reasoning);
+    this.outputTokens += step.usage?.outputTokens || estimateTokens(step.text) + estReason;
+    this.reasoningTokens += estReason;
     this.cacheReadTokens = step.usage?.cacheReadTokens || this.cacheReadTokens;
   }
 

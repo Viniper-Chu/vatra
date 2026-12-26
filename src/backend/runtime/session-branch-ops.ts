@@ -12,6 +12,8 @@ export interface SessionBranchHost {
   db: VatraDatabase;
   secrets: SecretStore;
   activeRuns: Map<string, ActiveRun>;
+  claimingSessions: Set<string>;
+  isRunning(sessionId: string): boolean;
   isDisposed(): boolean;
   runningSessionIds(): ReadonlySet<string>;
   resolveSessionExecutionTarget(sessionId: string): Promise<SessionExecutionTarget>;
@@ -53,33 +55,37 @@ host: SessionBranchHost,
   sessionId: string,
   assistantMessageId: string,
 ): Promise<{ runId: string; sessionId: string; assistantMessageId: string }> {
-  if (host.activeRuns.has(sessionId)) {
+  if (host.isRunning(sessionId)) {
     throw new Error("当前会话正在生成中，请先停止后再重新生成。");
   }
+  host.claimingSessions.add(sessionId);
+  try {
+    const target = await host.resolveSessionExecutionTarget(sessionId);
+    const allMessages = host.db.listMessages(sessionId);
+    const targetAssistant = allMessages.find((m) => m.id === assistantMessageId && m.role === "assistant");
+    if (!targetAssistant || !targetAssistant.parentId) {
+      throw new Error("找不到对应轮次的用户提问，无法重新生成。");
+    }
 
-  const target = await host.resolveSessionExecutionTarget(sessionId);
-  const allMessages = host.db.listMessages(sessionId);
-  const targetAssistant = allMessages.find((m) => m.id === assistantMessageId && m.role === "assistant");
-  if (!targetAssistant || !targetAssistant.parentId) {
-    throw new Error("找不到对应轮次的用户提问，无法重新生成。");
+    const parentUser = allMessages.find((m) => m.id === targetAssistant.parentId && m.role === "user");
+    if (!parentUser) {
+      throw new Error("找不到对应提问消息。");
+    }
+
+    const historyForProvider = collectAncestorChain(allMessages, parentUser.id);
+    const now = Date.now();
+    const newAssistant = createStreamingAssistant(target, parentUser.id, now);
+    host.db.insertMessage(newAssistant);
+
+    return host.launchAssistantStream({
+      ...target,
+      assistantMessage: newAssistant,
+      userMessageForStartEvent: null,
+      historyForProvider,
+    });
+  } finally {
+    host.claimingSessions.delete(sessionId);
   }
-
-  const parentUser = allMessages.find((m) => m.id === targetAssistant.parentId && m.role === "user");
-  if (!parentUser) {
-    throw new Error("找不到对应提问消息。");
-  }
-
-  const historyForProvider = collectAncestorChain(allMessages, parentUser.id);
-  const now = Date.now();
-  const newAssistant = createStreamingAssistant(target, parentUser.id, now);
-  host.db.insertMessage(newAssistant);
-
-  return host.launchAssistantStream({
-    ...target,
-    assistantMessage: newAssistant,
-    userMessageForStartEvent: null,
-    historyForProvider,
-  });
 }
 
 export async function runEditAndResend(
@@ -89,54 +95,58 @@ host: SessionBranchHost,
   userMessageId: string,
   rawContent: string,
 ): Promise<{ runId: string; sessionId: string; assistantMessageId: string }> {
-  if (host.activeRuns.has(sessionId)) {
+  if (host.isRunning(sessionId)) {
     throw new Error("当前会话正在生成中，请先停止后再编辑重发。");
   }
   const content = rawContent.trim();
   if (!content) {
     throw new Error("修改后的问题内容不能为空。");
   }
+  host.claimingSessions.add(sessionId);
+  try {
+    const target = await host.resolveSessionExecutionTarget(sessionId);
+    const { session } = target;
+    const allMessages = host.db.listMessages(sessionId);
+    const originalUser = allMessages.find((m) => m.id === userMessageId && m.role === "user");
+    if (!originalUser) {
+      throw new Error("找不到要编辑的用户消息。");
+    }
 
-  const target = await host.resolveSessionExecutionTarget(sessionId);
-  const { session } = target;
-  const allMessages = host.db.listMessages(sessionId);
-  const originalUser = allMessages.find((m) => m.id === userMessageId && m.role === "user");
-  if (!originalUser) {
-    throw new Error("找不到要编辑的用户消息。");
+    const ancestors = originalUser.parentId
+      ? collectAncestorChain(allMessages, originalUser.parentId)
+      : [];
+
+    const { referencedFiles, contextBlock } = extractReferencedFiles(session.effectiveWorkspaceDir, content);
+
+    const now = Date.now();
+    const newUser: ChatMessage = createChatMessage({
+      id: `msg_${randomUUID()}`,
+      sessionId,
+      parentId: originalUser.parentId,
+      role: "user",
+      content,
+      ...(originalUser.quotedText ? { quotedText: originalUser.quotedText } : {}),
+      referencedFiles,
+      ...(contextBlock ? { referencedContextBlock: contextBlock } : {}),
+      status: "completed",
+      createdAt: now,
+      updatedAt: now,
+    });
+
+    const newAssistant = createStreamingAssistant(target, newUser.id, now + 1);
+
+    host.db.insertMessage(newUser);
+    host.db.insertMessage(newAssistant);
+
+    return host.launchAssistantStream({
+      ...target,
+      assistantMessage: newAssistant,
+      userMessageForStartEvent: newUser,
+      historyForProvider: [...ancestors, newUser],
+    });
+  } finally {
+    host.claimingSessions.delete(sessionId);
   }
-
-  const ancestors = originalUser.parentId
-    ? collectAncestorChain(allMessages, originalUser.parentId)
-    : [];
-
-  const { referencedFiles, contextBlock } = extractReferencedFiles(session.effectiveWorkspaceDir, content);
-
-  const now = Date.now();
-  const newUser: ChatMessage = createChatMessage({
-    id: `msg_${randomUUID()}`,
-    sessionId,
-    parentId: originalUser.parentId,
-    role: "user",
-    content,
-    ...(originalUser.quotedText ? { quotedText: originalUser.quotedText } : {}),
-    referencedFiles,
-    ...(contextBlock ? { referencedContextBlock: contextBlock } : {}),
-    status: "completed",
-    createdAt: now,
-    updatedAt: now,
-  });
-
-  const newAssistant = createStreamingAssistant(target, newUser.id, now + 1);
-
-  host.db.insertMessage(newUser);
-  host.db.insertMessage(newAssistant);
-
-  return host.launchAssistantStream({
-    ...target,
-    assistantMessage: newAssistant,
-    userMessageForStartEvent: newUser,
-    historyForProvider: [...ancestors, newUser],
-  });
 }
 
 export async function runResumeInterrupted(
@@ -145,78 +155,82 @@ host: SessionBranchHost,
   sessionId: string,
   assistantMessageId?: string,
 ): Promise<{ runId: string; sessionId: string; assistantMessageId: string }> {
-  if (host.activeRuns.has(sessionId)) {
+  if (host.isRunning(sessionId)) {
     throw new Error("当前会话已在运行中。");
   }
+  host.claimingSessions.add(sessionId);
+  try {
+    const target = await host.resolveSessionExecutionTarget(sessionId);
+    const { session } = target;
+    const allMessages = host.db.listMessages(sessionId);
+    const branchView = resolveBranchView(allMessages, session.activeLeafId);
 
-  const target = await host.resolveSessionExecutionTarget(sessionId);
-  const { session } = target;
-  const allMessages = host.db.listMessages(sessionId);
-  const branchView = resolveBranchView(allMessages, session.activeLeafId);
+    const targetAssistant =
+      (assistantMessageId
+        ? allMessages.find((m) => m.id === assistantMessageId && m.status === "interrupted")
+        : branchView.visibleMessages
+            .slice()
+            .reverse()
+            .find((m) => m.role === "assistant" && m.status === "interrupted")) ??
+      allMessages
+        .slice()
+        .reverse()
+        .find((m) => m.role === "assistant" && m.status === "interrupted");
 
-  const targetAssistant =
-    (assistantMessageId
-      ? allMessages.find((m) => m.id === assistantMessageId && m.status === "interrupted")
-      : branchView.visibleMessages
-          .slice()
-          .reverse()
-          .find((m) => m.role === "assistant" && m.status === "interrupted")) ??
-    allMessages
-      .slice()
-      .reverse()
-      .find((m) => m.role === "assistant" && m.status === "interrupted");
+    if (!targetAssistant || !targetAssistant.parentId) {
+      throw new Error("当前会话没有需要继续生成的未完成任务。");
+    }
 
-  if (!targetAssistant || !targetAssistant.parentId) {
-    throw new Error("当前会话没有需要继续生成的未完成任务。");
-  }
+    const now = Date.now();
+    const sealedSegments = targetAssistant.thinkingSegments.map((seg) =>
+      seg.endedAt == null
+        ? {
+            ...seg,
+            endedAt: targetAssistant.updatedAt || now,
+            durationMs: Math.max(100, seg.durationMs),
+          }
+        : seg,
+    );
 
-  const now = Date.now();
-  const sealedSegments = targetAssistant.thinkingSegments.map((seg) =>
-    seg.endedAt == null
-      ? {
-          ...seg,
-          endedAt: targetAssistant.updatedAt || now,
-          durationMs: Math.max(100, seg.durationMs),
-        }
-      : seg,
-  );
-
-  const hasPartialContent = targetAssistant.content.trim().length > 0;
-  const resumedMessage: ChatMessage = {
-    ...targetAssistant,
-    thinkingSegments: sealedSegments,
-    toolCalls: targetAssistant.toolCalls ?? [],
-    agentSteps: targetAssistant.agentSteps ?? [],
-    status: "streaming",
-    errorText: undefined,
-    updatedAt: now,
-  };
-  host.db.updateMessage(resumedMessage);
-
-  let historyForProvider: ChatMessage[];
-  if (!hasPartialContent) {
-    historyForProvider = collectAncestorChain(allMessages, targetAssistant.parentId);
-  } else {
-    const chainUpToPartial = collectAncestorChain(allMessages, targetAssistant.id);
-    const syntheticPrompt: ChatMessage = createChatMessage({
-      id: `resume_${randomUUID()}`,
-      sessionId,
-      parentId: targetAssistant.id,
-      role: "user",
-      content: INTERRUPTED_CONTINUE_PROMPT,
-      status: "completed",
-      createdAt: now,
+    const hasPartialContent = targetAssistant.content.trim().length > 0;
+    const resumedMessage: ChatMessage = {
+      ...targetAssistant,
+      thinkingSegments: sealedSegments,
+      toolCalls: targetAssistant.toolCalls ?? [],
+      agentSteps: targetAssistant.agentSteps ?? [],
+      status: "streaming",
+      errorText: undefined,
       updatedAt: now,
-    });
-    historyForProvider = [...chainUpToPartial, syntheticPrompt];
-  }
+    };
+    host.db.updateMessage(resumedMessage);
 
-  return host.launchAssistantStream({
-    ...target,
-    assistantMessage: resumedMessage,
-    userMessageForStartEvent: null,
-    historyForProvider,
-  });
+    let historyForProvider: ChatMessage[];
+    if (!hasPartialContent) {
+      historyForProvider = collectAncestorChain(allMessages, targetAssistant.parentId);
+    } else {
+      const chainUpToPartial = collectAncestorChain(allMessages, targetAssistant.id);
+      const syntheticPrompt: ChatMessage = createChatMessage({
+        id: `resume_${randomUUID()}`,
+        sessionId,
+        parentId: targetAssistant.id,
+        role: "user",
+        content: INTERRUPTED_CONTINUE_PROMPT,
+        status: "completed",
+        createdAt: now,
+        updatedAt: now,
+      });
+      historyForProvider = [...chainUpToPartial, syntheticPrompt];
+    }
+
+    return host.launchAssistantStream({
+      ...target,
+      assistantMessage: resumedMessage,
+      userMessageForStartEvent: null,
+      historyForProvider,
+    });
+  } finally {
+    host.claimingSessions.delete(sessionId);
+  }
 }
 
 export async function runAutoResumeInterruptedSessions(host: SessionBranchHost): Promise<void> {
@@ -224,7 +238,7 @@ export async function runAutoResumeInterruptedSessions(host: SessionBranchHost):
 
   for (const rec of host.db.interruptedOnBoot) {
     if (host.isDisposed()) return;
-    if (host.activeRuns.has(rec.sessionId)) continue;
+    if (host.isRunning(rec.sessionId)) continue;
 
     const detail = host.db.getSessionDetail(rec.sessionId, host.runningSessionIds());
     if (!detail) continue;
@@ -254,7 +268,7 @@ export async function runAutoResumeInterruptedSessions(host: SessionBranchHost):
     }
     if (!readyToResume) continue;
 
-    if (!host.isDisposed() && !host.activeRuns.has(rec.sessionId)) {
+    if (!host.isDisposed() && !host.isRunning(rec.sessionId)) {
       await runResumeInterrupted(host, rec.sessionId, rec.assistantMessageId).catch(() => undefined);
     }
   }

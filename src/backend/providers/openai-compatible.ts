@@ -1,4 +1,4 @@
-import type { ReasoningEffort } from "../../shared/model-presets";
+import { nearestSupportedEffort, type ReasoningEffort } from "../../shared/model-presets";
 import type {
   AgentToolName,
   ChatMessage,
@@ -20,8 +20,10 @@ import {
   EMPTY_TURN_USAGE,
   extractMultimodalPayload,
   ProviderStreamError,
+  formatConnectionError,
   formatDeepSeekAuthDiagnostic,
   readHttpErrorText,
+  resolveHistoricalStepTrailingText,
   resolveModelSupportsVision,
   composeSystemPrompt,
   type ProtocolAdapter,
@@ -76,7 +78,8 @@ function buildOpenAIMessages(
   includeEmptyToolReasoning: boolean,
 ): Array<Record<string, unknown>> {
   const out: Array<Record<string, unknown>> = [{ role: "system", content: systemPrompt }];
-  for (const msg of history) {
+  for (let i = 0; i < history.length; i++) {
+    const msg = history[i]!;
     if (msg.role === "user") {
       const payload = extractMultimodalPayload(msg, supportsVision);
       if (payload.images.length > 0) {
@@ -129,6 +132,12 @@ function buildOpenAIMessages(
           });
         }
       }
+      if (history[i + 1]?.role === "user") {
+        const trailing = resolveHistoricalStepTrailingText(msg);
+        if (trailing) {
+          out.push({ role: "assistant", content: trailing });
+        }
+      }
       continue;
     }
 
@@ -153,7 +162,7 @@ function applyReasoningParams(
 ): void {
   const isLocal = isLocalConnectionEndpoint(connection);
   if (isLocal && localPolicy) {
-    const validEffort = localPolicy.supportedEfforts.includes(effort) ? effort : localPolicy.defaultEffort;
+    const validEffort = nearestSupportedEffort(localPolicy.supportedEfforts, effort);
     const wireEffort = validEffort === "off" ? "none" : validEffort;
     body.reasoning_effort = wireEffort;
     if (localPolicy.effortWireInTemplate) {
@@ -322,18 +331,9 @@ export const openAICompatibleAdapter: ProtocolAdapter = {
       );
     } catch (error) {
       if (isLocal && !connection.requiresApiKey) {
-        const raw = errorMessage(error);
-        const causeCode = (error as { cause?: { code?: string } } | undefined)?.cause?.code;
-        if (causeCode === "ECONNREFUSED" || /ECONNREFUSED|fetch failed/iu.test(raw)) {
-          let host = trimBaseUrl(connection.baseUrl);
-          try {
-            host = new URL(connection.baseUrl).host || host;
-          } catch {
-            // fallback
-          }
-          throw new Error(
-            `本地模型当前未启动（${host} 离线）。请在外部「本地模型」控制窗口手动启动模型后再发送，Vatra 不会自动拉起模型。`,
-          );
+        const formatted = formatConnectionError(error, connection);
+        if (formatted !== errorMessage(error)) {
+          throw new Error(formatted);
         }
       }
       throw error;

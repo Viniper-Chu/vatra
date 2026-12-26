@@ -108,8 +108,12 @@ export async function startVatraBackend(options: BackendServerOptions = {}): Pro
         res.end(JSON.stringify({ ok: true, result }));
       } catch (error) {
         const message = errorMessage(error);
-        res.writeHead(400, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ ok: false, error: message }));
+        const destroyReq = Boolean((error as { destroyReq?: boolean } | undefined)?.destroyReq);
+        res.writeHead(400, {
+          "Content-Type": "application/json",
+          ...(destroyReq ? { Connection: "close" } : {}),
+        });
+        res.end(JSON.stringify({ ok: false, error: message }), destroyReq ? () => req.destroy() : undefined);
       }
       return;
     }
@@ -141,13 +145,18 @@ export async function startVatraBackend(options: BackendServerOptions = {}): Pro
         }
       } catch (error) {
         const message = errorMessage(error);
-        res.writeHead(400, { "Content-Type": "application/json" });
+        const destroyReq = Boolean((error as { destroyReq?: boolean } | undefined)?.destroyReq);
+        res.writeHead(400, {
+          "Content-Type": "application/json",
+          ...(destroyReq ? { Connection: "close" } : {}),
+        });
         res.end(
           JSON.stringify({
             jsonrpc: "2.0",
             id: null,
             error: { code: -32700, message },
           }),
+          destroyReq ? () => req.destroy() : undefined,
         );
       }
       return;
@@ -217,17 +226,28 @@ function readBody(req: http.IncomingMessage): Promise<string> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
     let total = 0;
+    let settled = false;
     req.on("data", (chunk: Buffer) => {
+      if (settled) return;
       total += chunk.length;
       if (total > MAX_RPC_BODY_BYTES) {
-        reject(new Error("RPC 请求体过大。"));
-        req.destroy();
+        settled = true;
+        req.pause();
+        reject(Object.assign(new Error("RPC 请求体过大。"), { statusCode: 400, destroyReq: true }));
         return;
       }
       chunks.push(chunk);
     });
-    req.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
-    req.on("error", reject);
+    req.on("end", () => {
+      if (settled) return;
+      settled = true;
+      resolve(Buffer.concat(chunks).toString("utf8"));
+    });
+    req.on("error", (err) => {
+      if (settled) return;
+      settled = true;
+      reject(err);
+    });
   });
 }
 

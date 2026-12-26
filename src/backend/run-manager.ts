@@ -63,12 +63,13 @@ import {
 export class RunManager {
   readonly jobs: BackgroundJobManager;
   private readonly activeRuns = new Map<string, ActiveRun>();
+  readonly claimingSessions = new Set<string>();
   private readonly listeners = new Map<string, Set<(event: ChatStreamEvent) => void>>();
   private readonly childStops = new Map<string, () => void>();
   private readonly pendingApprovals = new Map<string, PendingApprovalEntry>();
   private readonly pendingQuestions = new Map<string, PendingQuestionEntry>();
   private readonly sessionApprovedCategories = new Map<string, Set<string>>();
-  private readonly activeBlindVerifications = new Set<string>();
+  private readonly activeBlindVerifications = new Map<string, { sessionId: string; controller: AbortController }>();
   private automationTimer: ReturnType<typeof setInterval> | null = null;
   private disposed = false;
   private excludedLocalPorts = new Set<number>();
@@ -97,7 +98,7 @@ export class RunManager {
   }
 
   runningSessionIds(): ReadonlySet<string> {
-    return new Set(this.activeRuns.keys());
+    return new Set([...this.activeRuns.keys(), ...this.claimingSessions]);
   }
 
   setExcludedLocalPorts(ports: Iterable<number>): void {
@@ -107,7 +108,7 @@ export class RunManager {
   }
 
   isRunning(sessionId: string): boolean {
-    return this.activeRuns.has(sessionId);
+    return this.activeRuns.has(sessionId) || this.claimingSessions.has(sessionId);
   }
 
   getPendingApproval(sessionId: string): PendingToolApproval | null {
@@ -192,6 +193,10 @@ export class RunManager {
       active.steerRequested = false;
       active.controller.abort();
     }
+    for (const entry of this.activeBlindVerifications.values()) {
+      entry.controller.abort();
+    }
+    this.activeBlindVerifications.clear();
   }
 
   subscribe(sessionId: string, listener: (event: ChatStreamEvent) => void): () => void {
@@ -391,6 +396,7 @@ export class RunManager {
       donePromise,
     };
     this.activeRuns.set(sessionId, activeRun);
+    this.claimingSessions.delete(sessionId);
 
     this.emit({
       type: "run.started",
@@ -443,7 +449,7 @@ export class RunManager {
     assistantMessageId: string;
     artifact: WorkbenchArtifact;
   }> {
-    if (this.activeRuns.has(sessionId)) {
+    if (this.isRunning(sessionId)) {
       throw new Error("当前对话仍在生成中，请稍候再批准执行。");
     }
     const existing = this.db.getArtifact(artifactId);
@@ -530,126 +536,130 @@ export class RunManager {
     if (!trimmed) {
       throw new Error("请输入消息内容或添加附件后再发送。");
     }
-    if (this.activeRuns.has(sessionId)) {
+    if (this.isRunning(sessionId)) {
       throw new Error("当前对话正在生成中，可按 Enter 加入队列或按 ⌘+Enter 引导回答。");
     }
-
-    const parsedSlash = parseSlashPrefix(trimmed);
-    if (parsedSlash.modeOverride) {
-      const updated = this.db.updateSessionWorkflow(
-        sessionId,
-        { workflowMode: parsedSlash.modeOverride },
-        this.runningSessionIds(),
-      );
-      if (updated) {
-        this.emit({
-          type: "goal.updated",
+    this.claimingSessions.add(sessionId);
+    try {
+      const parsedSlash = parseSlashPrefix(trimmed);
+      if (parsedSlash.modeOverride) {
+        const updated = this.db.updateSessionWorkflow(
           sessionId,
-          goalState: updated.goalState,
-          workflowMode: updated.workflowMode,
-        });
+          { workflowMode: parsedSlash.modeOverride },
+          this.runningSessionIds(),
+        );
+        if (updated) {
+          this.emit({
+            type: "goal.updated",
+            sessionId,
+            goalState: updated.goalState,
+            workflowMode: updated.workflowMode,
+          });
+        }
       }
+
+      const target = await this.resolveSessionExecutionTarget(sessionId);
+      const { session, connection } = target;
+      const effectiveWorkflow: WorkflowMode = opts?.approvedPlanArtifact
+        ? "default"
+        : (parsedSlash.modeOverride ?? opts?.workflowMode ?? session.workflowMode ?? "default");
+      const allMessages = this.db.listMessages(sessionId);
+      const branchView = resolveBranchView(allMessages, session.activeLeafId);
+      const parentLeafId =
+        opts?.parentLeafId !== undefined ? opts.parentLeafId : branchView.effectiveLeafId;
+
+      const historyBeforeNewUser = parentLeafId
+        ? collectAncestorChain(allMessages, parentLeafId)
+        : [];
+
+      const expandedCustomPrompt = !parsedSlash.modeOverride
+        ? expandCustomSlashCommand(trimmed, session.effectiveWorkspaceDir)
+        : null;
+      const effectiveUserPrompt = expandedCustomPrompt ?? parsedSlash.cleanedContent;
+
+      const { referencedFiles, contextBlock } = extractReferencedFiles(
+        session.effectiveWorkspaceDir,
+        effectiveUserPrompt,
+      );
+
+      const now = Date.now();
+      const userMessage: ChatMessage = createChatMessage({
+        id: `msg_${randomUUID()}`,
+        sessionId,
+        parentId: parentLeafId,
+        role: "user",
+        content: trimmed,
+        ...(opts?.quotedText?.trim() ? { quotedText: opts.quotedText.trim() } : {}),
+        referencedFiles,
+        ...(contextBlock ? { referencedContextBlock: contextBlock } : {}),
+        ...(attachments.length > 0 ? { attachments } : {}),
+        workflowMode: effectiveWorkflow,
+        status: "completed",
+        createdAt: now,
+        updatedAt: now,
+      });
+
+      const usePlannerIdentity =
+        !opts?.approvedPlanArtifact &&
+        session.dualModelEnabled &&
+        (effectiveWorkflow === "plan" || effectiveWorkflow === "grill");
+      const assistantConnId = usePlannerIdentity ? target.plannerConnection.id : connection.id;
+      const assistantModelId = usePlannerIdentity
+        ? session.plannerModelId
+        : session.dualModelEnabled
+          ? session.executorModelId
+          : session.modelId;
+      const assistantEffort = usePlannerIdentity
+        ? session.plannerReasoningEffort
+        : session.dualModelEnabled
+          ? session.executorReasoningEffort
+          : session.reasoningEffort;
+
+      const assistantMessage: ChatMessage = createChatMessage({
+        id: `msg_${randomUUID()}`,
+        sessionId,
+        parentId: userMessage.id,
+        role: "assistant",
+        content: "",
+        reasoningRaw: "",
+        planHandoffs: [],
+        agentSteps: [],
+        workflowMode: effectiveWorkflow,
+        questionRecords: [],
+        artifactIds: [],
+        connectionId: assistantConnId,
+        modelId: assistantModelId,
+        reasoningEffort: assistantEffort,
+        status: "streaming",
+        steered: false,
+        createdAt: now + 1,
+        updatedAt: now + 1,
+      });
+
+      this.db.insertMessage(userMessage);
+      this.db.insertMessage(assistantMessage);
+      if (opts?.clearDraft !== false) {
+        this.db.saveDraft(sessionId, "");
+      }
+
+      const userForProvider: ChatMessage =
+        effectiveUserPrompt !== trimmed
+          ? { ...userMessage, content: effectiveUserPrompt }
+          : userMessage;
+
+      return this.launchAssistantStream({
+        ...target,
+        assistantMessage,
+        userMessageForStartEvent: userMessage,
+        historyForProvider: [...historyBeforeNewUser, userForProvider],
+        shouldAutoRenameFrom: allMessages.length === 0 ? effectiveUserPrompt : undefined,
+        workflowMode: effectiveWorkflow,
+        approvedPlanArtifact: opts?.approvedPlanArtifact,
+        crossSessionDepth: opts?.crossSessionDepth,
+      });
+    } finally {
+      this.claimingSessions.delete(sessionId);
     }
-
-    const target = await this.resolveSessionExecutionTarget(sessionId);
-    const { session, connection } = target;
-    const effectiveWorkflow: WorkflowMode = opts?.approvedPlanArtifact
-      ? "default"
-      : (parsedSlash.modeOverride ?? opts?.workflowMode ?? session.workflowMode ?? "default");
-    const allMessages = this.db.listMessages(sessionId);
-    const branchView = resolveBranchView(allMessages, session.activeLeafId);
-    const parentLeafId =
-      opts?.parentLeafId !== undefined ? opts.parentLeafId : branchView.effectiveLeafId;
-
-    const historyBeforeNewUser = parentLeafId
-      ? collectAncestorChain(allMessages, parentLeafId)
-      : [];
-
-    const expandedCustomPrompt = !parsedSlash.modeOverride
-      ? expandCustomSlashCommand(trimmed, session.effectiveWorkspaceDir)
-      : null;
-    const effectiveUserPrompt = expandedCustomPrompt ?? parsedSlash.cleanedContent;
-
-    const { referencedFiles, contextBlock } = extractReferencedFiles(
-      session.effectiveWorkspaceDir,
-      effectiveUserPrompt,
-    );
-
-    const now = Date.now();
-    const userMessage: ChatMessage = createChatMessage({
-      id: `msg_${randomUUID()}`,
-      sessionId,
-      parentId: parentLeafId,
-      role: "user",
-      content: trimmed,
-      ...(opts?.quotedText?.trim() ? { quotedText: opts.quotedText.trim() } : {}),
-      referencedFiles,
-      ...(contextBlock ? { referencedContextBlock: contextBlock } : {}),
-      ...(attachments.length > 0 ? { attachments } : {}),
-      workflowMode: effectiveWorkflow,
-      status: "completed",
-      createdAt: now,
-      updatedAt: now,
-    });
-
-    const usePlannerIdentity =
-      !opts?.approvedPlanArtifact &&
-      session.dualModelEnabled &&
-      (effectiveWorkflow === "plan" || effectiveWorkflow === "grill");
-    const assistantConnId = usePlannerIdentity ? target.plannerConnection.id : connection.id;
-    const assistantModelId = usePlannerIdentity
-      ? session.plannerModelId
-      : session.dualModelEnabled
-        ? session.executorModelId
-        : session.modelId;
-    const assistantEffort = usePlannerIdentity
-      ? session.plannerReasoningEffort
-      : session.dualModelEnabled
-        ? session.executorReasoningEffort
-        : session.reasoningEffort;
-
-    const assistantMessage: ChatMessage = createChatMessage({
-      id: `msg_${randomUUID()}`,
-      sessionId,
-      parentId: userMessage.id,
-      role: "assistant",
-      content: "",
-      reasoningRaw: "",
-      planHandoffs: [],
-      agentSteps: [],
-      workflowMode: effectiveWorkflow,
-      questionRecords: [],
-      artifactIds: [],
-      connectionId: assistantConnId,
-      modelId: assistantModelId,
-      reasoningEffort: assistantEffort,
-      status: "streaming",
-      steered: false,
-      createdAt: now + 1,
-      updatedAt: now + 1,
-    });
-
-    this.db.insertMessage(userMessage);
-    this.db.insertMessage(assistantMessage);
-    if (opts?.clearDraft !== false) {
-      this.db.saveDraft(sessionId, "");
-    }
-
-    const userForProvider: ChatMessage =
-      effectiveUserPrompt !== trimmed
-        ? { ...userMessage, content: effectiveUserPrompt }
-        : userMessage;
-
-    return this.launchAssistantStream({
-      ...target,
-      assistantMessage,
-      userMessageForStartEvent: userMessage,
-      historyForProvider: [...historyBeforeNewUser, userForProvider],
-      shouldAutoRenameFrom: allMessages.length === 0 ? effectiveUserPrompt : undefined,
-      workflowMode: effectiveWorkflow,
-      approvedPlanArtifact: opts?.approvedPlanArtifact,
-      crossSessionDepth: opts?.crossSessionDepth,
-    });
   }
 
   resetToolApprovals(sessionId: string): void {
@@ -695,7 +705,7 @@ export class RunManager {
     if (!session) {
       throw new Error("找不到指定会话。");
     }
-    if (!this.activeRuns.has(sessionId)) {
+    if (!this.isRunning(sessionId)) {
       await this.startRun(sessionId, content);
       return this.db.listQueuedMessages(sessionId);
     }
@@ -951,7 +961,7 @@ export class RunManager {
       secrets: this.secrets,
       runningSessionIds: () => this.runningSessionIds(),
       emit: (event) => this.emit(event),
-      isRunning: (sid) => this.activeRuns.has(sid),
+      isRunning: (sid) => this.isRunning(sid),
       waitForSessionIdle: (sid, timeoutMs, signal) =>
         this.waitForSessionIdle(sid, timeoutMs, signal),
       enqueueMessage: (sid, content) => this.enqueue(sid, content),
@@ -1020,6 +1030,8 @@ export class RunManager {
       db: this.db,
       secrets: this.secrets,
       activeRuns: this.activeRuns,
+      claimingSessions: this.claimingSessions,
+      isRunning: (sid) => this.isRunning(sid),
       isDisposed: () => this.disposed,
       runningSessionIds: () => this.runningSessionIds(),
       resolveSessionExecutionTarget: (sessionId) => this.resolveSessionExecutionTarget(sessionId),
@@ -1060,6 +1072,7 @@ export class RunManager {
       {
         db: this.db,
         activeBlindVerifications: this.activeBlindVerifications,
+        isDisposed: () => this.disposed,
         resolveSessionExecutionTarget: (sid) => this.resolveSessionExecutionTarget(sid),
         emit: (ev) => this.emit(ev),
       },
@@ -1074,6 +1087,8 @@ export class RunManager {
         db: this.db,
         secrets: this.secrets,
         activeRuns: this.activeRuns,
+        claimingSessions: this.claimingSessions,
+        isRunning: (sid) => this.isRunning(sid),
         runningSessionIds: () => this.runningSessionIds(),
         emit: (ev) => this.emit(ev),
       },

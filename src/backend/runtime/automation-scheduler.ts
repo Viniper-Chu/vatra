@@ -1,8 +1,10 @@
 import { randomUUID } from "node:crypto";
+import { nearestSupportedEffort } from "../../shared/model-presets";
 import type { AutomationItem, AutomationRunItem, ChatMessage, ConnectionConfig } from "../../shared/protocol";
 import type { VatraDatabase } from "../db";
 import { computeNextAutomationRun } from "../db/row-mappers";
 import type { SecretStore } from "../keychain";
+import { mergeLocalPolicyIntoConnection } from "../local-qwen-probe";
 import { isLocalConnectionEndpoint } from "../net-policy";
 import type { ActiveRun } from "./runtime-helpers";
 import { errorMessage } from "../../shared/errors";
@@ -37,7 +39,8 @@ projectId: string | null): Promise<{
     ...enabledConns.filter((c) => !c.isLocal),
     ...enabledConns.filter((c) => c.isLocal),
   ];
-  for (const conn of ordered) {
+  for (const rawConn of ordered) {
+    const conn = mergeLocalPolicyIntoConnection(rawConn);
     const keyReady = !conn.requiresApiKey || Boolean(await deps.secrets.get(conn.id));
     if (!keyReady) continue;
     const model = conn.models.find((m) => m.id === conn.defaultModelId) ?? conn.models[0];
@@ -45,7 +48,7 @@ projectId: string | null): Promise<{
     return {
       connection: conn,
       modelId: model?.id ?? conn.defaultModelId,
-      reasoningEffort: efforts.includes("low") ? "low" : efforts[0],
+      reasoningEffort: nearestSupportedEffort(efforts, "low"),
     };
   }
   throw new Error("当前没有可用的在线模型连接，无法执行自动化任务。");
