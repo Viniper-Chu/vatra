@@ -8,7 +8,7 @@ import type {
   WorkspaceFileItem,
   WorkspaceToolName,
 } from "../shared/protocol";
-import { computeLineDelta, type TurnCheckpointCollector } from "./checkpoint-store";
+import type { TurnCheckpointCollector } from "./checkpoint-store";
 import { buildUnifiedDiff, truncateDiffForToolOutput } from "../shared/unified-diff";
 import type { ToolSchemaDef } from "./providers/types";
 import { applySmartTextEdit, executeShellCommandInWorkspace } from "./workspace-edit-exec";
@@ -918,7 +918,6 @@ export async function executeWorkspaceTool(args: {
         const checkpointUpdate = target.insideWorkspace
           ? collector?.recordAfter(target.absPath, target.relativePath, false)
           : undefined;
-        const diffDelta = computeLineDelta(prevContent, content);
         const unified = buildUnifiedDiff(prevContent, content, 3);
         const diffPatch =
           truncateDiffForToolOutput(unified.patchText);
@@ -927,7 +926,7 @@ export async function executeWorkspaceTool(args: {
           checkpointUpdate,
           meta: {
             filePath: displayPath,
-            diffStat: { added: diffDelta.addedLines, removed: diffDelta.removedLines },
+            diffStat: { added: unified.added, removed: unified.removed },
             fileActionKind: existedBefore ? ("modified" as const) : ("created" as const),
             ...(diffPatch ? { diffPatch } : {}),
           },
@@ -967,7 +966,6 @@ export async function executeWorkspaceTool(args: {
         const checkpointUpdate = target.insideWorkspace
           ? collector?.recordAfter(target.absPath, target.relativePath, false)
           : undefined;
-        const diffDelta = computeLineDelta(current, updated);
         const unified = buildUnifiedDiff(current, updated, 3);
         const diffPatch =
           truncateDiffForToolOutput(unified.patchText);
@@ -977,7 +975,7 @@ export async function executeWorkspaceTool(args: {
           checkpointUpdate,
           meta: {
             filePath: displayPath,
-            diffStat: { added: diffDelta.addedLines, removed: diffDelta.removedLines },
+            diffStat: { added: unified.added, removed: unified.removed },
             fileActionKind: "modified" as const,
             ...(diffPatch ? { diffPatch } : {}),
           },

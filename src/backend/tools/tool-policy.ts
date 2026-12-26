@@ -1,7 +1,7 @@
 import { repairAndParseToolArgs } from "../../shared/path-utils";
 import { isReadOnlyExternalMcpTool } from "../mcp-client";
 
-import { FILE_MUTATE_TOOLS, isFileEditAction, toolAction } from "../../shared/tool-taxonomy";
+import { isFileEditAction, toolAction } from "../../shared/tool-taxonomy";
 export const WORKSPACE_TOOL_NAMES = new Set<string>([
   "list_files",
   "search_text",
@@ -41,7 +41,7 @@ export const EXTENDED_TOOL_NAMES = new Set<string>([
  * 统一判定任意工具调用是否会产生写盘、进程或外部状态变更（只读规划/访谈阶段与只读子智能体共用）。
  */
 export function isMutatingToolCall(name: string, parsedArgs: Record<string, unknown>): boolean {
-  if (FILE_MUTATE_TOOLS.has(name) || name === "run_command") return true;
+  if (isFileEditAction(name, parsedArgs) || name === "run_command") return true;
   const action = toolAction(name, parsedArgs);
   if (name === "memory_manage") return action === "save" || action === "delete";
   if (name === "math_generate_plot") return true;

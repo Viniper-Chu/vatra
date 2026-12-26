@@ -39,7 +39,7 @@ import {
   ZoomExpandIcon,
 } from "../Icons";
 import { isArtifactHeld } from "../../../shared/artifact-visibility";
-import { FILE_MUTATE_TOOLS } from "../../../shared/tool-taxonomy";
+import { isFileEditCall } from "../../../shared/tool-taxonomy";
 import { collectChangedFiles } from "../../../shared/file-changes";
 
 /** 消息列表透传给每条助手消息的共享状态与操作回调（列表与条目共用的唯一声明）。 */
@@ -143,7 +143,7 @@ const AssistantMessageItem: React.FC<AssistantMessageSharedProps & {
     for (const tc of message.toolCalls ?? []) {
       if (
         tc.status === "completed" &&
-        (FILE_MUTATE_TOOLS.has(tc.name) || Boolean(tc.diffStat))
+        (isFileEditCall(tc) || Boolean(tc.diffStat))
       ) {
         lastTs = Math.max(lastTs ?? 0, tc.endedAt ?? message.updatedAt);
       }
@@ -172,7 +172,7 @@ const AssistantMessageItem: React.FC<AssistantMessageSharedProps & {
     }
     for (const tc of message.toolCalls ?? []) {
       if (
-        (FILE_MUTATE_TOOLS.has(tc.name) || tc.name === "office_document_tool") &&
+        (isFileEditCall(tc) || tc.name === "office_document_tool") &&
         tc.status === "completed"
       ) {
         try {

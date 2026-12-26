@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { collectChangedFiles, mutatedFilePath, mutationAction } from "../src/shared/file-changes";
 import type { ToolCallRecord, WorkspaceCheckpoint } from "../src/shared/protocol";
+import { computeLineDelta } from "../src/shared/unified-diff";
 
 function tool(partial: Partial<ToolCallRecord> & Pick<ToolCallRecord, "id" | "name">): ToolCallRecord {
   return {
@@ -43,5 +44,31 @@ test("collectChangedFiles 检查点累加、created 粘滞，工具调用只补�
   assert.deepEqual(files, [
     { path: "x.ts", action: "created", added: 5, removed: 1, diffPatch: "PATCH-X" },
     { path: "y.ts", action: "created", added: 5, removed: 0, diffPatch: "PATCH-Y2" },
+  ]);
+});
+
+test("computeLineDelta 忽略 POSIX 末尾换行并兼容裸 \\r", () => {
+  assert.deepEqual(computeLineDelta("", "hello\n"), { addedLines: 1, removedLines: 0 });
+  assert.deepEqual(computeLineDelta("a\nb\n", "a\nc\n"), { addedLines: 1, removedLines: 1 });
+  assert.deepEqual(computeLineDelta("a\rb", "a\nb"), { addedLines: 0, removedLines: 0 });
+});
+
+test("collectChangedFiles 在无检查点时完整覆盖 code_intelligence multi_edit 多文件改动", () => {
+  const files = collectChangedFiles(
+    [],
+    [
+      tool({
+        id: "me1",
+        name: "code_intelligence",
+        argsJson: JSON.stringify({ action: "multi_edit", edits: [{ path: "a.ts" }, { path: "b.ts" }] }),
+        filePath: "a.ts",
+        diffStat: { added: 4, removed: 2 },
+        diffPatch: "PATCH-MULTI",
+      }),
+    ],
+  );
+  assert.deepEqual(files, [
+    { path: "a.ts", action: "modified", added: 4, removed: 2, diffPatch: "PATCH-MULTI" },
+    { path: "b.ts", action: "modified", added: 0, removed: 0 },
   ]);
 });

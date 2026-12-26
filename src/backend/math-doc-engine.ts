@@ -11,13 +11,11 @@ import { mkdtempSync, readdirSync, renameSync, rmSync, statSync, existsSync, mkd
 import { basename, dirname, join, resolve } from "node:path";
 import type { DocBundleEdition, DocBundleMeta } from "../shared/protocol";
 import { auditStudentEditionLeak, normalizeMathTypography, type TypographyMode } from "./math-typography";
-import { buildHandoutTexBody, buildTexPreamble, markdownMathToLatex, prepareFigureForTex } from "./math-handout-tex";
+import { buildHandoutTexBody, buildTexPreamble, prepareFigureForTex } from "./math-handout-tex";
 import type { ToolSchemaDef } from "./providers/types";
 import { runPythonJson, runXelatex } from "./python-runner";
 import { PY_PDF_PAGE_PREVIEW } from "./pdf-preview-py";
 import { toolAction, toolPathArg } from "../shared/tool-taxonomy";
-
-export { markdownMathToLatex };
 
 export const MATH_DOC_MANAGE_TOOL_DEF: ToolSchemaDef = {
   name: "math_doc_manage",

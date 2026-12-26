@@ -98,6 +98,26 @@ test("分层依赖单向（含 renderer/state 与 main 隔离）、全相对路�
       for (const m of content.matchAll(reexportRe)) {
         shimViolations.push(`${relFromRoot} 禁止非桶模块重导出: ${m[0].trim()}`);
       }
+      const importedNames = new Set<string>();
+      for (const m of content.matchAll(/(?:^|\n)\s*import\s+(?:type\s+)?(?:\{([^}]+)\}|([A-Za-z_$][\w$]*))/gu)) {
+        if (m[2]) importedNames.add(m[2]);
+        if (m[1]) {
+          for (const part of m[1].split(",")) {
+            const clean = part.trim().replace(/^type\s+/u, "");
+            const alias = clean.split(/\s+as\s+/u).at(-1)?.trim();
+            if (alias) importedNames.add(alias);
+          }
+        }
+      }
+      for (const m of content.matchAll(/(?:^|\n)\s*export\s*\{([^}]+)\}\s*;?(?=\s*(?:\n|$))/gu)) {
+        for (const part of m[1]!.split(",")) {
+          const clean = part.trim().replace(/^type\s+/u, "");
+          const local = clean.split(/\s+as\s+/u)[0]?.trim();
+          if (local && importedNames.has(local)) {
+            shimViolations.push(`${relFromRoot} 禁止裸 export { ${local} } 二次重导出导入符号`);
+          }
+        }
+      }
     }
 
     for (const spec of extractModuleSpecs(content)) {
@@ -644,4 +664,16 @@ test("Electron 导航拦截三事件完备（主窗口与内置浏览器访客�
     }
   }
   assert.deepEqual(hits, [], hits.join("\n"));
+});
+
+test("单一权威实现门禁：行级 LCS Diff 算法只在 shared/unified-diff 实现", () => {
+  const hits: string[] = [];
+  for (const f of walkFiles(SRC_ROOT, new Set([".ts", ".tsx"]))) {
+    const rel = relative(ROOT, f).replace(/\\/gu, "/");
+    if (rel === "src/shared/unified-diff.ts") continue;
+    if (/new (?:Uint32Array|Int32Array)\(\s*\(m \+ 1\) \* /u.test(readFileSync(f, "utf8"))) {
+      hits.push(rel);
+    }
+  }
+  assert.deepEqual(hits, [], `发现平行行级 LCS Diff 实现:\n${hits.join("\n")}`);
 });

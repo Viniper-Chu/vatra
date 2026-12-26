@@ -50,7 +50,7 @@ import {
 } from "./runtime-helpers";
 import { executeRoutedRepairPass, executeWorkflowOrSingleTurn } from "./turn-modes";
 
-import { FILE_MUTATE_TOOLS } from "../../shared/tool-taxonomy";
+import { isFileEditCall } from "../../shared/tool-taxonomy";
 import { createChatMessage } from "../../shared/chat-message";
 /** 零产出前的瞬时故障整步重试次数与退避（毫秒）。 */
 
@@ -1074,7 +1074,7 @@ args: {
       const changedFileCount = (assistantMessage.toolCalls ?? []).filter(
         (tc) =>
           tc.status === "completed" &&
-          (FILE_MUTATE_TOOLS.has(tc.name) || Boolean(tc.diffStat)),
+          (isFileEditCall(tc) || Boolean(tc.diffStat)),
       ).length;
       host.db.recordInteractionTelemetry({
         eventType: "turn_completed",
