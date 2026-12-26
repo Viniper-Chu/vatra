@@ -7,6 +7,7 @@ import type {
   TaskStepItem,
   WorkspaceCheckpoint,
 } from "../../../shared/protocol";
+import { toFileUrl } from "../../lib/markdown";
 import { MarkdownView } from "./MarkdownView";
 import { ArrowRightMiniIcon, AsymmetricInfinityMark, ChevronIcon, ChevronLeftIcon, ChevronRightIcon, HistoryUndoIcon, ShieldIcon, SplitModelIcon, StepCheckIcon, StepDashedCircleIcon, StepFailedCircleIcon } from "../Icons";
 // 从用户划选的 Range 中精准提取含 KaTeX 原始 LaTeX 的文本，避免双层 MathML 重复
@@ -47,10 +48,10 @@ export function extractSelectionWithLatex(containerRoot: HTMLElement): { text: s
 export function resolveDeliverableImageUrl(filePath: string, workspaceDir?: string | null): string {
   if (/^(data:|https?:|file:)/iu.test(filePath)) return filePath;
   const norm = filePath.replace(/\\/gu, "/");
-  if (norm.startsWith("/")) return `file://${encodeURI(norm)}`;
+  if (norm.startsWith("/")) return toFileUrl(norm);
   if (workspaceDir) {
     const base = workspaceDir.replace(/[/\\]+$/u, "");
-    return `file://${encodeURI(`${base}/${norm.replace(/^\.\//u, "")}`)}`;
+    return toFileUrl(`${base}/${norm.replace(/^\.\//u, "")}`);
   }
   return filePath;
 }

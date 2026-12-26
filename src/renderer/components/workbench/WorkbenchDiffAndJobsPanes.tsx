@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { formatByteSize } from "../../../shared/display-units";
 import { baseFileName } from "../../../shared/path-utils";
 import type {
   BackgroundJobItem,
@@ -746,11 +747,7 @@ export const WorkbenchJobsPane: React.FC<WorkbenchJobsPaneProps> = ({
                 <div className="v-job-meta v-tabular">
                   <span>{job.id}</span>
                   {job.pid ? <span>PID {job.pid}</span> : null}
-                  <span>
-                    {job.totalBytes < 1024
-                      ? `${job.totalBytes} B`
-                      : `${(job.totalBytes / 1024).toFixed(1)} KB`}
-                  </span>
+                  <span>{formatByteSize(job.totalBytes)}</span>
                 </div>
                 <pre className="v-job-output v-scroll">{job.outputTail || "（尚无标准输出）"}</pre>
                 {job.status === "running" && onKillJob ? (

@@ -1,4 +1,5 @@
 import React, { useState } from "react";
+import { formatSeconds } from "../../../shared/display-units";
 import { PERMISSION_MODE_LABELS, type MultiAgentCollaborationTrace, type SubagentRunRecord, type ToolCallRecord } from "../../../shared/protocol";
 import { callRpc } from "../../lib/desktop-api";
 import { MarkdownView } from "./MarkdownView";
@@ -51,7 +52,7 @@ const ChildRow: React.FC<{
           <div className="v-child-meta v-tabular">
             <span>{run.roleLabel}</span><span>{run.modelLabel}</span><span>{reason}</span>
             <span>{run.toolCallCount} 次调用</span>
-            {run.completedAt && <span>{Math.max(0, (run.completedAt - run.startedAt) / 1000).toFixed(1)} 秒</span>}
+            {run.completedAt && <span>{formatSeconds(Math.max(0, run.completedAt - run.startedAt))}</span>}
             {run.retried && <span>已重试</span>}
           </div>
           <div className="v-child-task">{run.task}</div>

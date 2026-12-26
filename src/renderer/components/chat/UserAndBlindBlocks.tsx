@@ -2,6 +2,8 @@ import React, { useEffect, useRef, useState } from "react";
 import type { BranchSiblingInfo } from "../../../shared/branch-tree";
 import type { BlindVerificationRecord, ChatMessage } from "../../../shared/protocol";
 import { formatRelativeCompletedAgo } from "../../../shared/turn-stream-split";
+import { useRelativeClockNow } from "../../lib/relative-clock";
+import { useCopyFeedback } from "../../lib/use-copy-feedback";
 import { MarkdownView } from "./MarkdownView";
 import { openContextMenu, type ContextMenuItem } from "../ContextMenu";
 import { HoverScrollLabel } from "../HoverScrollLabel";
@@ -20,15 +22,12 @@ export const UserMessageItem: React.FC<{
 }> = ({ message, branchInfo, userAvatarDataUrl, isRunning, onEditAndResend, onSwitchBranch, onQuoteSelection }) => {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(message.content);
-  const [copied, setCopied] = useState(false);
+  const { copied, copyText } = useCopyFeedback(1400);
+  const nowTick = useRelativeClockNow();
   const [submitting, setSubmitting] = useState(false);
   const userGroupRef = useRef<HTMLDivElement>(null);
 
-  const handleCopy = async () => {
-    await navigator.clipboard.writeText(message.content);
-    setCopied(true);
-    window.setTimeout(() => setCopied(false), 1400);
-  };
+  const handleCopy = () => copyText(message.content);
 
   const submitEdit = async () => {
     const trimmed = draft.trim();
@@ -161,7 +160,7 @@ export const UserMessageItem: React.FC<{
 
       <div className="v-msg-user-meta">
         <span className="v-msg-user-time v-tabular">
-          {formatRelativeCompletedAgo(message.createdAt, Date.now(), "compact")}
+          {formatRelativeCompletedAgo(message.createdAt, nowTick, "compact")}
         </span>
         <div className="v-msg-user-actions">
           <button

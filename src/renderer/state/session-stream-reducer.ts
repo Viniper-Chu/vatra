@@ -298,6 +298,15 @@ export function withSessionSummary(prev: SessionDetail | null, summary: SessionS
   return prev && prev.summary.id === summary.id ? { ...prev, summary } : prev;
 }
 
+/** 异步 RPC 返回后局部更新当前会话：仅当仍停留在同一会话时生效，杜绝跨会话串台。 */
+export function patchActiveSession(
+  prev: SessionDetail | null,
+  sessionId: string,
+  patchFn: (cur: SessionDetail) => SessionDetail,
+): SessionDetail | null {
+  return prev && prev.summary.id === sessionId ? patchFn(prev) : prev;
+}
+
 const isRunEnd = (event: ChatStreamEvent) =>
   event.type === "run.completed" || event.type === "run.stopped" || event.type === "run.error";
 

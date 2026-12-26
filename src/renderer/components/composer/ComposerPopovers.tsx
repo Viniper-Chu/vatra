@@ -1,4 +1,5 @@
 import React from "react";
+import { formatByteSize } from "../../../shared/display-units";
 import type {
   ChatAttachment,
   CustomSlashCommandItem,
@@ -210,7 +211,7 @@ export const ComposerAttachmentsStrip: React.FC<{
             ? `${att.pageCount} 页`
             : att.formulaCount
               ? `含 ${att.formulaCount} 式`
-              : `${Math.max(1, Math.round(att.sizeBytes / 1024))} KB`}
+              : formatByteSize(att.sizeBytes)}
         </span>
       </div>
       <button

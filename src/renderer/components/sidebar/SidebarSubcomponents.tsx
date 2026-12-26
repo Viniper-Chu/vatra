@@ -108,7 +108,7 @@ interface SessionItemRowProps {
     sessionId: string;
     pinned?: boolean;
     projectId?: string | null;
-    orderedIds?: string[];
+    orderedSessionIds?: string[];
   }) => Promise<void>;
   onDeleteSession: (sessionId: string) => Promise<void>;
 }

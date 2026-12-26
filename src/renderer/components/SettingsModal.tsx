@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ModalBackdrop } from "./ModalBackdrop";
 import {
   nearestSupportedEffort,
   REASONING_EFFORT_LABELS,
@@ -344,23 +345,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     else startNewCombo();
   };
 
-  const backdropPointer = useRef<number | null>(null);
   if (!open) return null;
 
   return (
-    <div
-      className="v-modal-backdrop"
-      onPointerDownCapture={(e) => {
-        backdropPointer.current = e.button === 0 && e.target === e.currentTarget ? e.pointerId : null;
-      }}
-      onPointerCancel={() => { backdropPointer.current = null; }}
-      onPointerUp={(e) => {
-        const clickedOutside = backdropPointer.current === e.pointerId && e.target === e.currentTarget;
-        backdropPointer.current = null;
-        if (clickedOutside) onClose();
-      }}
-    >
-      <div className="v-modal v-modal-settings" role="dialog" aria-label="设置" onClick={(e) => e.stopPropagation()}>
+    <ModalBackdrop onClose={onClose} ariaLabel="设置">
+      <div className="v-modal v-modal-settings" onClick={(e) => e.stopPropagation()}>
         <button type="button" className="v-ghost-btn v-icon-btn v-settings-close" aria-label="关闭设置" onClick={onClose}>
           <CloseIcon size={16} />
         </button>
@@ -1092,6 +1081,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           void onUpdateDefaultPermission("full");
         }}
       />
-    </div>
+    </ModalBackdrop>
   );
 };

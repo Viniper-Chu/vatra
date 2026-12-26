@@ -752,3 +752,20 @@ test("渲染层富文本单入口门禁：Markdown 渲染与 dangerouslySetInner
   assert.deepEqual(mdHits, [], `请改用 <MarkdownView>:\n${mdHits.join("\n")}`);
   assert.deepEqual(rawHtmlHits, [], `发现裸 dangerouslySetInnerHTML，请收口到 <MarkdownView>:\n${rawHtmlHits.join("\n")}`);
 });
+
+test("渲染层单一时钟与单位格式化门禁：禁止私有 30s 轮询与手写 KB 字节换算", () => {
+  const clockHits: string[] = [];
+  const byteHits: string[] = [];
+  for (const f of walkFiles(resolve(SRC_ROOT, "renderer"), new Set([".ts", ".tsx"]))) {
+    const rel = relative(ROOT, f).replace(/\\/gu, "/");
+    const content = readFileSync(f, "utf8");
+    if (rel !== "src/renderer/lib/relative-clock.ts" && /setInterval\([^)]*30_?000/u.test(content)) {
+      clockHits.push(rel);
+    }
+    if (/\/\s*1024\)\.(?:toFixed|round)|Math\.round\([^)]*\/\s*1024\)\}\s*KB/u.test(content)) {
+      byteHits.push(rel);
+    }
+  }
+  assert.deepEqual(clockHits, [], `请改用 useRelativeClockNow():\n${clockHits.join("\n")}`);
+  assert.deepEqual(byteHits, [], `请改用 display-units.formatByteSize():\n${byteHits.join("\n")}`);
+});

@@ -13,6 +13,7 @@ import {
   VatraMark,
 } from "./Icons";
 import { errorMessage } from "../../shared/errors";
+import { ModalBackdrop } from "./ModalBackdrop";
 
 export const CodexUpdatePill: React.FC<{
   updateInfo: AppUpdateCheckResult | null;
@@ -90,14 +91,10 @@ export const UpdateModalAndAnimation: React.FC<{
   };
 
   return (
-    <div
-      className="v-modal-backdrop"
-      role="dialog"
-      aria-modal="true"
-      aria-label="Vatra 软件更新"
-      onClick={() => {
-        if (phase !== "verifying") onClose();
-      }}
+    <ModalBackdrop
+      onClose={onClose}
+      ariaLabel="Vatra 软件更新"
+      canClose={phase !== "verifying"}
     >
       <div className="v-modal v-update-modal" onClick={(e) => e.stopPropagation()}>
         <div className="v-modal-head">
@@ -210,6 +207,6 @@ export const UpdateModalAndAnimation: React.FC<{
           </div>
         )}
       </div>
-    </div>
+    </ModalBackdrop>
   );
 };

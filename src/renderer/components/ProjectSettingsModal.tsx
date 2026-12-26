@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import type { ProjectSummary } from "../../shared/protocol";
 import { CloseIcon, FolderIcon } from "./Icons";
+import { ModalBackdrop } from "./ModalBackdrop";
 import { errorMessage } from "../../shared/errors";
 
 interface ProjectSettingsModalProps {
@@ -58,7 +59,7 @@ export const ProjectSettingsModal: React.FC<ProjectSettingsModalProps> = ({
   };
 
   return (
-    <div className="v-modal-backdrop" onClick={onClose}>
+    <ModalBackdrop onClose={onClose} ariaLabel="项目目录与专属规范">
       <div className="v-modal" style={{ maxWidth: 540 }} onClick={(e) => e.stopPropagation()}>
         <div className="v-modal-head">
           <span style={{ fontWeight: 600, fontSize: 15, letterSpacing: "-0.015em" }}>项目目录与专属规范</span>
@@ -169,6 +170,6 @@ export const ProjectSettingsModal: React.FC<ProjectSettingsModalProps> = ({
           </div>
         </div>
       </div>
-    </div>
+    </ModalBackdrop>
   );
 };

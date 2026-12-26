@@ -561,8 +561,6 @@ export function useVatraDomAndGlobalShortcuts({
         setSettingsOpen((o) => !o);
       } else if (e.key === "Escape") {
         if (commandPaletteOpen) setCommandPaletteOpen(false);
-        else if (editingProject) setEditingProject(null);
-        else if (settingsOpen) setSettingsOpen(false);
         else if (workspaceMenuOpen) setWorkspaceMenuOpen(false);
       }
     };

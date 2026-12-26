@@ -12,6 +12,7 @@ import type {
   WorkspaceCheckpoint,
 } from "../../../shared/protocol";
 import { listMarkdownImagePaths, rememberImageSize } from "../../lib/markdown";
+import { useCopyFeedback } from "../../lib/use-copy-feedback";
 import { AskUserQuestionCard, CompletedQuestionStrip } from "../AskUserQuestionCard";
 import { AssistantTurnFooter } from "./AssistantTurnFooter";
 import { splitMessageForInterleaving } from "../../../shared/turn-stream-split";
@@ -113,7 +114,7 @@ const AssistantMessageItem: React.FC<AssistantMessageSharedProps & {
   onExportSessionPdf,
   onSelectSession,
 }) => {
-  const [copiedReply, setCopiedReply] = useState(false);
+  const { copied: copiedReply, copyText: copyReplyText } = useCopyFeedback(1500);
   const [blindTriggering, setBlindTriggering] = useState(false);
   const isMsgStreaming = message.status === "streaming";
   const [processOpen, setProcessOpen] = useState<boolean>(() => isMsgStreaming);
@@ -133,26 +134,6 @@ const AssistantMessageItem: React.FC<AssistantMessageSharedProps & {
   }, [isMsgStreaming]);
 
   const streamSplit = useMemo(() => splitMessageForInterleaving(message), [message]);
-  const fileModInfo = useMemo(() => {
-    let lastTs: number | null = null;
-    for (const cp of messageCheckpoints) {
-      if (cp.files.length > 0) {
-        lastTs = Math.max(lastTs ?? 0, cp.createdAt);
-      }
-    }
-    for (const tc of message.toolCalls ?? []) {
-      if (
-        tc.status === "completed" &&
-        (isFileEditCall(tc) || Boolean(tc.diffStat))
-      ) {
-        lastTs = Math.max(lastTs ?? 0, tc.endedAt ?? message.updatedAt);
-      }
-    }
-    return {
-      hasFileModifications: lastTs !== null,
-      lastModifiedAt: lastTs,
-    };
-  }, [messageCheckpoints, message.toolCalls, message.updatedAt]);
 
   // 汇总本轮助手产出或修改的工作区图片与文件（仅在完全输出结束后计算，并与 TurnChangesReviewBar 去重）
   const deliverables = useMemo(() => {
@@ -229,11 +210,7 @@ const AssistantMessageItem: React.FC<AssistantMessageSharedProps & {
     };
   }, [deliverableImages, onResolveImagePreview, resolvedThumbMap]);
 
-  const handleCopyReply = async () => {
-    await navigator.clipboard.writeText(streamSplit.concludingMarkdown || message.content);
-    setCopiedReply(true);
-    window.setTimeout(() => setCopiedReply(false), 1500);
-  };
+  const handleCopyReply = () => copyReplyText(streamSplit.concludingMarkdown || message.content);
 
   const handleContentClick = async (e: React.MouseEvent<HTMLDivElement>) => {
     const el = e.target as HTMLElement | null;
@@ -725,8 +702,6 @@ const AssistantMessageItem: React.FC<AssistantMessageSharedProps & {
       <AssistantTurnFooter
         message={message}
         branchInfo={branchInfo}
-        hasFileModifications={fileModInfo.hasFileModifications}
-        lastModifiedAt={fileModInfo.lastModifiedAt}
         isLastAssistant={isLastAssistant}
         isRunning={isRunning}
         copiedReply={copiedReply}

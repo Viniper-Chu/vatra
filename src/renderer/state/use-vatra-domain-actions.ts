@@ -35,7 +35,9 @@ import type {
 } from "../../shared/protocol";
 import { callRpc } from "../lib/desktop-api";
 import { toFileUrl } from "../lib/markdown";
+import { formatByteSize } from "../../shared/display-units";
 import {
+  patchActiveSession,
   replaceSessionSummary,
   upsertArtifact,
   upsertCheckpoint,
@@ -216,13 +218,17 @@ export function useVatraDomainActions({
 
   const handleApprovePlan = async (artifactId: string, note?: string) => {
     if (!activeSession) return;
+    const sid = activeSession.summary.id;
     const res = await callRpc("plans.approve", {
-      sessionId: activeSession.summary.id,
+      sessionId: sid,
       artifactId,
       ...(note ? { note } : {}),
     });
     setActiveSession((prev) =>
-      prev ? { ...prev, artifacts: upsertArtifact(prev.artifacts, res.artifact) } : null,
+      patchActiveSession(prev, sid, (cur) => ({
+        ...cur,
+        artifacts: upsertArtifact(cur.artifacts, res.artifact),
+      })),
     );
   };
 
@@ -241,20 +247,19 @@ export function useVatraDomainActions({
     if (!activeSession) {
       throw new Error("当前没有选中的对话会话。");
     }
+    const sid = activeSession.summary.id;
     const res = await callRpc("shuyanqiao.applyRepair", {
-      sessionId: activeSession.summary.id,
+      sessionId: sid,
       artifactId: input.artifactId,
       repairedText: input.repairedText,
       ...(input.targetWriteback ? { targetWriteback: input.targetWriteback } : {}),
     });
     setActiveSession((prev) =>
-      prev
-        ? {
-            ...prev,
-            artifacts: res.artifacts,
-            checkpoints: res.checkpoint ? [res.checkpoint, ...prev.checkpoints] : prev.checkpoints,
-          }
-        : null,
+      patchActiveSession(prev, sid, (cur) => ({
+        ...cur,
+        artifacts: res.artifacts,
+        checkpoints: res.checkpoint ? [res.checkpoint, ...cur.checkpoints] : cur.checkpoints,
+      })),
     );
     return {
       ok: res.ok,
@@ -337,13 +342,14 @@ export function useVatraDomainActions({
       showCompactNotice({ busy: false, text: "当前对话正在生成中，请先停止或等待完成后再压缩", isError: true }, 4200);
       return;
     }
+    const sid = activeSession.summary.id;
     showCompactNotice({ busy: true, text: "正在压缩对话上下文…" });
     try {
       const res = await callRpc("chat.compact", {
-        sessionId: activeSession.summary.id,
+        sessionId: sid,
         ...(focusHint?.trim() ? { focusHint: focusHint.trim() } : {}),
       });
-      setActiveSession(res.session);
+      setActiveSession((prev) => patchActiveSession(prev, sid, () => res.session));
       setSessions((prev) => upsertSessionSummary(prev, res.session.summary));
       showCompactNotice(
         {
@@ -362,19 +368,23 @@ export function useVatraDomainActions({
     }
   };
 
-  const handleExportSessionMarkdown = async (sessionId: string) => {
-    const res = await callRpc("sessions.exportMarkdown", { sessionId });
+  const exportSessionAndOpen = async (
+    sessionId: string,
+    kind: "sessions.exportMarkdown" | "sessions.exportPdf",
+  ) => {
+    const res = await callRpc(kind, { sessionId });
     if (activeSession?.summary.id !== sessionId) {
       await onSelectSession(sessionId);
     } else {
       setActiveSession((prev) =>
-        prev
-          ? {
-              ...prev,
-              artifacts: upsertArtifact(prev.artifacts, res.artifact),
-              summary: { ...prev.summary, artifactCount: prev.artifacts.length + 1 },
-            }
-          : null,
+        patchActiveSession(prev, sessionId, (cur) => {
+          const nextArts = upsertArtifact(cur.artifacts, res.artifact);
+          return {
+            ...cur,
+            artifacts: nextArts,
+            summary: { ...cur.summary, artifactCount: nextArts.length },
+          };
+        }),
       );
     }
     setSelectedArtifactId(res.artifact.id);
@@ -383,26 +393,11 @@ export function useVatraDomainActions({
     setWorkbenchOpen(true);
   };
 
-  const handleExportSessionPdf = async (sessionId: string) => {
-    const res = await callRpc("sessions.exportPdf", { sessionId });
-    if (activeSession?.summary.id !== sessionId) {
-      await onSelectSession(sessionId);
-    } else {
-      setActiveSession((prev) =>
-        prev
-          ? {
-              ...prev,
-              artifacts: upsertArtifact(prev.artifacts, res.artifact),
-              summary: { ...prev.summary, artifactCount: prev.artifacts.length + 1 },
-            }
-          : null,
-      );
-    }
-    setSelectedArtifactId(res.artifact.id);
-    setMainSurface("chat");
-    setWorkbenchTab("preview");
-    setWorkbenchOpen(true);
-  };
+  const handleExportSessionMarkdown = (sessionId: string) =>
+    exportSessionAndOpen(sessionId, "sessions.exportMarkdown");
+
+  const handleExportSessionPdf = (sessionId: string) =>
+    exportSessionAndOpen(sessionId, "sessions.exportPdf");
 
   const handleSearchSessions = useCallback(async (query: string): Promise<SessionSearchHit[]> => {
     const res = await callRpc("sessions.search", { query, limit: 20 });
@@ -475,7 +470,7 @@ export function useVatraDomainActions({
             : res.fileKind === "code"
               ? `\`\`\`${res.ext.replace(/^\./u, "") || "text"}\n${lineComment}${res.textContent ?? ""}\n\`\`\``
               : res.fileKind === "binary"
-                ? `文件 \`${res.name}\`（${Math.max(1, Math.round(res.sizeBytes / 1024))} KB）为二进制格式，可通过工具栏按钮用系统默认应用打开或在访达中定位。`
+                ? `文件 \`${res.name}\`（${formatByteSize(res.sizeBytes)}）为二进制格式，可通过工具栏按钮用系统默认应用打开或在访达中定位。`
                 : res.textContent ?? "";
 
     const existing = activeSession.artifacts.find((a) => a.meta?.filePath === res.absPath);
@@ -496,12 +491,10 @@ export function useVatraDomainActions({
   const handleRestoreCheckpoint = async (checkpointId: string) => {
     const res = await callRpc("checkpoints.restore", { checkpointId });
     setActiveSession((prev) =>
-      prev
-        ? {
-            ...prev,
-            checkpoints: upsertCheckpoint(prev.checkpoints, res.checkpoint),
-          }
-        : null,
+      patchActiveSession(prev, res.checkpoint.sessionId, (cur) => ({
+        ...cur,
+        checkpoints: upsertCheckpoint(cur.checkpoints, res.checkpoint),
+      })),
     );
   };
 
@@ -664,11 +657,16 @@ export function useVatraDomainActions({
     return callRpc("voice.transcribe", { wavBase64 });
   };
 
+  const gitStatusSeqRef = useRef(0);
+  const gitDiffSeqRef = useRef(0);
+
   const handleRefreshGitStatus = useCallback(async () => {
+    const seq = ++gitStatusSeqRef.current;
     const res = await callRpc("git.status", {
       sessionId: activeSessionId,
       workspaceDir: effectiveWorkspaceDir,
     });
+    if (seq !== gitStatusSeqRef.current) return;
     setGitStatus(res);
     setGitSelectedPath((prev) =>
       prev && res.files.some((f) => f.relativePath === prev) ? prev : null,
@@ -676,12 +674,14 @@ export function useVatraDomainActions({
   }, [activeSessionId, effectiveWorkspaceDir]);
 
   const handleSelectGitFileDiff = async (relativePath: string) => {
+    const seq = ++gitDiffSeqRef.current;
     setGitSelectedPath(relativePath);
     const res = await callRpc("git.diff", {
       sessionId: activeSessionId,
       workspaceDir: effectiveWorkspaceDir,
       relativePath,
     });
+    if (seq !== gitDiffSeqRef.current) return;
     setGitDiffText(res.diff);
   };
 
@@ -776,27 +776,27 @@ export function useVatraDomainActions({
 
   const handleMessageFeedback = useCallback(
     async (messageId: string, vote: "up" | "down") => {
+      const sid = activeSession?.summary.id;
       const current = activeSession?.messages.find((m) => m.id === messageId)?.feedback ?? null;
       const clear = current === vote;
       const res = await callRpc("telemetry.record", {
         eventType: vote === "up" ? "feedback_up" : "feedback_down",
-        sessionId: activeSession?.summary.id ?? null,
+        sessionId: sid ?? null,
         messageId,
         detail: clear ? { clear: true } : {},
       });
       const nextFeedback = res.feedback !== undefined ? res.feedback : clear ? null : vote;
+      if (!sid) return;
       setActiveSession((prev) =>
-        prev
-          ? {
-              ...prev,
-              messages: prev.messages.map((m) =>
-                m.id === messageId ? { ...m, feedback: nextFeedback } : m,
-              ),
-              allMessages: prev.allMessages.map((m) =>
-                m.id === messageId ? { ...m, feedback: nextFeedback } : m,
-              ),
-            }
-          : null,
+        patchActiveSession(prev, sid, (cur) => ({
+          ...cur,
+          messages: cur.messages.map((m) =>
+            m.id === messageId ? { ...m, feedback: nextFeedback } : m,
+          ),
+          allMessages: cur.allMessages.map((m) =>
+            m.id === messageId ? { ...m, feedback: nextFeedback } : m,
+          ),
+        })),
       );
     },
     [activeSession, setActiveSession],
