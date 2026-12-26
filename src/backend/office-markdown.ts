@@ -217,24 +217,61 @@ export function markdownToPdfHtml(
 </html>`;
 }
 
+/** 检测 Markdown 正文是否含真实数学公式（剥离代码块与行内代码，忽略纯货币金额对）。 */
+export function markdownHasFormula(raw: string): boolean {
+  const stripped = raw
+    .replace(/```[\s\S]*?```/gu, " ")
+    .replace(/`[^`\n]+`/gu, " ");
+  if (/\$\$[\s\S]+?\$\$|\\\[[\s\S]+?\\\]|\\\([\s\S]+?\\\)|\\(?:frac|dfrac|int|sum|sqrt|begin\{)/u.test(stripped)) {
+    return true;
+  }
+  const dollarPairs = stripped.matchAll(/\$([^$\n]+?)\$/gu);
+  for (const m of dollarPairs) {
+    const inner = (m[1] ?? "").trim();
+    if (!inner) continue;
+    // 纯数字金额跨句误配（例如 "$100 降到 $80" 截取的 "100 降到 "）
+    if (/^\d+(?:[.,]\d+)?\s*(?:[\u4e00-\u9fff]|$)/u.test(inner)) continue;
+    // 无数学特征字符的纯中文长句忽略
+    if (/[\u4e00-\u9fff]/u.test(inner) && !/[\\=+\-*/^_<>()[\]{}]/u.test(inner)) continue;
+    return true;
+  }
+  return false;
+}
+
+const MATH_DELIMITER_SPLIT_RE = /(\$\$[\s\S]+?\$\$|\\\[[\s\S]+?\\\]|\\\([\s\S]+?\\\)|\$[^$\n]+?\$)/gu;
+
+function normalizeMathDelimiter(part: string): string {
+  if (part.startsWith("\\[") && part.endsWith("\\]")) {
+    return sanitizeModelTexMath(`$$${part.slice(2, -2)}$$`);
+  }
+  if (part.startsWith("\\(") && part.endsWith("\\)")) {
+    return sanitizeModelTexMath(`$${part.slice(2, -2)}$`);
+  }
+  return sanitizeModelTexMath(part);
+}
+
+function isMathSegment(part: string): boolean {
+  return (
+    (part.startsWith("$$") && part.endsWith("$$")) ||
+    (part.startsWith("\\[") && part.endsWith("\\]")) ||
+    (part.startsWith("\\(") && part.endsWith("\\)")) ||
+    (part.startsWith("$") && part.endsWith("$"))
+  );
+}
+
 function escapeTexText(raw: string): string {
-  const parts = raw.split(/(\$\$[\s\S]+?\$\$|\$[^$\n]+?\$)/gu);
+  const parts = raw.split(MATH_DELIMITER_SPLIT_RE);
   return parts
-    .map((part) => {
-      if ((part.startsWith("$$") && part.endsWith("$$")) || (part.startsWith("$") && part.endsWith("$"))) {
-        return sanitizeModelTexMath(part);
-      }
-      return escapeTexSpecialChars(part);
-    })
+    .map((part) => (isMathSegment(part) ? normalizeMathDelimiter(part) : escapeTexSpecialChars(part)))
     .join("");
 }
 
 function formatTexInline(raw: string): string {
-  const parts = raw.split(/(\$\$[\s\S]+?\$\$|\$[^$\n]+?\$|`[^`\n]+`|\*\*[^*\n]+\*\*|\*[^*\n]+\*)/gu);
+  const parts = raw.split(/(\$\$[\s\S]+?\$\$|\\\[[\s\S]+?\\\]|\\\([\s\S]+?\\\)|\$[^$\n]+?\$|`[^`\n]+`|\*\*[^*\n]+\*\*|\*[^*\n]+\*)/gu);
   return parts
     .map((part) => {
-      if ((part.startsWith("$$") && part.endsWith("$$")) || (part.startsWith("$") && part.endsWith("$"))) {
-        return sanitizeModelTexMath(part);
+      if (isMathSegment(part)) {
+        return normalizeMathDelimiter(part);
       }
       if (part.startsWith("`") && part.endsWith("`") && part.length >= 2) {
         const codeInner = part.slice(1, -1);
@@ -263,12 +300,21 @@ export function markdownToSimpleTex(markdown: string, title: string, subtitle: s
       i += 1;
       continue;
     }
-    // 多行独立公式作为一个片段交给同一白名单，避免逐行转义为源码。
+    // 多行独立公式（$$ 或 \[...\]）作为一个片段交给同一白名单，避免逐行转义为源码。
     if (trimmed === "$$") {
       let end = i + 1;
       while (end < lines.length && lines[end]!.trim() !== "$$" && !lines[end]!.trim().startsWith("```")) end++;
       if (end > i + 1 && lines[end]?.trim() === "$$") {
         out.push(sanitizeModelTexMath(lines.slice(i, end + 1).join("\n")));
+        i = end + 1;
+        continue;
+      }
+    }
+    if (trimmed === "\\[") {
+      let end = i + 1;
+      while (end < lines.length && lines[end]!.trim() !== "\\]" && !lines[end]!.trim().startsWith("```")) end++;
+      if (end > i + 1 && lines[end]?.trim() === "\\]") {
+        out.push(sanitizeModelTexMath(`$$\n${lines.slice(i + 1, end).join("\n")}\n$$`));
         i = end + 1;
         continue;
       }
@@ -371,7 +417,7 @@ export function markdownToSimpleTex(markdown: string, title: string, subtitle: s
     "\\usepackage{fontspec}",
     "\\usepackage{xeCJK}",
     // 部分 macOS 的系统字体仅供原生界面使用，XeTeX 无法按字体名加载。
-    "\\IfFontExistsTF{PingFang SC}{\\setCJKmainfont{PingFang SC}}{\\IfFontExistsTF{FandolSong-Regular.otf}{\\setCJKmainfont{FandolSong-Regular.otf}[BoldFont=FandolSong-Bold.otf]}{\\setCJKmainfont{Songti SC}}}",
+    "\\IfFontExistsTF{PingFang SC}{\\setCJKmainfont{PingFang SC}}{\\IfFontExistsTF{FandolSong-Regular.otf}{\\setCJKmainfont{FandolSong-Regular.otf}[BoldFont=FandolSong-Bold.otf]}{\\IfFontExistsTF{Songti SC}{\\setCJKmainfont{Songti SC}}{}}}",
     "\\linespread{1.35}",
     `\\title{${escapeTexText(title)}${subtitle ? `\\\\\\large ${escapeTexText(subtitle)}` : ""}}`,
     `\\author{${escapeTexText(author)}}`,

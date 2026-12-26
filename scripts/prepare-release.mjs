@@ -3,6 +3,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { macosPackagePaths, PRODUCT_NAME } from "./lib/macos-meta.mjs";
 
 const rootDir = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const dryRun = process.argv.includes("--dry-run");
@@ -73,8 +74,8 @@ if (leaks.length > 0) {
   throw new Error(`发布前隐私与路径安全扫描失败：\n${JSON.stringify(leaks, null, 2)}`);
 }
 
-const releaseDir = join(rootDir, "开发维护", "工作输出", "release");
-const zipName = `Vatra-${expectedVersion}-mac-arm64.zip`;
+const { releaseDir, manifestPath } = macosPackagePaths(rootDir);
+const zipName = `${PRODUCT_NAME}-${expectedVersion}-mac-arm64.zip`;
 const zipPath = join(releaseDir, zipName);
 const releaseNotesPath = join(releaseDir, `RELEASE_NOTES_v${expectedVersion}.md`);
 
@@ -85,7 +86,10 @@ if (dryRun) {
         ok: true,
         dryRun: true,
         version: expectedVersion,
-        privacyScanFiles: scanFiles(join(rootDir, "src")).length + scanFiles(join(rootDir, "scripts")).length,
+        privacyScanFiles:
+          scanFiles(join(rootDir, "src")).length +
+          scanFiles(join(rootDir, "scripts")).length +
+          scanFiles(join(rootDir, "skills")).length,
         leaksFound: 0,
         plannedArchive: zipPath,
       },
@@ -98,7 +102,6 @@ if (dryRun) {
 
 runOrThrow(process.execPath, [join(rootDir, "scripts", "package-macos.mjs"), "--build"]);
 
-const manifestPath = join(rootDir, "开发维护", "工作输出", "macos-package", "latest-macos-package.json");
 const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
 if (!existsSync(manifest.appPath)) {
   throw new Error(`打包输出缺失：${manifest.appPath}`);

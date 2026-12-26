@@ -711,3 +711,23 @@ test("SQLite 仓储边界门禁：node:sqlite 仅允许在 db 层与题库模块
   }
   assert.deepEqual(hits, [], `发现越界直连 SQLite，请收口到 src/backend/db/:\n${hits.join("\n")}`);
 });
+
+test("单一权威实现门禁：SVG 虚线展开只在 svg-dash-py，最小 DOCX 写入只在 minimal-docx-py", () => {
+  const dashHits: string[] = [];
+  const docxHits: string[] = [];
+  for (const f of walkFiles(resolve(SRC_ROOT, "backend"), new Set([".ts"]))) {
+    const rel = relative(ROOT, f).replace(/\\/gu, "/");
+    const content = readFileSync(f, "utf8");
+    if (rel !== "src/backend/svg-dash-py.ts" && /def expand_(?:svg_)?dashes/u.test(content)) {
+      dashHits.push(rel);
+    }
+    if (
+      rel !== "src/backend/minimal-docx-py.ts" &&
+      content.includes("application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml")
+    ) {
+      docxHits.push(rel);
+    }
+  }
+  assert.deepEqual(dashHits, [], `发现重复 SVG 虚线展开脚本:\n${dashHits.join("\n")}`);
+  assert.deepEqual(docxHits, [], `发现重复最小 DOCX 模板:\n${docxHits.join("\n")}`);
+});

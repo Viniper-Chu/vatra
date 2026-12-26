@@ -3,14 +3,13 @@ import { existsSync } from "node:fs";
 import { mkdir, readFile, rename, rm, utimes } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { APP_BUNDLE_ID, assertDarwinArm64, macosPackagePaths, PRODUCT_NAME } from "./lib/macos-meta.mjs";
 
 const rootDir = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const productName = "Vatra";
-const expectedAppId = "app.vatra.desktop";
+const productName = PRODUCT_NAME;
+const expectedAppId = APP_BUNDLE_ID;
 
-if (process.platform !== "darwin" || process.arch !== "arm64") {
-  throw new Error("Vatra macOS 安装脚本目前仅支持 Apple Silicon (darwin arm64)。");
-}
+assertDarwinArm64("安装脚本");
 
 function run(command, args, options = {}) {
   const res = spawnSync(command, args, {
@@ -25,8 +24,7 @@ function run(command, args, options = {}) {
   return res.stdout.trim();
 }
 
-const packageOutRoot = join(rootDir, "开发维护", "工作输出", "macos-package");
-const manifestPath = join(packageOutRoot, "latest-macos-package.json");
+const { packageOutRoot, manifestPath, destinationApp } = macosPackagePaths(rootDir);
 const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
 const sourceApp = resolve(String(manifest.appPath ?? ""));
 
@@ -40,7 +38,6 @@ if (
 
 run("/usr/bin/codesign", ["--verify", "--deep", "--strict", sourceApp]);
 
-const destinationApp = join("/Applications", `${productName}.app`);
 const replaceRunning = process.argv.includes("--replace-running");
 const listRunningBundlePids = () => {
   const psOut = run("/bin/ps", ["-axo", "pid=,comm="]);
