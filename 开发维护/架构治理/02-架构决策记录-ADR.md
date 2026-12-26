@@ -147,7 +147,25 @@
 - **内置浏览器**：采用 `<webview>`，安全配置只在 `browser-guest.ts`：独立会话分区、无预加载脚本、无 Node、强制沙盒，地址经 `browser-url` 白名单校验，弹窗在面板内打开，系统权限默认拒绝。
 - **内置准则**：`skills/AGENT.md` 随应用分发，以 `builtin` 作用域最先注入；用户级与项目级规则在其后，冲突时以更具体的为准。
 
+## ADR-024：默认模型组合同步与数据库事务单源化（Round 3）
+- **背景**：切换默认组合时，后端只改 `combo_id`，界面却显示新组合，实际仍用旧模型执行；关闭双模型后 `combo_id` 残留。两端各写一套同步规则。事务另有 6 份 BEGIN/COMMIT 拷贝，设置与组合的多步写入没有事务。
+- **决策**：`defaultModelSessionPatch` 是唯一规则，后端与界面共用；`db/transaction.inTransaction` 是唯一事务入口，已在事务中时并入外层。RPC 参数类型一律由 `RpcParams<M>` 派生。
+- **防回归**：`tests/default-model-sync.test.ts`；门禁拒绝手写 RPC 参数形状与 BEGIN。
+
+## ADR-025：文件地址、开关控件与样式声明唯一（Round 3）
+- **背景**：`file://` 有两份拼接，均不编码 `#`、`?`，此类文件名的预览会被截断；`.v-switch` 有两套互相冲突的定义，滑块超出轨道 4px；残留的 620px 上限使工作台无法按 0.1.1 的设计拖宽。
+- **决策**：`shared/file-url`、`components/Switch` 为唯一实现；同一顶层选择器在全部样式表中只声明一次。
+- **防回归**：对应四条门禁。
+
+## ADR-026：执行目标只决定一次（Round 3）
+- **背景**：`SessionExecutionTarget.connection` 在双模型时已是执行模型，仍另传恒等的 `executor*` 三元组，下游 4 处再按 `dualModelEnabled` 选一次。
+- **决策**：删除该三元组；执行目标直接携带 `modelId`、`reasoningEffort`。规划者身份（plan / grill / 盲算）语义不同，仍由各自读取 `planner*`。
+- **附带**：中断检查统一为原生 `signal.throwIfAborted()`；MCP 工具清单由 stdio 与 HTTP 共用一个解析函数。
+- **未合并**：六个阶段循环（见 ADR-022）、迁移 SQL 快照、各厂商编码前的局部变量。
+
 ### 待同步到 Obsidian（目标：`~/obsidian/个人知识库/知识笔记/项目/Vatra.md`）
 - 2026-12-22 v0.1.1：修复输出时图片闪烁；产物在回答结束后展示；新增内置浏览器；侧栏图标与对话导轨重绘；内置 `AGENT.md`。
 - 实测范围：类型检查、186 项测试、无头浏览器中的浅色与深色界面。未验：Electron 内 `<webview>` 的真实加载。
 - 下一步：在 Mac 上打包、安装并实测，再创建 GitHub Release。
+- 2026-12-25 第三轮架构治理（分支 `arch/round3-governance`，未合并、未推送）：修复默认组合切换不生效、工作台拖宽受限、开关滑块越界、含 `#`/`?` 文件名无法预览、MCP 探测失败无提示；执行目标、事务、文件地址、开关控件单源化。
+- 实测范围：类型检查、196 项测试全部通过，无头浏览器接真实后端核对浅色、深色与宽窄窗口。未验：Mac 上的 Electron 安装版。
