@@ -141,6 +141,18 @@ export const configHandlers = {
   },
 
   "connections.delete": async (ctx, p) => {
+    const runningIds = ctx.runs.runningSessionIds();
+    for (const sid of runningIds) {
+      const s = ctx.db.getSessionSummary(sid, runningIds);
+      if (
+        s &&
+        (s.connectionId === p.id ||
+          s.plannerConnectionId === p.id ||
+          s.executorConnectionId === p.id)
+      ) {
+        throw new Error(`会话「${s.title}」正在使用该模型连接运行中，请先停止后再删除。`);
+      }
+    }
     const all = ctx.db.listConnections();
     if (all.length <= 1) {
       throw new Error("至少需保留一条模型连接。");

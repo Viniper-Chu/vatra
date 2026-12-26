@@ -1,7 +1,8 @@
-import React, { useEffect, useState } from "react";
+import React, { useState } from "react";
 import type { BranchSiblingInfo } from "../../../shared/branch-tree";
-import type { ChatMessage, InteractionTelemetryInput } from "../../../shared/protocol";
+import type { ChatMessage } from "../../../shared/protocol";
 import { formatRelativeCompletedAgo } from "../../../shared/turn-stream-split";
+import { useRelativeClockNow } from "../../lib/relative-clock";
 import {
   BlindVerifyIcon,
   CheckIcon,
@@ -16,8 +17,6 @@ import { BranchSwitcher } from "./ToolCallsTimeline";
 interface AssistantTurnFooterProps {
   message: ChatMessage;
   branchInfo?: BranchSiblingInfo;
-  hasFileModifications: boolean;
-  lastModifiedAt: number | null;
   isLastAssistant: boolean;
   isRunning: boolean;
   copiedReply: boolean;
@@ -27,7 +26,6 @@ interface AssistantTurnFooterProps {
   onRegenerate: (assistantMessageId: string) => Promise<void>;
   onSwitchBranch: (targetMessageId: string) => Promise<void>;
   onFeedback: (vote: "up" | "down") => Promise<void>;
-  onRecordTelemetry?: (input: InteractionTelemetryInput) => void;
 }
 
 export const AssistantTurnFooter: React.FC<AssistantTurnFooterProps> = ({
@@ -43,13 +41,8 @@ export const AssistantTurnFooter: React.FC<AssistantTurnFooterProps> = ({
   onSwitchBranch,
   onFeedback,
 }) => {
-  const [nowTick, setNowTick] = useState(() => Date.now());
+  const nowTick = useRelativeClockNow();
   const [submittingVote, setSubmittingVote] = useState(false);
-
-  useEffect(() => {
-    const id = window.setInterval(() => setNowTick(Date.now()), 30_000);
-    return () => window.clearInterval(id);
-  }, []);
 
   if (message.status === "streaming") return null;
 

@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import type { WorkspaceCheckpoint } from "../shared/protocol";
 import { buildUnifiedDiff, truncateDiffForToolOutput } from "../shared/unified-diff";
-import { computeLineDelta, type TurnCheckpointCollector } from "./checkpoint-store";
+import type { TurnCheckpointCollector } from "./checkpoint-store";
 import type { ToolSchemaDef } from "./providers/types";
 import { applySmartTextEdit } from "./workspace-edit-exec";
 import { withWorkspaceWriteLock } from "./workspace-lock";
@@ -392,17 +392,16 @@ export async function executeCodeIntelligenceTool(opts: {
           const cp = collector?.recordAfter(st.absPath, st.relativePath, false);
           if (cp) lastCheckpoint = cp;
         }
-        const delta = computeLineDelta(st.beforeText, st.afterText);
-        totalAdded += delta.addedLines;
-        totalRemoved += delta.removedLines;
         const unified = buildUnifiedDiff(st.beforeText, st.afterText, 3);
+        totalAdded += unified.added;
+        totalRemoved += unified.removed;
         if (unified.patchText) {
           patchSections.push(
             stagedByAbs.size > 1 ? `--- a/${st.displayPath}\n+++ b/${st.displayPath}\n${unified.patchText}` : unified.patchText,
           );
         }
         const stratStr = st.strategies.size > 0 ? `，容错: ${[...st.strategies].join(",")}` : "";
-        summaryLines.push(`- ${st.displayPath}（替换 ${st.replacements} 处，+${delta.addedLines} -${delta.removedLines}${stratStr}）`);
+        summaryLines.push(`- ${st.displayPath}（替换 ${st.replacements} 处，+${unified.added} -${unified.removed}${stratStr}）`);
       }
 
       const combinedPatch = patchSections.join("\n\n");

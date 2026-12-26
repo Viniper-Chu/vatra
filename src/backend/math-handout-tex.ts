@@ -2,6 +2,7 @@ import { copyFileSync, existsSync, readFileSync } from "node:fs";
 import { extname, join, resolve } from "node:path";
 import type { MathHandoutSectionInput } from "./exam-validation";
 import { runPythonJson } from "./python-runner";
+import { PY_SVG_EXPAND_DASHES } from "./svg-dash-py";
 import { escapeTexSpecialChars, sanitizeModelTexMath } from "./tex-escape";
 
 function escapeLatexProse(plain: string): string {
@@ -249,52 +250,10 @@ export async function prepareFigureForTex(srcPath: string, outDir: string, tag: 
       `
 import sys, json, re, math
 import pymupdf
-
-def expand_dashes(svg_text):
-    def parse_dash(tag):
-        m = re.search(r'stroke-dasharray="([^"]+)"', tag)
-        if not m: return None
-        parts = [float(x) for x in re.split(r'[,\\s]+', m.group(1).strip()) if x]
-        return (max(parts[0], 0.5), max(parts[1] if len(parts)>1 else parts[0], 0.5))
-    def get_attr(tag, name, default=""):
-        m = re.search(rf'{name}="([^"]*)"', tag)
-        return m.group(1) if m else default
-    def dash_poly(pts, on_l, off_l, stroke, sw):
-        segs = []
-        for i in range(len(pts)-1):
-            x1,y1 = pts[i]; x2,y2 = pts[i+1]
-            dx,dy = x2-x1, y2-y1; tot = math.hypot(dx,dy)
-            if tot < 1e-6: continue
-            ux,uy = dx/tot, dy/tot; pos = 0.0
-            while pos < tot:
-                end = min(tot, pos+on_l)
-                if end > pos + 0.2:
-                    segs.append(f"M {x1+ux*pos:.2f},{y1+uy*pos:.2f} L {x1+ux*end:.2f},{y1+uy*end:.2f}")
-                pos += on_l + off_l
-        if not segs:
-            return ""
-        joined = " ".join(segs)
-        return f'<path d="{joined}" fill="none" stroke="{stroke}" stroke-width="{sw}" stroke-linecap="butt"/>'
-    def dash_circle(tag):
-        dash = parse_dash(tag)
-        if not dash:
-            return tag
-        cx = float(get_attr(tag, "cx", "0"))
-        cy = float(get_attr(tag, "cy", "0"))
-        r = float(get_attr(tag, "r", "0"))
-        stroke = get_attr(tag, "stroke", "#0F172A")
-        sw = get_attr(tag, "stroke-width", "1.35")
-        if r <= 0:
-            return ""
-        pts = [(cx + r * math.cos(2 * math.pi * k / 72), cy + r * math.sin(2 * math.pi * k / 72)) for k in range(73)]
-        return dash_poly(pts, dash[0], dash[1], stroke, sw)
-    out = re.sub(r'<line\b[^>]*stroke-dasharray="[^"]+"[^>]*/>', lambda m: dash_poly([(float(get_attr(m.group(0),"x1","0")), float(get_attr(m.group(0),"y1","0"))), (float(get_attr(m.group(0),"x2","0")), float(get_attr(m.group(0),"y2","0")))], *parse_dash(m.group(0)), get_attr(m.group(0),"stroke","#0F172A"), get_attr(m.group(0),"stroke-width","1.35")), svg_text)
-    out = re.sub(r'<path\b[^>]*stroke-dasharray="[^"]+"[^>]*/>', lambda m: (lambda coords: dash_poly([(float(coords[i]), float(coords[i+1])) for i in range(0, len(coords)-1, 2)], *parse_dash(m.group(0)), get_attr(m.group(0),"stroke","#0F172A"), get_attr(m.group(0),"stroke-width","1.35")))(re.findall(r'[-+]?(?:\d*\.\d+|\d+)', get_attr(m.group(0),"d",""))), out)
-    out = re.sub(r'<circle\b[^>]*stroke-dasharray="[^"]+"[^>]*/>', lambda m: dash_circle(m.group(0)), out)
-    return out
+${PY_SVG_EXPAND_DASHES}
 
 payload = json.load(sys.stdin)
-doc = pymupdf.open("svg", expand_dashes(payload["svgText"]).encode("utf-8"))
+doc = pymupdf.open("svg", expand_svg_dashes(payload["svgText"]).encode("utf-8"))
 pdf_bytes = doc.convert_to_pdf()
 doc.close()
 with open(payload["pdf"], "wb") as f:

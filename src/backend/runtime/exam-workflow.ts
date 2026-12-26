@@ -1,7 +1,7 @@
 import type { ChatMessage } from "../../shared/protocol";
 import type { ReasoningEffort } from "../../shared/model-presets";
 import { safeJsonParseObj } from "../../shared/path-utils";
-import { FILE_MUTATE_TOOLS, isExplorationCall, WEB_TOOLS } from "../../shared/tool-taxonomy";
+import { isExplorationCall, isFileEditCall, WEB_TOOLS } from "../../shared/tool-taxonomy";
 import { NEW_CURRICULUM_BREAKDOWN, NEW_CURRICULUM_TOTALS } from "../exam-validation";
 const PAPER = /组卷|命卷|出卷|试卷|模拟卷|高考.{0,6}(?:卷|套题)|卷子|高考.{0,4}命题/u;
 const FOLLOW_UP = /^(?:继续|接着|再看|重做|重新|可是|不对)|题量|分值|题型|第?\s*\d+\s*题|[师生]版|页码/u;
@@ -37,7 +37,7 @@ export class ExamWorkflow {
     if (this.requests >= 64 || this.modelMs >= 35 * 60_000 || this.reasoning >= 48_000 || this.consecutiveOverruns >= 2) {
       const remaining = message.taskSteps?.filter(s => s.status === "pending" || s.status === "in_progress").map(s => s.title);
       const files = [...new Set(message.toolCalls.filter(c => c.status === "completed" &&
-        (FILE_MUTATE_TOOLS.has(c.name))).map(c => c.filePath).filter(Boolean))].slice(-4);
+        isFileEditCall(c)).map(c => c.filePath).filter(Boolean))].slice(-4);
       throw new ExamCheckpoint([
         "本轮组卷已暂停，避免长时间反复推演。已保留执行记录，尚未确认整卷通过验收。",
         files.length ? "本轮已写入 " + files.join("、") : "",

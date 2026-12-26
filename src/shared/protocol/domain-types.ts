@@ -949,7 +949,8 @@ export interface ChatMessage {
 }
 
 export type MemoryScope = "global" | "project";
-export type MemoryEntryType = "user" | "feedback" | "project" | "reference";
+export const MEMORY_ENTRY_TYPES = ["user", "feedback", "project", "reference"] as const;
+export type MemoryEntryType = (typeof MEMORY_ENTRY_TYPES)[number];
 
 export interface MemoryEntryItem {
   id: string;

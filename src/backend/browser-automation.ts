@@ -6,7 +6,7 @@ import { isBlockedPrivateUrl } from "./net-policy";
 import type { ToolSchemaDef } from "./providers/types";
 import { resolveWorkspaceTarget } from "./workspace-tools";
 import { clampIntArg, type IntArgSpec } from "./tools/int-arg";
-import { toolAction } from "../shared/tool-taxonomy";
+import { toolAction, toolPathArg } from "../shared/tool-taxonomy";
 
 const BROWSER_WAIT_ARG = { def: 300, min: 0, max: 10000 } satisfies IntArgSpec;
 
@@ -217,7 +217,11 @@ function validateBrowserUrl(rawUrl: string, excludedLocalPorts?: ReadonlySet<num
   return parsed;
 }
 
-async function launchSessionBrowser(sessionId: string, signal: AbortSignal): Promise<BrowserSessionState> {
+async function launchSessionBrowser(
+  sessionId: string,
+  signal: AbortSignal,
+  excludedLocalPorts?: ReadonlySet<number>,
+): Promise<BrowserSessionState> {
   const existing = sessions.get(sessionId);
   if (existing && existing.child.exitCode === null && !existing.child.killed) {
     refreshIdleTimer(existing);
@@ -288,39 +292,62 @@ async function launchSessionBrowser(sessionId: string, signal: AbortSignal): Pro
     throw err;
   });
 
-  const client = await SimpleCdpClient.connect(wsUrl, signal);
-  const targetsRes = await client.call<{ targetInfos?: Array<{ targetId: string; type: string }> }>("Target.getTargets");
-  let pageId = targetsRes.targetInfos?.find((t) => t.type === "page")?.targetId;
-  if (!pageId) {
-    const created = await client.call<{ targetId: string }>("Target.createTarget", { url: "about:blank" });
-    pageId = created.targetId;
-  }
-  const attached = await client.call<{ sessionId: string }>("Target.attachToTarget", {
-    targetId: pageId,
-    flatten: true,
-  });
-  const cdpSessionId = attached.sessionId;
-  await client.call("Page.enable", {}, cdpSessionId);
-  await client.call("Runtime.enable", {}, cdpSessionId);
-  await client.call("Emulation.setDeviceMetricsOverride", {
-    width: 1280,
-    height: 860,
-    deviceScaleFactor: 2,
-    mobile: false,
-  }, cdpSessionId);
+  let client: SimpleCdpClient | undefined;
+  try {
+    client = await SimpleCdpClient.connect(wsUrl, signal);
+    const targetsRes = await client.call<{ targetInfos?: Array<{ targetId: string; type: string }> }>("Target.getTargets");
+    let pageId = targetsRes.targetInfos?.find((t) => t.type === "page")?.targetId;
+    if (!pageId) {
+      const created = await client.call<{ targetId: string }>("Target.createTarget", { url: "about:blank" });
+      pageId = created.targetId;
+    }
+    const attached = await client.call<{ sessionId: string }>("Target.attachToTarget", {
+      targetId: pageId,
+      flatten: true,
+    });
+    const cdpSessionId = attached.sessionId;
+    await client.call("Page.enable", {}, cdpSessionId);
+    await client.call("Runtime.enable", {}, cdpSessionId);
+    await client.call("Network.enable", {}, cdpSessionId);
+    const blockedUrls = ["file://*"];
+    for (const port of excludedLocalPorts ?? []) {
+      blockedUrls.push(
+        `http://127.0.0.1:${port}/*`, `http://localhost:${port}/*`, `http://[::1]:${port}/*`, `http://0.0.0.0:${port}/*`,
+        `https://127.0.0.1:${port}/*`, `https://localhost:${port}/*`, `https://[::1]:${port}/*`, `https://0.0.0.0:${port}/*`,
+        `ws://127.0.0.1:${port}/*`, `ws://localhost:${port}/*`, `ws://[::1]:${port}/*`, `ws://0.0.0.0:${port}/*`,
+        `wss://127.0.0.1:${port}/*`, `wss://localhost:${port}/*`, `wss://[::1]:${port}/*`, `wss://0.0.0.0:${port}/*`,
+      );
+    }
+    await client.call("Network.setBlockedURLs", { urls: blockedUrls }, cdpSessionId);
+    await client.call("Emulation.setDeviceMetricsOverride", {
+      width: 1280,
+      height: 860,
+      deviceScaleFactor: 2,
+      mobile: false,
+    }, cdpSessionId);
 
-  const state: BrowserSessionState = {
-    sessionId,
-    child,
-    profileDir,
-    client,
-    cdpSessionId,
-    tailLock: Promise.resolve(),
-    idleTimer: setTimeout(() => closeBrowserSession(sessionId), 10 * 60_000),
-  };
-  state.idleTimer.unref?.();
-  sessions.set(sessionId, state);
-  return state;
+    const state: BrowserSessionState = {
+      sessionId,
+      child,
+      profileDir,
+      client,
+      cdpSessionId,
+      tailLock: Promise.resolve(),
+      idleTimer: setTimeout(() => closeBrowserSession(sessionId), 10 * 60_000),
+    };
+    state.idleTimer.unref?.();
+    sessions.set(sessionId, state);
+    return state;
+  } catch (err) {
+    client?.close();
+    try {
+      child.kill("SIGKILL");
+    } catch {
+      // ignore
+    }
+    rmSync(profileDir, { recursive: true, force: true });
+    throw err;
+  }
 }
 
 function refreshIdleTimer(state: BrowserSessionState): void {
@@ -329,7 +356,7 @@ function refreshIdleTimer(state: BrowserSessionState): void {
   state.idleTimer.unref?.();
 }
 
-function closeBrowserSession(sessionId: string): void {
+export function closeBrowserSession(sessionId: string): void {
   const st = sessions.get(sessionId);
   if (!st) return;
   sessions.delete(sessionId);
@@ -432,7 +459,7 @@ export async function executeBrowserAutomateTool(opts: {
     return { output: "已关闭当前会话的无头 Chrome 实例并清理临时配置目录。" };
   }
 
-  const st = await launchSessionBrowser(sessionId, signal);
+  const st = await launchSessionBrowser(sessionId, signal, excludedLocalPorts);
   const runTask = st.tailLock.then(async () => {
     refreshIdleTimer(st);
     const waitMs = clampIntArg(args.waitMs, BROWSER_WAIT_ARG);
@@ -583,9 +610,7 @@ export async function executeBrowserAutomateTool(opts: {
         { format: "png", captureBeyondViewport: Boolean(args.fullPage) },
         st.cdpSessionId,
       );
-      const rawOut = typeof args.outputPath === "string" && args.outputPath.trim()
-        ? args.outputPath.trim()
-        : join(".vatra-browser", `shot-${Date.now()}.png`);
+      const rawOut = toolPathArg(args.outputPath) || join(".vatra-browser", `shot-${Date.now()}.png`);
       const target = resolveWorkspaceTarget(workspaceRoot, rawOut);
       mkdirSync(join(target.absPath, ".."), { recursive: true });
       writeFileSync(target.absPath, Buffer.from(shotRes.data, "base64"));

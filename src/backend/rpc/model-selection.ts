@@ -31,12 +31,7 @@ export function pickDefaultSelection(
   const model = merged.models.find((m) => m.id === merged.defaultModelId) ?? merged.models[0];
   const efforts = model?.supportedEfforts ?? ["low"];
   const presetDefault = VENDOR_PRESETS[first.presetId]?.defaultEffort;
-  const effort: ReasoningEffort =
-    presetDefault && efforts.includes(presetDefault)
-      ? presetDefault
-      : efforts.includes("low")
-        ? "low"
-        : efforts[0];
+  const effort: ReasoningEffort = nearestSupportedEffort(efforts, presetDefault ?? "low");
   return {
     connectionId: merged.id,
     modelId: model?.id ?? merged.defaultModelId,
@@ -53,7 +48,14 @@ export function resolveValidatedModelSelection(
   strict = false,
 ): { connectionId: string; modelId: string; reasoningEffort: ReasoningEffort } {
   const connId = connectionId ?? fallback.connectionId;
-  const conn = ctx.db.getConnection(connId) ?? (strict ? undefined : ctx.db.listConnections()[0]);
+  const conn =
+    ctx.db.getConnection(connId) ??
+    (strict
+      ? undefined
+      : (() => {
+          const conns = ctx.db.listConnections();
+          return conns.find((c) => c.enabled) ?? conns[0];
+        })());
   if (!conn) throw new Error("所选模型连接不存在。");
   const merged = mergeLocalPolicyIntoConnection(conn);
   const chosenModelId = modelId ?? (conn.id === fallback.connectionId ? fallback.modelId : merged.defaultModelId);

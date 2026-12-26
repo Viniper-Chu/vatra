@@ -29,6 +29,11 @@ export function safeJsonParse<T>(raw: unknown, fallback: T): T {
   }
 }
 
+export function safeJsonParseArray<T>(raw: unknown): T[] {
+  const parsed = safeJsonParse<unknown>(raw, []);
+  return Array.isArray(parsed) ? (parsed as T[]) : [];
+}
+
 function escapeNewlinesAndTrailingCommasInJson(src: string): string {
   let out = "";
   let inString = false;

@@ -2,11 +2,8 @@ import React from "react";
 import {
   formatVoiceElapsed,
   resolvePrimaryActionMode,
-  type PrimaryActionMode,
 } from "../../lib/voice-action";
 import { CheckIcon, CloseIcon, MicIcon, SendArrowIcon, StopSquareIcon } from "../Icons";
-
-export { resolvePrimaryActionMode, type PrimaryActionMode };
 
 interface ComposerPrimaryActionProps {
   isRunning: boolean;

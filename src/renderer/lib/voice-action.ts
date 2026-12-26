@@ -1,4 +1,4 @@
-export type PrimaryActionMode = "running" | "voice_recording" | "voice_busy" | "voice_idle" | "send";
+type PrimaryActionMode = "running" | "voice_recording" | "voice_busy" | "voice_idle" | "send";
 
 export function formatVoiceElapsed(totalSeconds: number): string {
   const safe = Math.max(0, Math.floor(totalSeconds));

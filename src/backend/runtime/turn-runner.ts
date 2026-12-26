@@ -20,7 +20,7 @@ import { TurnCheckpointCollector } from "../checkpoint-store";
 import type { VatraDatabase } from "../db";
 import { resolveLocalPolicy, type ResolvedLocalPolicy } from "../local-qwen-probe";
 import { getProtocolAdapter } from "../providers";
-import { isRetryableStreamError, STREAM_RETRY_LIMIT, waitBeforeStreamRetry } from "../providers/types";
+import { formatConnectionError, isRetryableStreamError, STREAM_RETRY_LIMIT, waitBeforeStreamRetry } from "../providers/types";
 import { buildAgentRuntimeContext } from "../tools/runtime-context";
 import type { ToolRuntimeHost } from "../tools/tool-runtime-host";
 import { ensureDefaultAgentWorkspace, extractReferencedFiles } from "../workspace-tools";
@@ -42,7 +42,6 @@ import {
   SYSTEM_PROMPT_OVERHEAD_TOKENS,
 } from "../../shared/token-estimator";
 import {
-  formatConnectionError,
   resolveModelLabel,
   type ActiveRun,
   type PendingApprovalEntry,
@@ -51,7 +50,7 @@ import {
 } from "./runtime-helpers";
 import { executeRoutedRepairPass, executeWorkflowOrSingleTurn } from "./turn-modes";
 
-import { FILE_MUTATE_TOOLS } from "../../shared/tool-taxonomy";
+import { isFileEditCall } from "../../shared/tool-taxonomy";
 import { createChatMessage } from "../../shared/chat-message";
 /** 零产出前的瞬时故障整步重试次数与退避（毫秒）。 */
 
@@ -226,7 +225,7 @@ args: {
   if (estTotalTokens > microTrigger) {
     const assistantTurnCount = compactedHistory.filter((m) => m.role === "assistant").length;
     const micro = microcompactStaleToolOutputs(compactedHistory, assistantTurnCount <= 1 ? 0 : 1);
-    if (micro.compactedTools > 0) {
+    if (micro.compactedTools > 0 || micro.compactedReasoning > 0) {
       for (let i = 0; i < compactedHistory.length; i++) {
         const nextMsg = micro.messages[i];
         if (nextMsg && nextMsg !== compactedHistory[i] && nextMsg.role === "assistant") {
@@ -1062,7 +1061,7 @@ args: {
       const changedFileCount = (assistantMessage.toolCalls ?? []).filter(
         (tc) =>
           tc.status === "completed" &&
-          (FILE_MUTATE_TOOLS.has(tc.name) || Boolean(tc.diffStat)),
+          (isFileEditCall(tc) || Boolean(tc.diffStat)),
       ).length;
       host.db.recordInteractionTelemetry({
         eventType: "turn_completed",
@@ -1144,7 +1143,9 @@ args: {
       });
     }
   } finally {
-    host.activeRuns.delete(sessionId);
+    if (host.activeRuns.get(sessionId) === activeRun) {
+      host.activeRuns.delete(sessionId);
+    }
     resolveDone();
   }
 

@@ -1,5 +1,5 @@
 import { REASONING_EFFORTS, type ModelDescriptor, type ProviderProtocol, type ReasoningEffort, type VendorPresetId } from "../../shared/model-presets";
-import { safeJsonParse } from "../../shared/path-utils";
+import { safeJsonParse, safeJsonParseArray } from "../../shared/path-utils";
 import {
   ARTIFACT_KINDS,
   CHAT_FONT_SCALES,
@@ -177,7 +177,7 @@ export function rowToConnection(row: Record<string, unknown>): ConnectionConfig 
     presetId: String(row.preset_id) as VendorPresetId,
     protocol: String(row.protocol) as ProviderProtocol,
     baseUrl: String(row.base_url),
-    models: safeJsonParse<ModelDescriptor[]>(row.models_json, []),
+    models: safeJsonParseArray<ModelDescriptor>(row.models_json),
     defaultModelId: String(row.default_model_id),
     requiresApiKey: Boolean(row.requires_api_key),
     hasApiKey: Boolean(row.has_api_key),
@@ -407,7 +407,10 @@ export function rowToMessage(row: Record<string, unknown>): ChatMessage {
   const status = String(row.status) as ChatMessage["status"];
   const isFinished = status !== "streaming";
   const rawStepsParsed = row.agent_steps_json
-    ? safeJsonParse<AgentStepRecord[] | undefined>(row.agent_steps_json, undefined)
+    ? (() => {
+        const arr = safeJsonParseArray<AgentStepRecord>(row.agent_steps_json);
+        return arr.length > 0 ? arr : undefined;
+      })()
     : undefined;
   const stepsParsed =
     isFinished && rawStepsParsed
@@ -421,11 +424,17 @@ export function rowToMessage(row: Record<string, unknown>): ChatMessage {
         }))
       : rawStepsParsed;
   const handoffsParsed = row.plan_handoffs_json
-    ? safeJsonParse<PlanHandoffRecord[] | undefined>(row.plan_handoffs_json, undefined)
+    ? (() => {
+        const arr = safeJsonParseArray<PlanHandoffRecord>(row.plan_handoffs_json);
+        return arr.length > 0 ? arr : undefined;
+      })()
     : undefined;
-  const questionRecords = safeJsonParse<CompletedQuestionRecord[]>(row.question_records_json, []);
+  const questionRecords = safeJsonParseArray<CompletedQuestionRecord>(row.question_records_json);
   const rawTaskSteps = row.task_steps_json
-    ? safeJsonParse<TaskStepItem[] | undefined>(row.task_steps_json, undefined)
+    ? (() => {
+        const arr = safeJsonParseArray<TaskStepItem>(row.task_steps_json);
+        return arr.length > 0 ? arr : undefined;
+      })()
     : undefined;
   const taskSteps =
     isFinished && rawTaskSteps
@@ -433,7 +442,7 @@ export function rowToMessage(row: Record<string, unknown>): ChatMessage {
           st.status === "in_progress" ? { ...st, status: "pending" as const } : st,
         )
       : rawTaskSteps;
-  const rawToolCalls = safeJsonParse<ToolCallRecord[]>(row.tool_calls_json, []);
+  const rawToolCalls = safeJsonParseArray<ToolCallRecord>(row.tool_calls_json);
   const toolCalls = isFinished
     ? rawToolCalls.map((tc) =>
         tc.status === "running" || tc.status === "awaiting_approval"
@@ -446,10 +455,10 @@ export function rowToMessage(row: Record<string, unknown>): ChatMessage {
           : tc,
       )
     : rawToolCalls;
-  const artifactIds = safeJsonParse<string[]>(row.artifact_ids_json, []);
-  const attachments = safeJsonParse<ChatAttachment[]>(row.attachments_json, []);
-  const blindVerifications = safeJsonParse<BlindVerificationRecord[]>(row.blind_verifications_json, []);
-  const subagentRuns = safeJsonParse<SubagentRunRecord[]>(row.subagent_runs_json, []);
+  const artifactIds = safeJsonParseArray<string>(row.artifact_ids_json);
+  const attachments = safeJsonParseArray<ChatAttachment>(row.attachments_json);
+  const blindVerifications = safeJsonParseArray<BlindVerificationRecord>(row.blind_verifications_json);
+  const subagentRuns = safeJsonParseArray<SubagentRunRecord>(row.subagent_runs_json);
   const patternTrace = row.pattern_trace_json
     ? safeJsonParse<TurnPatternTrace | undefined>(row.pattern_trace_json, undefined)
     : undefined;
@@ -460,13 +469,13 @@ export function rowToMessage(row: Record<string, unknown>): ChatMessage {
     role: row.role === "user" ? "user" : "assistant",
     content: String(row.content),
     quotedText: row.quoted_text == null ? undefined : String(row.quoted_text),
-    referencedFiles: safeJsonParse<string[]>(row.referenced_files_json, []),
+    referencedFiles: safeJsonParseArray<string>(row.referenced_files_json),
     ...(row.referenced_context_block != null
       ? { referencedContextBlock: String(row.referenced_context_block) }
       : {}),
     ...(attachments.length > 0 ? { attachments } : {}),
     reasoningRaw: row.reasoning_raw == null ? undefined : String(row.reasoning_raw),
-    thinkingSegments: safeJsonParse<ThinkingSegment[]>(row.thinking_segments_json, []),
+    thinkingSegments: safeJsonParseArray<ThinkingSegment>(row.thinking_segments_json),
     toolCalls,
     planHandoffs: handoffsParsed,
     agentSteps: stepsParsed,
@@ -503,10 +512,10 @@ export function rowToMcpServer(row: Record<string, unknown>): McpServerConfig {
     transport,
     ...(builtinId ? { builtinId } : {}),
     ...(row.command != null ? { command: String(row.command) } : {}),
-    args: safeJsonParse<string[]>(row.args_json, []),
+    args: safeJsonParseArray<string>(row.args_json),
     ...(row.url != null ? { url: String(row.url) } : {}),
     enabled: Boolean(row.enabled),
-    toolNames: safeJsonParse<string[]>(row.tool_names_json, []),
+    toolNames: safeJsonParseArray<string>(row.tool_names_json),
     ...(row.last_status === "ready" || row.last_status === "error"
       ? { lastStatus: row.last_status }
       : {}),
@@ -519,7 +528,7 @@ export function rowToCheckpoint(row: Record<string, unknown>): {
   checkpoint: WorkspaceCheckpoint;
   snapshots: StoredFileSnapshot[];
 } {
-  const snapshots = safeJsonParse<StoredFileSnapshot[]>(row.snapshots_json, []);
+  const snapshots = safeJsonParseArray<StoredFileSnapshot>(row.snapshots_json);
   const files: CheckpointFileSummary[] = snapshots.map((s) => ({
     relativePath: s.relativePath,
     action: s.action,

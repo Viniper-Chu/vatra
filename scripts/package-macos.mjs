@@ -3,14 +3,13 @@ import { closeSync, existsSync, openSync, readdirSync, readSync } from "node:fs"
 import { cp, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { APP_BUNDLE_ID, assertDarwinArm64, macosPackagePaths, PRODUCT_NAME } from "./lib/macos-meta.mjs";
 
 const rootDir = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const productName = "Vatra";
-const appBundleId = "app.vatra.desktop";
+const productName = PRODUCT_NAME;
+const appBundleId = APP_BUNDLE_ID;
 
-if (process.platform !== "darwin" || process.arch !== "arm64") {
-  throw new Error("Vatra macOS 打包目前仅支持 Apple Silicon (darwin arm64)。");
-}
+assertDarwinArm64("打包");
 
 function run(command, args, options = {}) {
   const res = spawnSync(command, args, {
@@ -45,8 +44,7 @@ for (const reqFile of [
   }
 }
 
-const packageOutRoot = join(rootDir, "开发维护", "工作输出", "macos-package");
-const appPath = join(packageOutRoot, `${productName}.app`);
+const { packageOutRoot, appPath, manifestPath } = macosPackagePaths(rootDir);
 await mkdir(packageOutRoot, { recursive: true });
 await rm(appPath, { recursive: true, force: true });
 
@@ -179,5 +177,5 @@ const manifest = {
   builtAt: new Date().toISOString(),
 };
 
-await writeFile(join(packageOutRoot, "latest-macos-package.json"), `${JSON.stringify(manifest, null, 2)}\n`, "utf8");
+await writeFile(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, "utf8");
 process.stdout.write(`${JSON.stringify(manifest, null, 2)}\n`);

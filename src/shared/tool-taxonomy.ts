@@ -8,8 +8,8 @@ import { repairAndParseToolArgs } from "./path-utils";
  */
 const toolSet = (names: readonly AgentToolName[]): ReadonlySet<string> => new Set<string>(names);
 
-/** 直接改写工作区文件的工具（产生 diff / 文件变更）。 */
-export const FILE_MUTATE_TOOLS = toolSet(["write_file", "edit_file"]);
+/** 直接改写工作区文件的工具（产生 diff / 文件变更）；仅内部经 isFileEditCall / isFileEditAction 暴露。 */
+const FILE_MUTATE_TOOLS = toolSet(["write_file", "edit_file"]);
 
 /** 本地检索类工具（工作区全文与本机题库）。不含联网搜索。 */
 export const SEARCH_TOOLS = toolSet(["search_text", "search_question_bank"]);

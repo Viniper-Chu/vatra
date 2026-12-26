@@ -2,13 +2,15 @@ import type { SessionExecutionTarget } from "../tools/tool-runtime-host";
 import { randomUUID } from "node:crypto";
 import { collectAncestorChain } from "../../shared/branch-tree";
 import { existsSync } from "node:fs";
+import { nearestSupportedEffort } from "../../shared/model-presets";
 import { safeJsonParseObj } from "../../shared/path-utils";
 import type { AgentStepRecord, BlindVerificationRecord, ChatMessage, ChatStreamEvent } from "../../shared/protocol";
 import type { VatraDatabase } from "../db";
-import { resolveLocalPolicy } from "../local-qwen-probe";
+import { mergeLocalPolicyIntoConnection, resolveLocalPolicy } from "../local-qwen-probe";
 import { executeMathSympySolve, MATH_SYMPY_SOLVE_TOOL_DEF } from "../math-solver";
+import { formatConnectionError } from "../providers/types";
 import { extractReferencedFiles } from "../workspace-tools";
-import { formatConnectionError, resolveModelLabel } from "./runtime-helpers";
+import { resolveModelLabel } from "./runtime-helpers";
 import { createChatMessage } from "../../shared/chat-message";
 import { collectModelStep, recordUsage, UsageTally } from "./model-step";
 import { isToolEngineEnabled } from "../tools/builtin-engines";
@@ -65,7 +67,8 @@ function normalizeComparableAnswer(raw: string): string {
 export async function runBlindVerification(
 host: {
   db: VatraDatabase;
-  activeBlindVerifications: Set<string>;
+  activeBlindVerifications: Map<string, { sessionId: string; controller: AbortController }>;
+  isDisposed: () => boolean;
   resolveSessionExecutionTarget: (sessionId: string) => Promise<SessionExecutionTarget>;
   emit: (event: ChatStreamEvent) => void;
 },
@@ -123,16 +126,13 @@ host: {
     return m;
   });
 
-  const verifierConn = session.dualModelEnabled ? plannerConnection : connection;
+  const rawVerifierConn = session.dualModelEnabled ? plannerConnection : connection;
+  const verifierConn = mergeLocalPolicyIntoConnection(rawVerifierConn);
   const verifierApiKey = session.dualModelEnabled ? plannerApiKey : apiKey;
   const verifierModelId = session.dualModelEnabled ? session.plannerModelId : session.modelId;
   const modelMeta = verifierConn.models.find((m) => m.id === verifierModelId);
   const efforts = modelMeta?.supportedEfforts ?? ["low"];
-  const verifierEffort = efforts.includes("high")
-    ? "high"
-    : efforts.includes("medium")
-      ? "medium"
-      : efforts[efforts.length - 1];
+  const verifierEffort = nearestSupportedEffort(efforts, "high");
   const verifierLocalPolicy = resolveLocalPolicy(verifierConn);
   const verifierLabel = resolveModelLabel(verifierConn, verifierModelId);
 
@@ -156,8 +156,8 @@ host: {
     verification: { ...record },
   });
 
-  host.activeBlindVerifications.add(assistantMessageId);
   const controller = new AbortController();
+  host.activeBlindVerifications.set(assistantMessageId, { sessionId, controller });
   const mcpServers = host.db.listMcpServers();
   const mathSolverOn = isToolEngineEnabled(mcpServers, "math_sympy_solve");
   const blindTools = mathSolverOn ? [MATH_SYMPY_SOLVE_TOOL_DEF] : undefined;
@@ -243,6 +243,7 @@ host: {
       blindSteps.push({
         stepIndex: step,
         ...(stepReason ? { reasoning: stepReason } : {}),
+        ...(collected.replay ? { replay: collected.replay } : {}),
         content: stepText,
         toolCalls: toolResults,
       });
@@ -265,7 +266,7 @@ host: {
       if (normalizeComparableAnswer(origCand) === normalizeComparableAnswer(blindCand)) {
         status = "matched";
         summary = `结论一致：原解答与独立盲算均指向 ${blindCand}`;
-      } else {
+      } else if (mathSolverOn) {
         const eqCheck = await executeMathSympySolve(
           {
             operation: "check_equivalence",
@@ -281,6 +282,9 @@ host: {
           status = "diverged";
           summary = `发现分歧：原解答结论「${origCand}」与独立盲算「${blindCand}」不一致，建议复核`;
         }
+      } else {
+        status = "diverged";
+        summary = `发现分歧：原解答结论「${origCand}」与独立盲算「${blindCand}」不一致（未启用符号求解器做等价检验，建议复核）`;
       }
     }
 
@@ -293,14 +297,22 @@ host: {
     record.completedAt = Date.now();
   } finally {
     host.activeBlindVerifications.delete(assistantMessageId);
-    const nextList = existingList.map((item) => (item.id === record.id ? record : item));
-    host.db.updateMessageBlindVerifications(assistantMessageId, nextList);
-    host.emit({
-      type: "blind.updated",
-      sessionId,
-      messageId: assistantMessageId,
-      verification: { ...record },
-    });
+    if (!host.isDisposed()) {
+      const latestMsg = host.db.listMessages(sessionId).find((m) => m.id === assistantMessageId);
+      if (latestMsg) {
+        const baseList = latestMsg.blindVerifications ?? existingList;
+        const nextList = baseList.some((item) => item.id === record.id)
+          ? baseList.map((item) => (item.id === record.id ? record : item))
+          : [...baseList, record];
+        host.db.updateMessageBlindVerifications(assistantMessageId, nextList);
+        host.emit({
+          type: "blind.updated",
+          sessionId,
+          messageId: assistantMessageId,
+          verification: { ...record },
+        });
+      }
+    }
   }
 
   return record;

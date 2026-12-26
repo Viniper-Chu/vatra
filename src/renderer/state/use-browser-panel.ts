@@ -30,10 +30,13 @@ export function useBrowserPanel(onShow: () => void) {
     const onClick = (e: MouseEvent) => {
       if (e.button !== 0 || e.defaultPrevented || !(e.target instanceof Element)) return;
       if (!e.target.closest(".v-messages-area, .v-workbench")) return;
-      const snippet = e.target.closest("[data-run-html]")?.getAttribute("data-run-html");
-      if (snippet) {
-        e.preventDefault();
-        openInBrowser(htmlSnippetUrl(snippet));
+      const runBtn = e.target.closest('[data-code-action="run"]');
+      if (runBtn) {
+        const snippet = runBtn.closest(".v-code-wrap")?.querySelector("pre code")?.textContent ?? "";
+        if (snippet) {
+          e.preventDefault();
+          openInBrowser(htmlSnippetUrl(snippet));
+        }
         return;
       }
       const href = e.target.closest("a[href]")?.getAttribute("href") ?? "";

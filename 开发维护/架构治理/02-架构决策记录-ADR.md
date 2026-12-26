@@ -149,7 +149,7 @@
 
 ## ADR-024：默认模型组合同步与数据库事务单源化（Round 3）
 - **背景**：切换默认组合时，后端只改 `combo_id`，界面却显示新组合，实际仍用旧模型执行；关闭双模型后 `combo_id` 残留。两端各写一套同步规则。事务另有 6 份 BEGIN/COMMIT 拷贝，设置与组合的多步写入没有事务。
-- **决策**：`defaultModelSessionPatch` 是唯一规则，后端与界面共用；`db/transaction.inTransaction` 是唯一事务入口，已在事务中时并入外层。RPC 参数类型一律由 `RpcParams<M>` 派生。
+- **决策**：`defaultModelSessionPatch` 是唯一规则，后端与界面共用；`db/transaction.inTransaction` 是唯一事务入口（合并 `arch/round3-carbon` 后升级为 `WeakMap` 深度 + `SAVEPOINT` 可重入并保留原始异常）。RPC 参数类型一律由 `RpcParams<M>` 派生。
 - **防回归**：`tests/default-model-sync.test.ts`；门禁拒绝手写 RPC 参数形状与 BEGIN。
 
 ## ADR-025：文件地址、开关控件与样式声明唯一（Round 3）
@@ -163,4 +163,34 @@
 - **附带**：中断检查统一为原生 `signal.throwIfAborted()`；MCP 工具清单由 stdio 与 HTTP 共用一个解析函数。
 - **未合并**：六个阶段循环（见 ADR-022）、迁移 SQL 快照、各厂商编码前的局部变量。
 
-> 项目进展已于 2026-12-26 同步到 Obsidian 主条目 `知识笔记/项目/Vatra.md`，此处不再保留待同步大纲。
+## ADR-027：内置技能锚点与 `<webview>` 全链路安全隔离（Round 3，`arch/round3-carbon` R3-1 / R3-3）
+- **背景**：内置技能目录与规则加载顺序缺少统一锚点；`<webview>` 仍可能受拖拽导航、下载、不安全内容及 `preload` 属性注入影响；工具默认写入路径、`session-mcp` 调用方标识、数研桥及更新器重定向存在边界缝隙。
+- **决策**：新增 `resolveBundledSkillsDir()` 锚定随包技能并确保 `builtin` 规则先于项目规则注入；收紧 `MEMORY_ENTRY_TYPES` 为 `as const`；在主进程补齐 `<webview>` 三事件导航守卫、分区配置（`allowRunningInsecureContent=false`、`navigateOnDragDrop=false`、`will-download` 取消、删除 `preload`/`preloadURL`）与 `isWebUrl` 校验。补齐默认办公写入目标、`isCredentialSecretPath`（含产物目录、`runtime-endpoint.json`、`vatra.sqlite*`）、CDP `Network.setBlockedURLs`（`file://*` / `0.0.0.0` / `ws://` / `wss://` 与排除本地端口）、`job_start` `cwd` 提权、`session-mcp` 严格信任请求头 `callerSessionId` 与 `vatra-app-tools` 开关、数研桥修复与更新器 `spawnSync` stderr `TeamIdentifier` / 重定向 cancel / 体积 / 暂存包清理校验。
+- **后果**：新增 `tests/round3-security-boundaries.test.ts` 与 `isWebUrl` / 裸重导出防回归门禁，统一 LCS `computeLineDelta` 至 `src/shared/unified-diff.ts`（R3-2）。
+
+## ADR-028：同步会话互斥锁、可取消盲算复核与状态补丁守卫（Round 3，`arch/round3-carbon` R3-4 / R3-8）
+- **背景**：异步启动、恢复、重发、编辑重发与压缩操作在首个 `await` 前缺少同步互斥占位，可能并行触发双回合；`blind-verifier` 并发取消与写回存在 5 处竞态；渲染层异步返回直接覆写会话列表易发生乱序回滚。
+- **决策**：在 `RunManager` 增设同步 `claimingSessions` 集合并在 `activeRuns.delete` 做引用身份校验，`checkpoints.restore` / `connections.delete` 增加运行态保护，`server.ts` 对超限请求体返回 `400` + `Connection: close`；`blind-verifier` 改为可取消 `Map<string, { sessionId; controller }>` 并在 `dispose()` 时中止；前端 `session-stream-reducer.ts` 新增 `patchActiveSession` 并引入 `sessionLoadSeqRef`、`gitStatusSeqRef`、`gitDiffSeqRef` 及按会话隔离的 `heldArtifactBySessionRef`。
+- **后果**：新增 `tests/round3-runtime-invariants.test.ts` 与 `tests/round3-frontend-state.test.ts`，杜绝并发竞态与过期响应覆盖。
+
+## ADR-029：SQLite 可重入事务、仓储收口与记忆纯读化（Round 3，`arch/round3-carbon` R3-5）
+- **背景**：`telemetry-store.ts` 散落在 `db/` 外，嵌套事务缺少 `SAVEPOINT` 保护，`deleteSession` / `deleteProject` 未包事务；记忆检索与构建夹带写入副作用；子进程与会话清理在异常路径上易留孤儿资源。
+- **决策**：合并增强 `src/backend/db/transaction.ts`（`WeakMap` 深度 + `SAVEPOINT` 可重入 `inTransaction`），将 `telemetry-store.ts` 迁为 `src/backend/db/telemetry-repo.ts` 并删除旧文件；设置 `PRAGMA busy_timeout = 5000` 并抽取 `safeJsonParseArray` 到 `src/shared/path-utils.ts`；把 `listMemoryEntriesForScope` / `buildMemoryContextPrompt` 改为纯只读函数；为 `python-runner` / `voice-transcribe` / `workspace-edit-exec` / `mcp-client` 统一补齐 `stdin` EPIPE 处理与 `1200ms` `.unref()` `SIGKILL` 升级，并在 `sessions.delete` 调用 `RunManager.cleanupSessionResources`（含孤立附件清理）。
+- **后果**：新增 SQLite 仓边界门禁与 `tests/round3-storage-and-lifecycle.test.ts`。
+
+## ADR-030：多步工具闭合、双模型统一轨迹与思考/错误单源化（Round 3，`arch/round3-carbon` R3-4 / R3-6）
+- **背景**：双模型规划/执行/重规划的步骤记录各自维护；历史尾文回注在流式多步工具循环期间误触发导致实时阶段异常；思考档位回退、离线错误文案与 SVG/DOCX Python 模板存在多套副本。
+- **决策**：`dual-model-turn.ts` 在规划、执行与重规划全流程共用单一 `allSteps` 累积器；`resolveHistoricalStepTrailingText` 仅在 `msg.status !== "streaming"` 且存在后续 `user` 消息时启用；将 `formatConnectionError` 移至 `providers/types.ts`、全部回退改用 `nearestSupportedEffort`、`UsageTally.addStep` 纳入 `estReason`、Gemini `outputTokens` 计入 `reasoningTokens`；抽离 `src/backend/svg-dash-py.ts`、`src/backend/minimal-docx-py.ts` 与 `scripts/lib/macos-meta.mjs` 并修复 `office-markdown.ts` / `tex-escape.ts`。
+- **后果**：新增档位回退、离线提示与 SVG/DOCX 模板单源门禁及 `tests/round3-tex-and-scripts.test.ts`。
+
+## ADR-031：`<MarkdownView>` 单一富文本入口与混合图文键控复用（Round 3，`arch/round3-carbon` R3-7 / R3-10）
+- **背景**：渲染层仍存在 10 处原始 Markdown `dangerouslySetInnerHTML`，代码块按钮在 DOM 属性上附带完整源码；图片与正文混排在同一段落时会产出 `<p><figure>` 并在流式重绘时卸载图片节点；同 URL 重复图片在 morph 中会被搬走。
+- **决策**：将全站 10 处富文本输出统一迁至 `<MarkdownView>`（内置 `[data-code-action="copy"]` 事件委托、定时器防抖与 `.then` 复制反馈）；`markdown.ts` 将混排段落拆分为 `<div class="v-ans-figs">` 与 `<p>`，代码按钮改用无源码属性 `data-code-action`；`dom-morph.ts` 按 `nodeImgKey` 跨下标原地 FIFO（`Map<string, Node[]>`）复用图片节点。
+- **后果**：将富文本单入口门禁扩至全渲染层并覆盖混合段落与代码属性断言。
+
+## ADR-032：CSS 令牌闭合、`useModalStackEscape` 弹窗栈与三项 CSS 架构门禁（Round 3，`arch/round3-carbon` R3-8 / R3-9 / R3-10）
+- **背景**：嵌套弹窗会因全局 Escape 监听重复关闭，点击拖拽易误触背景退出；CSS 存在未定义令牌、13 处跨文件重复顶层选择器、降动效枚举错配及缺失降透明度/高对比度适配；相对时间时钟与字节格式化存在重复实现。
+- **决策**：新建 `src/renderer/components/ModalBackdrop.tsx` 并导出共享 `useModalStackEscape`（仅栈顶响应 Escape，不可关闭时阻断穿透，接入 `CommandPalette` 与 `MessageList` 图片灯箱及全部 4 个弹窗）；新建 `src/renderer/lib/relative-clock.ts`、`src/renderer/lib/use-copy-feedback.ts` 与 `formatByteSize`；收敛主题令牌至 `01-tokens-layout-chat.css`（修复 `html[data-reduce-motion="off"]` 与 `DerivativeFieldCanvas`、100% 补齐 `backdrop-filter` 降透明度适配及 `prefers-contrast: more` 边线）。
+- **后果**：在 `tests/architecture-governance.test.ts` 新增 3 项 CSS 架构门禁（令牌 `01` 单源闭合与 `02..07` 自定义属性白名单、括号感知零跨文件重复顶层选择器、`prefers-reduced-transparency: reduce` 精确选择器覆盖）。
+
+> 项目进展持续同步至 Obsidian 主条目 `知识笔记/项目/Vatra.md`。

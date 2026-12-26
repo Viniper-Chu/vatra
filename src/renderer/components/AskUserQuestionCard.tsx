@@ -1,10 +1,10 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useState } from "react";
 import type {
   CompletedQuestionRecord,
   PendingUserQuestion,
   UserQuestionAnswer,
 } from "../../shared/protocol";
-import { renderMarkdownHtml } from "../lib/markdown";
+import { MarkdownView } from "./chat/MarkdownView";
 import { CheckIcon, ChevronIcon, ChevronLeftIcon, ChevronRightIcon, GrillChatIcon } from "./Icons";
 
 interface AskUserQuestionCardProps {
@@ -34,14 +34,6 @@ export const AskUserQuestionCard: React.FC<AskUserQuestionCardProps> = ({
 
   const total = question.questions.length;
   const activeQ = question.questions[stepIdx] ?? question.questions[0];
-
-  const questionHtmlMap = useMemo(() => {
-    const out: Record<string, string> = {};
-    for (const q of question.questions) {
-      out[q.id] = renderMarkdownHtml(q.question);
-    }
-    return out;
-  }, [question.questions]);
 
   if (!activeQ) return null;
 
@@ -140,15 +132,12 @@ export const AskUserQuestionCard: React.FC<AskUserQuestionCardProps> = ({
         </button>
       </div>
 
-      {questionHtmlMap[activeQ.id] ? (
-        <div
-          className="v-question-prompt v-prose"
-          dangerouslySetInnerHTML={{ __html: questionHtmlMap[activeQ.id] }}
-        />
-      ) : (
-        // Markdown 渲染为空（如只有链接定义）时按纯文本显示，绝不把模型原文当 HTML 注入。
-        <div className="v-question-prompt v-prose">{activeQ.question}</div>
-      )}
+      <MarkdownView
+        key={activeQ.id}
+        className="v-question-prompt v-prose"
+        source={activeQ.question}
+        fallbackText={activeQ.question}
+      />
 
       <div className="v-question-options">
         {activeQ.options.map((opt, idx) => {

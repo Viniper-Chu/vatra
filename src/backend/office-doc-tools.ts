@@ -1,12 +1,14 @@
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, dirname, extname, join, resolve } from "node:path";
+import { basename, dirname, extname, join } from "node:path";
 import type { DocBundleMeta } from "../shared/protocol";
 import type { ToolSchemaDef } from "./providers/types";
 import { resolveXelatexBinary, runPythonJson, runXelatex } from "./python-runner";
-import { resolveWorkspaceTarget } from "./workspace-tools";
+import { isCredentialSecretPath, resolveWorkspaceTarget } from "./workspace-tools";
+import { deriveKeptTexPath } from "./tools/tool-metadata";
+import { PY_MINIMAL_DOCX_WRITER } from "./minimal-docx-py";
 import { PY_PDF_PAGE_PREVIEW } from "./pdf-preview-py";
-import { markdownToPdfHtml, markdownToSimpleTex } from "./office-markdown";
+import { markdownHasFormula, markdownToPdfHtml, markdownToSimpleTex } from "./office-markdown";
 import { toolAction, toolPathArg } from "../shared/tool-taxonomy";
 
 export const OFFICE_DOCUMENT_TOOL_DEF: ToolSchemaDef = {
@@ -279,7 +281,7 @@ else:
 
     let compiledByTex = false;
     const texSource = markdownToSimpleTex(rawMd, title, subtitle, author);
-    const hasFormula = /\$[^$\n]+\$|\$\$[\s\S]+?\$\$|\\(?:frac|dfrac|int|sum|sqrt|begin\{)/u.test(rawMd);
+    const hasFormula = markdownHasFormula(rawMd);
     if (hasFormula && resolveXelatexBinary()) {
       const tmpBuildDir = mkdtempSync(join(tmpdir(), "vatra-pdf-"));
       try {
@@ -326,7 +328,7 @@ print(json.dumps({"ok": True}))
     }
 
     if (args.keepTex) {
-      writeFileSync(absOut.replace(/\.pdf$/iu, ".tex"), texSource, "utf8");
+      writeFileSync(deriveKeptTexPath(absOut), texSource, "utf8");
     }
     const pyPreview = await runPythonJson<{
       ok: boolean;
@@ -480,49 +482,18 @@ print(json.dumps({"ok": True, "outlineMarkdown": "\\n\\n".join(outline)}))
     const paragraphs = Array.isArray(args.paragraphs) ? args.paragraphs.map(String) : [];
     const py = await runPythonJson<{ ok: boolean }>(
       `
-import sys, json, zipfile
-import xml.etree.ElementTree as ET
-W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
-XML_NS = "http://www.w3.org/XML/1998/namespace"
-ET.register_namespace("w", W)
-def wt(n): return f"{{{W}}}{n}"
-def add_p(body, text, bold=False, sz=22, align=None):
-    p = ET.SubElement(body, wt("p"))
-    pPr = ET.SubElement(p, wt("pPr"))
-    if align:
-        ET.SubElement(pPr, wt("jc")).set(wt("val"), align)
-    sp = ET.SubElement(pPr, wt("spacing"))
-    sp.set(wt("after"), "120"); sp.set(wt("line"), "340"); sp.set(wt("lineRule"), "auto")
-    r = ET.SubElement(p, wt("r"))
-    rPr = ET.SubElement(r, wt("rPr"))
-    rf = ET.SubElement(rPr, wt("rFonts"))
-    rf.set(wt("ascii"), "Times New Roman"); rf.set(wt("eastAsia"), "Source Han Serif SC")
-    ET.SubElement(rPr, wt("sz")).set(wt("val"), str(sz))
-    if bold: ET.SubElement(rPr, wt("b"))
-    t = ET.SubElement(r, wt("t"))
-    t.set(f"{{{XML_NS}}}space", "preserve")
-    t.text = text
+import sys, json
+${PY_MINIMAL_DOCX_WRITER}
 
 payload = json.load(sys.stdin)
-doc = ET.Element(wt("document"))
-body = ET.SubElement(doc, wt("body"))
-add_p(body, payload["title"], bold=True, sz=32, align="center")
+paras = [make_para(payload["title"], bold=True, size_half_pt=32, align="center", space_after=120)]
 for raw in payload["paragraphs"]:
     s = raw.strip()
     if s.startswith("#"):
-        add_p(body, s.lstrip("# "), bold=True, sz=26)
+        paras.append(make_para(s.lstrip("# "), bold=True, size_half_pt=26, space_after=120))
     else:
-        add_p(body, raw, bold=False, sz=22)
-sect = ET.SubElement(body, wt("sectPr"))
-ET.SubElement(sect, wt("pgSz")).set(wt("w"), "11906")
-sect.find(wt("pgSz")).set(wt("h"), "16838")
-mar = ET.SubElement(sect, wt("pgMar"))
-for k in ("top", "right", "bottom", "left"): mar.set(wt(k), "1134")
-
-with zipfile.ZipFile(payload["out"], "w", zipfile.ZIP_DEFLATED) as zf:
-    zf.writestr("[Content_Types].xml", '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>')
-    zf.writestr("_rels/.rels", '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>')
-    zf.writestr("word/document.xml", ET.tostring(doc, encoding="utf-8", xml_declaration=True))
+        paras.append(make_para(raw, bold=False, size_half_pt=22, space_after=120))
+write_docx(payload["out"], paras)
 print(json.dumps({"ok": True}))
       `,
       { out: absOut, title, paragraphs },
@@ -646,7 +617,11 @@ print(json.dumps({"ok": True, "tableMarkdown": "\\n\\n".join(md_blocks)}))
     if (!fp) return { ok: false, output: "缺少 filePath。" };
     const absPdf = resolveWorkspaceTarget(workspaceRoot, fp).absPath;
     if (!existsSync(absPdf)) return { ok: false, output: `PDF 不存在：${absPdf}` };
-    const outDir = resolve(workspaceRoot, "pdf-renders");
+    const outTarget = resolveWorkspaceTarget(workspaceRoot, "pdf-renders");
+    if (!outTarget.insideWorkspace || isCredentialSecretPath(outTarget.relativePath)) {
+      return { ok: false, output: "安全拦截：pdf-renders 渲染目录指向工作区外或敏感路径。" };
+    }
+    const outDir = outTarget.absPath;
     mkdirSync(outDir, { recursive: true });
     const py = await runPythonJson<{
       ok: boolean;
@@ -671,8 +646,11 @@ else:
     for part in raw_pages.split(","):
         p = part.strip()
         if "-" in p:
-            a, b = [int(x) for x in p.split("-", 1)]
-            sel.extend(range(max(1, a), min(total, b) + 1))
+            pair = [x.strip() for x in p.split("-", 1)]
+            if len(pair) == 2 and pair[0].isdigit() and pair[1].isdigit():
+                a, b = int(pair[0]), int(pair[1])
+                if a >= 1 and b >= a:
+                    sel.extend(range(max(1, a), min(total, b) + 1))
         elif p.isdigit():
             n = int(p)
             if 1 <= n <= total: sel.append(n)

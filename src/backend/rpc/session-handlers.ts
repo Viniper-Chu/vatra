@@ -149,6 +149,10 @@ export const sessionHandlers = {
       throw new Error("当前会话仍在运行，请先停止生成后再删除。");
     }
     const existing = ctx.db.getSessionSummary(p.sessionId, runningIds);
+    const attachmentPaths = ctx.db
+      .listMessages(p.sessionId)
+      .flatMap((m) => (m.attachments ?? []).map((a) => a.storagePath ?? ""))
+      .filter(Boolean);
     if (existing?.sandboxPath) {
       await cleanupSandboxWorktree({
         sandboxPath: existing.sandboxPath,
@@ -158,7 +162,11 @@ export const sessionHandlers = {
         sessionId: existing.id,
       }).catch(() => undefined);
     }
+    if (ctx.runs.isRunning(p.sessionId)) {
+      throw new Error("当前会话正在运行，已中止删除。");
+    }
     ctx.db.deleteSession(p.sessionId);
+    await ctx.runs.cleanupSessionResources(p.sessionId, attachmentPaths);
     return { deletedId: p.sessionId };
   },
 
@@ -290,6 +298,10 @@ export const sessionHandlers = {
   },
 
   "checkpoints.restore": (ctx, p) => {
+    const ck = ctx.db.getCheckpointDetail(p.checkpointId)?.checkpoint;
+    if (ck && ctx.runs.isRunning(ck.sessionId)) {
+      throw new Error("会话仍在运行中，请先停止当前回答再操作。");
+    }
     return restoreCheckpoint(ctx.db, p.checkpointId);
   },
 

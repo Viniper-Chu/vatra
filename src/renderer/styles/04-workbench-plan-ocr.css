@@ -559,7 +559,7 @@ html[data-resolved-theme="dark"] .v-question-option[data-selected="true"] {
   color: var(--text-muted);
 }
 
-/* 阶段 4：MCP 标签、题库查重与一键独立盲算卡 */
+/* 阶段 4：MCP 标签、题库查重与一键独立盲算卡（开关统一沿用 03-settings-nav-brand.css 的 .v-switch） */
 .v-ext-card[data-disabled="true"] {
   opacity: 0.62;
 }
@@ -577,6 +577,7 @@ html[data-resolved-theme="dark"] .v-question-option[data-selected="true"] {
 .v-mcp-tool-pill {
   font-family: ui-monospace, "SF Mono", Menlo, monospace;
   font-size: 11px;
+  font-variant-numeric: tabular-nums;
   padding: 1px 7px;
   border-radius: 6px;
   background: var(--bg-segment);

@@ -8,16 +8,15 @@ import {
 } from "./exam-validation";
 import { resolveWorkspaceTarget, isCredentialSecretPath } from "./workspace-tools";
 import { mkdtempSync, readdirSync, renameSync, rmSync, statSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, join } from "node:path";
 import type { DocBundleEdition, DocBundleMeta } from "../shared/protocol";
 import { auditStudentEditionLeak, normalizeMathTypography, type TypographyMode } from "./math-typography";
-import { buildHandoutTexBody, buildTexPreamble, markdownMathToLatex, prepareFigureForTex } from "./math-handout-tex";
+import { buildHandoutTexBody, buildTexPreamble, prepareFigureForTex } from "./math-handout-tex";
 import type { ToolSchemaDef } from "./providers/types";
 import { runPythonJson, runXelatex } from "./python-runner";
+import { PY_MINIMAL_DOCX_WRITER } from "./minimal-docx-py";
 import { PY_PDF_PAGE_PREVIEW } from "./pdf-preview-py";
 import { toolAction, toolPathArg } from "../shared/tool-taxonomy";
-
-export { markdownMathToLatex };
 
 export const MATH_DOC_MANAGE_TOOL_DEF: ToolSchemaDef = {
   name: "math_doc_manage",
@@ -280,74 +279,8 @@ async function generateDualDocxFiles(params: {
 }): Promise<{ ok: boolean; error?: string }> {
   const res = await runPythonJson<{ ok: boolean; error?: string }>(
     `
-import sys, json, zipfile
-import xml.etree.ElementTree as ET
-
-W_NS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
-XML_NS = "http://www.w3.org/XML/1998/namespace"
-ET.register_namespace("w", W_NS)
-
-def wtag(name):
-    return f"{{{W_NS}}}{name}"
-
-def make_para(text, bold=False, color=None, size_half_pt=24, align=None, space_after=100):
-    p = ET.Element(wtag("p"))
-    pPr = ET.SubElement(p, wtag("pPr"))
-    if align:
-        jc = ET.SubElement(pPr, wtag("jc"))
-        jc.set(wtag("val"), align)
-    sp = ET.SubElement(pPr, wtag("spacing"))
-    sp.set(wtag("after"), str(space_after))
-    sp.set(wtag("line"), "340")
-    sp.set(wtag("lineRule"), "auto")
-    r = ET.SubElement(p, wtag("r"))
-    rPr = ET.SubElement(r, wtag("rPr"))
-    rFonts = ET.SubElement(rPr, wtag("rFonts"))
-    rFonts.set(wtag("ascii"), "Times New Roman")
-    rFonts.set(wtag("hAnsi"), "Times New Roman")
-    rFonts.set(wtag("eastAsia"), "Source Han Serif SC")
-    sz = ET.SubElement(rPr, wtag("sz"))
-    sz.set(wtag("val"), str(size_half_pt))
-    szCs = ET.SubElement(rPr, wtag("szCs"))
-    szCs.set(wtag("val"), str(size_half_pt))
-    if bold:
-        ET.SubElement(rPr, wtag("b"))
-    if color:
-        c = ET.SubElement(rPr, wtag("color"))
-        c.set(wtag("val"), color)
-    t = ET.SubElement(r, wtag("t"))
-    t.set(f"{{{XML_NS}}}space", "preserve")
-    t.text = text
-    return p
-
-def write_docx(out_path, paragraphs):
-    doc = ET.Element(wtag("document"))
-    body = ET.SubElement(doc, wtag("body"))
-    for p in paragraphs:
-        body.append(p)
-    sectPr = ET.SubElement(body, wtag("sectPr"))
-    pgSz = ET.SubElement(sectPr, wtag("pgSz"))
-    pgSz.set(wtag("w"), "11906")
-    pgSz.set(wtag("h"), "16838")
-    pgMar = ET.SubElement(sectPr, wtag("pgMar"))
-    for side in ("top", "right", "bottom", "left"):
-        pgMar.set(wtag(side), "1134")
-
-    content_types = '''<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
-  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
-  <Default Extension="xml" ContentType="application/xml"/>
-  <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
-</Types>'''
-    rels = '''<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
-  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>
-</Relationships>'''
-    doc_bytes = ET.tostring(doc, encoding="utf-8", xml_declaration=True)
-    with zipfile.ZipFile(out_path, "w", zipfile.ZIP_DEFLATED) as zf:
-        zf.writestr("[Content_Types].xml", content_types)
-        zf.writestr("_rels/.rels", rels)
-        zf.writestr("word/document.xml", doc_bytes)
+import sys, json
+${PY_MINIMAL_DOCX_WRITER}
 
 payload = json.load(sys.stdin)
 for is_teacher, path in ((False, payload["studentDocx"]), (True, payload["teacherDocx"])):
@@ -423,7 +356,9 @@ export async function compileDualHandout(params: {
   const slug = slugRaw || "math-handout";
   const outputRel = toolPathArg(args.outputDir) || "handouts";
   const target = resolveWorkspaceTarget(workspaceRoot, outputRel);
-  if (!target.insideWorkspace) return { ok: false, output: "双版输出目录应在工作区内。" };
+  if (!target.insideWorkspace || isCredentialSecretPath(target.relativePath) || isCredentialSecretPath(target.absPath)) {
+    return { ok: false, output: "双版输出目录应在工作区内且不得指向敏感目录。" };
+  }
   const destination = target.absPath;
   const sections = Array.isArray(args.sections) ? args.sections as MathHandoutSectionInput[] : [];
   if (!sections.length) return { ok: false, output: "缺少 sections 题目分区数据。" };
@@ -432,7 +367,11 @@ export async function compileDualHandout(params: {
   const issues = validateExamSections(sections, standard);
   for (const q of sections.flatMap(s => s?.questions ?? [])) {
     for (const path of [q?.figurePath, q?.teacherFigurePath]) {
-      if (path && !resolveWorkspaceTarget(workspaceRoot, path).insideWorkspace) issues.push("引用的配图应在工作区内。");
+      if (!path) continue;
+      const figTarget = resolveWorkspaceTarget(workspaceRoot, toolPathArg(path));
+      if (!figTarget.insideWorkspace || isCredentialSecretPath(figTarget.relativePath) || isCredentialSecretPath(figTarget.absPath)) {
+        issues.push("引用的配图应在工作区内且不得指向敏感路径。");
+      }
     }
   }
   if (issues.length) return { ok: false, output: "编译前检查未通过：" + issues.join(" ") };
@@ -569,13 +508,13 @@ async function renderHandout(
     for (const q of sec.questions) {
       figQIdx++;
       if (q.figurePath) {
-        const abs = resolve(workspaceRoot, q.figurePath);
+        const abs = resolveWorkspaceTarget(workspaceRoot, toolPathArg(q.figurePath)).absPath;
         const ready = await prepareFigureForTex(abs, outDir, `${slug}-fig-${figQIdx}`);
         if (!ready) return { ok: false, output: "第 " + figQIdx + " 题配图不存在或无法转换。" };
         figureMap.set(`fig_${figQIdx}`, basename(ready));
       }
       if (q.teacherFigurePath) {
-        const abs = resolve(workspaceRoot, q.teacherFigurePath);
+        const abs = resolveWorkspaceTarget(workspaceRoot, toolPathArg(q.teacherFigurePath)).absPath;
         const ready = await prepareFigureForTex(abs, outDir, `${slug}-tfig-${figQIdx}`);
         if (!ready) return { ok: false, output: "第 " + figQIdx + " 题解析配图不存在或无法转换。" };
         figureMap.set(`tfig_${figQIdx}`, basename(ready));
@@ -751,11 +690,14 @@ async function runDocxSurgicalEdit(params: {
   replacements: Array<{ find: string; replace: string }>;
   signal?: AbortSignal;
 }): Promise<{ ok: boolean; output: string; savedPath?: string; backupPath?: string; replacedCount?: number }> {
-  const absIn = resolve(params.workspaceRoot, params.filePath);
+  const inTarget = resolveWorkspaceTarget(params.workspaceRoot, toolPathArg(params.filePath));
+  const absIn = inTarget.absPath;
   if (!existsSync(absIn)) {
     return { ok: false, output: `找不到目标 DOCX 文件：${absIn}` };
   }
-  const absOut = params.outputPath ? resolve(params.workspaceRoot, params.outputPath) : absIn;
+  const absOut = params.outputPath
+    ? resolveWorkspaceTarget(params.workspaceRoot, toolPathArg(params.outputPath)).absPath
+    : absIn;
   mkdirSync(dirname(absOut), { recursive: true });
   const backupDir = join(params.dataDir, "backups");
   mkdirSync(backupDir, { recursive: true });
@@ -872,8 +814,8 @@ export async function executeMathDocManage(params: {
     const mode = (params.args.mode as TypographyMode) || "text";
     let input = typeof params.args.text === "string" ? params.args.text : "";
     let absPath: string | null = null;
-    if (!input && typeof params.args.filePath === "string" && params.args.filePath.trim()) {
-      absPath = resolve(params.workspaceRoot, params.args.filePath.trim());
+    if (!input && toolPathArg(params.args.filePath)) {
+      absPath = resolveWorkspaceTarget(params.workspaceRoot, toolPathArg(params.args.filePath)).absPath;
       if (!existsSync(absPath)) {
         return { ok: false, output: `找不到文件：${absPath}`, error: "file not found" };
       }
@@ -913,7 +855,7 @@ export async function executeMathDocManage(params: {
       dataDir: params.dataDir,
       workspaceRoot: params.workspaceRoot,
       filePath: fp,
-      outputPath: typeof params.args.outputPath === "string" ? params.args.outputPath : undefined,
+      outputPath: toolPathArg(params.args.outputPath) || undefined,
       replacements,
       signal: params.signal,
     });

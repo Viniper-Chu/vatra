@@ -20,6 +20,7 @@ import {
   SearchGlassIcon,
   SettingsGearIcon,
 } from "./Icons";
+import { useModalStackEscape } from "./ModalBackdrop";
 
 interface CommandPaletteProps {
   open: boolean;
@@ -76,6 +77,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   const [searching, setSearching] = useState(false);
   const [activeIndex, setActiveIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
+  useModalStackEscape(onClose, true, open);
 
   useEffect(() => {
     if (!open) {
@@ -332,11 +334,6 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
             placeholder="搜索全库对话标题与正文，或输入快捷命令…"
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === "Escape") {
-                e.preventDefault();
-                onClose();
-                return;
-              }
               if (e.key === "ArrowDown") {
                 e.preventDefault();
                 setActiveIndex((i) => (entries.length ? (i + 1) % entries.length : 0));

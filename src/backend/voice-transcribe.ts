@@ -42,6 +42,7 @@ async function simplifyChineseText(text: string): Promise<string> {
           else resolve({ stdout: out, stderr: errOut });
         },
       );
+      child.stdin?.on("error", () => undefined);
       child.stdin?.write(text, "utf8");
       child.stdin?.end();
     });

@@ -32,8 +32,11 @@ export function htmlSnippetUrl(html: string): string {
 export function resolveBrowserInput(input: string): string | null {
   const text = input.trim();
   if (!text) return null;
-  if (isAllowedBrowserUrl(text)) return text;
-  if (/^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?(?:[/?#]|$)/iu.test(text)) return `http://${text}`;
+  if (!text.startsWith(HTML_DATA_PREFIX) && isAllowedBrowserUrl(text)) return text;
+  if (/^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?(?:[/?#]|$)/iu.test(text)) {
+    const candidate = `http://${text}`;
+    return isWebUrl(candidate) ? candidate : null;
+  }
   if (/^[^\s/?#@]+\.[a-z\u4e00-\u9fff]{2,}(?::\d+)?(?:[/?#]|$)/iu.test(text) && isWebUrl(`https://${text}`)) {
     return `https://${text}`;
   }

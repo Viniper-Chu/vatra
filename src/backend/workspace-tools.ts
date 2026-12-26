@@ -9,7 +9,7 @@ import type {
   WorkspaceToolName,
   ToolCallRecord,
 } from "../shared/protocol";
-import { computeLineDelta, type TurnCheckpointCollector } from "./checkpoint-store";
+import type { TurnCheckpointCollector } from "./checkpoint-store";
 import { buildUnifiedDiff, truncateDiffForToolOutput } from "../shared/unified-diff";
 import type { ToolSchemaDef } from "./providers/types";
 import { applySmartTextEdit, executeShellCommandInWorkspace } from "./workspace-edit-exec";
@@ -17,6 +17,7 @@ import { withWorkspaceWriteLock } from "./workspace-lock";
 import { errorMessage } from "../shared/errors";
 import { clampIntArg, type IntArgSpec } from "./tools/int-arg";
 import { realpathOfClosestExisting } from "./real-path";
+import { resolveBundledSkillsDir } from "./data-dir";
 
 const LIST_DEPTH_ARG = { def: 3, min: 1, max: 6 } satisfies IntArgSpec;
 const SEARCH_RESULTS_ARG = { def: 40, min: 1, max: 80 } satisfies IntArgSpec;
@@ -426,6 +427,9 @@ export function isCredentialSecretPath(rawOrRelPath: string): boolean {
     base.startsWith(".env.") ||
     base === ".npmrc" ||
     base === ".pypirc" ||
+    base === "runtime-endpoint.json" ||
+    base === "vatra.sqlite" ||
+    base.startsWith("vatra.sqlite-") ||
     base.startsWith("id_rsa") ||
     base.startsWith("id_ed25519") ||
     base.endsWith(".pem") ||
@@ -484,9 +488,9 @@ function isTrustedSkillReadPath(absPath: string): boolean {
   try {
     const normalized = resolve(absPath);
     const home = homedir();
+    const bundledSkillsDir = resolveBundledSkillsDir();
     const roots = [
-      resolve(__dirname, "..", "..", "skills"),
-      join(process.cwd(), "skills"),
+      ...(bundledSkillsDir ? [bundledSkillsDir] : []),
       ...(home ? [join(home, ".agents", "skills"), join(home, ".gemini", "config", "skills")] : []),
     ];
     return roots.some((root) => {
@@ -915,7 +919,6 @@ export async function executeWorkspaceTool(args: {
         const checkpointUpdate = target.insideWorkspace
           ? collector?.recordAfter(target.absPath, target.relativePath, false)
           : undefined;
-        const diffDelta = computeLineDelta(prevContent, content);
         const unified = buildUnifiedDiff(prevContent, content, 3);
         const diffPatch =
           truncateDiffForToolOutput(unified.patchText);
@@ -924,7 +927,7 @@ export async function executeWorkspaceTool(args: {
           checkpointUpdate,
           meta: {
             filePath: displayPath,
-            diffStat: { added: diffDelta.addedLines, removed: diffDelta.removedLines },
+            diffStat: { added: unified.added, removed: unified.removed },
             fileActionKind: existedBefore ? ("modified" as const) : ("created" as const),
             ...(diffPatch ? { diffPatch } : {}),
           },
@@ -964,7 +967,6 @@ export async function executeWorkspaceTool(args: {
         const checkpointUpdate = target.insideWorkspace
           ? collector?.recordAfter(target.absPath, target.relativePath, false)
           : undefined;
-        const diffDelta = computeLineDelta(current, updated);
         const unified = buildUnifiedDiff(current, updated, 3);
         const diffPatch =
           truncateDiffForToolOutput(unified.patchText);
@@ -974,7 +976,7 @@ export async function executeWorkspaceTool(args: {
           checkpointUpdate,
           meta: {
             filePath: displayPath,
-            diffStat: { added: diffDelta.addedLines, removed: diffDelta.removedLines },
+            diffStat: { added: unified.added, removed: unified.removed },
             fileActionKind: "modified" as const,
             ...(diffPatch ? { diffPatch } : {}),
           },

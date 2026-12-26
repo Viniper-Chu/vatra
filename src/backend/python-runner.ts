@@ -76,23 +76,43 @@ function runCollected(
     });
     let settled = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let killTimer: ReturnType<typeof setTimeout> | undefined;
+    const terminateChild = () => {
+      try {
+        child.kill("SIGTERM");
+      } catch {
+        // ignore
+      }
+      if (!killTimer) {
+        killTimer = setTimeout(() => {
+          try {
+            child.kill("SIGKILL");
+          } catch {
+            // ignore
+          }
+        }, 1200);
+        killTimer.unref?.();
+      }
+    };
     const finish = (res: CollectedProcess) => {
       if (settled) return;
       settled = true;
       if (timer) clearTimeout(timer);
+      if (killTimer) clearTimeout(killTimer);
       opts.signal?.removeEventListener("abort", onAbort);
       resolve(res);
     };
     const onAbort = () => {
-      child.kill("SIGTERM");
+      terminateChild();
       finish({ kind: "aborted" });
     };
     opts.signal?.addEventListener("abort", onAbort, { once: true });
     timer = setTimeout(() => {
-      child.kill("SIGTERM");
+      terminateChild();
       finish({ kind: "timeout", ...collected() });
     }, opts.timeoutMs);
 
+    child.stdin?.on("error", () => undefined);
     child.stdout?.on("data", (buf: Buffer) => outChunks.push(buf));
     child.stderr?.on("data", (buf: Buffer) => errChunks.push(buf));
     child.on("error", (error) => finish({ kind: "spawn-error", error }));

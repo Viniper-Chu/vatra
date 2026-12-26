@@ -12,6 +12,7 @@ import type {
   WorkspaceCheckpoint,
 } from "../../../shared/protocol";
 import { listMarkdownImagePaths, rememberImageSize } from "../../lib/markdown";
+import { useCopyFeedback } from "../../lib/use-copy-feedback";
 import { AskUserQuestionCard, CompletedQuestionStrip } from "../AskUserQuestionCard";
 import { AssistantTurnFooter } from "./AssistantTurnFooter";
 import { splitMessageForInterleaving } from "../../../shared/turn-stream-split";
@@ -40,7 +41,7 @@ import {
 } from "../Icons";
 import { resolveFileUrl } from "../../../shared/file-url";
 import { isArtifactHeld } from "../../../shared/artifact-visibility";
-import { FILE_MUTATE_TOOLS } from "../../../shared/tool-taxonomy";
+import { isFileEditCall } from "../../../shared/tool-taxonomy";
 import { collectChangedFiles } from "../../../shared/file-changes";
 
 /** 消息列表透传给每条助手消息的共享状态与操作回调（列表与条目共用的唯一声明）。 */
@@ -114,7 +115,7 @@ const AssistantMessageItem: React.FC<AssistantMessageSharedProps & {
   onExportSessionPdf,
   onSelectSession,
 }) => {
-  const [copiedReply, setCopiedReply] = useState(false);
+  const { copied: copiedReply, copyText: copyReplyText } = useCopyFeedback(1500);
   const [blindTriggering, setBlindTriggering] = useState(false);
   const isMsgStreaming = message.status === "streaming";
   const [processOpen, setProcessOpen] = useState<boolean>(() => isMsgStreaming);
@@ -134,26 +135,6 @@ const AssistantMessageItem: React.FC<AssistantMessageSharedProps & {
   }, [isMsgStreaming]);
 
   const streamSplit = useMemo(() => splitMessageForInterleaving(message), [message]);
-  const fileModInfo = useMemo(() => {
-    let lastTs: number | null = null;
-    for (const cp of messageCheckpoints) {
-      if (cp.files.length > 0) {
-        lastTs = Math.max(lastTs ?? 0, cp.createdAt);
-      }
-    }
-    for (const tc of message.toolCalls ?? []) {
-      if (
-        tc.status === "completed" &&
-        (FILE_MUTATE_TOOLS.has(tc.name) || Boolean(tc.diffStat))
-      ) {
-        lastTs = Math.max(lastTs ?? 0, tc.endedAt ?? message.updatedAt);
-      }
-    }
-    return {
-      hasFileModifications: lastTs !== null,
-      lastModifiedAt: lastTs,
-    };
-  }, [messageCheckpoints, message.toolCalls, message.updatedAt]);
 
   // 汇总本轮助手产出或修改的工作区图片与文件（仅在完全输出结束后计算，并与 TurnChangesReviewBar 去重）
   const deliverables = useMemo(() => {
@@ -173,7 +154,7 @@ const AssistantMessageItem: React.FC<AssistantMessageSharedProps & {
     }
     for (const tc of message.toolCalls ?? []) {
       if (
-        (FILE_MUTATE_TOOLS.has(tc.name) || tc.name === "office_document_tool") &&
+        (isFileEditCall(tc) || tc.name === "office_document_tool") &&
         tc.status === "completed"
       ) {
         try {
@@ -230,11 +211,7 @@ const AssistantMessageItem: React.FC<AssistantMessageSharedProps & {
     };
   }, [deliverableImages, onResolveImagePreview, resolvedThumbMap]);
 
-  const handleCopyReply = async () => {
-    await navigator.clipboard.writeText(streamSplit.concludingMarkdown || message.content);
-    setCopiedReply(true);
-    window.setTimeout(() => setCopiedReply(false), 1500);
-  };
+  const handleCopyReply = () => copyReplyText(streamSplit.concludingMarkdown || message.content);
 
   const handleContentClick = async (e: React.MouseEvent<HTMLDivElement>) => {
     const el = e.target as HTMLElement | null;
@@ -282,23 +259,12 @@ const AssistantMessageItem: React.FC<AssistantMessageSharedProps & {
       return;
     }
 
-    const wbTarget = el?.closest<HTMLButtonElement>("[data-open-workbench]");
+    const wbTarget = el?.closest<HTMLButtonElement>('[data-code-action="workbench"]');
     if (wbTarget) {
-      const code = wbTarget.getAttribute("data-open-workbench") ?? "";
+      const code = wbTarget.closest(".v-code-wrap")?.querySelector("pre code")?.textContent ?? "";
       const lang = wbTarget.getAttribute("data-code-lang") ?? "markdown";
       await onSaveCodeToWorkbench(code, lang, message.id);
-      return;
     }
-    const target = el?.closest<HTMLButtonElement>("[data-copy-code]");
-    if (!target) return;
-    const code = target.getAttribute("data-copy-code") ?? "";
-    await navigator.clipboard.writeText(code);
-    const oldHtml = target.innerHTML;
-    target.innerHTML =
-      '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 13l4 4L19 7"/></svg>';
-    window.setTimeout(() => {
-      if (target.isConnected) target.innerHTML = oldHtml;
-    }, 1500);
   };
 
   const handleImageLoad = (e: React.SyntheticEvent<HTMLDivElement>) => {
@@ -348,11 +314,9 @@ const AssistantMessageItem: React.FC<AssistantMessageSharedProps & {
     // 1. 命中的代码块上下文
     const codeWrap = target?.closest<HTMLElement>(".v-code-wrap");
     if (codeWrap) {
-      const wbBtn = codeWrap.querySelector<HTMLButtonElement>("[data-open-workbench]");
-      const copyBtn = codeWrap.querySelector<HTMLButtonElement>("[data-copy-code]");
+      const wbBtn = codeWrap.querySelector<HTMLButtonElement>('[data-code-action="workbench"]');
       const rawCode =
-        wbBtn?.getAttribute("data-open-workbench") ??
-        copyBtn?.getAttribute("data-copy-code") ??
+        codeWrap.querySelector("pre code")?.textContent ??
         codeWrap.querySelector("pre")?.textContent ??
         "";
       const codeLang = wbBtn?.getAttribute("data-code-lang") ?? "code";
@@ -739,8 +703,6 @@ const AssistantMessageItem: React.FC<AssistantMessageSharedProps & {
       <AssistantTurnFooter
         message={message}
         branchInfo={branchInfo}
-        hasFileModifications={fileModInfo.hasFileModifications}
-        lastModifiedAt={fileModInfo.lastModifiedAt}
         isLastAssistant={isLastAssistant}
         isRunning={isRunning}
         copiedReply={copiedReply}

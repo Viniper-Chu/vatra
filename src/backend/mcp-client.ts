@@ -1,5 +1,6 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { VATRA_APP_VERSION, type McpServerConfig } from "../shared/protocol";
+import { hydrateMacGuiPath } from "./macos-env";
 import { assertSafeExternalFetchUrl } from "./net-policy";
 import type { ToolSchemaDef } from "./providers/types";
 import { resolveXelatexBinary, runPythonJson } from "./python-runner";
@@ -210,8 +211,9 @@ class StdioMcpSessionPool {
 
     const child = spawn(command, server.args ?? [], {
       stdio: ["pipe", "pipe", "pipe"],
-      env: process.env,
+      env: { ...process.env, PATH: hydrateMacGuiPath(process.env) },
     });
+    child.stdin?.on("error", () => undefined);
 
     const sess: PooledStdioSession = {
       serverId: server.id,
@@ -355,6 +357,15 @@ class StdioMcpSessionPool {
       }
       try {
         sess.child.kill("SIGTERM");
+        const killTimer = setTimeout(() => {
+          try {
+            sess.child.kill("SIGKILL");
+          } catch {
+            // ignore
+          }
+        }, 1200);
+        killTimer.unref?.();
+        sess.child.once("exit", () => clearTimeout(killTimer));
       } catch {
         // ignore
       }
@@ -375,6 +386,9 @@ async function runHttpJsonRpc(
   id: number,
   signal?: AbortSignal,
 ): Promise<{ ok: boolean; response?: JsonRpcResponse; error?: string }> {
+  if (signal?.aborted) {
+    return { ok: false, error: "HTTP MCP 调用已中断。" };
+  }
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 10000);
   const onAbort = () => controller.abort();

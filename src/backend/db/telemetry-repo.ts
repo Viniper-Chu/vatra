@@ -4,7 +4,8 @@ import type {
   InteractionTelemetryInput,
   InteractionTelemetrySummary,
   InteractionTelemetryType,
-} from "../shared/protocol";
+} from "../../shared/protocol";
+import { inTransaction } from "./transaction";
 
 const ALLOWED_TELEMETRY_TYPES: ReadonlySet<InteractionTelemetryType> = new Set([
   "turn_completed",
@@ -40,32 +41,34 @@ export function recordInteractionTelemetrySql(
   const detail = input.detail ?? {};
   const id = `ie_${randomUUID()}`;
 
-  db.prepare(
-    `
-      INSERT INTO interaction_events (id, event_type, session_id, message_id, detail_json, created_at)
-      VALUES (?, ?, ?, ?, ?, ?)
-    `,
-  ).run(
-    id,
-    eventType,
-    input.sessionId ?? null,
-    input.messageId ?? null,
-    JSON.stringify(detail),
-    now,
-  );
-
-  if ((eventType === "feedback_up" || eventType === "feedback_down") && input.messageId) {
-    const nextFeedback: "up" | "down" | null =
-      detail.clear === true ? null : eventType === "feedback_up" ? "up" : "down";
-    db.prepare("UPDATE messages SET feedback = ?, updated_at = ? WHERE id = ?").run(
-      nextFeedback,
+  return inTransaction(db, () => {
+    db.prepare(
+      `
+        INSERT INTO interaction_events (id, event_type, session_id, message_id, detail_json, created_at)
+        VALUES (?, ?, ?, ?, ?, ?)
+      `,
+    ).run(
+      id,
+      eventType,
+      input.sessionId ?? null,
+      input.messageId ?? null,
+      JSON.stringify(detail),
       now,
-      input.messageId,
     );
-    return { ok: true, feedback: nextFeedback };
-  }
 
-  return { ok: true };
+    if ((eventType === "feedback_up" || eventType === "feedback_down") && input.messageId) {
+      const nextFeedback: "up" | "down" | null =
+        detail.clear === true ? null : eventType === "feedback_up" ? "up" : "down";
+      db.prepare("UPDATE messages SET feedback = ?, updated_at = ? WHERE id = ?").run(
+        nextFeedback,
+        now,
+        input.messageId,
+      );
+      return { ok: true as const, feedback: nextFeedback };
+    }
+
+    return { ok: true as const };
+  });
 }
 
 export function queryInteractionTelemetrySummarySql(

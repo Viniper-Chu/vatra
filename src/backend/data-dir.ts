@@ -1,6 +1,6 @@
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 
 /** 应用名：Electron 主进程以 app.setName 设为同一值，userData 即 <appData>/Vatra。 */
 export const VATRA_APP_NAME = "Vatra";
@@ -29,4 +29,28 @@ export function resolveDataDir(env: NodeJS.ProcessEnv = process.env, platform: N
   const canonical = join(appData, VATRA_APP_NAME);
   const legacy = join(appData, VATRA_APP_NAME.toLowerCase());
   return !existsSync(canonical) && existsSync(legacy) ? legacy : canonical;
+}
+
+/**
+ * 随应用分发的内置 skills/ 目录唯一解析（兼容源码态、dist/backend、打包态与 test-build/src/backend）。
+ * 严禁回退信任任意外部 process.cwd()/skills，防止外部项目目录伪造内置准则或绕过只读白名单。
+ */
+export function resolveBundledSkillsDir(startDir: string = __dirname): string | null {
+  let cur = resolve(startDir);
+  for (let depth = 0; depth <= 6; depth++) {
+    const pkgPath = join(cur, "package.json");
+    const skillsDir = join(cur, "skills");
+    if (existsSync(pkgPath) && existsSync(join(skillsDir, "AGENT.md"))) {
+      try {
+        const pkg = JSON.parse(readFileSync(pkgPath, "utf8")) as { name?: unknown };
+        if (pkg?.name === "vatra") return skillsDir;
+      } catch {
+        // 忽略无效 package.json，继续向上探测
+      }
+    }
+    const parent = dirname(cur);
+    if (parent === cur) break;
+    cur = parent;
+  }
+  return null;
 }

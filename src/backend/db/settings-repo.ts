@@ -1,6 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 import { defaultModelSessionPatch } from "../../shared/model-combo";
-import { safeJsonParse } from "../../shared/path-utils";
+import { safeJsonParseArray } from "../../shared/path-utils";
 import {
   DEFAULT_APP_SETTINGS,
   normalizeChatWidthMode,
@@ -53,7 +53,7 @@ export function readSettingsFromDb(db: DatabaseSync): AppSettings {
     defaultExecutorConnectionId: String(row?.default_executor_connection_id || DEFAULT_APP_SETTINGS.defaultExecutorConnectionId),
     defaultExecutorModelId: String(row?.default_executor_model_id || DEFAULT_APP_SETTINGS.defaultExecutorModelId),
     defaultExecutorEffort: normalizeEffort(row?.default_executor_effort, DEFAULT_APP_SETTINGS.defaultExecutorEffort),
-    questionBankDirs: safeJsonParse<string[]>(row?.question_bank_dirs_json, []).filter(
+    questionBankDirs: safeJsonParseArray<string>(row?.question_bank_dirs_json).filter(
       (x) => typeof x === "string" && x.trim().length > 0,
     ),
     updateRepo: (row?.update_repo == null ? "" : String(row.update_repo).trim()) || DEFAULT_APP_SETTINGS.updateRepo,

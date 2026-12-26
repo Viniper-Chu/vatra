@@ -271,6 +271,9 @@ export function executeShellCommandInWorkspace(
   signal: AbortSignal,
   useSandbox = false,
 ): Promise<{ output: string; isError?: boolean }> {
+  if (signal.aborted) {
+    return Promise.resolve({ output: "命令已被用户中断。", isError: true });
+  }
   return new Promise((resolveDone) => {
     const shellBin = process.platform === "darwin" ? "/bin/zsh" : "/bin/sh";
     const sandboxBin = "/usr/bin/sandbox-exec";

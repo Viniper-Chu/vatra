@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import type { VatraRpcMap } from "../shared/protocol";
 import { previewWorkspaceOrLocalFile } from "./attachment-parser";
 import type { VatraDatabase } from "./db";
+import { realpathOfClosestExisting } from "./real-path";
 import {
   ensureDefaultAgentWorkspace,
   expandHomePath,
@@ -77,7 +78,7 @@ export async function handleWorkspaceFileAction(
 
   let absPath: string;
   if (isAbsolute(candidate)) {
-    absPath = resolve(candidate);
+    absPath = realpathOfClosestExisting(resolve(candidate));
     if (workspaceRoot && existsSync(workspaceRoot)) {
       const check = resolveWorkspaceTarget(workspaceRoot, absPath);
       if (check.insideWorkspace && isCredentialSecretPath(check.relativePath)) {
@@ -117,7 +118,9 @@ export async function handleWorkspaceFileAction(
   }
 
   if (p.action === "reveal") {
-    spawn("/usr/bin/open", ["-R", absPath], { detached: true, stdio: "ignore" }).unref();
+    const child = spawn("/usr/bin/open", ["-R", absPath], { detached: true, stdio: "ignore" });
+    child.on("error", () => undefined);
+    child.unref();
     return {
       ok: true,
       absPath,
@@ -128,7 +131,9 @@ export async function handleWorkspaceFileAction(
     };
   }
   if (p.action === "open") {
-    spawn("/usr/bin/open", [absPath], { detached: true, stdio: "ignore" }).unref();
+    const child = spawn("/usr/bin/open", [absPath], { detached: true, stdio: "ignore" });
+    child.on("error", () => undefined);
+    child.unref();
     return {
       ok: true,
       absPath,

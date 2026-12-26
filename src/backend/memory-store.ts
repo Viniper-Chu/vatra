@@ -1,13 +1,16 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
-import type {
-  DiscoveredContextRuleItem,
-  MemoryEntryItem,
-  MemoryEntryType,
-  MemoryScope,
-  MemoryTurnTrace,
+import {
+  isOneOf,
+  MEMORY_ENTRY_TYPES,
+  type DiscoveredContextRuleItem,
+  type MemoryEntryItem,
+  type MemoryEntryType,
+  type MemoryScope,
+  type MemoryTurnTrace,
 } from "../shared/protocol";
+import { resolveBundledSkillsDir } from "./data-dir";
 import type { ToolSchemaDef } from "./providers/types";
 import { errorMessage } from "../shared/errors";
 import { toolAction } from "../shared/tool-taxonomy";
@@ -79,10 +82,7 @@ function sanitizeMemorySlug(raw: string): string {
 }
 
 function normalizeMemoryType(raw: unknown): MemoryEntryType {
-  if (raw === "user" || raw === "feedback" || raw === "project" || raw === "reference") {
-    return raw;
-  }
-  return "project";
+  return isOneOf(MEMORY_ENTRY_TYPES, raw) ? raw : "project";
 }
 
 function projectScopeKey(workspaceRoot?: string | null, projectId?: string | null): string | null {
@@ -158,7 +158,7 @@ function parseMemoryMarkdown(
   };
 }
 
-function rebuildMemoryIndex(dir: string, scope: MemoryScope): MemoryEntryItem[] {
+function readMemoryEntriesFromDir(dir: string, scope: MemoryScope): MemoryEntryItem[] {
   if (!existsSync(dir)) return [];
   const files = readdirSync(dir)
     .filter((f) => f.endsWith(".md") && f.toUpperCase() !== "MEMORY.MD")
@@ -175,7 +175,10 @@ function rebuildMemoryIndex(dir: string, scope: MemoryScope): MemoryEntryItem[] 
     }
   }
   entries.sort((a, b) => b.updatedAt - a.updatedAt);
+  return entries;
+}
 
+function formatMemoryIndexMarkdown(entries: MemoryEntryItem[], scope: MemoryScope): string {
   const header =
     scope === "global"
       ? "# Vatra 全局长期记忆索引\n"
@@ -184,7 +187,12 @@ function rebuildMemoryIndex(dir: string, scope: MemoryScope): MemoryEntryItem[] 
     header,
     ...entries.map((e) => `- [${e.name}](${e.slug}.md) (${e.type}) - ${e.description.replace(/\r?\n/gu, " ")}`),
   ];
-  writeFileSync(join(dir, "MEMORY.md"), lines.slice(0, MEMORY_INDEX_MAX_LINES).join("\n") + "\n", "utf8");
+  return lines.slice(0, MEMORY_INDEX_MAX_LINES).join("\n") + "\n";
+}
+
+function rebuildMemoryIndex(dir: string, scope: MemoryScope): MemoryEntryItem[] {
+  const entries = readMemoryEntriesFromDir(dir, scope);
+  writeFileSync(join(dir, "MEMORY.md"), formatMemoryIndexMarkdown(entries, scope), "utf8");
   return entries;
 }
 
@@ -196,7 +204,7 @@ export function listMemoryEntriesForScope(params: {
 }): MemoryEntryItem[] {
   const dir = resolveMemoryScopeDir(params);
   if (!dir || !existsSync(dir)) return [];
-  return rebuildMemoryIndex(dir, params.scope);
+  return readMemoryEntriesFromDir(dir, params.scope);
 }
 
 export function saveMemoryEntry(params: {
@@ -309,9 +317,10 @@ export function discoverContextRuleFiles(workspaceRoot?: string | null): Discove
     }
   };
 
-  // 0. 随应用内置的工作准则（最先注入，后续更具体的规则可覆盖）
-  for (const root of [resolve(__dirname, "..", ".."), process.cwd()]) {
-    if (results.length === 0) tryAdd(join(root, "skills", "AGENT.md"), "builtin", "Vatra 内置准则");
+  // 0. 随应用内置的工作准则（最先注入，后续更具体的规则可覆盖；绝不回退信任外部 process.cwd()）
+  const bundledSkillsDir = resolveBundledSkillsDir();
+  if (bundledSkillsDir) {
+    tryAdd(join(bundledSkillsDir, "AGENT.md"), "builtin", "Vatra 内置准则");
   }
 
   // 1. 全局用户级 AGENT.md / AGENTS.md
@@ -423,18 +432,20 @@ export function buildMemoryContextPrompt(params: {
   workspaceRoot: string | null;
   projectId?: string | null;
   projectCustomInstructions?: string;
-  queryText?: string;
-}): { prompt: string; recalled: MemoryTurnTrace["recalled"] } {
+}): { prompt: string } {
   const sections: string[] = [];
-  const recalled: MemoryTurnTrace["recalled"] = [];
+
+  const ruleFiles = discoverContextRuleFiles(params.workspaceRoot);
+  for (const rf of ruleFiles) {
+    if (rf.scope === "builtin") sections.push(`[层级规则 ${rf.label}]\n${rf.preview}`);
+  }
 
   if (params.projectCustomInstructions?.trim()) {
     sections.push(`[当前项目专属指令]\n${params.projectCustomInstructions.trim().slice(0, 4000)}`);
   }
 
-  const ruleFiles = discoverContextRuleFiles(params.workspaceRoot);
   for (const rf of ruleFiles) {
-    sections.push(`[层级规则 ${rf.label}]\n${rf.preview}`);
+    if (rf.scope !== "builtin") sections.push(`[层级规则 ${rf.label}]\n${rf.preview}`);
   }
 
   const globalEntries = listMemoryEntriesForScope({
@@ -442,8 +453,7 @@ export function buildMemoryContextPrompt(params: {
     scope: "global",
   });
   if (globalEntries.length > 0) {
-    const indexPath = join(params.dataDir, "memory", "global", "MEMORY.md");
-    const body = readFileSync(indexPath, "utf8").split(/\r?\n/u).slice(0, MEMORY_INDEX_MAX_LINES).join("\n").trim();
+    const body = formatMemoryIndexMarkdown(globalEntries, "global").trim();
     if (body) {
       sections.push(`[全局长期记忆索引 (global)]\n${body}`);
     }
@@ -456,41 +466,11 @@ export function buildMemoryContextPrompt(params: {
       workspaceDir: params.workspaceRoot,
       projectId: params.projectId,
     });
-    const projDir = resolveMemoryScopeDir({
-      dataDir: params.dataDir,
-      scope: "project",
-      workspaceDir: params.workspaceRoot,
-      projectId: params.projectId,
-    });
-    if (projEntries.length > 0 && projDir) {
-      const indexPath = join(projDir, "MEMORY.md");
-      const body = readFileSync(indexPath, "utf8").split(/\r?\n/u).slice(0, MEMORY_INDEX_MAX_LINES).join("\n").trim();
+    if (projEntries.length > 0) {
+      const body = formatMemoryIndexMarkdown(projEntries, "project").trim();
       if (body) {
         sections.push(`[当前项目记忆索引 (project)]\n${body}`);
       }
-    }
-  }
-
-  if (params.queryText?.trim()) {
-    const relevant = queryRelevantMemories({
-      dataDir: params.dataDir,
-      workspaceRoot: params.workspaceRoot,
-      projectId: params.projectId,
-      queryText: params.queryText,
-      limit: 5,
-    });
-    if (relevant.length > 0) {
-      const lines = relevant.map(({ entry, score }) => {
-        recalled.push({
-          slug: entry.slug,
-          name: entry.name,
-          scope: entry.scope,
-          type: entry.type,
-          score,
-        });
-        return `- **${entry.name}** [${entry.scope}/${entry.type}, 相关度 ${score}]：${entry.content.replace(/\s+/gu, " ").slice(0, 260)}`;
-      });
-      sections.push(`[当前任务精准召回记忆]\n${lines.join("\n")}`);
     }
   }
 
@@ -502,7 +482,7 @@ export function buildMemoryContextPrompt(params: {
     ].join("\n"),
   );
 
-  return { prompt: sections.join("\n\n"), recalled };
+  return { prompt: sections.join("\n\n") };
 }
 
 export function executeMemoryManageTool(params: {

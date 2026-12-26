@@ -7,6 +7,7 @@ import {
 } from "../shared/artifact-visibility";
 import { resolveBranchView } from "../shared/branch-tree";
 import { comboDraftSelection } from "../shared/model-combo";
+import { nearestSupportedEffort } from "../shared/model-presets";
 import {
   DEFAULT_APP_SETTINGS,
   SIDEBAR_WIDTH_RANGE,
@@ -141,7 +142,8 @@ export const App: React.FC = () => {
   const userClosedProgressForRunRef = useRef(false);
   const activeSessionRef = useRef(activeSession);
   activeSessionRef.current = activeSession;
-  const heldArtifactRef = useRef<WorkbenchArtifact | null>(null);
+  const heldArtifactBySessionRef = useRef<Map<string, WorkbenchArtifact>>(new Map());
+  const sessionLoadSeqRef = useRef(0);
 
   const showWorkbenchTab = useCallback((tab: WorkbenchTab) => {
     setProgressOpen(false);
@@ -208,7 +210,6 @@ export const App: React.FC = () => {
             : data.settings.defaultDualModelEnabled
               ? combos[0]
               : undefined;
-        const effort = (["high", "low"] as const).find((e) => m?.supportedEfforts.includes(e)) ?? m?.supportedEfforts[0];
         setDraftSelection(
           defaultCombo
             ? comboDraftSelection(defaultCombo)
@@ -216,7 +217,7 @@ export const App: React.FC = () => {
                 comboId: null,
                 connectionId: c?.id ?? DEFAULT_APP_SETTINGS.defaultPlannerConnectionId,
                 modelId: m?.id ?? DEFAULT_APP_SETTINGS.defaultPlannerModelId,
-                reasoningEffort: effort ?? "high",
+                reasoningEffort: m ? nearestSupportedEffort(m.supportedEfforts, "high") : "high",
                 dualModelEnabled: data.settings.defaultDualModelEnabled,
                 plannerConnectionId: data.settings.defaultPlannerConnectionId,
                 plannerModelId: data.settings.defaultPlannerModelId,
@@ -264,16 +265,19 @@ export const App: React.FC = () => {
         case "artifact.upserted": {
           const current = activeSessionRef.current;
           if (current?.summary.id !== event.sessionId) return;
-          if (isArtifactHeld(event.artifact, streamingAssistantId(current.messages))) heldArtifactRef.current = event.artifact;
-          else revealArtifact(event.artifact);
+          if (isArtifactHeld(event.artifact, streamingAssistantId(current.messages))) {
+            heldArtifactBySessionRef.current.set(event.sessionId, event.artifact);
+          } else {
+            revealArtifact(event.artifact);
+          }
           return;
         }
         case "run.completed":
         case "run.stopped":
         case "run.error": {
-          const held = heldArtifactRef.current;
-          if (held?.sessionId !== event.sessionId) return;
-          heldArtifactRef.current = null;
+          const held = heldArtifactBySessionRef.current.get(event.sessionId);
+          if (!held) return;
+          heldArtifactBySessionRef.current.delete(event.sessionId);
           if (activeSessionRef.current?.summary.id === event.sessionId) revealArtifact(held);
           return;
         }
@@ -340,6 +344,7 @@ export const App: React.FC = () => {
   const handleNewSession = useCallback(
     async (projectId: string | null = null) => {
       flushDraftImmediate();
+      const seq = ++sessionLoadSeqRef.current;
       setMainSurface("chat");
       setQuotedText(null);
       setDraftAttachments([]);
@@ -355,6 +360,7 @@ export const App: React.FC = () => {
         permissionMode: settings.defaultPermissionMode,
       });
       setSessions((prev) => [created.summary, ...prev]);
+      if (seq !== sessionLoadSeqRef.current) return;
       setActiveSession(created);
       setDraftText("");
       latestDraftRef.current = { sessionId: created.summary.id, text: "" };
@@ -388,7 +394,12 @@ export const App: React.FC = () => {
     setSandboxError(null);
     setDiffDetail(null);
     setSelectedArtifactId(null);
+    setGitStatus(null);
+    setGitSelectedPath(null);
+    setGitDiffText("");
+    const seq = ++sessionLoadSeqRef.current;
     const detail = await callRpc("sessions.get", { sessionId });
+    if (seq !== sessionLoadSeqRef.current) return;
     setActiveSession(detail);
     const loadedDraft = detail.summary.draftText ?? "";
     setDraftText(loadedDraft);
@@ -404,14 +415,17 @@ export const App: React.FC = () => {
 
   const handleDeleteSession = async (sessionId: string) => {
     await callRpc("sessions.delete", { sessionId });
+    heldArtifactBySessionRef.current.delete(sessionId);
     const remaining = sessions.filter((s) => s.id !== sessionId);
     setSessions(remaining);
     if (activeSessionId === sessionId) {
+      const seq = ++sessionLoadSeqRef.current;
       setQuotedText(null);
       setWorkspaceMenuOpen(false);
       setSandboxInfo(null);
       if (remaining[0]) {
         const nextDetail = await callRpc("sessions.get", { sessionId: remaining[0].id });
+        if (seq !== sessionLoadSeqRef.current) return;
         setActiveSession(nextDetail);
         const nextDraft = nextDetail.summary.draftText ?? "";
         setDraftText(nextDraft);
@@ -619,9 +633,9 @@ export const App: React.FC = () => {
   );
 
   const visibleArtifacts = useMemo(() => {
-    const streamingId = streamingAssistantId(activeSession?.messages ?? []);
+    const streamingId = streamingAssistantId(branchView.visibleMessages);
     return (activeSession?.artifacts ?? []).filter((a) => a.id === selectedArtifactId || !isArtifactHeld(a, streamingId));
-  }, [activeSession?.messages, activeSession?.artifacts, selectedArtifactId]);
+  }, [branchView.visibleMessages, activeSession?.artifacts, selectedArtifactId]);
 
   if (!ready) {
     return <div className="v-app" />;
@@ -889,7 +903,7 @@ export const App: React.FC = () => {
           diffDetail={diffDetail}
           sandboxInfo={sandboxInfo}
           planHandoffs={
-            [...(activeSession?.messages ?? [])]
+            [...branchView.visibleMessages]
               .reverse()
               .find((m) => (m.planHandoffs?.length ?? 0) > 0)?.planHandoffs ?? []
           }

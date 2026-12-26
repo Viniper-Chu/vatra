@@ -637,10 +637,10 @@ html[data-resolved-theme="dark"] .v-update-brand-core {
   max-height: min(520px, 76vh);
   display: flex;
   flex-direction: column;
-  background: var(--bg-surface);
-  border: 1px solid var(--border-hairline);
+  background: var(--bg-popover);
+  border: 1px solid var(--border-popover);
   border-radius: 14px;
-  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.22);
+  box-shadow: var(--shadow-popover);
   overflow: hidden;
 }
 .v-cmd-input-row {
@@ -744,7 +744,7 @@ html[data-resolved-theme="dark"] .v-update-brand-core {
   border-top: 1px solid var(--border-hairline);
   font-size: 11px;
   color: var(--text-muted);
-  background: var(--bg-subtle);
+  background: var(--bg-tool-card);
 }
 
 /* Composer voice dictation pulse */

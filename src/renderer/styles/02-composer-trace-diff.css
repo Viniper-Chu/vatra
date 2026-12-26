@@ -866,16 +866,6 @@ html[data-resolved-theme="dark"] .v-level-slider::-webkit-slider-runnable-track 
   color: var(--text-muted);
   font-size: 12.2px;
 }
-.v-trace-target-name {
-  color: var(--text-primary);
-  font-weight: 500;
-  font-size: 12.5px;
-  display: inline-flex;
-  align-items: center;
-  max-width: min(320px, 65%);
-  min-width: 0;
-  vertical-align: middle;
-}
 .v-trace-range {
   font-family: ui-monospace, "SF Mono", Menlo, monospace;
   font-size: 11px;

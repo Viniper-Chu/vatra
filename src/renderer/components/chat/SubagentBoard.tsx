@@ -1,7 +1,8 @@
 import React, { useState } from "react";
+import { formatSeconds } from "../../../shared/display-units";
 import { PERMISSION_MODE_LABELS, type MultiAgentCollaborationTrace, type SubagentRunRecord, type ToolCallRecord } from "../../../shared/protocol";
 import { callRpc } from "../../lib/desktop-api";
-import { renderMarkdownHtml } from "../../lib/markdown";
+import { MarkdownView } from "./MarkdownView";
 import { AsymmetricInfinityMark, ChevronIcon, SplitModelIcon, StopSquareIcon } from "../Icons";
 
 const STATUS = { queued: "排队中", running: "执行中", completed: "已完成", error: "未完成", stopped: "已停止" };
@@ -51,7 +52,7 @@ const ChildRow: React.FC<{
           <div className="v-child-meta v-tabular">
             <span>{run.roleLabel}</span><span>{run.modelLabel}</span><span>{reason}</span>
             <span>{run.toolCallCount} 次调用</span>
-            {run.completedAt && <span>{Math.max(0, (run.completedAt - run.startedAt) / 1000).toFixed(1)} 秒</span>}
+            {run.completedAt && <span>{formatSeconds(Math.max(0, run.completedAt - run.startedAt))}</span>}
             {run.retried && <span>已重试</span>}
           </div>
           <div className="v-child-task">{run.task}</div>
@@ -69,7 +70,7 @@ const ChildRow: React.FC<{
               </details>
             );
           })}
-          {run.outputSummary && <div className="v-prose v-child-result" dangerouslySetInnerHTML={{__html: renderMarkdownHtml(run.outputSummary)}} />}
+          {run.outputSummary && <MarkdownView className="v-prose v-child-result" source={run.outputSummary} />}
         </div>
       )}
     </div>

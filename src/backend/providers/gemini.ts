@@ -14,6 +14,7 @@ import {
   extractMultimodalPayload,
   ProviderStreamError,
   readHttpErrorText,
+  resolveHistoricalStepTrailingText,
   resolveModelSupportsVision,
   usableReplay,
   composeSystemPrompt,
@@ -72,7 +73,8 @@ function toGeminiContents(
     }
   };
 
-  for (const msg of history) {
+  for (let i = 0; i < history.length; i++) {
+    const msg = history[i]!;
     if (msg.role === "user") {
       const payload = extractMultimodalPayload(msg, supportsVision);
       const userParts: GeminiPart[] = [];
@@ -119,6 +121,12 @@ function toGeminiContents(
           },
         }));
         pushParts("user", responseParts);
+      }
+      if (history[i + 1]?.role === "user") {
+        const trailing = resolveHistoricalStepTrailingText(msg);
+        if (trailing) {
+          pushParts("model", [{ text: trailing }]);
+        }
       }
       continue;
     }
@@ -283,10 +291,11 @@ export const geminiAdapter: ProtocolAdapter = {
     if (lastMeta) {
       const inputTokens = lastMeta.promptTokenCount ?? 0;
       const cacheReadTokens = lastMeta.cachedContentTokenCount ?? 0;
+      const reasoningTokens = lastMeta.thoughtsTokenCount ?? 0;
       const turnUsage: TurnUsage = {
         inputTokens,
-        outputTokens: lastMeta.candidatesTokenCount ?? 0,
-        reasoningTokens: lastMeta.thoughtsTokenCount ?? 0,
+        outputTokens: (lastMeta.candidatesTokenCount ?? 0) + reasoningTokens,
+        reasoningTokens,
         cacheReadTokens,
         cacheHitRate: inputTokens > 0 ? cacheReadTokens / inputTokens : null,
         promptMs: null,

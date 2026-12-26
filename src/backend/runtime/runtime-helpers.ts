@@ -2,12 +2,10 @@ import type { ReasoningEffort } from "../../shared/model-presets";
 import type { TurnCheckpointCollector } from "../checkpoint-store";
 import type { VatraDatabase } from "../db";
 import type { ResolvedLocalPolicy } from "../local-qwen-probe";
-import { isLocalConnectionEndpoint } from "../net-policy";
 import type { ToolSchemaDef } from "../providers/types";
 import type { SelfSessionOverride } from "../session-mcp";
 import type { ToolRuntimeHost } from "../tools/tool-runtime-host";
 import type { LinearContinuationSegment } from "./step-checklist";
-import { errorMessage } from "../../shared/errors";
 import {
   DEFAULT_SESSION_TITLE,
   type AgentPhase,
@@ -71,28 +69,6 @@ export function deriveAutoTitle(text: string): string {
   const firstLine = cleaned || text.replace(/\s+/gu, " ").trim();
   if (!firstLine) return DEFAULT_SESSION_TITLE;
   return firstLine.length > 24 ? `${firstLine.slice(0, 24)}…` : firstLine;
-}
-
-export function formatConnectionError(
-  error: unknown,
-  connection: NonNullable<ReturnType<VatraDatabase["getConnection"]>>,
-): string {
-  const raw = errorMessage(error);
-  const causeCode = (error as { cause?: { code?: string } } | undefined)?.cause?.code;
-  const isLocal = isLocalConnectionEndpoint(connection);
-  if (
-    isLocal &&
-    (causeCode === "ECONNREFUSED" || /ECONNREFUSED|fetch failed/iu.test(raw))
-  ) {
-    let host = connection.baseUrl.replace(/\/+$/u, "");
-    try {
-      host = new URL(connection.baseUrl).host || host;
-    } catch {
-      // fallback
-    }
-    return `本地模型当前未启动（${host} 离线）。请在外部「本地模型」控制窗口手动启动模型后再发送，Vatra 不会自动拉起模型。`;
-  }
-  return raw;
 }
 
 interface StreamOneStepFn {

@@ -5,8 +5,8 @@ import {
   type ModelDescriptor,
   VENDOR_PRESETS,
 } from "../../shared/model-presets";
-import { safeJsonParse } from "../../shared/path-utils";
-import type { TurnUsage } from "../../shared/protocol";
+import { safeJsonParse, safeJsonParseArray } from "../../shared/path-utils";
+import { DEFAULT_APP_SETTINGS, type TurnUsage } from "../../shared/protocol";
 import { resolveLocalCuaDriverBinary } from "../macos-env";
 import {
   BUILTIN_VATRA_APP_BUILTIN_ID,
@@ -26,23 +26,30 @@ export function migrateSchema(db: DatabaseSync, interruptedOnBoot: Array<{ sessi
   db.exec(`
     CREATE TABLE IF NOT EXISTS settings (
       id INTEGER PRIMARY KEY CHECK (id = 1),
-      theme_mode TEXT NOT NULL DEFAULT 'system',
-      font_scale TEXT NOT NULL DEFAULT 'default',
-      sidebar_collapsed INTEGER NOT NULL DEFAULT 0,
-      sidebar_width INTEGER NOT NULL DEFAULT 248,
-      sidebar_sort_mode TEXT NOT NULL DEFAULT 'project',
+      theme_mode TEXT NOT NULL DEFAULT '${DEFAULT_APP_SETTINGS.themeMode}',
+      subagent_access TEXT NOT NULL DEFAULT '${DEFAULT_APP_SETTINGS.subagentAccess}',
+      response_style TEXT NOT NULL DEFAULT '${DEFAULT_APP_SETTINGS.responseStyle}',
+      font_scale TEXT NOT NULL DEFAULT '${DEFAULT_APP_SETTINGS.fontScale}',
+      reply_font_family TEXT NOT NULL DEFAULT '${DEFAULT_APP_SETTINGS.replyFontFamily}',
+      chat_width_mode TEXT NOT NULL DEFAULT '${DEFAULT_APP_SETTINGS.chatWidthMode}',
+      reduce_motion TEXT NOT NULL DEFAULT '${DEFAULT_APP_SETTINGS.reduceMotion}',
+      user_avatar_data_url TEXT,
+      sidebar_collapsed INTEGER NOT NULL DEFAULT ${DEFAULT_APP_SETTINGS.sidebarCollapsed ? 1 : 0},
+      sidebar_width INTEGER NOT NULL DEFAULT ${DEFAULT_APP_SETTINGS.sidebarWidth},
+      sidebar_sort_mode TEXT NOT NULL DEFAULT '${DEFAULT_APP_SETTINGS.sidebarSortMode}',
       new_session_draft TEXT NOT NULL DEFAULT '',
-      default_permission_mode TEXT NOT NULL DEFAULT 'ask',
-      default_dual_model_enabled INTEGER NOT NULL DEFAULT 0,
+      default_permission_mode TEXT NOT NULL DEFAULT '${DEFAULT_APP_SETTINGS.defaultPermissionMode}',
+      default_dual_model_enabled INTEGER NOT NULL DEFAULT ${DEFAULT_APP_SETTINGS.defaultDualModelEnabled ? 1 : 0},
       default_combo_id TEXT,
-      default_planner_connection_id TEXT NOT NULL DEFAULT 'conn-local-qwen4',
-      default_planner_model_id TEXT NOT NULL DEFAULT 'qwen4-35b-a3b',
-      default_planner_effort TEXT NOT NULL DEFAULT 'high',
-      default_executor_connection_id TEXT NOT NULL DEFAULT 'conn-local-qwen4',
-      default_executor_model_id TEXT NOT NULL DEFAULT 'qwen4-35b-a3b',
-      default_executor_effort TEXT NOT NULL DEFAULT 'low',
+      default_planner_connection_id TEXT NOT NULL DEFAULT '${DEFAULT_APP_SETTINGS.defaultPlannerConnectionId}',
+      default_planner_model_id TEXT NOT NULL DEFAULT '${DEFAULT_APP_SETTINGS.defaultPlannerModelId}',
+      default_planner_effort TEXT NOT NULL DEFAULT '${DEFAULT_APP_SETTINGS.defaultPlannerEffort}',
+      default_executor_connection_id TEXT NOT NULL DEFAULT '${DEFAULT_APP_SETTINGS.defaultExecutorConnectionId}',
+      default_executor_model_id TEXT NOT NULL DEFAULT '${DEFAULT_APP_SETTINGS.defaultExecutorModelId}',
+      default_executor_effort TEXT NOT NULL DEFAULT '${DEFAULT_APP_SETTINGS.defaultExecutorEffort}',
       disabled_skill_paths_json TEXT NOT NULL DEFAULT '[]',
-      question_bank_dirs_json TEXT NOT NULL DEFAULT '[]'
+      question_bank_dirs_json TEXT NOT NULL DEFAULT '[]',
+      update_repo TEXT NOT NULL DEFAULT '${DEFAULT_APP_SETTINGS.updateRepo}'
     );
 
     CREATE TABLE IF NOT EXISTS mcp_servers (
@@ -195,6 +202,7 @@ export function migrateSchema(db: DatabaseSync, interruptedOnBoot: Array<{ sessi
       reasoning_effort TEXT,
       status TEXT NOT NULL DEFAULT 'completed',
       steered INTEGER NOT NULL DEFAULT 0,
+      feedback TEXT,
       error_text TEXT,
       created_at INTEGER NOT NULL,
       updated_at INTEGER NOT NULL
@@ -566,8 +574,7 @@ export function ensureDatabaseDefaults(db: DatabaseSync): void {
   }
 
   // 移除 DeepSeek 官方连接中残存的非 Agent 对话兼容模型（deepseek-chat / deepseek-reasoner）
-  db.exec("SAVEPOINT migrate_agent_models");
-  try {
+  inTransaction(db, () => {
     const dsConns = db
       .prepare(
         "SELECT id, models_json, default_model_id, base_url, preset_id FROM connections WHERE preset_id = 'deepseek' OR LOWER(base_url) LIKE '%api.deepseek.com%'",
@@ -575,8 +582,7 @@ export function ensureDatabaseDefaults(db: DatabaseSync): void {
       .all() as Array<{ id: string; models_json: string; default_model_id: string; base_url: string; preset_id: string }>;
     for (const conn of dsConns) {
       if (conn.preset_id !== "deepseek" && !isOfficialDeepSeekUrl(conn.base_url)) continue;
-      const parsed = safeJsonParse<ModelDescriptor[]>(conn.models_json, []);
-      const parsedModels = Array.isArray(parsed) ? parsed : [];
+      const parsedModels = safeJsonParseArray<ModelDescriptor>(conn.models_json);
       const filteredModels = parsedModels.filter(
         (m) => m && typeof m.id === "string" && !isDisallowedDeepSeekAgentModel(m.id),
       );
@@ -607,11 +613,7 @@ export function ensureDatabaseDefaults(db: DatabaseSync): void {
           AND LOWER(TRIM(${prefix}model_id)) IN ('deepseek-chat', 'deepseek-reasoner')`).run(nextDefaultModelId, conn.id);
       }
     }
-    db.exec("RELEASE migrate_agent_models");
-  } catch (error) {
-    db.exec("ROLLBACK TO migrate_agent_models; RELEASE migrate_agent_models");
-    throw error;
-  }
+  });
 
   const nowMcp = Date.now();
   const mathSolverRow = db

@@ -2,7 +2,7 @@ import { baseFileName, safeJsonParseObj, shortenDisplayPath } from "./path-utils
 import type { AgentStepRecord, ChatMessage, ToolCallRecord } from "./protocol";
 
 
-import { FILE_MUTATE_TOOLS, SEARCH_TOOLS, WEB_TOOLS, WEB_ACTIVITY_TOOLS, SHELL_TOOLS, isFileEditCall, SESSION_TOOLS, HIDDEN_ORCHESTRATION_TOOLS, RAW_ACTION_TARGETS } from "./tool-taxonomy";
+import { SEARCH_TOOLS, WEB_TOOLS, WEB_ACTIVITY_TOOLS, SHELL_TOOLS, isFileEditAction, isFileEditCall, SESSION_TOOLS, HIDDEN_ORCHESTRATION_TOOLS, RAW_ACTION_TARGETS } from "./tool-taxonomy";
 export interface StreamSplitResult {
   interleavedSteps: Array<{
     stepIndex: number;
@@ -37,7 +37,7 @@ function mapToolRecordFromStep(
     target,
     ...(typeof parsedArgs.path === "string" ? { filePath: parsedArgs.path } : {}),
     riskLevel:
-      stc.name === "run_command" ? "command" : FILE_MUTATE_TOOLS.has(stc.name) ? "write" : "read",
+      stc.name === "run_command" ? "command" : isFileEditAction(stc.name, parsedArgs) ? "write" : "read",
     status: stc.isError ? "error" : "completed",
     output: stc.output,
     isError: stc.isError,

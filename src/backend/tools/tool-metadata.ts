@@ -25,11 +25,31 @@ const pathsOf = (items: unknown, key: string): string[] =>
       )
     : [];
 
-/** create_pdf 的 keepTex 在 PDF 旁另写同名 .tex。 */
+/** create_pdf 的 keepTex 在 PDF 旁另写同名 .tex（无 .pdf 后缀时追加 .tex，避免覆写刚生成的 PDF）。 */
+export function deriveKeptTexPath(outputPath: string): string {
+  return /\.pdf$/iu.test(outputPath) ? outputPath.replace(/\.pdf$/iu, ".tex") : `${outputPath}.tex`;
+}
+
 function keptTexPath(args: Record<string, unknown>): string | undefined {
-  return args.keepTex && typeof args.outputPath === "string" && /\.pdf$/iu.test(args.outputPath)
-    ? args.outputPath.replace(/\.pdf$/iu, ".tex")
-    : undefined;
+  if (!args.keepTex) return undefined;
+  const out = toolPathArg(args.outputPath) || "document.pdf";
+  return deriveKeptTexPath(out);
+}
+
+function defaultWriteTarget(name: string, action: string): string | undefined {
+  if (name === "office_document_tool") {
+    if (action === "create_pdf") return "document.pdf";
+    if (action === "create_docx") return "document.docx";
+    if (action === "create_xlsx") return "workbook.xlsx";
+    if (action === "create_pptx") return "presentation.pptx";
+  } else if (name === "math_generate_plot") {
+    return "plots";
+  } else if (name === "math_doc_manage" && action === "compile_dual_handout") {
+    return "handouts";
+  } else if (name === "browser_automate" && action === "screenshot") {
+    return ".vatra-browser";
+  }
+  return undefined;
 }
 
 /**
@@ -46,9 +66,11 @@ export function toolFileTargets(
     if (riskLevel === "write") {
       const wb = args.targetWriteback;
       const writebackPath = wb && typeof wb === "object" ? (wb as Record<string, unknown>).path : undefined;
+      const explicitWrites = [args.filePath, args.outputPath, args.outputDir, writebackPath].flatMap(strArg);
+      const fallback = explicitWrites.length === 0 ? defaultWriteTarget(name, action) : undefined;
       return {
         reads: strArg(args.cropImagePath),
-        writes: [args.filePath, args.outputPath, args.outputDir, writebackPath, keptTexPath(args)].flatMap(strArg),
+        writes: [...explicitWrites, ...(fallback ? [fallback] : []), ...(keptTexPath(args) ? [keptTexPath(args)!] : [])],
       };
     }
     return { reads: [args.filePath, args.cropImagePath].flatMap(strArg), writes: [] };
@@ -62,7 +84,8 @@ export function toolFileTargets(
         };
   }
   if (name === "browser_automate" && action === "screenshot") {
-    return { reads: [], writes: strArg(args.outputPath) };
+    const out = strArg(args.outputPath);
+    return { reads: [], writes: out.length > 0 ? out : [defaultWriteTarget(name, action)!] };
   }
   return { reads: [], writes: [] };
 }

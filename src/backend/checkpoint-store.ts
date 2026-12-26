@@ -1,94 +1,12 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import type { CheckpointDetail, WorkspaceCheckpoint } from "../shared/protocol";
 import type { VatraDatabase } from "./db";
 import type { StoredFileSnapshot } from "./db/row-mappers";
 import { baseFileName } from "../shared/path-utils";
+import { computeLineDelta } from "../shared/unified-diff";
 import { isInsideRealRoot } from "./real-path";
-
-function splitLines(text: string): string[] {
-  if (!text) return [];
-  return text.replace(/\r\n/gu, "\n").split("\n");
-}
-
-export function computeLineDelta(
-  beforeText: string,
-  afterText: string,
-): { addedLines: number; removedLines: number } {
-  const beforeLines = splitLines(beforeText);
-  const afterLines = splitLines(afterText);
-  if (beforeLines.length === 0 && afterLines.length === 0) {
-    return { addedLines: 0, removedLines: 0 };
-  }
-  if (beforeLines.length === 0) {
-    return { addedLines: afterLines.length, removedLines: 0 };
-  }
-  if (afterLines.length === 0) {
-    return { addedLines: 0, removedLines: beforeLines.length };
-  }
-
-  // 裁剪共同前后缀后按 LCS 或频次对比，兼顾准确与性能
-  let prefix = 0;
-  while (
-    prefix < beforeLines.length &&
-    prefix < afterLines.length &&
-    beforeLines[prefix] === afterLines[prefix]
-  ) {
-    prefix++;
-  }
-  let suffix = 0;
-  while (
-    suffix < beforeLines.length - prefix &&
-    suffix < afterLines.length - prefix &&
-    beforeLines[beforeLines.length - 1 - suffix] === afterLines[afterLines.length - 1 - suffix]
-  ) {
-    suffix++;
-  }
-
-  const aSlice = beforeLines.slice(prefix, beforeLines.length - suffix);
-  const bSlice = afterLines.slice(prefix, afterLines.length - suffix);
-
-  if (aSlice.length * bSlice.length <= 250_000) {
-    const m = aSlice.length;
-    const n = bSlice.length;
-    const dp = new Uint32Array((m + 1) * (n + 1));
-    const width = n + 1;
-    for (let i = 1; i <= m; i++) {
-      const aLine = aSlice[i - 1];
-      for (let j = 1; j <= n; j++) {
-        if (aLine === bSlice[j - 1]) {
-          dp[i * width + j] = dp[(i - 1) * width + (j - 1)] + 1;
-        } else {
-          const up = dp[(i - 1) * width + j];
-          const left = dp[i * width + (j - 1)];
-          dp[i * width + j] = up >= left ? up : left;
-        }
-      }
-    }
-    const common = dp[m * width + n];
-    return {
-      removedLines: m - common,
-      addedLines: n - common,
-    };
-  }
-
-  // 超大文件降级为多重集差统计
-  const counts = new Map<string, number>();
-  for (const line of aSlice) counts.set(line, (counts.get(line) ?? 0) + 1);
-  let matched = 0;
-  for (const line of bSlice) {
-    const c = counts.get(line) ?? 0;
-    if (c > 0) {
-      matched++;
-      counts.set(line, c - 1);
-    }
-  }
-  return {
-    removedLines: aSlice.length - matched,
-    addedLines: bSlice.length - matched,
-  };
-}
 
 function buildPlainCheckpointLabel(
   snapshots: StoredFileSnapshot[],
@@ -134,7 +52,9 @@ export class TurnCheckpointCollector {
 
   captureBefore(absPath: string, relativePath: string): void {
     if (this.snapshotsByPath.has(relativePath)) return;
-    const existedBefore = existsSync(absPath);
+    const st = lstatSync(absPath, { throwIfNoEntry: false });
+    if (st?.isSymbolicLink()) return;
+    const existedBefore = Boolean(st?.isFile());
     let beforeText = "";
     if (existedBefore) {
       try {
@@ -253,8 +173,12 @@ export function restoreCheckpoint(
       throw new Error(`检查点路径越界（${snap.relativePath}），拒绝执行还原。`);
     }
 
+    const targetStat = lstatSync(targetAbs, { throwIfNoEntry: false });
+    if (targetStat?.isSymbolicLink()) {
+      throw new Error(`检查点目标为符号链接（${snap.relativePath}），拒绝跟随覆写。`);
+    }
     if (!snap.existedBefore) {
-      if (existsSync(targetAbs)) {
+      if (targetStat) {
         rmSync(targetAbs, { force: true });
       }
     } else {

@@ -256,7 +256,7 @@ test("1. 工作区工具真实行号区间、搜索词与行数 diffStat 语义�
     signal: new AbortController().signal,
   });
   assert.equal(execWrite.meta?.filePath, "notes.txt");
-  assert.deepEqual(execWrite.meta?.diffStat, { added: 4, removed: 0 });
+  assert.deepEqual(execWrite.meta?.diffStat, { added: 3, removed: 0 });
 
   const execEdit = await executeWorkspaceTool({
     workspaceRoot: wsDir,

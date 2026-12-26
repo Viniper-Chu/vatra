@@ -99,6 +99,26 @@ test("分层依赖单向（含 renderer/state 与 main 隔离）、全相对路�
       for (const m of content.matchAll(reexportRe)) {
         shimViolations.push(`${relFromRoot} 禁止非桶模块重导出: ${m[0].trim()}`);
       }
+      const importedNames = new Set<string>();
+      for (const m of content.matchAll(/(?:^|\n)\s*import\s+(?:type\s+)?(?:\{([^}]+)\}|([A-Za-z_$][\w$]*))/gu)) {
+        if (m[2]) importedNames.add(m[2]);
+        if (m[1]) {
+          for (const part of m[1].split(",")) {
+            const clean = part.trim().replace(/^type\s+/u, "");
+            const alias = clean.split(/\s+as\s+/u).at(-1)?.trim();
+            if (alias) importedNames.add(alias);
+          }
+        }
+      }
+      for (const m of content.matchAll(/(?:^|\n)\s*export\s*\{([^}]+)\}\s*;?(?=\s*(?:\n|$))/gu)) {
+        for (const part of m[1]!.split(",")) {
+          const clean = part.trim().replace(/^type\s+/u, "");
+          const local = clean.split(/\s+as\s+/u)[0]?.trim();
+          if (local && importedNames.has(local)) {
+            shimViolations.push(`${relFromRoot} 禁止裸 export { ${local} } 二次重导出导入符号`);
+          }
+        }
+      }
     }
 
     for (const spec of extractModuleSpecs(content)) {
@@ -690,35 +710,6 @@ test("单一权威实现门禁：file:// 地址拼接只在 shared/file-url，�
   assert.deepEqual(offenders, []);
 });
 
-test("单一权威来源门禁：同一选择器在全部样式表顶层只声明一次（媒体 / 容器查询内的覆盖除外）", () => {
-  const seen = new Map<string, string>();
-  const repeated: string[] = [];
-  for (const file of walkFiles(resolve(SRC_ROOT, "renderer"), new Set([".css"]))) {
-    const css = readFileSync(file, "utf8").replace(/\/\*[\s\S]*?\*\//gu, "");
-    let depth = 0;
-    let head = "";
-    for (const ch of css) {
-      if (ch === "{") {
-        const selector = head.replace(/\s+/gu, " ").trim();
-        if (depth === 0 && !selector.startsWith("@")) {
-          const first = seen.get(selector);
-          if (first) repeated.push(`${selector}（${first} / ${relative(ROOT, file)}）`);
-          else seen.set(selector, relative(ROOT, file));
-        }
-        depth += 1;
-        head = "";
-      } else if (ch === "}") {
-        depth -= 1;
-        head = "";
-      } else {
-        head = ch === ";" ? "" : head + ch;
-      }
-    }
-  }
-  assert.ok(seen.size > 500, "未能解析样式表");
-  assert.deepEqual(repeated, [], `重复声明会让先写的规则静默失效，请合并:\n${repeated.join("\n")}`);
-});
-
 test("单一权威实现门禁：开关控件只在 components/Switch 渲染", () => {
   const offenders = walkFiles(resolve(SRC_ROOT, "renderer"), new Set([".tsx"]))
     .filter((f) => !f.endsWith(`${join("components", "Switch.tsx")}`))
@@ -743,4 +734,237 @@ test("单一权威实现门禁：本轮执行模型只在 resolveSessionExecutio
     .filter((f) => /dualModelEnabled\s*\?\s*[\w.]*executor(?:ModelId|ReasoningEffort)/u.test(readFileSync(f, "utf8")))
     .map((f) => relative(ROOT, f));
   assert.deepEqual(offenders, [], "请使用执行目标的 modelId / reasoningEffort");
+});
+
+test("Electron 导航拦截三事件完备（主窗口与内置浏览器访客页）", () => {
+  const hits: string[] = [];
+  for (const rel of ["src/main/main.ts", "src/main/browser-guest.ts"]) {
+    const content = readFileSync(resolve(ROOT, rel), "utf8");
+    for (const ev of ['"will-navigate"', '"will-frame-navigate"', '"will-redirect"']) {
+      if (!content.includes(ev)) hits.push(`${rel} 缺少导航守卫事件 ${ev}`);
+    }
+  }
+  assert.deepEqual(hits, [], hits.join("\n"));
+});
+
+test("单一权威实现门禁：行级 LCS Diff 算法只在 shared/unified-diff 实现", () => {
+  const hits: string[] = [];
+  for (const f of walkFiles(SRC_ROOT, new Set([".ts", ".tsx"]))) {
+    const rel = relative(ROOT, f).replace(/\\/gu, "/");
+    if (rel === "src/shared/unified-diff.ts") continue;
+    if (/new (?:Uint32Array|Int32Array)\(\s*\(m \+ 1\) \* /u.test(readFileSync(f, "utf8"))) {
+      hits.push(rel);
+    }
+  }
+  assert.deepEqual(hits, [], `发现平行行级 LCS Diff 实现:\n${hits.join("\n")}`);
+});
+
+test("单一权威实现门禁：思考强度回退一律经 nearestSupportedEffort，本地离线错误文案只在 providers/types", () => {
+  const effortHits: string[] = [];
+  const errorMsgHits: string[] = [];
+  for (const f of walkFiles(SRC_ROOT, new Set([".ts", ".tsx"]))) {
+    const rel = relative(ROOT, f).replace(/\\/gu, "/");
+    const content = readFileSync(f, "utf8");
+    if (rel !== "src/shared/model-presets.ts" && /efforts\.includes\([^)]+\)\s*\?/u.test(content)) {
+      effortHits.push(rel);
+    }
+    if (rel !== "src/backend/providers/types.ts" && content.includes("本地模型当前未启动")) {
+      errorMsgHits.push(rel);
+    }
+  }
+  assert.deepEqual(effortHits, [], `发现手写思考强度回退，请改用 nearestSupportedEffort:\n${effortHits.join("\n")}`);
+  assert.deepEqual(errorMsgHits, [], `发现重复本地离线错误文案，请改用 formatConnectionError:\n${errorMsgHits.join("\n")}`);
+});
+
+test("SQLite 仓储边界门禁：node:sqlite 仅允许在 db 层与题库模块导入", () => {
+  const allowed = new Set([
+    "src/backend/db.ts",
+    "src/backend/question-bank.ts",
+    "src/backend/shuyanqiao-bridge.ts",
+  ]);
+  const hits: string[] = [];
+  for (const f of walkFiles(resolve(SRC_ROOT, "backend"), new Set([".ts"]))) {
+    const rel = relative(ROOT, f).replace(/\\/gu, "/");
+    if (allowed.has(rel) || rel.startsWith("src/backend/db/")) continue;
+    if (/from\s+["']node:sqlite["']/u.test(readFileSync(f, "utf8"))) {
+      hits.push(rel);
+    }
+  }
+  assert.deepEqual(hits, [], `发现越界直连 SQLite，请收口到 src/backend/db/:\n${hits.join("\n")}`);
+});
+
+test("单一权威实现门禁：SVG 虚线展开只在 svg-dash-py，最小 DOCX 写入只在 minimal-docx-py", () => {
+  const dashHits: string[] = [];
+  const docxHits: string[] = [];
+  for (const f of walkFiles(resolve(SRC_ROOT, "backend"), new Set([".ts"]))) {
+    const rel = relative(ROOT, f).replace(/\\/gu, "/");
+    const content = readFileSync(f, "utf8");
+    if (rel !== "src/backend/svg-dash-py.ts" && /def expand_(?:svg_)?dashes/u.test(content)) {
+      dashHits.push(rel);
+    }
+    if (
+      rel !== "src/backend/minimal-docx-py.ts" &&
+      content.includes("application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml")
+    ) {
+      docxHits.push(rel);
+    }
+  }
+  assert.deepEqual(dashHits, [], `发现重复 SVG 虚线展开脚本:\n${dashHits.join("\n")}`);
+  assert.deepEqual(docxHits, [], `发现重复最小 DOCX 模板:\n${docxHits.join("\n")}`);
+});
+
+test("渲染层富文本单入口门禁：Markdown 渲染与 dangerouslySetInnerHTML 收口至 MarkdownView", () => {
+  const mdHits: string[] = [];
+  const rawHtmlHits: string[] = [];
+  for (const f of walkFiles(resolve(SRC_ROOT, "renderer"), new Set([".ts", ".tsx"]))) {
+    const rel = relative(ROOT, f).replace(/\\/gu, "/");
+    const content = readFileSync(f, "utf8");
+    if (
+      rel !== "src/renderer/components/chat/MarkdownView.tsx" &&
+      rel !== "src/renderer/lib/markdown.ts" &&
+      /\brenderMarkdownHtml\b/u.test(content)
+    ) {
+      mdHits.push(rel);
+    }
+    if (
+      rel !== "src/renderer/components/chat/MarkdownView.tsx" &&
+      rel !== "src/renderer/components/DerivativeFieldCanvas.tsx" &&
+      content.includes("dangerouslySetInnerHTML")
+    ) {
+      rawHtmlHits.push(rel);
+    }
+  }
+  assert.deepEqual(mdHits, [], `请改用 <MarkdownView>:\n${mdHits.join("\n")}`);
+  assert.deepEqual(rawHtmlHits, [], `发现裸 dangerouslySetInnerHTML，请收口到 <MarkdownView>:\n${rawHtmlHits.join("\n")}`);
+});
+
+test("渲染层单一时钟与单位格式化门禁：禁止私有 30s 轮询与手写 KB 字节换算", () => {
+  const clockHits: string[] = [];
+  const byteHits: string[] = [];
+  for (const f of walkFiles(resolve(SRC_ROOT, "renderer"), new Set([".ts", ".tsx"]))) {
+    const rel = relative(ROOT, f).replace(/\\/gu, "/");
+    const content = readFileSync(f, "utf8");
+    if (rel !== "src/renderer/lib/relative-clock.ts" && /setInterval\([\s\S]{0,200}?,\s*30_?000\s*\)/u.test(content)) {
+      clockHits.push(rel);
+    }
+    if (/\/\s*1024\)\.(?:toFixed|round)|Math\.round\([^)]*\/\s*1024\)\}\s*KB/u.test(content)) {
+      byteHits.push(rel);
+    }
+  }
+  assert.deepEqual(clockHits, [], `请改用 useRelativeClockNow():\n${clockHits.join("\n")}`);
+  assert.deepEqual(byteHits, [], `请改用 display-units.formatByteSize():\n${byteHits.join("\n")}`);
+});
+
+test("CSS 架构三门禁：令牌单源闭合、零跨文件重复顶层选择器、backdrop-filter 100% 降透明度覆盖", () => {
+  const styleDir = resolve(SRC_ROOT, "renderer", "styles");
+  const cssFiles = walkFiles(styleDir, new Set([".css"]))
+    .map((f) => relative(styleDir, f).replace(/\\/gu, "/"))
+    .filter((f) => f !== "vatra.css")
+    .sort();
+  const stripCssComments = (s: string) => s.replace(/\/\*[\s\S]*?\*\//gu, "");
+  const splitTopSelectors = (header: string): string[] => {
+    const out: string[] = [];
+    let depth = 0;
+    let cur = "";
+    for (const ch of header) {
+      if (ch === "(" || ch === "[") depth += 1;
+      else if (ch === ")" || ch === "]") depth -= 1;
+      if (ch === "," && depth === 0) {
+        if (cur.trim()) out.push(cur.trim());
+        cur = "";
+      } else {
+        cur += ch;
+      }
+    }
+    if (cur.trim()) out.push(cur.trim());
+    return out;
+  };
+
+  // 允许动态内联 CSS 变量与明确作用域化的字号变量
+  const definedVars = new Set<string>(["--v-scroll-dist", "--v-scroll-dur", "--chat-prose-size", "--chat-prose-lh"]);
+  const usedVars: Array<{ name: string; file: string }> = [];
+  const non01TokenBlocks: string[] = [];
+  const topSelectorsByFile = new Map<string, Set<string>>();
+  const backdropSelectors: Array<{ file: string; sel: string }> = [];
+  const rtSelectors = new Set<string>();
+
+  const scanCss = (css: string, file: string, inAtBlock: boolean, inReducedTransparency: boolean) => {
+    let i = 0;
+    while (i < css.length) {
+      while (i < css.length && /\s/u.test(css[i]!)) i += 1;
+      if (i >= css.length) break;
+      const brace = css.indexOf("{", i);
+      if (brace < 0) break;
+      const header = css.slice(i, brace).trim().replace(/\s+/gu, " ");
+      let depth = 1;
+      let j = brace + 1;
+      while (j < css.length && depth > 0) {
+        if (css[j] === "{") depth += 1;
+        else if (css[j] === "}") depth -= 1;
+        j += 1;
+      }
+      const body = css.slice(brace + 1, j - 1);
+      if (header.startsWith("@media")) {
+        const isRt = /prefers-reduced-transparency\s*:\s*reduce/iu.test(header);
+        scanCss(body, file, true, inReducedTransparency || isRt);
+      } else if (header.startsWith("@container") || header.startsWith("@supports")) {
+        scanCss(body, file, true, inReducedTransparency);
+      } else if (!header.startsWith("@")) {
+        const sels = splitTopSelectors(header);
+        if (inReducedTransparency && /backdrop-filter\s*:\s*none/iu.test(body)) {
+          for (const sel of sels) rtSelectors.add(sel);
+        }
+        if (!inAtBlock) {
+          for (const sel of sels) {
+            if (
+              file !== "01-tokens-layout-chat.css" &&
+              (sel === ":root" || /^html\[data-resolved-theme="(?:light|dark)"\]$/u.test(sel))
+            ) {
+              non01TokenBlocks.push(`${file}: ${sel}`);
+            }
+            if (!topSelectorsByFile.has(sel)) topSelectorsByFile.set(sel, new Set());
+            topSelectorsByFile.get(sel)!.add(file);
+          }
+        }
+        if (/backdrop-filter\s*:/iu.test(body) && !/backdrop-filter\s*:\s*none/iu.test(body)) {
+          for (const sel of sels) backdropSelectors.push({ file, sel });
+        }
+      }
+      i = j;
+    }
+  };
+
+  const non01VarDefs: string[] = [];
+  const allowedScopedVars: Record<string, Set<string>> = {
+    "03-settings-nav-brand.css": new Set(["--chat-prose-size", "--chat-prose-lh"]),
+    "06-turn-review-telemetry.css": new Set(["--border-hairline"]),
+  };
+
+  for (const file of cssFiles) {
+    const clean = stripCssComments(readFileSync(join(styleDir, file), "utf8"));
+    if (file === "01-tokens-layout-chat.css") {
+      for (const m of clean.matchAll(/(--[a-zA-Z0-9_-]+)\s*:/gu)) definedVars.add(m[1]!);
+    } else {
+      const allowed = allowedScopedVars[file];
+      for (const m of clean.matchAll(/(--[a-zA-Z0-9_-]+)\s*:/gu)) {
+        if (!allowed?.has(m[1]!)) non01VarDefs.push(`${file}: ${m[1]}`);
+      }
+    }
+    for (const m of clean.matchAll(/var\(\s*(--[a-zA-Z0-9_-]+)/gu)) usedVars.push({ name: m[1]!, file });
+    scanCss(clean, file, false, false);
+  }
+
+  const undefinedVars = [...new Set(usedVars.filter((u) => !definedVars.has(u.name)).map((u) => `${u.file}: ${u.name}`))];
+  const dupTopSelectors = [...topSelectorsByFile.entries()]
+    .filter(([, files]) => files.size > 1)
+    .map(([sel, files]) => `${sel} (${[...files].join(", ")})`);
+  const uncoveredBackdrop = backdropSelectors
+    .filter((b) => !rtSelectors.has(b.sel))
+    .map((b) => `${b.file}: ${b.sel}`);
+
+  assert.deepEqual(undefinedVars, [], `发现未定义 CSS 自定义属性:\n${undefinedVars.join("\n")}`);
+  assert.deepEqual(non01TokenBlocks, [], `主题令牌块仅允许在 01-tokens-layout-chat.css 定义:\n${non01TokenBlocks.join("\n")}`);
+  assert.deepEqual(non01VarDefs, [], `非 01 样式文件不允许新增自定义属性定义:\n${non01VarDefs.join("\n")}`);
+  assert.deepEqual(dupTopSelectors, [], `发现跨文件重复顶层选择器:\n${dupTopSelectors.join("\n")}`);
+  assert.deepEqual(uncoveredBackdrop, [], `backdrop-filter 未在 prefers-reduced-transparency: reduce 精确覆盖:\n${uncoveredBackdrop.join("\n")}`);
 });

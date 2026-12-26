@@ -29,6 +29,84 @@ function splitNormalizedLines(text: string): string[] {
   return raw;
 }
 
+/** 计算前后文本的行级增删统计（与 buildUnifiedDiff 共用换行归一化，避免末尾 \n 虚增一行）。 */
+export function computeLineDelta(
+  beforeText: string,
+  afterText: string,
+): { addedLines: number; removedLines: number } {
+  const beforeLines = splitNormalizedLines(beforeText);
+  const afterLines = splitNormalizedLines(afterText);
+  if (beforeLines.length === 0 && afterLines.length === 0) {
+    return { addedLines: 0, removedLines: 0 };
+  }
+  if (beforeLines.length === 0) {
+    return { addedLines: afterLines.length, removedLines: 0 };
+  }
+  if (afterLines.length === 0) {
+    return { addedLines: 0, removedLines: beforeLines.length };
+  }
+
+  let prefix = 0;
+  while (
+    prefix < beforeLines.length &&
+    prefix < afterLines.length &&
+    beforeLines[prefix] === afterLines[prefix]
+  ) {
+    prefix++;
+  }
+  let suffix = 0;
+  while (
+    suffix < beforeLines.length - prefix &&
+    suffix < afterLines.length - prefix &&
+    beforeLines[beforeLines.length - 1 - suffix] === afterLines[afterLines.length - 1 - suffix]
+  ) {
+    suffix++;
+  }
+
+  const aSlice = beforeLines.slice(prefix, beforeLines.length - suffix);
+  const bSlice = afterLines.slice(prefix, afterLines.length - suffix);
+
+  if (aSlice.length * bSlice.length <= 250_000) {
+    const m = aSlice.length;
+    const n = bSlice.length;
+    const dp = new Uint32Array((m + 1) * (n + 1));
+    const width = n + 1;
+    for (let i = 1; i <= m; i++) {
+      const aLine = aSlice[i - 1];
+      for (let j = 1; j <= n; j++) {
+        if (aLine === bSlice[j - 1]) {
+          dp[i * width + j] = dp[(i - 1) * width + (j - 1)]! + 1;
+        } else {
+          const up = dp[(i - 1) * width + j]!;
+          const left = dp[i * width + (j - 1)]!;
+          dp[i * width + j] = up >= left ? up : left;
+        }
+      }
+    }
+    const common = dp[m * width + n]!;
+    return {
+      removedLines: m - common,
+      addedLines: n - common,
+    };
+  }
+
+  // 超大文件降级为多重集差统计
+  const counts = new Map<string, number>();
+  for (const line of aSlice) counts.set(line, (counts.get(line) ?? 0) + 1);
+  let matched = 0;
+  for (const line of bSlice) {
+    const c = counts.get(line) ?? 0;
+    if (c > 0) {
+      matched++;
+      counts.set(line, c - 1);
+    }
+  }
+  return {
+    removedLines: aSlice.length - matched,
+    addedLines: bSlice.length - matched,
+  };
+}
+
 function buildMiddleOps(
   oldSlice: string[],
   newSlice: string[],

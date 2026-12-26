@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { baseFileName } from "../../shared/path-utils";
 import type { MainSurface, ProjectIconKind, ProjectSummary, SessionSummary, SidebarSortMode, RpcParams } from "../../shared/protocol";
+import { useRelativeClockNow } from "../lib/relative-clock";
 import {
   AutomationClockIcon,
   CheckIcon,
@@ -132,14 +133,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const [editingProjectName, setEditingProjectName] = useState("");
 
   const [dragVisual, setDragVisual] = useState<ActiveDragVisual | null>(null);
-  const [nowTick, setNowTick] = useState(() => Date.now());
+  const nowTick = useRelativeClockNow();
   const justDraggedUntilRef = useRef(0);
   const sortMenuRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    const id = window.setInterval(() => setNowTick(Date.now()), 30_000);
-    return () => window.clearInterval(id);
-  }, []);
 
   useEffect(() => {
     const onGlobalClick = (e: MouseEvent) => {

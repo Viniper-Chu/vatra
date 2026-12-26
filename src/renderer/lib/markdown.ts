@@ -149,6 +149,8 @@ function blockMathRule(state: StateBlock, startLine: number, endLine: number, si
 
 const COPY_SVG =
   '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>';
+const CHECK_SVG =
+  '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 13l4 4L19 7"/></svg>';
 const WORKBENCH_SVG =
   '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="4.5" width="17" height="15" rx="2.6"/><path d="M14 4.7v14.6M7.5 12h4M9.8 9.7 12.1 12l-2.3 2.3"/></svg>';
 const ZOOM_SVG =
@@ -271,23 +273,111 @@ const md = new MarkdownIt({
 md.inline.ruler.before("escape", "math_inline", inlineMathRule);
 md.block.ruler.before("fence", "math_block", blockMathRule, { alt: ["paragraph", "reference", "blockquote", "list"] });
 
-// 仅含图片的段落改为图片组容器（<p> 内不能放 <figure>），多图时并排
+// 含图片的段落拆分为独立图片组容器与文本段落（HTML5 中 <p> 内不能放 <figure>），多图时并排
 md.core.ruler.push("figure_group", (state) => {
-  state.tokens.forEach((open, idx) => {
+  const TokenCtor = state.Token;
+  const nextTokens: typeof state.tokens = [];
+  for (let idx = 0; idx < state.tokens.length; idx++) {
+    const open = state.tokens[idx]!;
     const inline = state.tokens[idx + 1];
     const close = state.tokens[idx + 2];
-    if (open.type !== "paragraph_open" || open.hidden || !inline?.children || !close) return;
-    const images = inline.children.filter((t) => t.type === "image");
-    const onlyImages = inline.children.every(
+    if (open.type !== "paragraph_open" || open.hidden || !inline?.children || !close || close.type !== "paragraph_close") {
+      nextTokens.push(open);
+      continue;
+    }
+    const children = inline.children;
+    const hasImage = children.some((t) => t.type === "image");
+    if (!hasImage) {
+      nextTokens.push(open, inline, close);
+      idx += 2;
+      continue;
+    }
+    const onlyImages = children.every(
       (t) => t.type === "image" || t.type === "softbreak" || t.type === "hardbreak" || (t.type === "text" && !t.content.trim()),
     );
-    if (images.length === 0 || !onlyImages) return;
-    inline.children = images;
-    open.tag = "div";
-    close.tag = "div";
-    open.attrSet("class", "v-ans-figs");
-    if (images.length > 1) open.attrSet("data-multi", "true");
-  });
+    if (onlyImages) {
+      const images = children.filter((t) => t.type === "image");
+      inline.children = images;
+      open.tag = "div";
+      close.tag = "div";
+      open.attrSet("class", "v-ans-figs");
+      if (images.length > 1) open.attrSet("data-multi", "true");
+      nextTokens.push(open, inline, close);
+      idx += 2;
+      continue;
+    }
+
+    // 检查图片是否位于顶层（nesting === 0）；若嵌在链接等行内容器内则仅将外层 <p> 降为 <div>
+    let depth = 0;
+    let nestedImage = false;
+    for (const child of children) {
+      if (child.type === "image" && depth > 0) {
+        nestedImage = true;
+        break;
+      }
+      depth += child.nesting;
+    }
+    if (nestedImage) {
+      open.tag = "div";
+      close.tag = "div";
+      nextTokens.push(open, inline, close);
+      idx += 2;
+      continue;
+    }
+
+    // 图文混排：按顶层 image 拆成交替的 <p> 与 <div class="v-ans-figs">
+    const isBreakOrBlank = (t: (typeof children)[number]) =>
+      t.type === "softbreak" || t.type === "hardbreak" || (t.type === "text" && !t.content.trim());
+    let textBuf: typeof children = [];
+    let imgBuf: typeof children = [];
+
+    const flushText = () => {
+      while (textBuf.length > 0 && isBreakOrBlank(textBuf[0]!)) textBuf.shift();
+      while (textBuf.length > 0 && isBreakOrBlank(textBuf[textBuf.length - 1]!)) textBuf.pop();
+      if (textBuf.length === 0) return;
+      const pOpen = new TokenCtor("paragraph_open", "p", 1);
+      pOpen.block = true;
+      const pInline = new TokenCtor("inline", "", 0);
+      pInline.children = textBuf;
+      const pClose = new TokenCtor("paragraph_close", "p", -1);
+      pClose.block = true;
+      nextTokens.push(pOpen, pInline, pClose);
+      textBuf = [];
+    };
+
+    const flushImages = () => {
+      if (imgBuf.length === 0) return;
+      const dOpen = new TokenCtor("paragraph_open", "div", 1);
+      dOpen.block = true;
+      dOpen.attrSet("class", "v-ans-figs");
+      if (imgBuf.length > 1) dOpen.attrSet("data-multi", "true");
+      const dInline = new TokenCtor("inline", "", 0);
+      dInline.children = imgBuf;
+      const dClose = new TokenCtor("paragraph_close", "div", -1);
+      dClose.block = true;
+      nextTokens.push(dOpen, dInline, dClose);
+      imgBuf = [];
+    };
+
+    depth = 0;
+    for (const child of children) {
+      if (child.type === "image" && depth === 0) {
+        flushText();
+        imgBuf.push(child);
+      } else if (imgBuf.length > 0 && depth === 0 && isBreakOrBlank(child)) {
+        // 连续图片之间的换行合并进同一图片组
+        continue;
+      } else {
+        flushImages();
+        textBuf.push(child);
+      }
+      depth += child.nesting;
+    }
+    flushImages();
+    flushText();
+    idx += 2;
+  }
+  state.tokens = nextTokens;
 });
 
 md.renderer.rules.math_inline = (tokens: TokenList, idx: number) => renderLatex(tokens[idx].content, false);
@@ -363,17 +453,16 @@ md.renderer.rules.fence = (tokens, idx) => {
   } else {
     highlighted = escapeHtml(rawCode);
   }
-  const encoded = escapeAttr(rawCode);
   const lang = escapeAttr(info || "code");
   return (
     `<div class="v-code-wrap">` +
     `<div class="v-code-head"><span>${escapeHtml(info || "code")}</span>` +
     `<div class="v-code-head-actions">` +
     (/^html?$/iu.test(info)
-      ? `<button type="button" class="v-code-copy-btn" data-run-html="${encoded}" title="在内置浏览器中运行并交互">${PLAY_SVG}</button>`
+      ? `<button type="button" class="v-code-copy-btn" data-code-action="run" title="在内置浏览器中运行并交互">${PLAY_SVG}</button>`
       : "") +
-    `<button type="button" class="v-code-copy-btn" data-open-workbench="${encoded}" data-code-lang="${lang}" title="发送到右侧工作台">${WORKBENCH_SVG}</button>` +
-    `<button type="button" class="v-code-copy-btn" data-copy-code="${encoded}" title="复制代码">${COPY_SVG}</button>` +
+    `<button type="button" class="v-code-copy-btn" data-code-action="workbench" data-code-lang="${lang}" title="发送到右侧工作台">${WORKBENCH_SVG}</button>` +
+    `<button type="button" class="v-code-copy-btn" data-code-action="copy" title="复制代码"><span class="v-code-copy-ic">${COPY_SVG}</span><span class="v-code-check-ic">${CHECK_SVG}</span></button>` +
     `</div></div>` +
     `<pre><code class="hljs">${highlighted}</code></pre></div>`
   );

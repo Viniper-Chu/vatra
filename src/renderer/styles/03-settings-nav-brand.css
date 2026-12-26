@@ -924,20 +924,6 @@ html[data-reduce-motion="off"] *::after {
   background: var(--accent);
   animation: v-cursor-blink 0.9s steps(2, start) infinite;
 }
-@keyframes v-bar-sweep {
-  0% { left: -45%; }
-  100% { left: 100%; }
-}
-@keyframes v-stream-frame-breathe {
-  0%, 100% {
-    border-color: var(--border-hairline);
-    box-shadow: 0 1px 6px rgba(15, 23, 42, 0.02);
-  }
-  50% {
-    border-color: var(--border-stream-glass);
-    box-shadow: 0 2px 14px rgba(var(--accent-rgb), 0.08);
-  }
-}
 @keyframes v-cursor-blink {
   0%, 49% { opacity: 1; }
   50%, 100% { opacity: 0.15; }

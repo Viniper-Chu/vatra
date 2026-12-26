@@ -16,6 +16,7 @@ import {
   formatDeepSeekAuthDiagnostic,
   ProviderStreamError,
   readHttpErrorText,
+  resolveHistoricalStepTrailingText,
   resolveModelSupportsVision,
   usableReplay,
   composeSystemPrompt,
@@ -94,7 +95,8 @@ export function toAnthropicMessages(
     }
   };
 
-  for (const msg of history) {
+  for (let i = 0; i < history.length; i++) {
+    const msg = history[i]!;
     if (msg.role === "user") {
       const payload = extractMultimodalPayload(msg, supportsVision);
       const userBlocks: AnthropicContentBlock[] = [];
@@ -139,6 +141,12 @@ export function toAnthropicMessages(
           ...(tc.isError ? { is_error: true } : {}),
         }));
         pushBlocks("user", toolResultBlocks);
+      }
+      if (history[i + 1]?.role === "user") {
+        const trailing = resolveHistoricalStepTrailingText(msg);
+        if (trailing) {
+          pushBlocks("assistant", [{ type: "text", text: trailing }]);
+        }
       }
       continue;
     }

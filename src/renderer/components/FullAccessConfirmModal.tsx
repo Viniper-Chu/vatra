@@ -1,5 +1,6 @@
 import React from "react";
 import { AlertTriangleIcon, CloseIcon } from "./Icons";
+import { ModalBackdrop } from "./ModalBackdrop";
 
 interface FullAccessConfirmModalProps {
   open: boolean;
@@ -17,7 +18,7 @@ export const FullAccessConfirmModal: React.FC<FullAccessConfirmModalProps> = ({
   if (!open) return null;
 
   return (
-    <div className="v-modal-backdrop" onClick={onCancel}>
+    <ModalBackdrop onClose={onCancel} ariaLabel="开启完全访问确认">
       <div
         className="v-modal v-danger-modal"
         style={{ maxWidth: 440 }}
@@ -69,6 +70,6 @@ export const FullAccessConfirmModal: React.FC<FullAccessConfirmModalProps> = ({
           </div>
         </div>
       </div>
-    </div>
+    </ModalBackdrop>
   );
 };

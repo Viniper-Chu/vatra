@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
+import { VatraDatabase } from "../src/backend/db";
+import { scanDiscoveredSkills } from "../src/backend/extensions-store";
 import { buildMemoryContextPrompt, discoverContextRuleFiles } from "../src/backend/memory-store";
+import { scratchPath } from "./helpers/scratch-dir";
 import { listMarkdownImagePaths, rememberImageSize, renderMarkdownHtml, trimUnfinishedTail } from "../src/renderer/lib/markdown";
 import { isArtifactHeld, streamingAssistantId } from "../src/shared/artifact-visibility";
 import { resolveFileUrl, toFileUrl } from "../src/shared/file-url";
@@ -22,10 +25,12 @@ test("内置浏览器只放行网页、本机 HTML 与 HTML 片段", () => {
 test("地址栏输入：网址补协议，其余作为搜索词，危险协议拒绝", () => {
   assert.equal(resolveBrowserInput(" example.com/x "), "https://example.com/x");
   assert.equal(resolveBrowserInput("localhost:5173"), "http://localhost:5173");
+  assert.equal(resolveBrowserInput("localhost:99999"), null);
   assert.equal(resolveBrowserInput("https://a.cn"), "https://a.cn");
   assert.match(resolveBrowserInput("蛛网图 收敛")!, /^https:\/\/www\.bing\.com\/search\?q=%/u);
   assert.equal(resolveBrowserInput("javascript:alert(1)"), null);
   assert.equal(resolveBrowserInput("file:///etc/hosts"), null);
+  assert.equal(resolveBrowserInput(htmlSnippetUrl("<b>hi</b>")), null);
   assert.equal(resolveBrowserInput("  "), null);
   assert.equal(browserAddressLabel("file:///w/%E8%AE%B2.html"), "/w/讲.html");
   assert.equal(browserAddressLabel(htmlSnippetUrl("x")), "HTML 片段预览");
@@ -33,7 +38,17 @@ test("地址栏输入：网址补协议，其余作为搜索词，危险协议�
 
 test("内置浏览器访客页无桥、无 Node、独立分区，且只由 browser-guest 配置", () => {
   const guest = readSrc("src/main/browser-guest.ts");
-  for (const rule of ["delete prefs.preload", "nodeIntegration = false", "contextIsolation = true", "sandbox = true", "params.partition !== BROWSER_PARTITION", 'action: "deny"']) {
+  for (const rule of [
+    "delete prefs.preload",
+    "preloadURL",
+    "nodeIntegration = false",
+    "contextIsolation = true",
+    "sandbox = true",
+    "allowRunningInsecureContent = false",
+    "will-frame-navigate",
+    "params.partition !== BROWSER_PARTITION",
+    'action: "deny"',
+  ]) {
     assert.ok(guest.includes(rule), `缺少 ${rule}`);
   }
   assert.match(readSrc("src/main/main.ts"), /installBrowserGuestGuards\(mainWindow\)/u);
@@ -47,7 +62,7 @@ test("流式正文：未写完的图片 / 链接不露源码，代码块内不�
   assert.equal(trimUnfinishedTail("```js\na[1](b"), "```js\na[1](b");
 });
 
-test("对话图片：独立图片段落成组渲染，已知尺寸先占位", () => {
+test("对话图片：独立图片段落成组渲染，图文混排不产生 <p><figure>，代码块按钮不冗余携带源码", () => {
   const html = renderMarkdownHtml("![甲](a.png)\n![乙](b.png)", { workspaceDir: "/w" });
   assert.match(html, /^<div class="v-ans-figs" data-multi="true"><figure/u);
   assert.equal(html.includes("<p>"), false);
@@ -56,6 +71,17 @@ test("对话图片：独立图片段落成组渲染，已知尺寸先占位", ()
   rememberImageSize("file:///w/a.png", 1000, 840);
   assert.match(renderMarkdownHtml("![甲](a.png)", { workspaceDir: "/w" }), /width:500px;aspect-ratio:1000\/840/u);
   assert.deepEqual(listMarkdownImagePaths("![甲](a.png) 与 ![](https://x.y/z.png)", "/w"), ["a.png"]);
+
+  const mixed = renderMarkdownHtml("![甲](a.png)\n说明文字", { workspaceDir: "/w" });
+  assert.equal(/<p>[^<]*<figure/u.test(mixed), false, `不应出现 <p><figure> 非法嵌套: ${mixed}`);
+  assert.match(mixed, /<div class="v-ans-figs"><figure/u);
+  assert.match(mixed, /<p>说明文字<\/p>/u);
+
+  const codeHtml = renderMarkdownHtml("```html\n<div>hi</div>\n```");
+  assert.match(codeHtml, /data-code-action="run"/u);
+  assert.match(codeHtml, /data-code-action="workbench"/u);
+  assert.match(codeHtml, /data-code-action="copy"/u);
+  assert.equal(/data-(?:run-html|open-workbench|copy-code)=/u.test(codeHtml), false);
 });
 
 test("对话正文只经 MarkdownView 渲染，流式期间不得整段重写 HTML", () => {
@@ -79,13 +105,37 @@ test("回答未输出完时本轮产物不展示，方案除外", () => {
   assert.equal(isArtifactHeld({ kind: "svg", messageId: "a2" }, streamingAssistantId(messages.slice(0, 1))), false);
 });
 
-test("内置 AGENT.md 注入每个对话且排在最前，完整不截断", () => {
+test("内置 AGENT.md 注入每个对话且排在最前，完整不截断；chdir 到外部伪造目录不受污染", () => {
   assert.ok(existsSync(join(process.cwd(), "skills", "AGENT.md")));
   const first = discoverContextRuleFiles(null)[0]!;
   assert.equal(first.scope, "builtin");
   assert.equal(first.preview.length, first.charCount, "内置准则不得超过注入上限");
-  const { prompt } = buildMemoryContextPrompt({ dataDir: join(process.cwd(), "不存在"), workspaceRoot: null });
+  const { prompt } = buildMemoryContextPrompt({
+    dataDir: join(process.cwd(), "不存在"),
+    workspaceRoot: null,
+    projectCustomInstructions: "项目专属测试指令",
+  });
   assert.ok(prompt.includes("Vatra 工作准则"));
+  assert.ok(prompt.indexOf("Vatra 内置准则") < prompt.indexOf("项目专属测试指令"), "内置准则应先于项目专属指令注入");
+
+  const fakeDir = scratchPath("fake-cwd-skills");
+  mkdirSync(join(fakeDir, "skills", "spoofed"), { recursive: true });
+  writeFileSync(join(fakeDir, "skills", "AGENT.md"), "SPOOFED_BUILTIN_RULE", "utf8");
+  writeFileSync(join(fakeDir, "skills", "spoofed", "SKILL.md"), "---\nname: spoofed\ndescription: fake\n---\nbody", "utf8");
+  const db = new VatraDatabase({ dbPath: join(fakeDir, "test.sqlite") });
+  const origCwd = process.cwd();
+  try {
+    process.chdir(fakeDir);
+    const rules = discoverContextRuleFiles(null);
+    assert.equal(rules[0]?.scope, "builtin");
+    assert.equal(rules[0]?.preview.includes("SPOOFED_BUILTIN_RULE"), false);
+    const skills = scanDiscoveredSkills(db, null);
+    assert.equal(skills.some((s) => s.name === "spoofed" && s.scope === "builtin"), false);
+  } finally {
+    process.chdir(origCwd);
+    db.close();
+    rmSync(fakeDir, { recursive: true, force: true });
+  }
 });
 
 test("本机文件地址：文件名含 #、? 时仍指向原文件，Markdown 图片与产物缩略图同一规则", () => {

@@ -281,6 +281,45 @@ export async function probeModelsEndpoint(
   }
 }
 
+/** 本地连接断开时给出面向用户的启动引导文案，其它错误原样返回。 */
+export function formatConnectionError(
+  error: unknown,
+  connection: Pick<ConnectionConfig, "baseUrl" | "requiresApiKey" | "isLocal">,
+): string {
+  const raw = errorMessage(error);
+  const causeCode = (error as { cause?: { code?: string } } | undefined)?.cause?.code;
+  const isLocal = connection.isLocal ?? isLocalConnectionEndpoint(connection);
+  if (
+    isLocal &&
+    (causeCode === "ECONNREFUSED" || /ECONNREFUSED|fetch failed/iu.test(raw))
+  ) {
+    let host = trimBaseUrl(connection.baseUrl);
+    try {
+      host = new URL(connection.baseUrl).host || host;
+    } catch {
+      // fallback
+    }
+    return `本地模型当前未启动（${host} 离线）。请在外部「本地模型」控制窗口手动启动模型后再发送，Vatra 不会自动拉起模型。`;
+  }
+  return raw;
+}
+
+/**
+ * 多轮历史中某条 assistant 消息以工具调用步骤收尾时，返回应追加的闭合 assistant 文本，
+ * 防止历史 tool_result / functionResponse 与下一轮真实用户消息合并到同一 user turn。
+ */
+export function resolveHistoricalStepTrailingText(msg: ChatMessage): string | null {
+  if (msg.status === "streaming") return null;
+  const steps = msg.agentSteps;
+  if (!steps || steps.length === 0) return null;
+  const lastStep = steps[steps.length - 1]!;
+  if (!lastStep.toolCalls || lastStep.toolCalls.length === 0) return null;
+  const finalContent = msg.content.trim();
+  const lastStepContent = (lastStep.content ?? "").trim();
+  if (finalContent && finalContent !== lastStepContent) return finalContent;
+  return "（本轮工具执行已结束）";
+}
+
 export async function readHttpErrorText(res: Response): Promise<string> {
   const raw = await res.text().catch(() => "");
   if (!raw) return `HTTP ${res.status} ${res.statusText}`;

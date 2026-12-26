@@ -18,3 +18,11 @@ export function formatTokenCount(val: number): string {
 export function formatContextWindow(tokens: number): string {
   return `${Math.round(tokens / 1000)}K`;
 }
+
+/** 字节体积显示（二进制 1024 进制）：B / KB / MB。 */
+export function formatByteSize(bytes: number): string {
+  const safe = Math.max(0, Number.isFinite(bytes) ? bytes : 0);
+  if (safe < 1024) return `${Math.round(safe)} B`;
+  if (safe < 1024 * 1024) return `${Math.max(1, Math.round(safe / 1024))} KB`;
+  return `${(safe / (1024 * 1024)).toFixed(1)} MB`;
+}
