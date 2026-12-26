@@ -1307,19 +1307,19 @@ body[data-col-resizing="true"] * {
   }
 }
 
-html[data-reduce-motion="true"] .v-popover,
-html[data-reduce-motion="true"] .v-modal,
-html[data-reduce-motion="true"] .v-modal-backdrop,
-html[data-reduce-motion="true"] .v-selection-pill,
-html[data-reduce-motion="true"] .v-infinity-comet,
-html[data-reduce-motion="true"] .v-shimmer-text,
-html[data-reduce-motion="true"] .v-stream-cursor,
-html[data-reduce-motion="true"] .v-codex-live-preview,
-html[data-reduce-motion="true"] .v-step-dash-active,
-html[data-reduce-motion="true"] .v-voice-rec-dot,
-html[data-reduce-motion="true"] .v-voice-spinner,
-html[data-reduce-motion="true"] .v-claude-dots.is-active circle,
-html[data-reduce-motion="true"] .v-browser-progress {
+html[data-reduce-motion="off"] .v-popover,
+html[data-reduce-motion="off"] .v-modal,
+html[data-reduce-motion="off"] .v-modal-backdrop,
+html[data-reduce-motion="off"] .v-selection-pill,
+html[data-reduce-motion="off"] .v-infinity-comet,
+html[data-reduce-motion="off"] .v-shimmer-text,
+html[data-reduce-motion="off"] .v-stream-cursor,
+html[data-reduce-motion="off"] .v-codex-live-preview,
+html[data-reduce-motion="off"] .v-step-dash-active,
+html[data-reduce-motion="off"] .v-voice-rec-dot,
+html[data-reduce-motion="off"] .v-voice-spinner,
+html[data-reduce-motion="off"] .v-claude-dots.is-active circle,
+html[data-reduce-motion="off"] .v-browser-progress {
   animation: none !important;
 }
 

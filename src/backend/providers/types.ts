@@ -69,6 +69,7 @@ export function waitBeforeStreamRetry(attempt: number, signal: AbortSignal): Pro
       signal.removeEventListener("abort", onAbort);
       resolve();
     }, ms);
+    timer.unref?.();
     signal.addEventListener("abort", onAbort, { once: true });
   });
 }

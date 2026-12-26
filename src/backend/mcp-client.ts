@@ -358,6 +358,7 @@ class StdioMcpSessionPool {
           }
         }, 1200);
         killTimer.unref?.();
+        sess.child.once("exit", () => clearTimeout(killTimer));
       } catch {
         // ignore
       }

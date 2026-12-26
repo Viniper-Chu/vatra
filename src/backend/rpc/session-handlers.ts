@@ -168,6 +168,9 @@ export const sessionHandlers = {
         sessionId: existing.id,
       }).catch(() => undefined);
     }
+    if (ctx.runs.isRunning(p.sessionId)) {
+      throw new Error("当前会话正在运行，已中止删除。");
+    }
     ctx.db.deleteSession(p.sessionId);
     await ctx.runs.cleanupSessionResources(p.sessionId, attachmentPaths);
     return { deletedId: p.sessionId };

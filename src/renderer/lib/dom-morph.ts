@@ -52,19 +52,21 @@ function patchChildren(from: Node, to: Node): void {
     const key = nodeImgKey(node);
     if (key) neededImgKeys.add(key);
   }
-  const existingByImgKey = new Map<string, Node>();
+  const existingByImgKey = new Map<string, Node[]>();
   if (neededImgKeys.size > 0) {
     for (const child of [...from.childNodes]) {
       const key = nodeImgKey(child);
-      if (key && neededImgKeys.has(key) && !existingByImgKey.has(key)) {
-        existingByImgKey.set(key, child);
+      if (key && neededImgKeys.has(key)) {
+        const list = existingByImgKey.get(key);
+        if (list) list.push(child);
+        else existingByImgKey.set(key, [child]);
       }
     }
   }
 
   next.forEach((node, idx) => {
     const desiredKey = nodeImgKey(node);
-    const matched = desiredKey ? existingByImgKey.get(desiredKey) : undefined;
+    const matched = desiredKey ? existingByImgKey.get(desiredKey)?.shift() : undefined;
     const current = from.childNodes[idx];
     if (matched) {
       if (current !== matched) from.insertBefore(matched, current ?? null);

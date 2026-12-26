@@ -10,6 +10,7 @@ import {
   type AppSettings,
   type ThemeMode,
 } from "../../shared/protocol";
+import { listModelCombosSql } from "./automation-and-mcp-repo";
 import {
   normalizeEffort,
   normalizeFontScale,
@@ -132,41 +133,52 @@ export function updateSettingsInDb(db: DatabaseSync, patch: Partial<AppSettings>
     next.updateRepo,
   );
 
-  const syncClauses: string[] = [];
-  const syncValues: Array<string | number | null> = [];
+  const syncMap = new Map<string, string | number | null>();
   if (patch.defaultDualModelEnabled !== undefined) {
-    syncClauses.push("dual_model_enabled = ?");
-    syncValues.push(next.defaultDualModelEnabled ? 1 : 0);
+    syncMap.set("dual_model_enabled", next.defaultDualModelEnabled ? 1 : 0);
+    if (!next.defaultDualModelEnabled && patch.defaultComboId === undefined) {
+      syncMap.set("combo_id", null);
+    }
   }
   if (patch.defaultComboId !== undefined) {
-    syncClauses.push("combo_id = ?");
-    syncValues.push(next.defaultComboId);
+    syncMap.set("combo_id", next.defaultComboId);
+  }
+  if (
+    (patch.defaultDualModelEnabled === true || patch.defaultComboId !== undefined) &&
+    next.defaultDualModelEnabled &&
+    next.defaultComboId
+  ) {
+    const matched = listModelCombosSql(db).find((c) => c.id === next.defaultComboId);
+    if (matched) {
+      syncMap.set("planner_connection_id", matched.plannerConnectionId);
+      syncMap.set("planner_model_id", matched.plannerModelId);
+      syncMap.set("planner_reasoning_effort", matched.plannerEffort);
+      syncMap.set("executor_connection_id", matched.executorConnectionId);
+      syncMap.set("executor_model_id", matched.executorModelId);
+      syncMap.set("executor_reasoning_effort", matched.executorEffort);
+    }
   }
   if (patch.defaultPlannerConnectionId !== undefined) {
-    syncClauses.push("planner_connection_id = ?");
-    syncValues.push(next.defaultPlannerConnectionId);
+    syncMap.set("planner_connection_id", next.defaultPlannerConnectionId);
   }
   if (patch.defaultPlannerModelId !== undefined) {
-    syncClauses.push("planner_model_id = ?");
-    syncValues.push(next.defaultPlannerModelId);
+    syncMap.set("planner_model_id", next.defaultPlannerModelId);
   }
   if (patch.defaultPlannerEffort !== undefined) {
-    syncClauses.push("planner_reasoning_effort = ?");
-    syncValues.push(next.defaultPlannerEffort);
+    syncMap.set("planner_reasoning_effort", next.defaultPlannerEffort);
   }
   if (patch.defaultExecutorConnectionId !== undefined) {
-    syncClauses.push("executor_connection_id = ?");
-    syncValues.push(next.defaultExecutorConnectionId);
+    syncMap.set("executor_connection_id", next.defaultExecutorConnectionId);
   }
   if (patch.defaultExecutorModelId !== undefined) {
-    syncClauses.push("executor_model_id = ?");
-    syncValues.push(next.defaultExecutorModelId);
+    syncMap.set("executor_model_id", next.defaultExecutorModelId);
   }
   if (patch.defaultExecutorEffort !== undefined) {
-    syncClauses.push("executor_reasoning_effort = ?");
-    syncValues.push(next.defaultExecutorEffort);
+    syncMap.set("executor_reasoning_effort", next.defaultExecutorEffort);
   }
-  if (syncClauses.length > 0) {
+  if (syncMap.size > 0) {
+    const syncClauses = [...syncMap.keys()].map((col) => `${col} = ?`);
+    const syncValues = [...syncMap.values()];
     db.prepare(`UPDATE sessions SET ${syncClauses.join(", ")}`).run(...syncValues);
   }
 

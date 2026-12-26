@@ -21,10 +21,14 @@ export function withTx<T>(db: DatabaseSync, fn: () => T): T {
     }
     return result;
   } catch (err) {
-    if (depth === 0) {
-      db.exec("ROLLBACK");
-    } else {
-      db.exec(`ROLLBACK TO ${spName}; RELEASE ${spName}`);
+    try {
+      if (depth === 0) {
+        db.exec("ROLLBACK");
+      } else {
+        db.exec(`ROLLBACK TO ${spName}; RELEASE ${spName}`);
+      }
+    } catch {
+      // SQLite 可能已在语句错误时自动回滚，保留原始异常
     }
     throw err;
   } finally {

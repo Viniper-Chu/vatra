@@ -746,6 +746,7 @@ export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
                             </>
                           ) : (
                             <MarkdownView
+                              key={activePreview.id}
                               className="v-prose v-workbench-prose"
                               source={bundle?.tableMarkdown || activePreview.content}
                             />
@@ -905,6 +906,7 @@ export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
                           <div className="v-ocr-block">
                             <div className="v-ocr-block-label">KaTeX 实时效果</div>
                             <MarkdownView
+                              key={`${activePreview.id}:ocr`}
                               className="v-prose v-workbench-prose v-ocr-preview"
                               source={previewMarkdownSource}
                             />
@@ -918,6 +920,7 @@ export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
                     </div>
                   ) : (
                     <MarkdownView
+                      key={activePreview.id}
                       className="v-prose v-workbench-prose"
                       source={previewMarkdownSource}
                     />

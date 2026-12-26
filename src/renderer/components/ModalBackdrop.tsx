@@ -10,6 +10,38 @@ interface ModalBackdropProps {
 }
 
 /**
+ * 共享弹窗 Escape 栈 hook：仅栈顶响应 Escape；若栈顶不可关闭，仍阻止事件向底层穿透。
+ */
+export function useModalStackEscape(onClose: () => void, canClose = true, active = true): void {
+  const tokenRef = useRef<symbol>(Symbol("vatra-modal"));
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+  const canCloseRef = useRef(canClose);
+  canCloseRef.current = canClose;
+
+  useEffect(() => {
+    if (!active) return;
+    const token = tokenRef.current;
+    openModalStack.push(token);
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      if (openModalStack[openModalStack.length - 1] !== token) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (canCloseRef.current) onCloseRef.current();
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+
+    return () => {
+      window.removeEventListener("keydown", onKeyDown, true);
+      const idx = openModalStack.lastIndexOf(token);
+      if (idx >= 0) openModalStack.splice(idx, 1);
+    };
+  }, [active]);
+}
+
+/**
  * 统一模态框遮罩与栈式 Escape 管理器：
  * 1) 仅栈顶模态框响应 Escape（嵌套弹窗不会双关）；
  * 2) 仅当按下与松开均发生在遮罩本身时才关闭（防止框选文字拖出误关）；
@@ -21,33 +53,8 @@ export const ModalBackdrop: React.FC<ModalBackdropProps> = ({
   canClose = true,
   children,
 }) => {
-  const tokenRef = useRef<symbol>(Symbol("vatra-modal"));
   const pointerDownTargetRef = useRef<number | null>(null);
-  const onCloseRef = useRef(onClose);
-  onCloseRef.current = onClose;
-  const canCloseRef = useRef(canClose);
-  canCloseRef.current = canClose;
-
-  useEffect(() => {
-    const token = tokenRef.current;
-    openModalStack.push(token);
-
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      if (openModalStack[openModalStack.length - 1] !== token) return;
-      if (!canCloseRef.current) return;
-      e.preventDefault();
-      e.stopPropagation();
-      onCloseRef.current();
-    };
-    window.addEventListener("keydown", onKeyDown, true);
-
-    return () => {
-      window.removeEventListener("keydown", onKeyDown, true);
-      const idx = openModalStack.lastIndexOf(token);
-      if (idx >= 0) openModalStack.splice(idx, 1);
-    };
-  }, []);
+  useModalStackEscape(onClose, canClose, true);
 
   return (
     <div
@@ -66,7 +73,7 @@ export const ModalBackdrop: React.FC<ModalBackdropProps> = ({
         const clickedOutside =
           pointerDownTargetRef.current === e.pointerId && e.target === e.currentTarget;
         pointerDownTargetRef.current = null;
-        if (clickedOutside && canCloseRef.current) onCloseRef.current();
+        if (clickedOutside && canClose) onClose();
       }}
     >
       {children}

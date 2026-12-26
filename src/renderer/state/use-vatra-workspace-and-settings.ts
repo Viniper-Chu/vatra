@@ -560,8 +560,7 @@ export function useVatraDomAndGlobalShortcuts({
         e.preventDefault();
         setSettingsOpen((o) => !o);
       } else if (e.key === "Escape") {
-        if (commandPaletteOpen) setCommandPaletteOpen(false);
-        else if (workspaceMenuOpen) setWorkspaceMenuOpen(false);
+        if (workspaceMenuOpen) setWorkspaceMenuOpen(false);
       }
     };
     window.addEventListener("keydown", onKeyDown);

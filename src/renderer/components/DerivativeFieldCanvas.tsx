@@ -316,7 +316,8 @@ export const DerivativeFieldCanvas: React.FC<DerivativeFieldCanvasProps> = ({ sl
 
       const dt = Math.min(48, Math.max(0, now - lastTime));
       lastTime = now;
-      const prefersReduce = reducedQuery.matches || document.documentElement.dataset.reduceMotion === "true";
+      const motionMode = document.documentElement.dataset.reduceMotion;
+      const prefersReduce = motionMode === "off" || (motionMode !== "on" && reducedQuery.matches);
       const amount = prefersReduce ? 1 : 1 - Math.exp(-dt / 55);
       const approach = (v: number, t: number, tol: number) =>
         Math.abs(t - v) < tol ? t : v + (t - v) * amount;

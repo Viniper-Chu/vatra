@@ -32,16 +32,27 @@ export const MarkdownView: React.FC<{
     morphInnerHtml(ref.current, html);
   }, [html, ref]);
 
+  const copyTimersRef = useRef(new WeakMap<HTMLButtonElement, number>());
+
   const handleCopyClick = (e: React.MouseEvent<HTMLDivElement>) => {
     const el = e.target as HTMLElement | null;
     const copyBtn = el?.closest<HTMLButtonElement>('[data-code-action="copy"]');
     if (!copyBtn) return;
     const code = copyBtn.closest(".v-code-wrap")?.querySelector("pre code")?.textContent ?? "";
-    void navigator.clipboard.writeText(code).catch(() => undefined);
-    copyBtn.setAttribute("data-copied", "true");
-    window.setTimeout(() => {
-      if (copyBtn.isConnected) copyBtn.removeAttribute("data-copied");
-    }, 1500);
+    void navigator.clipboard
+      .writeText(code)
+      .then(() => {
+        if (!copyBtn.isConnected) return;
+        const prevTimer = copyTimersRef.current.get(copyBtn);
+        if (prevTimer !== undefined) window.clearTimeout(prevTimer);
+        copyBtn.setAttribute("data-copied", "true");
+        const timer = window.setTimeout(() => {
+          copyTimersRef.current.delete(copyBtn);
+          if (copyBtn.isConnected) copyBtn.removeAttribute("data-copied");
+        }, 1500);
+        copyTimersRef.current.set(copyBtn, timer);
+      })
+      .catch(() => undefined);
   };
 
   return (

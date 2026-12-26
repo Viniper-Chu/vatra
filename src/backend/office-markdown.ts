@@ -229,8 +229,8 @@ export function markdownHasFormula(raw: string): boolean {
   for (const m of dollarPairs) {
     const inner = (m[1] ?? "").trim();
     if (!inner) continue;
-    // 纯数字金额跨句误配（例如 "$100 降到 $80" 截取的 "100 降到 "）
-    if (/^\d+(?:[.,]\d+)?\s*(?:[\u4e00-\u9fff]|$)/u.test(inner)) continue;
+    // 纯数字金额跨句误配（例如 "$100 降到 $80"、"$50 and $5"）
+    if (/^\d+(?:[.,]\d+)?\s*(?:[\u4e00-\u9fff]|and\b|or\b|to\b|for\b|per\b|$)/iu.test(inner)) continue;
     // 无数学特征字符的纯中文长句忽略
     if (/[\u4e00-\u9fff]/u.test(inner) && !/[\\=+\-*/^_<>()[\]{}]/u.test(inner)) continue;
     return true;

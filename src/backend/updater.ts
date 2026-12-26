@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -162,6 +162,7 @@ export async function installAppUpdate(opts: {
         });
         if (attempt.status >= 300 && attempt.status < 400) {
           const loc = attempt.headers.get("location");
+          await attempt.body?.cancel().catch(() => undefined);
           if (!loc) throw new Error("更新包重定向缺少 Location 头。");
           currentUrl = new URL(loc, currentUrl).toString();
           continue;
@@ -219,8 +220,12 @@ export async function installAppUpdate(opts: {
     const destApp = "/Applications/Vatra.app";
     const readTeamId = (appPath: string): string => {
       try {
-        const info = execFileSync("/usr/bin/codesign", ["-dv", "--verbose=2", appPath], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
-        return /^TeamIdentifier=(.+)$/mu.exec(info)?.[1]?.trim() ?? "";
+        const res = spawnSync("/usr/bin/codesign", ["-dv", "--verbose=2", appPath], {
+          encoding: "utf8",
+          stdio: ["ignore", "pipe", "pipe"],
+        });
+        const combined = `${res.stderr ?? ""}\n${res.stdout ?? ""}`;
+        return /^TeamIdentifier=(.+)$/mu.exec(combined)?.[1]?.trim() ?? "";
       } catch {
         return "";
       }
@@ -235,23 +240,27 @@ export async function installAppUpdate(opts: {
 
     const stagedDest = `/Applications/.Vatra-upd-${Date.now()}.app`;
     execFileSync("/usr/bin/ditto", [candApp, stagedDest], { stdio: "pipe" });
-    if (existsSync(destApp)) {
-      const backupDest = `/Applications/.Vatra-prev-${Date.now()}.app`;
-      try {
-        renameSync(destApp, backupDest);
-      } catch {
-        cpSync(destApp, backupDest, { recursive: true, verbatimSymlinks: true });
-        rmSync(destApp, { recursive: true, force: true });
-      }
-      try {
+    try {
+      if (existsSync(destApp)) {
+        const backupDest = `/Applications/.Vatra-prev-${Date.now()}.app`;
+        try {
+          renameSync(destApp, backupDest);
+        } catch {
+          cpSync(destApp, backupDest, { recursive: true, verbatimSymlinks: true });
+          rmSync(destApp, { recursive: true, force: true });
+        }
+        try {
+          renameSync(stagedDest, destApp);
+          rmSync(backupDest, { recursive: true, force: true });
+        } catch (err) {
+          renameSync(backupDest, destApp);
+          throw err;
+        }
+      } else {
         renameSync(stagedDest, destApp);
-        rmSync(backupDest, { recursive: true, force: true });
-      } catch (err) {
-        renameSync(backupDest, destApp);
-        throw err;
       }
-    } else {
-      renameSync(stagedDest, destApp);
+    } finally {
+      if (existsSync(stagedDest)) rmSync(stagedDest, { recursive: true, force: true });
     }
 
     return {

@@ -177,6 +177,9 @@ export function useVatraDomainActions({
     });
   };
 
+  const activeSessionIdRef = useRef<string | null>(activeSessionId);
+  activeSessionIdRef.current = activeSessionId;
+
   const handleSaveArtifact = async (input: {
     id?: string;
     messageId?: string | null;
@@ -186,32 +189,36 @@ export function useVatraDomainActions({
     meta?: WorkbenchArtifactMeta;
   }) => {
     if (!activeSession) return;
+    const sid = activeSession.summary.id;
     const res = await callRpc("artifacts.save", {
-      sessionId: activeSession.summary.id,
+      sessionId: sid,
       ...input,
     });
     setActiveSession((prev) =>
       prev && prev.summary.id === res.summary.id ? { ...prev, artifacts: res.artifacts, summary: res.summary } : prev,
     );
     setSessions((prev) => replaceSessionSummary(prev, res.summary));
-    setSelectedArtifactId(res.artifact.id);
-    if (res.artifact.kind === "plan") setWorkbenchTab("plan");
-    else if (res.artifact.kind === "math-canvas") setWorkbenchTab("canvas");
-    else setWorkbenchTab("preview");
-    setWorkbenchOpen(true);
+    if (activeSessionIdRef.current === sid) {
+      setSelectedArtifactId(res.artifact.id);
+      if (res.artifact.kind === "plan") setWorkbenchTab("plan");
+      else if (res.artifact.kind === "math-canvas") setWorkbenchTab("canvas");
+      else setWorkbenchTab("preview");
+      setWorkbenchOpen(true);
+    }
   };
 
   const handleDeleteArtifact = async (artifactId: string) => {
     if (!activeSession) return;
+    const sid = activeSession.summary.id;
     const res = await callRpc("artifacts.delete", {
-      sessionId: activeSession.summary.id,
+      sessionId: sid,
       artifactId,
     });
     setActiveSession((prev) =>
       prev && prev.summary.id === res.summary.id ? { ...prev, artifacts: res.artifacts, summary: res.summary } : prev,
     );
     setSessions((prev) => replaceSessionSummary(prev, res.summary));
-    if (selectedArtifactId === artifactId) {
+    if (activeSessionIdRef.current === sid && selectedArtifactId === artifactId) {
       setSelectedArtifactId(res.artifacts[0]?.id ?? null);
     }
   };
@@ -373,7 +380,7 @@ export function useVatraDomainActions({
     kind: "sessions.exportMarkdown" | "sessions.exportPdf",
   ) => {
     const res = await callRpc(kind, { sessionId });
-    if (activeSession?.summary.id !== sessionId) {
+    if (activeSessionIdRef.current !== sessionId) {
       await onSelectSession(sessionId);
     } else {
       setActiveSession((prev) =>
@@ -660,6 +667,11 @@ export function useVatraDomainActions({
   const gitStatusSeqRef = useRef(0);
   const gitDiffSeqRef = useRef(0);
 
+  useEffect(() => {
+    gitStatusSeqRef.current += 1;
+    gitDiffSeqRef.current += 1;
+  }, [activeSessionId, effectiveWorkspaceDir]);
+
   const handleRefreshGitStatus = useCallback(async () => {
     const seq = ++gitStatusSeqRef.current;
     const res = await callRpc("git.status", {
@@ -692,6 +704,8 @@ export function useVatraDomainActions({
       message,
       ...(paths && paths.length > 0 ? { paths } : {}),
     });
+    gitStatusSeqRef.current += 1;
+    gitDiffSeqRef.current += 1;
     setGitStatus(res.status);
     setGitSelectedPath(null);
     setGitDiffText("");

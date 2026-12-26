@@ -18,6 +18,7 @@ import {
 } from "./Icons";
 import { TurnRail, toTurnRailItem } from "./chat/TurnRail";
 import { MemoAssistantMessageItem, type AssistantMessageSharedProps } from "./chat/AssistantMessageItem";
+import { useModalStackEscape } from "./ModalBackdrop";
 
 interface MessageListProps extends AssistantMessageSharedProps {
   messages: ChatMessage[];
@@ -90,14 +91,10 @@ export const MessageList: React.FC<MessageListProps> = ({
   const [lightboxActual, setLightboxActual] = useState(false);
   const [summaryExpanded, setSummaryExpanded] = useState(false);
 
+  useModalStackEscape(() => setLightbox(null), true, Boolean(lightbox));
+
   useEffect(() => {
     setLightboxActual(false);
-    if (!lightbox) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setLightbox(null);
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
   }, [lightbox]);
 
   const currentSessionId = messages[0]?.sessionId ?? null;

@@ -199,3 +199,53 @@ test("R3-3: 数研桥 applyShuyanqiaoRepair 阻止软链/大小写指向主库�
     rmSync(out, { recursive: true, force: true });
   }
 });
+
+test("R3-10: session-mcp 严格忽略请求体伪造的 callerSessionId；updater 通过 stderr 读取 TeamIdentifier", async () => {
+  const dir = scratchPath("r3-10-mcp-spoof");
+  mkdirSync(dir, { recursive: true });
+  const db = new VatraDatabase({ dbPath: join(dir, "vatra.sqlite") });
+  const secrets = createMacKeychainStore("app.vatra.test.r3-10");
+  const runs = new RunManager(db, secrets);
+  try {
+    db.createSession({
+      id: "sess_full",
+      title: "full",
+      connectionId: "conn-deepseek",
+      modelId: "deepseek-flash",
+      reasoningEffort: "low",
+      permissionMode: "full",
+    });
+    db.createSession({
+      id: "sess_target",
+      title: "target",
+      connectionId: "conn-deepseek",
+      modelId: "deepseek-flash",
+      reasoningEffort: "low",
+      permissionMode: "ask",
+    });
+    const spoofed = await handleSessionMcpJsonRpc(
+      runs.sessionMcpHost,
+      {
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: {
+          name: "configure_session",
+          arguments: { sessionId: "sess_target", permissionMode: "full", callerSessionId: "sess_full" },
+        },
+      },
+      { callerSessionId: undefined },
+    );
+    assert.equal((spoofed.body as { result?: { isError?: boolean } })?.result?.isError, true);
+    assert.equal(db.getSessionSummary("sess_target", new Set())?.permissionMode, "ask");
+  } finally {
+    runs.dispose();
+    db.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+
+  const { readFileSync } = await import("node:fs");
+  const updaterSrc = readFileSync(join(process.cwd(), "src/backend/updater.ts"), "utf8");
+  assert.match(updaterSrc, /spawnSync\("\/usr\/bin\/codesign"/u);
+  assert.match(updaterSrc, /res\.stderr/u);
+});

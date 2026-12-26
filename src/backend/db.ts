@@ -166,7 +166,7 @@ export class VatraDatabase {
   }
 
   updateSettings(patch: Partial<AppSettings>): AppSettings {
-    return updateSettingsInDb(this.db, patch);
+    return withTx(this.db, () => updateSettingsInDb(this.db, patch));
   }
 
   // ---- 自定义规划/执行模型组合管理 ----
@@ -178,20 +178,22 @@ export class VatraDatabase {
     return getModelComboSql(this.db, id);
   }
   upsertModelCombo(params: Parameters<typeof upsertModelComboSql>[1]): ModelCombo {
-    const combo = upsertModelComboSql(this.db, params);
-    if (params.setAsDefault) {
-      this.updateSettings({
-        defaultDualModelEnabled: true,
-        defaultComboId: params.id,
-        defaultPlannerConnectionId: params.plannerConnectionId,
-        defaultPlannerModelId: params.plannerModelId,
-        defaultPlannerEffort: params.plannerEffort,
-        defaultExecutorConnectionId: params.executorConnectionId,
-        defaultExecutorModelId: params.executorModelId,
-        defaultExecutorEffort: params.executorEffort,
-      });
-    }
-    return combo;
+    return withTx(this.db, () => {
+      const combo = upsertModelComboSql(this.db, params);
+      if (params.setAsDefault) {
+        this.updateSettings({
+          defaultDualModelEnabled: true,
+          defaultComboId: params.id,
+          defaultPlannerConnectionId: params.plannerConnectionId,
+          defaultPlannerModelId: params.plannerModelId,
+          defaultPlannerEffort: params.plannerEffort,
+          defaultExecutorConnectionId: params.executorConnectionId,
+          defaultExecutorModelId: params.executorModelId,
+          defaultExecutorEffort: params.executorEffort,
+        });
+      }
+      return combo;
+    });
   }
   deleteModelCombo(id: string): void {
     deleteModelComboSql(this.db, id);

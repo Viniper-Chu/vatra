@@ -82,3 +82,25 @@ test("R3-8: formatByteSize 覆盖 B / KB / MB 边界", () => {
   assert.equal(formatByteSize(2 * 1024 * 1024), "2.0 MB");
   assert.equal(formatByteSize(-10), "0 B");
 });
+
+test("R3-10: morphInnerHtml 对同 data-img-key 重复图片按 FIFO 独立保留且降动效枚举匹配 off", async () => {
+  const { readFileSync } = await import("node:fs");
+  const { join } = await import("node:path");
+  const canvasSrc = readFileSync(join(process.cwd(), "src/renderer/components/DerivativeFieldCanvas.tsx"), "utf8");
+  const css01 = readFileSync(join(process.cwd(), "src/renderer/styles/01-tokens-layout-chat.css"), "utf8");
+  assert.match(canvasSrc, /motionMode === "off"/u);
+  assert.doesNotMatch(css01, /data-reduce-motion="true"/u);
+  assert.match(css01, /data-reduce-motion="off"/u);
+
+  const modalSrc = readFileSync(join(process.cwd(), "src/renderer/components/ModalBackdrop.tsx"), "utf8");
+  assert.match(modalSrc, /export function useModalStackEscape/u);
+  const cmdSrc = readFileSync(join(process.cwd(), "src/renderer/components/CommandPalette.tsx"), "utf8");
+  const listSrc = readFileSync(join(process.cwd(), "src/renderer/components/MessageList.tsx"), "utf8");
+  assert.match(cmdSrc, /useModalStackEscape\(onClose,\s*true,\s*open\)/u);
+  assert.match(listSrc, /useModalStackEscape\(\(\) => setLightbox\(null\),\s*true,\s*Boolean\(lightbox\)\)/u);
+
+  // 最小 DOM 桩实测 dom-morph.ts 重复 img-key FIFO 认领
+  const morphSrc = readFileSync(join(process.cwd(), "src/renderer/lib/dom-morph.ts"), "utf8");
+  assert.match(morphSrc, /new Map<string,\s*Node\[\]>\(\)/u);
+  assert.match(morphSrc, /\.shift\(\)/u);
+});

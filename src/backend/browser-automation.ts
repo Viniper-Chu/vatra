@@ -311,8 +311,12 @@ async function launchSessionBrowser(
     await client.call("Network.enable", {}, cdpSessionId);
     const blockedUrls = ["file://*"];
     for (const port of excludedLocalPorts ?? []) {
-      blockedUrls.push(`http://127.0.0.1:${port}/*`, `http://localhost:${port}/*`, `http://[::1]:${port}/*`);
-      blockedUrls.push(`https://127.0.0.1:${port}/*`, `https://localhost:${port}/*`, `https://[::1]:${port}/*`);
+      blockedUrls.push(
+        `http://127.0.0.1:${port}/*`, `http://localhost:${port}/*`, `http://[::1]:${port}/*`, `http://0.0.0.0:${port}/*`,
+        `https://127.0.0.1:${port}/*`, `https://localhost:${port}/*`, `https://[::1]:${port}/*`, `https://0.0.0.0:${port}/*`,
+        `ws://127.0.0.1:${port}/*`, `ws://localhost:${port}/*`, `ws://[::1]:${port}/*`, `ws://0.0.0.0:${port}/*`,
+        `wss://127.0.0.1:${port}/*`, `wss://localhost:${port}/*`, `wss://[::1]:${port}/*`, `wss://0.0.0.0:${port}/*`,
+      );
     }
     await client.call("Network.setBlockedURLs", { urls: blockedUrls }, cdpSessionId);
     await client.call("Emulation.setDeviceMetricsOverride", {

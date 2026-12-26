@@ -304,17 +304,19 @@ host: {
     host.activeBlindVerifications.delete(assistantMessageId);
     if (!host.isDisposed()) {
       const latestMsg = host.db.listMessages(sessionId).find((m) => m.id === assistantMessageId);
-      const baseList = latestMsg?.blindVerifications ?? existingList;
-      const nextList = baseList.some((item) => item.id === record.id)
-        ? baseList.map((item) => (item.id === record.id ? record : item))
-        : [...baseList, record];
-      host.db.updateMessageBlindVerifications(assistantMessageId, nextList);
-      host.emit({
-        type: "blind.updated",
-        sessionId,
-        messageId: assistantMessageId,
-        verification: { ...record },
-      });
+      if (latestMsg) {
+        const baseList = latestMsg.blindVerifications ?? existingList;
+        const nextList = baseList.some((item) => item.id === record.id)
+          ? baseList.map((item) => (item.id === record.id ? record : item))
+          : [...baseList, record];
+        host.db.updateMessageBlindVerifications(assistantMessageId, nextList);
+        host.emit({
+          type: "blind.updated",
+          sessionId,
+          messageId: assistantMessageId,
+          verification: { ...record },
+        });
+      }
     }
   }
 

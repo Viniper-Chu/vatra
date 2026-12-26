@@ -348,6 +348,7 @@ export const App: React.FC = () => {
   const handleNewSession = useCallback(
     async (projectId: string | null = null) => {
       flushDraftImmediate();
+      const seq = ++sessionLoadSeqRef.current;
       setMainSurface("chat");
       setQuotedText(null);
       setDraftAttachments([]);
@@ -363,6 +364,7 @@ export const App: React.FC = () => {
         permissionMode: settings.defaultPermissionMode,
       });
       setSessions((prev) => [created.summary, ...prev]);
+      if (seq !== sessionLoadSeqRef.current) return;
       setActiveSession(created);
       setDraftText("");
       latestDraftRef.current = { sessionId: created.summary.id, text: "" };
@@ -417,14 +419,17 @@ export const App: React.FC = () => {
 
   const handleDeleteSession = async (sessionId: string) => {
     await callRpc("sessions.delete", { sessionId });
+    heldArtifactBySessionRef.current.delete(sessionId);
     const remaining = sessions.filter((s) => s.id !== sessionId);
     setSessions(remaining);
     if (activeSessionId === sessionId) {
+      const seq = ++sessionLoadSeqRef.current;
       setQuotedText(null);
       setWorkspaceMenuOpen(false);
       setSandboxInfo(null);
       if (remaining[0]) {
         const nextDetail = await callRpc("sessions.get", { sessionId: remaining[0].id });
+        if (seq !== sessionLoadSeqRef.current) return;
         setActiveSession(nextDetail);
         const nextDraft = nextDetail.summary.draftText ?? "";
         setDraftText(nextDraft);

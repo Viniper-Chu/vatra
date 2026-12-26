@@ -970,8 +970,7 @@ export async function handleSessionMcpJsonRpc(
       rawParams.arguments && typeof rawParams.arguments === "object" && !Array.isArray(rawParams.arguments)
         ? (rawParams.arguments as Record<string, unknown>)
         : {};
-    const callerSessionId =
-      defaults?.callerSessionId || (typeof rawArgs.callerSessionId === "string" && rawArgs.callerSessionId.trim() ? rawArgs.callerSessionId.trim() : undefined);
+    const callerSessionId = defaults?.callerSessionId;
     const res = await executeSessionMcpToolCall(host, {
       callerSessionId,
       crossSessionDepth: defaults?.crossSessionDepth,

@@ -180,3 +180,54 @@ test("R3-5: sessions.delete 原子清理 unattended_sessions、后台任务与�
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("R3-10: updateSettings 开启默认组合时展开模型列到 sessions，关闭时清空 combo_id", () => {
+  const dir = mkdtempSync(join(tmpdir(), "vatra-r3-10-combo-"));
+  const db = new VatraDatabase({ dbPath: join(dir, "vatra.sqlite") });
+  try {
+    const conn = db.listConnections()[0]!;
+    db.upsertModelCombo({
+      id: "combo_r3_10",
+      name: "测试组合",
+      plannerConnectionId: conn.id,
+      plannerModelId: "planner-model-x",
+      plannerEffort: "high",
+      executorConnectionId: conn.id,
+      executorModelId: "executor-model-y",
+      executorEffort: "medium",
+    });
+    const sess = db.createSession({
+      id: "sess_combo",
+      title: "combo",
+      connectionId: conn.id,
+      modelId: conn.defaultModelId,
+      reasoningEffort: "low",
+      dualModelEnabled: false,
+      comboId: null,
+      plannerConnectionId: conn.id,
+      plannerModelId: "old-planner",
+      plannerReasoningEffort: "low",
+      executorConnectionId: conn.id,
+      executorModelId: "old-executor",
+      executorReasoningEffort: "low",
+    });
+    assert.equal(sess.plannerModelId, "old-planner");
+
+    db.updateSettings({ defaultDualModelEnabled: true, defaultComboId: "combo_r3_10" });
+    const afterOn = db.getSessionSummary("sess_combo", new Set())!;
+    assert.equal(afterOn.dualModelEnabled, true);
+    assert.equal(afterOn.comboId, "combo_r3_10");
+    assert.equal(afterOn.plannerModelId, "planner-model-x");
+    assert.equal(afterOn.plannerReasoningEffort, "high");
+    assert.equal(afterOn.executorModelId, "executor-model-y");
+    assert.equal(afterOn.executorReasoningEffort, "medium");
+
+    db.updateSettings({ defaultDualModelEnabled: false });
+    const afterOff = db.getSessionSummary("sess_combo", new Set())!;
+    assert.equal(afterOff.dualModelEnabled, false);
+    assert.equal(afterOff.comboId, null);
+  } finally {
+    db.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
