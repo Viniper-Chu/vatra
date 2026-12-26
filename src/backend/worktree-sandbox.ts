@@ -241,7 +241,12 @@ export async function resolveSandbox(args: {
         if (!isInsideRealRoot(realBase, ch.relativePath)) {
           continue;
         }
-        if (ch.status !== "deleted" && existsSync(srcAbs) && lstatSync(srcAbs).isSymbolicLink()) {
+        const srcStat = lstatSync(srcAbs, { throwIfNoEntry: false });
+        if (ch.status !== "deleted" && srcStat?.isSymbolicLink()) {
+          continue;
+        }
+        const destStat = lstatSync(destAbs, { throwIfNoEntry: false });
+        if (destStat?.isSymbolicLink()) {
           continue;
         }
         collector.captureBefore(destAbs, ch.relativePath);
@@ -249,7 +254,7 @@ export async function resolveSandbox(args: {
           rmSync(destAbs, { force: true });
           const res = collector.recordAfter(destAbs, ch.relativePath, true);
           appliedCheckpoint = res.checkpoint;
-        } else if (existsSync(srcAbs)) {
+        } else if (srcStat?.isFile()) {
           mkdirSync(dirname(destAbs), { recursive: true });
           copyFileSync(srcAbs, destAbs);
           const res = collector.recordAfter(destAbs, ch.relativePath, false);

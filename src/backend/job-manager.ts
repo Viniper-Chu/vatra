@@ -11,6 +11,7 @@ import { toolPathArg } from "../shared/tool-taxonomy";
 const JOB_TAIL_CHARS_ARG = { def: 4000, min: 200, max: 32000 } satisfies IntArgSpec;
 
 const MAX_ACTIVE_JOBS = 8;
+const MAX_FINISHED_JOBS_RETAINED = 64;
 const MAX_OUTPUT_CHARS = 64 * 1024;
 
 export const JOB_START_TOOL_DEF: ToolSchemaDef = {
@@ -203,6 +204,7 @@ export class BackgroundJobManager {
           : "failed";
       const waiters = entry.exitWaiters.splice(0, entry.exitWaiters.length);
       for (const resolveWaiter of waiters) resolveWaiter();
+      this.pruneFinishedJobs();
       scheduleEmit(true);
     };
 
@@ -311,6 +313,39 @@ export class BackgroundJobManager {
       job: { ...entry.item },
       output: `已终止后台进程 ${entry.item.id}（PID ${entry.item.pid ?? "未知"}）。`,
     };
+  }
+
+  private pruneFinishedJobs(): void {
+    const finished = [...this.jobs.values()]
+      .filter((e) => e.item.status !== "running")
+      .sort((a, b) => (a.item.endedAt ?? a.item.startedAt) - (b.item.endedAt ?? b.item.startedAt));
+    const excess = finished.length - MAX_FINISHED_JOBS_RETAINED;
+    for (let i = 0; i < excess; i += 1) {
+      const target = finished[i]!;
+      if (target.emitTimer) {
+        clearTimeout(target.emitTimer);
+        target.emitTimer = undefined;
+      }
+      this.jobs.delete(target.item.id);
+    }
+  }
+
+  async cleanupSession(sessionId: string): Promise<void> {
+    const targets = [...this.jobs.values()].filter((e) => e.item.sessionId === sessionId);
+    for (const entry of targets) {
+      if (entry.item.status === "running") {
+        await this.killJob(entry.item.id);
+      }
+      if (entry.emitTimer) {
+        clearTimeout(entry.emitTimer);
+        entry.emitTimer = undefined;
+      }
+      if (entry.killTimer) {
+        clearTimeout(entry.killTimer);
+        entry.killTimer = undefined;
+      }
+      this.jobs.delete(entry.item.id);
+    }
   }
 
   dispose(): void {

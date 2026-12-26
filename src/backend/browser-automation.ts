@@ -292,46 +292,58 @@ async function launchSessionBrowser(
     throw err;
   });
 
-  const client = await SimpleCdpClient.connect(wsUrl, signal);
-  const targetsRes = await client.call<{ targetInfos?: Array<{ targetId: string; type: string }> }>("Target.getTargets");
-  let pageId = targetsRes.targetInfos?.find((t) => t.type === "page")?.targetId;
-  if (!pageId) {
-    const created = await client.call<{ targetId: string }>("Target.createTarget", { url: "about:blank" });
-    pageId = created.targetId;
-  }
-  const attached = await client.call<{ sessionId: string }>("Target.attachToTarget", {
-    targetId: pageId,
-    flatten: true,
-  });
-  const cdpSessionId = attached.sessionId;
-  await client.call("Page.enable", {}, cdpSessionId);
-  await client.call("Runtime.enable", {}, cdpSessionId);
-  await client.call("Network.enable", {}, cdpSessionId);
-  const blockedUrls = ["file://*"];
-  for (const port of excludedLocalPorts ?? []) {
-    blockedUrls.push(`http://127.0.0.1:${port}/*`, `http://localhost:${port}/*`, `http://[::1]:${port}/*`);
-    blockedUrls.push(`https://127.0.0.1:${port}/*`, `https://localhost:${port}/*`, `https://[::1]:${port}/*`);
-  }
-  await client.call("Network.setBlockedURLs", { urls: blockedUrls }, cdpSessionId);
-  await client.call("Emulation.setDeviceMetricsOverride", {
-    width: 1280,
-    height: 860,
-    deviceScaleFactor: 2,
-    mobile: false,
-  }, cdpSessionId);
+  let client: SimpleCdpClient | undefined;
+  try {
+    client = await SimpleCdpClient.connect(wsUrl, signal);
+    const targetsRes = await client.call<{ targetInfos?: Array<{ targetId: string; type: string }> }>("Target.getTargets");
+    let pageId = targetsRes.targetInfos?.find((t) => t.type === "page")?.targetId;
+    if (!pageId) {
+      const created = await client.call<{ targetId: string }>("Target.createTarget", { url: "about:blank" });
+      pageId = created.targetId;
+    }
+    const attached = await client.call<{ sessionId: string }>("Target.attachToTarget", {
+      targetId: pageId,
+      flatten: true,
+    });
+    const cdpSessionId = attached.sessionId;
+    await client.call("Page.enable", {}, cdpSessionId);
+    await client.call("Runtime.enable", {}, cdpSessionId);
+    await client.call("Network.enable", {}, cdpSessionId);
+    const blockedUrls = ["file://*"];
+    for (const port of excludedLocalPorts ?? []) {
+      blockedUrls.push(`http://127.0.0.1:${port}/*`, `http://localhost:${port}/*`, `http://[::1]:${port}/*`);
+      blockedUrls.push(`https://127.0.0.1:${port}/*`, `https://localhost:${port}/*`, `https://[::1]:${port}/*`);
+    }
+    await client.call("Network.setBlockedURLs", { urls: blockedUrls }, cdpSessionId);
+    await client.call("Emulation.setDeviceMetricsOverride", {
+      width: 1280,
+      height: 860,
+      deviceScaleFactor: 2,
+      mobile: false,
+    }, cdpSessionId);
 
-  const state: BrowserSessionState = {
-    sessionId,
-    child,
-    profileDir,
-    client,
-    cdpSessionId,
-    tailLock: Promise.resolve(),
-    idleTimer: setTimeout(() => closeBrowserSession(sessionId), 10 * 60_000),
-  };
-  state.idleTimer.unref?.();
-  sessions.set(sessionId, state);
-  return state;
+    const state: BrowserSessionState = {
+      sessionId,
+      child,
+      profileDir,
+      client,
+      cdpSessionId,
+      tailLock: Promise.resolve(),
+      idleTimer: setTimeout(() => closeBrowserSession(sessionId), 10 * 60_000),
+    };
+    state.idleTimer.unref?.();
+    sessions.set(sessionId, state);
+    return state;
+  } catch (err) {
+    client?.close();
+    try {
+      child.kill("SIGKILL");
+    } catch {
+      // ignore
+    }
+    rmSync(profileDir, { recursive: true, force: true });
+    throw err;
+  }
 }
 
 function refreshIdleTimer(state: BrowserSessionState): void {
@@ -340,7 +352,7 @@ function refreshIdleTimer(state: BrowserSessionState): void {
   state.idleTimer.unref?.();
 }
 
-function closeBrowserSession(sessionId: string): void {
+export function closeBrowserSession(sessionId: string): void {
   const st = sessions.get(sessionId);
   if (!st) return;
   sessions.delete(sessionId);

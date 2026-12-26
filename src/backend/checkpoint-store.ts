@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import type { CheckpointDetail, WorkspaceCheckpoint } from "../shared/protocol";
 import type { VatraDatabase } from "./db";
@@ -52,7 +52,9 @@ export class TurnCheckpointCollector {
 
   captureBefore(absPath: string, relativePath: string): void {
     if (this.snapshotsByPath.has(relativePath)) return;
-    const existedBefore = existsSync(absPath);
+    const st = lstatSync(absPath, { throwIfNoEntry: false });
+    if (st?.isSymbolicLink()) return;
+    const existedBefore = Boolean(st?.isFile());
     let beforeText = "";
     if (existedBefore) {
       try {
@@ -171,8 +173,12 @@ export function restoreCheckpoint(
       throw new Error(`检查点路径越界（${snap.relativePath}），拒绝执行还原。`);
     }
 
+    const targetStat = lstatSync(targetAbs, { throwIfNoEntry: false });
+    if (targetStat?.isSymbolicLink()) {
+      throw new Error(`检查点目标为符号链接（${snap.relativePath}），拒绝跟随覆写。`);
+    }
     if (!snap.existedBefore) {
-      if (existsSync(targetAbs)) {
+      if (targetStat) {
         rmSync(targetAbs, { force: true });
       }
     } else {

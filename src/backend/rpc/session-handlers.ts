@@ -155,6 +155,10 @@ export const sessionHandlers = {
       throw new Error("当前会话仍在运行，请先停止生成后再删除。");
     }
     const existing = ctx.db.getSessionSummary(p.sessionId, runningIds);
+    const attachmentPaths = ctx.db
+      .listMessages(p.sessionId)
+      .flatMap((m) => (m.attachments ?? []).map((a) => a.storagePath ?? ""))
+      .filter(Boolean);
     if (existing?.sandboxPath) {
       await cleanupSandboxWorktree({
         sandboxPath: existing.sandboxPath,
@@ -165,6 +169,7 @@ export const sessionHandlers = {
       }).catch(() => undefined);
     }
     ctx.db.deleteSession(p.sessionId);
+    await ctx.runs.cleanupSessionResources(p.sessionId, attachmentPaths);
     return { deletedId: p.sessionId };
   },
 

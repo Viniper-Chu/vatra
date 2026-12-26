@@ -1,6 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { ReasoningEffort } from "../../shared/model-presets";
-import { safeJsonParse } from "../../shared/path-utils";
+import { safeJsonParseArray } from "../../shared/path-utils";
 import type {
   AutomationFrequency,
   AutomationItem,
@@ -16,6 +16,7 @@ import {
   rowToMcpServer,
   rowToModelCombo,
 } from "./row-mappers";
+import { withTx } from "./tx";
 
 export function listModelCombosSql(db: DatabaseSync): ModelCombo[] {
   const rows = db
@@ -43,78 +44,75 @@ export function upsertModelComboSql(db: DatabaseSync, params: {
   setAsDefault?: boolean;
 }): ModelCombo {
   const now = Date.now();
-  const existing = getModelComboSql(db, params.id);
-  if (existing) {
-    db
-      .prepare(`
-        UPDATE model_combos SET
-          name = ?, planner_connection_id = ?, planner_model_id = ?, planner_effort = ?,
-          executor_connection_id = ?, executor_model_id = ?, executor_effort = ?, updated_at = ?
-        WHERE id = ?
-      `)
-      .run(
-        params.name,
-        params.plannerConnectionId,
-        params.plannerModelId,
-        params.plannerEffort,
-        params.executorConnectionId,
-        params.executorModelId,
-        params.executorEffort,
-        now,
-        params.id,
-      );
-    db
-      .prepare(`
-        UPDATE sessions SET
-          dual_model_enabled = 1,
-          planner_connection_id = ?, planner_model_id = ?, planner_reasoning_effort = ?,
-          executor_connection_id = ?, executor_model_id = ?, executor_reasoning_effort = ?
-        WHERE combo_id = ?
-      `)
-      .run(
-        params.plannerConnectionId,
-        params.plannerModelId,
-        params.plannerEffort,
-        params.executorConnectionId,
-        params.executorModelId,
-        params.executorEffort,
-        params.id,
-      );
-  } else {
-    db
-      .prepare(`
-        INSERT INTO model_combos (
-          id, name, planner_connection_id, planner_model_id, planner_effort,
-          executor_connection_id, executor_model_id, executor_effort, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `)
-      .run(
-        params.id,
-        params.name,
-        params.plannerConnectionId,
-        params.plannerModelId,
-        params.plannerEffort,
-        params.executorConnectionId,
-        params.executorModelId,
-        params.executorEffort,
-        now,
-        now,
-      );
-  }
-  return getModelComboSql(db, params.id)!;
+  return withTx(db, () => {
+    const existing = getModelComboSql(db, params.id);
+    if (existing) {
+      db
+        .prepare(`
+          UPDATE model_combos SET
+            name = ?, planner_connection_id = ?, planner_model_id = ?, planner_effort = ?,
+            executor_connection_id = ?, executor_model_id = ?, executor_effort = ?, updated_at = ?
+          WHERE id = ?
+        `)
+        .run(
+          params.name,
+          params.plannerConnectionId,
+          params.plannerModelId,
+          params.plannerEffort,
+          params.executorConnectionId,
+          params.executorModelId,
+          params.executorEffort,
+          now,
+          params.id,
+        );
+      db
+        .prepare(`
+          UPDATE sessions SET
+            dual_model_enabled = 1,
+            planner_connection_id = ?, planner_model_id = ?, planner_reasoning_effort = ?,
+            executor_connection_id = ?, executor_model_id = ?, executor_reasoning_effort = ?
+          WHERE combo_id = ?
+        `)
+        .run(
+          params.plannerConnectionId,
+          params.plannerModelId,
+          params.plannerEffort,
+          params.executorConnectionId,
+          params.executorModelId,
+          params.executorEffort,
+          params.id,
+        );
+    } else {
+      db
+        .prepare(`
+          INSERT INTO model_combos (
+            id, name, planner_connection_id, planner_model_id, planner_effort,
+            executor_connection_id, executor_model_id, executor_effort, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `)
+        .run(
+          params.id,
+          params.name,
+          params.plannerConnectionId,
+          params.plannerModelId,
+          params.plannerEffort,
+          params.executorConnectionId,
+          params.executorModelId,
+          params.executorEffort,
+          now,
+          now,
+        );
+    }
+    return getModelComboSql(db, params.id)!;
+  });
 }
 
 export function deleteModelComboSql(db: DatabaseSync, id: string): void {
-  db.exec("BEGIN");
-  try {
+  withTx(db, () => {
     db.prepare("UPDATE sessions SET combo_id = NULL, dual_model_enabled = 0 WHERE combo_id = ?").run(id);
     db.prepare("UPDATE settings SET default_combo_id = NULL WHERE default_combo_id = ?").run(id);
     db.prepare("DELETE FROM model_combos WHERE id = ?").run(id);
-    db.exec("COMMIT");
-  } catch (err) {
-    db.exec("ROLLBACK");
-    throw err;
-  }
+  });
 }
 
 // ---- 定时自动化任务与收件箱记录 ----
@@ -215,8 +213,10 @@ export function updateAutomationRuntimeSql(db: DatabaseSync,
 }
 
 export function deleteAutomationSql(db: DatabaseSync, id: string): void {
-  db.prepare("DELETE FROM automation_runs WHERE automation_id = ?").run(id);
-  db.prepare("DELETE FROM automations WHERE id = ?").run(id);
+  withTx(db, () => {
+    db.prepare("DELETE FROM automation_runs WHERE automation_id = ?").run(id);
+    db.prepare("DELETE FROM automations WHERE id = ?").run(id);
+  });
 }
 
 export function listAutomationRunsSql(db: DatabaseSync, limit = 60): AutomationRunItem[] {
@@ -315,7 +315,7 @@ export function listDisabledSkillPathsSql(db: DatabaseSync): string[] {
   const row = db
     .prepare("SELECT disabled_skill_paths_json FROM settings WHERE id = 1")
     .get() as { disabled_skill_paths_json?: string } | undefined;
-  return safeJsonParse<string[]>(row?.disabled_skill_paths_json, []);
+  return safeJsonParseArray<string>(row?.disabled_skill_paths_json);
 }
 
 export function setSkillEnabledSql(db: DatabaseSync, skillPath: string, enabled: boolean): string[] {

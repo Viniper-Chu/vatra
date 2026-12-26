@@ -72,7 +72,8 @@ import {
 } from "./db/row-mappers";
 import { ensureDatabaseDefaults, migrateSchema } from "./db/schema-migrations";
 import { readSettingsFromDb, updateSettingsInDb } from "./db/settings-repo";
-import { queryInteractionTelemetrySummarySql, recordInteractionTelemetrySql } from "./telemetry-store";
+import { queryInteractionTelemetrySummarySql, recordInteractionTelemetrySql } from "./db/telemetry-repo";
+import { withTx } from "./db/tx";
 import {
   getCheckpointDetailSql,
   listCheckpointsSql,
@@ -149,6 +150,7 @@ export class VatraDatabase {
     mkdirSync(this.dataDir, { recursive: true });
     this.db = new DatabaseSync(options.dbPath);
     this.db.exec("PRAGMA journal_mode = WAL;");
+    this.db.exec("PRAGMA busy_timeout = 5000;");
     this.db.exec("PRAGMA foreign_keys = ON;");
     this.db.exec("PRAGMA synchronous = NORMAL;");
     migrateSchema(this.db, this.interruptedOnBoot);
@@ -396,28 +398,19 @@ export class VatraDatabase {
   }
 
   deleteProject(projectId: string): void {
-    this.db.exec("BEGIN");
-    try {
+    withTx(this.db, () => {
       this.db.prepare("UPDATE sessions SET project_id = NULL WHERE project_id = ?").run(projectId);
+      this.db.prepare("UPDATE automations SET project_id = NULL WHERE project_id = ?").run(projectId);
       this.db.prepare("DELETE FROM projects WHERE id = ?").run(projectId);
-      this.db.exec("COMMIT");
-    } catch (err) {
-      this.db.exec("ROLLBACK");
-      throw err;
-    }
+    });
   }
 
   reorderProjects(projectIds: string[]): ProjectSummary[] {
     if (projectIds.length > 0) {
       const stmt = this.db.prepare("UPDATE projects SET sort_order = ? WHERE id = ?");
-      this.db.exec("BEGIN");
-      try {
+      withTx(this.db, () => {
         projectIds.forEach((pid, idx) => stmt.run(idx * 10, pid));
-        this.db.exec("COMMIT");
-      } catch (err) {
-        this.db.exec("ROLLBACK");
-        throw err;
-      }
+      });
     }
     return this.listProjects();
   }
@@ -825,8 +818,7 @@ export class VatraDatabase {
     },
     runningSessionIds: ReadonlySet<string>,
   ): SessionSummary[] {
-    this.db.exec("BEGIN");
-    try {
+    withTx(this.db, () => {
       if (params.sessionId) {
         if (params.pinned !== undefined) {
           this.db.prepare("UPDATE sessions SET pinned = ? WHERE id = ?").run(params.pinned ? 1 : 0, params.sessionId);
@@ -841,11 +833,7 @@ export class VatraDatabase {
         const stmt = this.db.prepare("UPDATE sessions SET sort_order = ? WHERE id = ?");
         params.orderedSessionIds.forEach((sid, idx) => stmt.run(idx * 10, sid));
       }
-      this.db.exec("COMMIT");
-    } catch (err) {
-      this.db.exec("ROLLBACK");
-      throw err;
-    }
+    });
     return this.listSessions(runningSessionIds);
   }
 
@@ -862,8 +850,11 @@ export class VatraDatabase {
   }
 
   deleteSession(sessionId: string): void {
-    this.db.prepare("UPDATE automation_runs SET session_id = NULL WHERE session_id = ?").run(sessionId);
-    this.db.prepare("DELETE FROM sessions WHERE id = ?").run(sessionId);
+    withTx(this.db, () => {
+      this.db.prepare("UPDATE automation_runs SET session_id = NULL WHERE session_id = ?").run(sessionId);
+      this.db.prepare("DELETE FROM unattended_sessions WHERE session_id = ?").run(sessionId);
+      this.db.prepare("DELETE FROM sessions WHERE id = ?").run(sessionId);
+    });
   }
 
   touchSession(sessionId: string, at = Date.now()): void {

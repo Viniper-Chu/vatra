@@ -1,0 +1,37 @@
+import type { DatabaseSync } from "node:sqlite";
+
+const txDepthMap = new WeakMap<DatabaseSync, number>();
+
+/** 可重入同步事务封装：最外层用 BEGIN/COMMIT/ROLLBACK，嵌套调用自动升级为 SAVEPOINT。 */
+export function withTx<T>(db: DatabaseSync, fn: () => T): T {
+  const depth = txDepthMap.get(db) ?? 0;
+  const spName = `sp_vatra_${depth}`;
+  if (depth === 0) {
+    db.exec("BEGIN");
+  } else {
+    db.exec(`SAVEPOINT ${spName}`);
+  }
+  txDepthMap.set(db, depth + 1);
+  try {
+    const result = fn();
+    if (depth === 0) {
+      db.exec("COMMIT");
+    } else {
+      db.exec(`RELEASE ${spName}`);
+    }
+    return result;
+  } catch (err) {
+    if (depth === 0) {
+      db.exec("ROLLBACK");
+    } else {
+      db.exec(`ROLLBACK TO ${spName}; RELEASE ${spName}`);
+    }
+    throw err;
+  } finally {
+    if (depth === 0) {
+      txDepthMap.delete(db);
+    } else {
+      txDepthMap.set(db, depth);
+    }
+  }
+}

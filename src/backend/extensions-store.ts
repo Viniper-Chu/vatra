@@ -154,9 +154,8 @@ export function saveWorkspaceRuleOrSkill(params: {
 
   let filePath: string;
   if (params.targetKind === "rule") {
-    const primary = join(root, "AGENT.md");
-    const legacy = join(root, "AGENTS.md");
-    filePath = existsSync(primary) ? primary : existsSync(legacy) ? legacy : primary;
+    const existingRule = readWorkspaceRuleFile(root);
+    filePath = existingRule.exists && existingRule.filePath ? existingRule.filePath : join(root, "AGENT.md");
     writeFileSync(filePath, params.content, "utf8");
   } else {
     const rawName = (params.name ?? "custom-skill")

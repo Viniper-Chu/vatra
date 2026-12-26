@@ -694,3 +694,20 @@ test("单一权威实现门禁：思考强度回退一律经 nearestSupportedEff
   assert.deepEqual(effortHits, [], `发现手写思考强度回退，请改用 nearestSupportedEffort:\n${effortHits.join("\n")}`);
   assert.deepEqual(errorMsgHits, [], `发现重复本地离线错误文案，请改用 formatConnectionError:\n${errorMsgHits.join("\n")}`);
 });
+
+test("SQLite 仓储边界门禁：node:sqlite 仅允许在 db 层与题库模块导入", () => {
+  const allowed = new Set([
+    "src/backend/db.ts",
+    "src/backend/question-bank.ts",
+    "src/backend/shuyanqiao-bridge.ts",
+  ]);
+  const hits: string[] = [];
+  for (const f of walkFiles(resolve(SRC_ROOT, "backend"), new Set([".ts"]))) {
+    const rel = relative(ROOT, f).replace(/\\/gu, "/");
+    if (allowed.has(rel) || rel.startsWith("src/backend/db/")) continue;
+    if (/from\s+["']node:sqlite["']/u.test(readFileSync(f, "utf8"))) {
+      hits.push(rel);
+    }
+  }
+  assert.deepEqual(hits, [], `发现越界直连 SQLite，请收口到 src/backend/db/:\n${hits.join("\n")}`);
+});

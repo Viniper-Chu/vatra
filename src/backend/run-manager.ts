@@ -1,7 +1,9 @@
 import { connectionKeyIssue } from "../shared/model-presets";
+import { existsSync, rmSync } from "node:fs";
+import { isAbsolute, relative, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
 import { collectAncestorChain, resolveBranchView } from "../shared/branch-tree";
-import { closeAllBrowserSessions } from "./browser-automation";
+import { closeAllBrowserSessions, closeBrowserSession } from "./browser-automation";
 import { normalizeIncomingQuestions, parseSlashPrefix } from "./runtime/step-checklist";
 import { type ToolRuntimeHost } from "./tools/tool-runtime-host";
 import { safeJsonParseObj } from "../shared/path-utils";
@@ -664,6 +666,49 @@ export class RunManager {
 
   resetToolApprovals(sessionId: string): void {
     this.sessionApprovedCategories.delete(sessionId);
+  }
+
+  async cleanupSessionResources(
+    sessionId: string,
+    candidateAttachmentPaths: string[] = [],
+  ): Promise<void> {
+    this.cancelPendingInteractions(sessionId);
+    this.sessionApprovedCategories.delete(sessionId);
+    for (const [msgId, entry] of this.activeBlindVerifications.entries()) {
+      if (entry.sessionId === sessionId) {
+        entry.controller.abort();
+        this.activeBlindVerifications.delete(msgId);
+      }
+    }
+    closeBrowserSession(sessionId);
+    await this.jobs.cleanupSession(sessionId);
+
+    const uniqueCandidates = [...new Set(candidateAttachmentPaths.filter((p) => typeof p === "string" && p.trim()))];
+    if (uniqueCandidates.length === 0) return;
+
+    const attachRoot = resolve(this.db.dataDir, "attachments");
+    const stillReferenced = new Set<string>();
+    for (const other of this.db.listSessions(this.runningSessionIds())) {
+      if (other.id === sessionId) continue;
+      for (const msg of this.db.listMessages(other.id)) {
+        for (const att of msg.attachments ?? []) {
+          if (att.storagePath) stillReferenced.add(resolve(att.storagePath));
+        }
+      }
+    }
+    for (const rawPath of uniqueCandidates) {
+      const absPath = resolve(rawPath);
+      const rel = relative(attachRoot, absPath);
+      if (rel.startsWith("..") || isAbsolute(rel) || !rel) continue;
+      if (stillReferenced.has(absPath)) continue;
+      if (existsSync(absPath)) {
+        try {
+          rmSync(absPath, { force: true });
+        } catch {
+          // ignore cleanup failure
+        }
+      }
+    }
   }
 
   stopSubagent(sessionId: string, subagentId: string): { stopped: boolean } {
