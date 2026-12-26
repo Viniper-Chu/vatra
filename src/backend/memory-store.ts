@@ -1,13 +1,16 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
-import type {
-  DiscoveredContextRuleItem,
-  MemoryEntryItem,
-  MemoryEntryType,
-  MemoryScope,
-  MemoryTurnTrace,
+import {
+  isOneOf,
+  MEMORY_ENTRY_TYPES,
+  type DiscoveredContextRuleItem,
+  type MemoryEntryItem,
+  type MemoryEntryType,
+  type MemoryScope,
+  type MemoryTurnTrace,
 } from "../shared/protocol";
+import { resolveBundledSkillsDir } from "./data-dir";
 import type { ToolSchemaDef } from "./providers/types";
 import { errorMessage } from "../shared/errors";
 import { toolAction } from "../shared/tool-taxonomy";
@@ -79,10 +82,7 @@ function sanitizeMemorySlug(raw: string): string {
 }
 
 function normalizeMemoryType(raw: unknown): MemoryEntryType {
-  if (raw === "user" || raw === "feedback" || raw === "project" || raw === "reference") {
-    return raw;
-  }
-  return "project";
+  return isOneOf(MEMORY_ENTRY_TYPES, raw) ? raw : "project";
 }
 
 function projectScopeKey(workspaceRoot?: string | null, projectId?: string | null): string | null {
@@ -309,9 +309,10 @@ export function discoverContextRuleFiles(workspaceRoot?: string | null): Discove
     }
   };
 
-  // 0. 随应用内置的工作准则（最先注入，后续更具体的规则可覆盖）
-  for (const root of [resolve(__dirname, "..", ".."), process.cwd()]) {
-    if (results.length === 0) tryAdd(join(root, "skills", "AGENT.md"), "builtin", "Vatra 内置准则");
+  // 0. 随应用内置的工作准则（最先注入，后续更具体的规则可覆盖；绝不回退信任外部 process.cwd()）
+  const bundledSkillsDir = resolveBundledSkillsDir();
+  if (bundledSkillsDir) {
+    tryAdd(join(bundledSkillsDir, "AGENT.md"), "builtin", "Vatra 内置准则");
   }
 
   // 1. 全局用户级 AGENT.md / AGENTS.md
@@ -428,13 +429,17 @@ export function buildMemoryContextPrompt(params: {
   const sections: string[] = [];
   const recalled: MemoryTurnTrace["recalled"] = [];
 
+  const ruleFiles = discoverContextRuleFiles(params.workspaceRoot);
+  for (const rf of ruleFiles) {
+    if (rf.scope === "builtin") sections.push(`[层级规则 ${rf.label}]\n${rf.preview}`);
+  }
+
   if (params.projectCustomInstructions?.trim()) {
     sections.push(`[当前项目专属指令]\n${params.projectCustomInstructions.trim().slice(0, 4000)}`);
   }
 
-  const ruleFiles = discoverContextRuleFiles(params.workspaceRoot);
   for (const rf of ruleFiles) {
-    sections.push(`[层级规则 ${rf.label}]\n${rf.preview}`);
+    if (rf.scope !== "builtin") sections.push(`[层级规则 ${rf.label}]\n${rf.preview}`);
   }
 
   const globalEntries = listMemoryEntriesForScope({

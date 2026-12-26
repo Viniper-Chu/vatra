@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSy
 import { homedir } from "node:os";
 import { basename, join, relative, resolve } from "node:path";
 import type { DiscoveredSkillItem } from "../shared/protocol";
+import { resolveBundledSkillsDir } from "./data-dir";
 import type { VatraDatabase } from "./db";
 
 function parseSkillFrontmatter(raw: string, fallbackName: string): { name: string; description: string } {
@@ -50,10 +51,10 @@ export function scanDiscoveredSkills(
 ): DiscoveredSkillItem[] {
   const disabledSet = new Set(db.listDisabledSkillPaths());
   const roots: Array<{ dir: string; scope: DiscoveredSkillItem["scope"] }> = [];
-  const builtinApp = resolve(__dirname, "..", "..", "skills");
-  const builtinCwd = join(process.cwd(), "skills");
-  roots.push({ dir: builtinApp, scope: "builtin" });
-  if (builtinCwd !== builtinApp) roots.push({ dir: builtinCwd, scope: "builtin" });
+  const builtinSkillsDir = resolveBundledSkillsDir();
+  if (builtinSkillsDir) {
+    roots.push({ dir: builtinSkillsDir, scope: "builtin" });
+  }
   if (workspaceDir) {
     roots.push({ dir: join(workspaceDir, "skills"), scope: "workspace" });
     roots.push({ dir: join(workspaceDir, ".vatra", "skills"), scope: "workspace" });

@@ -634,3 +634,14 @@ test("git 调用一律经 git-env.withGitSafetyEnv 加固（禁止隐式裸仓�
   }
   assert.deepEqual(hits, [], hits.join("\n"));
 });
+
+test("Electron 导航拦截三事件完备（主窗口与内置浏览器访客页）", () => {
+  const hits: string[] = [];
+  for (const rel of ["src/main/main.ts", "src/main/browser-guest.ts"]) {
+    const content = readFileSync(resolve(ROOT, rel), "utf8");
+    for (const ev of ['"will-navigate"', '"will-frame-navigate"', '"will-redirect"']) {
+      if (!content.includes(ev)) hits.push(`${rel} 缺少导航守卫事件 ${ev}`);
+    }
+  }
+  assert.deepEqual(hits, [], hits.join("\n"));
+});

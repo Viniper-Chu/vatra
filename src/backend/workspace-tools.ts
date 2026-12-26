@@ -16,6 +16,7 @@ import { withWorkspaceWriteLock } from "./workspace-lock";
 import { errorMessage } from "../shared/errors";
 import { clampIntArg, type IntArgSpec } from "./tools/int-arg";
 import { realpathOfClosestExisting } from "./real-path";
+import { resolveBundledSkillsDir } from "./data-dir";
 
 const LIST_DEPTH_ARG = { def: 3, min: 1, max: 6 } satisfies IntArgSpec;
 const SEARCH_RESULTS_ARG = { def: 40, min: 1, max: 80 } satisfies IntArgSpec;
@@ -483,9 +484,9 @@ function isTrustedSkillReadPath(absPath: string): boolean {
   try {
     const normalized = resolve(absPath);
     const home = homedir();
+    const bundledSkillsDir = resolveBundledSkillsDir();
     const roots = [
-      resolve(__dirname, "..", "..", "skills"),
-      join(process.cwd(), "skills"),
+      ...(bundledSkillsDir ? [bundledSkillsDir] : []),
       ...(home ? [join(home, ".agents", "skills"), join(home, ".gemini", "config", "skills")] : []),
     ];
     return roots.some((root) => {
