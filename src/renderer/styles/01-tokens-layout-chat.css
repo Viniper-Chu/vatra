@@ -779,6 +779,25 @@ body[data-col-resizing="true"] * {
 .v-code-copy-btn:active {
   transform: scale(0.94);
 }
+.v-code-copy-ic,
+.v-code-check-ic {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.v-code-check-ic {
+  display: none;
+}
+.v-code-copy-btn[data-copied="true"] {
+  color: var(--success);
+  opacity: 1;
+}
+.v-code-copy-btn[data-copied="true"] .v-code-copy-ic {
+  display: none;
+}
+.v-code-copy-btn[data-copied="true"] .v-code-check-ic {
+  display: inline-flex;
+}
 .v-code-wrap pre {
   margin: 0;
   padding: 6px 12px 12px;

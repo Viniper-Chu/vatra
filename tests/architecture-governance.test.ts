@@ -731,3 +731,24 @@ test("单一权威实现门禁：SVG 虚线展开只在 svg-dash-py，最小 DOC
   assert.deepEqual(dashHits, [], `发现重复 SVG 虚线展开脚本:\n${dashHits.join("\n")}`);
   assert.deepEqual(docxHits, [], `发现重复最小 DOCX 模板:\n${docxHits.join("\n")}`);
 });
+
+test("渲染层富文本单入口门禁：Markdown 渲染与 dangerouslySetInnerHTML 收口至 MarkdownView", () => {
+  const mdHits: string[] = [];
+  const rawHtmlHits: string[] = [];
+  for (const f of walkFiles(resolve(SRC_ROOT, "renderer", "components"), new Set([".ts", ".tsx"]))) {
+    const rel = relative(ROOT, f).replace(/\\/gu, "/");
+    const content = readFileSync(f, "utf8");
+    if (rel !== "src/renderer/components/chat/MarkdownView.tsx" && /\brenderMarkdownHtml\b/u.test(content)) {
+      mdHits.push(rel);
+    }
+    if (
+      rel !== "src/renderer/components/chat/MarkdownView.tsx" &&
+      rel !== "src/renderer/components/DerivativeFieldCanvas.tsx" &&
+      content.includes("dangerouslySetInnerHTML")
+    ) {
+      rawHtmlHits.push(rel);
+    }
+  }
+  assert.deepEqual(mdHits, [], `请改用 <MarkdownView>:\n${mdHits.join("\n")}`);
+  assert.deepEqual(rawHtmlHits, [], `发现裸 dangerouslySetInnerHTML，请收口到 <MarkdownView>:\n${rawHtmlHits.join("\n")}`);
+});

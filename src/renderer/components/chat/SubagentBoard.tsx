@@ -1,7 +1,7 @@
 import React, { useState } from "react";
 import { PERMISSION_MODE_LABELS, type MultiAgentCollaborationTrace, type SubagentRunRecord, type ToolCallRecord } from "../../../shared/protocol";
 import { callRpc } from "../../lib/desktop-api";
-import { renderMarkdownHtml } from "../../lib/markdown";
+import { MarkdownView } from "./MarkdownView";
 import { AsymmetricInfinityMark, ChevronIcon, SplitModelIcon, StopSquareIcon } from "../Icons";
 
 const STATUS = { queued: "排队中", running: "执行中", completed: "已完成", error: "未完成", stopped: "已停止" };
@@ -69,7 +69,7 @@ const ChildRow: React.FC<{
               </details>
             );
           })}
-          {run.outputSummary && <div className="v-prose v-child-result" dangerouslySetInnerHTML={{__html: renderMarkdownHtml(run.outputSummary)}} />}
+          {run.outputSummary && <MarkdownView className="v-prose v-child-result" source={run.outputSummary} />}
         </div>
       )}
     </div>

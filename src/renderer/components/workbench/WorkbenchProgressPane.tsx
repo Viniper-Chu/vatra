@@ -9,7 +9,7 @@ import type {
   WorkbenchTab,
   WorkspaceCheckpoint,
 } from "../../../shared/protocol";
-import { renderMarkdownHtml } from "../../lib/markdown";
+import { MarkdownView } from "../chat/MarkdownView";
 import { HoverScrollLabel } from "../HoverScrollLabel";
 import {
   CloseIcon,
@@ -127,11 +127,6 @@ export const WorkbenchProgressPane: React.FC<WorkbenchProgressPaneProps> = ({
   const [approvingPlan, setApprovingPlan] = useState(false);
   const [showAllFiles, setShowAllFiles] = useState(false);
   const [expandedNotes, setExpandedNotes] = useState<Record<string, boolean>>({});
-
-  const activePlanHtml = useMemo(
-    () => (activePlan ? renderMarkdownHtml(activePlan.content) : ""),
-    [activePlan],
-  );
 
   const resolvedProgress = useMemo(() => {
     if (taskSteps.length > 0) {
@@ -374,9 +369,10 @@ export const WorkbenchProgressPane: React.FC<WorkbenchProgressPaneProps> = ({
                 </span>
               </div>
 
-              <div
+              <MarkdownView
+                key={activePlan.id}
                 className="v-prose v-workbench-prose"
-                dangerouslySetInnerHTML={{ __html: activePlanHtml }}
+                source={activePlan.content}
               />
 
               {(activePlan.meta?.approvalStatus === "awaiting_approval" ||

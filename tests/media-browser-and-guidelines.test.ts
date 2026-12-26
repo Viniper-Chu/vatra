@@ -61,7 +61,7 @@ test("流式正文：未写完的图片 / 链接不露源码，代码块内不�
   assert.equal(trimUnfinishedTail("```js\na[1](b"), "```js\na[1](b");
 });
 
-test("对话图片：独立图片段落成组渲染，已知尺寸先占位", () => {
+test("对话图片：独立图片段落成组渲染，图文混排不产生 <p><figure>，代码块按钮不冗余携带源码", () => {
   const html = renderMarkdownHtml("![甲](a.png)\n![乙](b.png)", { workspaceDir: "/w" });
   assert.match(html, /^<div class="v-ans-figs" data-multi="true"><figure/u);
   assert.equal(html.includes("<p>"), false);
@@ -70,6 +70,17 @@ test("对话图片：独立图片段落成组渲染，已知尺寸先占位", ()
   rememberImageSize("file:///w/a.png", 1000, 840);
   assert.match(renderMarkdownHtml("![甲](a.png)", { workspaceDir: "/w" }), /width:500px;aspect-ratio:1000\/840/u);
   assert.deepEqual(listMarkdownImagePaths("![甲](a.png) 与 ![](https://x.y/z.png)", "/w"), ["a.png"]);
+
+  const mixed = renderMarkdownHtml("![甲](a.png)\n说明文字", { workspaceDir: "/w" });
+  assert.equal(/<p>[^<]*<figure/u.test(mixed), false, `不应出现 <p><figure> 非法嵌套: ${mixed}`);
+  assert.match(mixed, /<div class="v-ans-figs"><figure/u);
+  assert.match(mixed, /<p>说明文字<\/p>/u);
+
+  const codeHtml = renderMarkdownHtml("```html\n<div>hi</div>\n```");
+  assert.match(codeHtml, /data-code-action="run"/u);
+  assert.match(codeHtml, /data-code-action="workbench"/u);
+  assert.match(codeHtml, /data-code-action="copy"/u);
+  assert.equal(/data-(?:run-html|open-workbench|copy-code)=/u.test(codeHtml), false);
 });
 
 test("对话正文只经 MarkdownView 渲染，流式期间不得整段重写 HTML", () => {

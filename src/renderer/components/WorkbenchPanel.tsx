@@ -15,7 +15,8 @@ import type {
   WorkbenchTab,
   WorkspaceCheckpoint,
 } from "../../shared/protocol";
-import { renderMarkdownHtml, svgArtifactDataUrl } from "../lib/markdown";
+import { svgArtifactDataUrl } from "../lib/markdown";
+import { MarkdownView } from "./chat/MarkdownView";
 import {
   CheckIcon,
   ChevronLeftIcon,
@@ -182,29 +183,25 @@ export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
   const activeCanvasArtifact =
     canvasArtifacts.find((a) => a.id === selectedArtifactId) ?? canvasArtifacts[0] ?? null;
 
-  // 渲染预览 HTML
-  const previewRenderedHtml = useMemo(() => {
-    if (!activePreview) return "";
-    if (activePreview.kind === "image") {
-      return "";
-    }
+  // 渲染预览源文本（SVG 返回 data URL，其它类型统一经 MarkdownView 渲染）
+  const previewSvgUrl = useMemo(
+    () => (activePreview?.kind === "svg" ? svgArtifactDataUrl(activePreview.content) : ""),
+    [activePreview],
+  );
+
+  const previewMarkdownSource = useMemo(() => {
+    if (!activePreview || activePreview.kind === "image" || activePreview.kind === "svg") return "";
     if (activePreview.kind === "doc-bundle") {
-      const md = activePreview.meta?.docBundle?.tableMarkdown;
-      return md ? renderMarkdownHtml(md) : "";
+      return activePreview.meta?.docBundle?.tableMarkdown || activePreview.content;
     }
     if (activePreview.kind === "ocr-repair") {
-      return renderMarkdownHtml(repairDraft || activePreview.content);
-    }
-    if (activePreview.kind === "svg") {
-      return svgArtifactDataUrl(activePreview.content);
+      return repairDraft || activePreview.content;
     }
     if (activePreview.kind === "latex") {
       const trimmed = activePreview.content.trim();
-      const wrapped =
-        trimmed.startsWith("$$") || trimmed.startsWith("\\[")
-          ? trimmed
-          : `$$\n${trimmed}\n$$`;
-      return renderMarkdownHtml(wrapped);
+      return trimmed.startsWith("$$") || trimmed.startsWith("\\[")
+        ? trimmed
+        : `$$\n${trimmed}\n$$`;
     }
     if (activePreview.kind === "math-canvas") {
       const expr = activePreview.meta?.mathSpec?.expressions?.[0]?.expr;
@@ -214,9 +211,9 @@ export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
       ]
         .filter(Boolean)
         .join("\n");
-      return renderMarkdownHtml(summary || activePreview.title);
+      return summary || activePreview.title;
     }
-    return renderMarkdownHtml(activePreview.content);
+    return activePreview.content;
   }, [activePreview, repairDraft]);
 
   useEffect(() => {
@@ -747,15 +744,10 @@ export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
                                 />
                               </div>
                             </>
-                          ) : bundle?.tableMarkdown ? (
-                            <div
-                              className="v-prose v-workbench-prose"
-                              dangerouslySetInnerHTML={{ __html: previewRenderedHtml }}
-                            />
                           ) : (
-                            <div
+                            <MarkdownView
                               className="v-prose v-workbench-prose"
-                              dangerouslySetInnerHTML={{ __html: renderMarkdownHtml(activePreview.content) }}
+                              source={bundle?.tableMarkdown || activePreview.content}
                             />
                           )}
 
@@ -912,9 +904,9 @@ export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
 
                           <div className="v-ocr-block">
                             <div className="v-ocr-block-label">KaTeX 实时效果</div>
-                            <div
+                            <MarkdownView
                               className="v-prose v-workbench-prose v-ocr-preview"
-                              dangerouslySetInnerHTML={{ __html: previewRenderedHtml }}
+                              source={previewMarkdownSource}
                             />
                           </div>
                         </div>
@@ -922,12 +914,12 @@ export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
                     })()
                   ) : activePreview.kind === "svg" ? (
                     <div className="v-workbench-svg-frame">
-                      {previewRenderedHtml ? <img src={previewRenderedHtml} alt={activePreview.title} /> : null}
+                      {previewSvgUrl ? <img src={previewSvgUrl} alt={activePreview.title} /> : null}
                     </div>
                   ) : (
-                    <div
+                    <MarkdownView
                       className="v-prose v-workbench-prose"
-                      dangerouslySetInnerHTML={{ __html: previewRenderedHtml }}
+                      source={previewMarkdownSource}
                     />
                   )}
                 </>

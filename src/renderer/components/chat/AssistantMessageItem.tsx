@@ -281,23 +281,12 @@ const AssistantMessageItem: React.FC<AssistantMessageSharedProps & {
       return;
     }
 
-    const wbTarget = el?.closest<HTMLButtonElement>("[data-open-workbench]");
+    const wbTarget = el?.closest<HTMLButtonElement>('[data-code-action="workbench"]');
     if (wbTarget) {
-      const code = wbTarget.getAttribute("data-open-workbench") ?? "";
+      const code = wbTarget.closest(".v-code-wrap")?.querySelector("pre code")?.textContent ?? "";
       const lang = wbTarget.getAttribute("data-code-lang") ?? "markdown";
       await onSaveCodeToWorkbench(code, lang, message.id);
-      return;
     }
-    const target = el?.closest<HTMLButtonElement>("[data-copy-code]");
-    if (!target) return;
-    const code = target.getAttribute("data-copy-code") ?? "";
-    await navigator.clipboard.writeText(code);
-    const oldHtml = target.innerHTML;
-    target.innerHTML =
-      '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 13l4 4L19 7"/></svg>';
-    window.setTimeout(() => {
-      if (target.isConnected) target.innerHTML = oldHtml;
-    }, 1500);
   };
 
   const handleImageLoad = (e: React.SyntheticEvent<HTMLDivElement>) => {
@@ -347,11 +336,9 @@ const AssistantMessageItem: React.FC<AssistantMessageSharedProps & {
     // 1. 命中的代码块上下文
     const codeWrap = target?.closest<HTMLElement>(".v-code-wrap");
     if (codeWrap) {
-      const wbBtn = codeWrap.querySelector<HTMLButtonElement>("[data-open-workbench]");
-      const copyBtn = codeWrap.querySelector<HTMLButtonElement>("[data-copy-code]");
+      const wbBtn = codeWrap.querySelector<HTMLButtonElement>('[data-code-action="workbench"]');
       const rawCode =
-        wbBtn?.getAttribute("data-open-workbench") ??
-        copyBtn?.getAttribute("data-copy-code") ??
+        codeWrap.querySelector("pre code")?.textContent ??
         codeWrap.querySelector("pre")?.textContent ??
         "";
       const codeLang = wbBtn?.getAttribute("data-code-lang") ?? "code";

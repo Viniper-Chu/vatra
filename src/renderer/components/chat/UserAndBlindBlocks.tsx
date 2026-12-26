@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import type { BranchSiblingInfo } from "../../../shared/branch-tree";
 import type { BlindVerificationRecord, ChatMessage } from "../../../shared/protocol";
 import { formatRelativeCompletedAgo } from "../../../shared/turn-stream-split";
-import { renderMarkdownHtml } from "../../lib/markdown";
+import { MarkdownView } from "./MarkdownView";
 import { openContextMenu, type ContextMenuItem } from "../ContextMenu";
 import { HoverScrollLabel } from "../HoverScrollLabel";
 import { AsymmetricInfinityMark, BlindVerifyIcon, CheckIcon, ChevronIcon, CopyIcon, EditPencilIcon, QuoteAskIcon } from "../Icons";
@@ -282,9 +282,9 @@ export const BlindVerificationsBlock: React.FC<{ records: BlindVerificationRecor
                   </pre>
                 ) : null}
                 {rec.blindAnswer ? (
-                  <div
+                  <MarkdownView
                     className="v-prose v-blind-prose"
-                    dangerouslySetInnerHTML={{ __html: renderMarkdownHtml(rec.blindAnswer) }}
+                    source={rec.blindAnswer}
                   />
                 ) : (
                   <div style={{ fontSize: 12.5, color: "var(--text-muted)" }}>

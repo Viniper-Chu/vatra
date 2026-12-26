@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import type { BranchSiblingInfo } from "../../../shared/branch-tree";
 import type {
   ApprovalDecision,
@@ -7,7 +7,7 @@ import type {
   TaskStepItem,
   WorkspaceCheckpoint,
 } from "../../../shared/protocol";
-import { renderMarkdownHtml } from "../../lib/markdown";
+import { MarkdownView } from "./MarkdownView";
 import { ArrowRightMiniIcon, AsymmetricInfinityMark, ChevronIcon, ChevronLeftIcon, ChevronRightIcon, HistoryUndoIcon, ShieldIcon, SplitModelIcon, StepCheckIcon, StepDashedCircleIcon, StepFailedCircleIcon } from "../Icons";
 // 从用户划选的 Range 中精准提取含 KaTeX 原始 LaTeX 的文本，避免双层 MathML 重复
 export function extractSelectionWithLatex(containerRoot: HTMLElement): { text: string; rect: DOMRect } | null {
@@ -93,7 +93,6 @@ const LivePreviewBox: React.FC<{
 }> = ({ text, label, markdown = true }) => {
   const viewportRef = useRef<HTMLDivElement>(null);
   const pinnedRef = useRef(true);
-  const renderedHtml = useMemo(() => (markdown ? renderMarkdownHtml(text) : ""), [markdown, text]);
 
   useEffect(() => {
     const el = viewportRef.current;
@@ -114,9 +113,10 @@ const LivePreviewBox: React.FC<{
       >
         {label ? <div className="v-codex-live-tag">{label}</div> : null}
         {markdown ? (
-          <div
+          <MarkdownView
             className="v-prose v-codex-live-prose v-prose-streaming"
-            dangerouslySetInnerHTML={{ __html: renderedHtml }}
+            source={text}
+            streaming
           />
         ) : (
           <pre className="v-codex-live-text">
@@ -186,9 +186,9 @@ export const PlanHandoffsBlock: React.FC<{
                 <div className="v-plan-replan-reason">重审原因：{h.replanReason}</div>
               ) : null}
               {h.plan ? (
-                <div
+                <MarkdownView
                   className="v-prose v-plan-prose"
-                  dangerouslySetInnerHTML={{ __html: renderMarkdownHtml(h.plan) }}
+                  source={h.plan}
                 />
               ) : (
                 <div style={{ fontSize: 12.5, color: "var(--text-muted)" }}>规划模型正在梳理步骤…</div>
