@@ -31,7 +31,7 @@ import { comboDualSelection } from "../shared/model-combo";
 import { clampIntArg } from "./tools/int-arg";
 import { updateSessionAccessChecked } from "./session-access";
 import { isBuiltinEngineEnabled } from "./tools/builtin-engines";
-import { expandHomePath } from "./workspace-tools";
+import { expandHomePath } from "./real-path";
 
 export interface SelfSessionOverride {
   connection: ConnectionConfig;

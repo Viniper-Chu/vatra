@@ -2,6 +2,7 @@ import { resolve } from "node:path";
 import { REASONING_EFFORTS } from "../shared/model-presets";
 import { PERMISSION_MODES, type PermissionMode } from "../shared/protocol";
 import type { ToolSchemaDef } from "./providers/types";
+import { expandHomePath, realpathOfClosestExisting } from "./real-path";
 import type { IntArgSpec } from "./tools/int-arg";
 
 export const LIST_SESSIONS_LIMIT_ARG = { def: 25, min: 1, max: 80 } satisfies IntArgSpec;
@@ -246,8 +247,9 @@ export function sessionMcpEscalates(
     const rank = (s: { permissionMode: PermissionMode } | undefined) =>
       s ? PERMISSION_MODES.indexOf(s.permissionMode) : PERMISSION_MODES.length;
     if (rank(target) > rank(caller)) return true;
-    // P-16：跨工作区投递消息须升级审批，防止同级自动会话越界修改另一目录
-    const normDir = (dir?: string | null) => (dir && dir.trim() ? resolve(dir.trim()) : null);
+    // P-16：跨工作区投递消息须升级审批，统一展开 ~ 与符号链接防绕过
+    const normDir = (dir?: string | null) =>
+      dir && dir.trim() ? realpathOfClosestExisting(resolve(expandHomePath(dir.trim()))) : null;
     if (normDir(target?.effectiveWorkspaceDir) !== normDir(caller?.effectiveWorkspaceDir)) {
       return true;
     }

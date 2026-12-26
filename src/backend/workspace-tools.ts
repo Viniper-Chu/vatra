@@ -16,7 +16,7 @@ import { applySmartTextEdit, executeShellCommandInWorkspace } from "./workspace-
 import { withWorkspaceWriteLock } from "./workspace-lock";
 import { errorMessage } from "../shared/errors";
 import { clampIntArg, type IntArgSpec } from "./tools/int-arg";
-import { realpathOfClosestExisting } from "./real-path";
+import { expandHomePath, realpathOfClosestExisting } from "./real-path";
 import { resolveBundledSkillsDir } from "./data-dir";
 
 const LIST_DEPTH_ARG = { def: 3, min: 1, max: 6 } satisfies IntArgSpec;
@@ -95,13 +95,6 @@ export function grepWorkspace(
   };
   walk(target.absPath);
   return hits;
-}
-
-/** 展开 `~` / `~/…` 为当前用户主目录；其它输入原样返回。 */
-export function expandHomePath(raw: string): string {
-  if (raw === "~") return homedir();
-  if (raw.startsWith("~/")) return join(homedir(), raw.slice(2));
-  return raw;
 }
 
 export const WORKSPACE_TOOL_DEFS: ToolSchemaDef[] = [

@@ -5,10 +5,9 @@ import { fileURLToPath } from "node:url";
 import type { VatraRpcMap } from "../shared/protocol";
 import { previewWorkspaceOrLocalFile } from "./attachment-parser";
 import type { VatraDatabase } from "./db";
-import { realpathOfClosestExisting } from "./real-path";
+import { expandHomePath, realpathOfClosestExisting } from "./real-path";
 import {
   ensureDefaultAgentWorkspace,
-  expandHomePath,
   isCredentialSecretPath,
   resolveWorkspaceTarget,
   searchWorkspaceFiles,

@@ -116,6 +116,8 @@ test("P-18 & P-20: 浏览器按会话隔离与严格 CSP、保留 #FCFDFF 并移
   const paneSrc = readFileSync(join(process.cwd(), "src/renderer/components/workbench/WorkbenchBrowserPane.tsx"), "utf8");
   assert.match(paneSrc, /关闭当前页/u);
   assert.match(paneSrc, /key=\{sessionKey\}/u);
+  const wbSrc = readFileSync(join(process.cwd(), "src/renderer/components/WorkbenchPanel.tsx"), "utf8");
+  assert.match(wbSrc, /<WorkbenchBrowserPane[\s\S]{0,80}key=\{browserSessionKey\}/u);
 
   const css01 = readFileSync(join(process.cwd(), "src/renderer/styles/01-tokens-layout-chat.css"), "utf8");
   assert.match(css01, /--bg-canvas:\s*#FCFDFF/u);

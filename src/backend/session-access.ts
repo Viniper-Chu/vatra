@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import type { PermissionMode, SessionSummary } from "../shared/protocol";
 import type { VatraDatabase } from "./db";
-import { expandHomePath } from "./workspace-tools";
+import { expandHomePath } from "./real-path";
 
 /**
  * 修改会话权限 / 工作目录的唯一入口（界面 RPC 与跨会话 MCP 共用）：

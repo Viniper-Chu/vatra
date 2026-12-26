@@ -448,6 +448,7 @@ export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
 
       {!isFloatingProgress && (browserRequest || effectiveTab === "browser") ? (
         <WorkbenchBrowserPane
+          key={browserSessionKey}
           active={effectiveTab === "browser"}
           sessionKey={browserSessionKey}
           request={browserRequest}

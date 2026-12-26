@@ -324,8 +324,10 @@ test("单一权威实现门禁：数据目录、~ 展开与工作区扫描忽略
     if (rel !== "src/backend/data-dir.ts" && /env\.VATRA_DATA_DIR|getPath\("userData"\)\s*;|"Application Support"/u.test(content)) {
       hits.push(`${rel} 自行决定数据目录，请改用 data-dir.resolveDataDir()`);
     }
+    if (rel.startsWith("src/backend/") && rel !== "src/backend/real-path.ts") {
+      if (/startsWith\(\s*"~\/"\s*\)/u.test(content)) hits.push(`${rel} 手写 ~ 展开，请改用 real-path.expandHomePath()`);
+    }
     if (rel.startsWith("src/backend/") && rel !== "src/backend/workspace-tools.ts") {
-      if (/startsWith\(\s*"~\/"\s*\)/u.test(content)) hits.push(`${rel} 手写 ~ 展开，请改用 expandHomePath()`);
       if (/new Set\(\[[^\]]*"node_modules"[^\]]*\]\)/u.test(content)) {
         hits.push(`${rel} 自定义扫描忽略目录，请改用 WORKSPACE_SCAN_IGNORED_DIRS`);
       }

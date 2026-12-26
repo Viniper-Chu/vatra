@@ -45,6 +45,7 @@ import {
 } from "./session-stream-reducer";
 import { errorMessage } from "../../shared/errors";
 import { comboDraftSelection } from "../../shared/model-combo";
+import { nearestSupportedEffort } from "../../shared/model-presets";
 
 interface CompactFeedbackState {
   busy: boolean;
@@ -511,7 +512,7 @@ export function useVatraDomainActions({
   const handleDeleteConnection = async (id: string) => {
     const res = await callRpc("connections.delete", { id });
     setConnections(res.nextConnections);
-    // P-19：后端已原子重绑会话/组合/默认设置，立即刷新前端缓存避免展示已删连接
+    // P-19：后端已原子重绑会话/组合/默认设置，立即刷新前端缓存与草稿模型选择
     const snap = await callRpc("bootstrap.load", {});
     setModelCombos(snap.modelCombos);
     setSettings(snap.settings);
@@ -520,6 +521,48 @@ export function useVatraDomainActions({
     const updatedActive = curId ? snap.sessions.find((s) => s.id === curId) : undefined;
     if (updatedActive) {
       setActiveSession((prev) => withSessionSummary(prev, updatedActive));
+      setDraftSelection({
+        comboId: updatedActive.comboId ?? null,
+        connectionId: updatedActive.connectionId,
+        modelId: updatedActive.modelId,
+        reasoningEffort: updatedActive.reasoningEffort,
+        dualModelEnabled: updatedActive.dualModelEnabled,
+        plannerConnectionId: updatedActive.plannerConnectionId,
+        plannerModelId: updatedActive.plannerModelId,
+        plannerReasoningEffort: updatedActive.plannerReasoningEffort,
+        executorConnectionId: updatedActive.executorConnectionId,
+        executorModelId: updatedActive.executorModelId,
+        executorReasoningEffort: updatedActive.executorReasoningEffort,
+      });
+    } else if (
+      draftSelection.connectionId === id ||
+      draftSelection.plannerConnectionId === id ||
+      draftSelection.executorConnectionId === id
+    ) {
+      const defaultCombo =
+        snap.settings.defaultDualModelEnabled && snap.settings.defaultComboId
+          ? snap.modelCombos.find((c) => c.id === snap.settings.defaultComboId)
+          : undefined;
+      if (defaultCombo) {
+        setDraftSelection(comboDraftSelection(defaultCombo));
+      } else {
+        const fallbackConn = res.nextConnections.find((c) => c.enabled) ?? res.nextConnections[0];
+        const fallbackModel = fallbackConn?.models.find((m) => m.id === fallbackConn.defaultModelId) ?? fallbackConn?.models[0];
+        setDraftSelection((prev) => ({
+          ...prev,
+          comboId: null,
+          connectionId: fallbackConn?.id ?? snap.settings.defaultPlannerConnectionId,
+          modelId: fallbackModel?.id ?? snap.settings.defaultPlannerModelId,
+          reasoningEffort: fallbackModel ? nearestSupportedEffort(fallbackModel.supportedEfforts, prev.reasoningEffort) : prev.reasoningEffort,
+          dualModelEnabled: snap.settings.defaultDualModelEnabled,
+          plannerConnectionId: snap.settings.defaultPlannerConnectionId,
+          plannerModelId: snap.settings.defaultPlannerModelId,
+          plannerReasoningEffort: snap.settings.defaultPlannerEffort,
+          executorConnectionId: snap.settings.defaultExecutorConnectionId,
+          executorModelId: snap.settings.defaultExecutorModelId,
+          executorReasoningEffort: snap.settings.defaultExecutorEffort,
+        }));
+      }
     }
   };
 

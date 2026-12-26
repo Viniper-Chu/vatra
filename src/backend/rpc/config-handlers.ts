@@ -157,8 +157,8 @@ export const configHandlers = {
     if (all.length <= 1) {
       throw new Error("至少需保留一条模型连接。");
     }
-    await ctx.secrets.delete(p.id);
     ctx.db.deleteConnection(p.id);
+    await ctx.secrets.delete(p.id);
     return {
       deletedId: p.id,
       nextConnections: ctx.db.listConnections(),

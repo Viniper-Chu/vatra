@@ -1,5 +1,13 @@
 import { lstatSync, readlinkSync, realpathSync } from "node:fs";
+import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
+
+/** 展开 `~` / `~/…` 为当前用户主目录；其它输入原样返回。 */
+export function expandHomePath(raw: string): string {
+  if (raw === "~") return homedir();
+  if (raw.startsWith("~/")) return join(homedir(), raw.slice(2));
+  return raw;
+}
 
 /**
  * 目标路径的真实位置：解析最近的已存在祖先（跟随符号链接），未存在部分按原样拼接。
