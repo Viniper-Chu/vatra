@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { htmlSnippetUrl, isWebUrl } from "../../shared/browser-url";
 
 /** seq 变化代表一次新的打开请求；仅 url 变化表示面板内自行跳转。 */
@@ -7,23 +7,56 @@ export interface BrowserRequest {
   seq: number;
 }
 
+const DRAFT_BROWSER_KEY = "__draft__";
+
 /**
- * 内置浏览器面板的状态与入口：对话和工作台里的网页链接、HTML 代码块点击后在面板打开，
+ * 内置浏览器面板的按会话隔离状态与入口（P-18）：
+ * 对话和工作台里的网页链接、HTML 代码块点击后在当前会话的面板打开，
  * 按住 ⌘ / Ctrl 点击则交给系统浏览器。
  */
-export function useBrowserPanel(onShow: () => void) {
-  const [request, setRequest] = useState<BrowserRequest | null>(null);
+export function useBrowserPanel(sessionId: string | null, onShow: () => void) {
+  const key = sessionId ?? DRAFT_BROWSER_KEY;
+  const keyRef = useRef(key);
+  keyRef.current = key;
+  const [bySession, setBySession] = useState<Record<string, BrowserRequest>>({});
+  const seqRef = useRef(0);
 
   const openInBrowser = useCallback(
     (url: string) => {
-      setRequest((prev) => ({ url, seq: (prev?.seq ?? 0) + 1 }));
+      const targetKey = keyRef.current;
+      const seq = ++seqRef.current;
+      setBySession((prev) => ({ ...prev, [targetKey]: { url, seq } }));
       onShow();
     },
     [onShow],
   );
 
   const trackUrl = useCallback((url: string) => {
-    setRequest((prev) => (prev && prev.url !== url ? { ...prev, url } : prev));
+    const targetKey = keyRef.current;
+    setBySession((prev) => {
+      const cur = prev[targetKey];
+      if (!cur || cur.url === url) return prev;
+      return { ...prev, [targetKey]: { ...cur, url } };
+    });
+  }, []);
+
+  const closeBrowserPage = useCallback(() => {
+    const targetKey = keyRef.current;
+    setBySession((prev) => {
+      if (!(targetKey in prev)) return prev;
+      const next = { ...prev };
+      delete next[targetKey];
+      return next;
+    });
+  }, []);
+
+  const clearSessionBrowser = useCallback((targetSessionId: string) => {
+    setBySession((prev) => {
+      if (!(targetSessionId in prev)) return prev;
+      const next = { ...prev };
+      delete next[targetSessionId];
+      return next;
+    });
   }, []);
 
   useEffect(() => {
@@ -48,5 +81,11 @@ export function useBrowserPanel(onShow: () => void) {
     return () => document.removeEventListener("click", onClick);
   }, [openInBrowser]);
 
-  return { browserRequest: request, openInBrowser, trackBrowserUrl: trackUrl };
+  return {
+    browserRequest: bySession[key] ?? null,
+    openInBrowser,
+    trackBrowserUrl: trackUrl,
+    closeBrowserPage,
+    clearSessionBrowser,
+  };
 }

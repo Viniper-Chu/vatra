@@ -93,7 +93,6 @@ interface ComposerProps {
   onDismissCompactStatus?: () => void;
   customSlashCommands?: CustomSlashCommandItem[];
   onVoiceTranscribe?: (wavBase64: string) => Promise<VoiceTranscribeResult>;
-  onOpenCommandPalette?: () => void;
 }
 
 export const Composer: React.FC<ComposerProps> = ({
@@ -138,7 +137,6 @@ export const Composer: React.FC<ComposerProps> = ({
   onDismissCompactStatus,
   customSlashCommands = [],
   onVoiceTranscribe,
-  onOpenCommandPalette,
 }) => {
   const [modelMenuOpen, setModelMenuOpen] = useState(false);
   const [permMenuOpen, setPermMenuOpen] = useState(false);
@@ -869,20 +867,6 @@ export const Composer: React.FC<ComposerProps> = ({
           </div>
 
           <div className="v-composer-right">
-            {onOpenCommandPalette ? (
-              <button
-                type="button"
-                className="v-ghost-btn v-icon-btn"
-                style={{ width: 26, height: 26 }}
-                data-tip="打开命令面板与历史检索"
-                data-kbd="⌘K"
-                aria-label="打开命令面板"
-                onClick={onOpenCommandPalette}
-              >
-                <span style={{ fontSize: 11, fontWeight: 600 }}>⌘K</span>
-              </button>
-            ) : null}
-
             <ContextTelemetry
               messages={branchMessages}
               contextSummary={contextSummary}

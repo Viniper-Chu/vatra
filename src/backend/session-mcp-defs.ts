@@ -1,3 +1,4 @@
+import { resolve } from "node:path";
 import { REASONING_EFFORTS } from "../shared/model-presets";
 import { PERMISSION_MODES, type PermissionMode } from "../shared/protocol";
 import type { ToolSchemaDef } from "./providers/types";
@@ -218,6 +219,7 @@ export function sessionMcpEscalates(
     sandboxPath?: string | null;
     unattended?: boolean;
     projectId?: string | null;
+    effectiveWorkspaceDir?: string | null;
   } | undefined,
   callerSessionId: string,
   rawName: string,
@@ -240,9 +242,16 @@ export function sessionMcpEscalates(
     return false;
   }
   if (name === "send_session_message") {
+    const target = lookup(String(args.sessionId ?? "").trim());
     const rank = (s: { permissionMode: PermissionMode } | undefined) =>
       s ? PERMISSION_MODES.indexOf(s.permissionMode) : PERMISSION_MODES.length;
-    return rank(lookup(String(args.sessionId ?? "").trim())) > rank(caller);
+    if (rank(target) > rank(caller)) return true;
+    // P-16：跨工作区投递消息须升级审批，防止同级自动会话越界修改另一目录
+    const normDir = (dir?: string | null) => (dir && dir.trim() ? resolve(dir.trim()) : null);
+    if (normDir(target?.effectiveWorkspaceDir) !== normDir(caller?.effectiveWorkspaceDir)) {
+      return true;
+    }
+    return false;
   }
   return false;
 }

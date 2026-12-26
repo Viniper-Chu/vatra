@@ -152,6 +152,13 @@ export async function executeExtendedToolCall(
   const browserAct = isBrowserAction ? toolAction("browser_automate", args) : "";
   const isBrowserWriteOrEval =
     isBrowserAction && browserAct !== "snapshot" && browserAct !== "close";
+  // P-17：无人值守定时会话调用有副作用的浏览器自动化时一律升为 sensitive 须人工审批
+  const isUnattendedBrowserEscalation =
+    isBrowserWriteOrEval && host.db.isAutomationSession(sessionId);
+  if (isUnattendedBrowserEscalation) {
+    record.riskLevel = "sensitive";
+  }
+  const effectiveSensitive = isSensitiveTarget || isUnattendedBrowserEscalation;
   const externalInspectSchema = isExternalMcp && Boolean(args.inspectSchema);
 
   const scope = { host, sessionId, assistantMessage };
@@ -175,12 +182,12 @@ export async function executeExtendedToolCall(
   if (desktopIssue) {
     return finishToolCallWithError(scope, record, "error", desktopIssue);
   }
-  if (isExternalMcp || isJobMutating || isCodeWrite || isBrowserWriteOrEval || isDocumentWrite || isSensitiveTarget) {
+  if (isExternalMcp || isJobMutating || isCodeWrite || isBrowserWriteOrEval || isDocumentWrite || effectiveSensitive) {
     const jobCmd = call.name === "job_start" ? String(args.command ?? "") : undefined;
     if (jobCmd && isHardBlockedDestructiveCommand(jobCmd)) {
       return finishToolCallWithError(scope, record, "denied", `安全拦截：命令「${jobCmd}」属于高危破坏性操作，禁止后台启动。`);
     }
-    const approvalCat = isSensitiveTarget
+    const approvalCat = effectiveSensitive
       ? "sensitive"
       : isCodeWrite || isDocumentWrite
       ? "write"

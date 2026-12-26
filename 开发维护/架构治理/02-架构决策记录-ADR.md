@@ -193,4 +193,12 @@
 - **决策**：新建 `src/renderer/components/ModalBackdrop.tsx` 并导出共享 `useModalStackEscape`（仅栈顶响应 Escape，不可关闭时阻断穿透，接入 `CommandPalette` 与 `MessageList` 图片灯箱及全部 4 个弹窗）；新建 `src/renderer/lib/relative-clock.ts`、`src/renderer/lib/use-copy-feedback.ts` 与 `formatByteSize`；收敛主题令牌至 `01-tokens-layout-chat.css`（修复 `html[data-reduce-motion="off"]` 与 `DerivativeFieldCanvas`、100% 补齐 `backdrop-filter` 降透明度适配及 `prefers-contrast: more` 边线）。
 - **后果**：在 `tests/architecture-governance.test.ts` 新增 3 项 CSS 架构门禁（令牌 `01` 单源闭合与 `02..07` 自定义属性白名单、括号感知零跨文件重复顶层选择器、`prefers-reduced-transparency: reduce` 精确选择器覆盖）。
 
+## ADR-033：落实 `P-15`–`P-20` 产品与安全策略决定（2026-12-26）
+- **`P-15`（保留同步）**：修改默认双模型设置继续通过 `defaultModelSessionPatch` 同步现有会话（保持 `default-model-sync.test.ts` 与 `stage2b` 契约）。
+- **`P-16`（收紧审批）**：`sessionMcpEscalates` 对 `send_session_message` 校验归一化后的 `effectiveWorkspaceDir`；跨工作区投递（含一侧为空）一律升级为 `sensitive` 审批。
+- **`P-17`（收紧审批）**：无人值守定时会话调用有副作用的 `browser_automate`（除 `snapshot`/`close` 外）一律升为 `sensitive` 须人工审批，交互式 `auto` 会话保持不变。
+- **`P-18`（按会话隔离 + 严格 CSP）**：保持 `img-src 'self' data:` 防外链跟踪像素；`useBrowserPanel` 改为按 `sessionKey` 独立保存 `BrowserRequest` 并提供 `closeBrowserPage` / `clearSessionBrowser`，`WorkbenchBrowserPane` 切换会话或关闭时重置 `<webview>`（`key={sessionKey}`）并新增「关闭当前页」按钮。
+- **`P-19`（事务内自动重绑）**：`VatraDatabase.deleteConnection` 在 `inTransaction` 内将所有引用该连接的 `sessions`、`model_combos` 与 `settings` 自动重绑到剩余首选已启用连接（档位经 `nearestSupportedEffort` 夹取），前端删除后立即经 `bootstrap.load` 同步缓存。
+- **`P-20`（精简底部入口）**：保留浅色画布 `#FCFDFF`，移除 `Composer` 右下角冗余 `⌘K` 文本按钮（侧栏搜索入口与全局 `⌘K` 快捷键保留）。
+
 > 项目进展持续同步至 Obsidian 主条目 `知识笔记/项目/Vatra.md`。

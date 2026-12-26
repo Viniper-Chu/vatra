@@ -231,3 +231,99 @@ test("R3-10: updateSettings 开启默认组合时展开模型列到 sessions，�
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("P-19: deleteConnection 在事务内原子重绑引用该连接的会话、组合与默认设置", () => {
+  const dir = mkdtempSync(join(tmpdir(), "vatra-p19-"));
+  const db = new VatraDatabase({ dbPath: join(dir, "vatra.sqlite") });
+  try {
+    const connA = db.upsertConnection(
+      {
+        name: "待删连接",
+        presetId: "openai",
+        protocol: "openai-chat",
+        baseUrl: "https://example.com/v1",
+        models: [{ id: "model-a", label: "Model A", contextTokens: 64000, supportsVision: false, supportedEfforts: ["off", "low", "xhigh"] }],
+        defaultModelId: "model-a",
+        requiresApiKey: true,
+        enabled: true,
+      },
+      "conn_p19_a",
+      false,
+      true,
+    );
+    const connB = db.upsertConnection(
+      {
+        name: "备用连接",
+        presetId: "openai",
+        protocol: "openai-chat",
+        baseUrl: "https://backup.example.com/v1",
+        models: [{ id: "model-b", label: "Model B", contextTokens: 64000, supportsVision: false, supportedEfforts: ["low", "high"] }],
+        defaultModelId: "model-b",
+        requiresApiKey: true,
+        enabled: true,
+      },
+      "conn_p19_b",
+      false,
+      true,
+    );
+    // 禁用其余内置连接，确保回退目标唯一且可预测
+    for (const c of db.listConnections()) {
+      if (c.id !== connA.id && c.id !== connB.id) {
+        db.upsertConnection({ ...c, enabled: false }, c.id, c.isLocal, c.hasApiKey);
+      }
+    }
+
+    db.createSession({
+      id: "sess_p19",
+      title: "引用A",
+      connectionId: connA.id,
+      modelId: "model-a",
+      reasoningEffort: "xhigh",
+      dualModelEnabled: true,
+      comboId: "combo_p19",
+      plannerConnectionId: connA.id,
+      plannerModelId: "model-a",
+      plannerReasoningEffort: "xhigh",
+      executorConnectionId: connA.id,
+      executorModelId: "model-a",
+      executorReasoningEffort: "off",
+    });
+    db.upsertModelCombo({
+      id: "combo_p19",
+      name: "组合P19",
+      plannerConnectionId: connA.id,
+      plannerModelId: "model-a",
+      plannerEffort: "xhigh",
+      executorConnectionId: connA.id,
+      executorModelId: "model-a",
+      executorEffort: "off",
+      setAsDefault: true,
+    });
+
+    db.deleteConnection(connA.id);
+    assert.equal(db.getConnection(connA.id), undefined);
+
+    const sess = db.getSessionSummary("sess_p19", new Set())!;
+    assert.equal(sess.connectionId, connB.id);
+    assert.equal(sess.modelId, "model-b");
+    assert.equal(sess.reasoningEffort, "high");
+    assert.equal(sess.plannerConnectionId, connB.id);
+    assert.equal(sess.executorConnectionId, connB.id);
+    assert.equal(sess.executorReasoningEffort, "low");
+
+    const combo = db.getModelCombo("combo_p19")!;
+    assert.equal(combo.plannerConnectionId, connB.id);
+    assert.equal(combo.plannerModelId, "model-b");
+    assert.equal(combo.plannerEffort, "high");
+    assert.equal(combo.executorEffort, "low");
+
+    const st = db.getSettings();
+    assert.equal(st.defaultPlannerConnectionId, connB.id);
+    assert.equal(st.defaultExecutorConnectionId, connB.id);
+    assert.equal(st.defaultPlannerModelId, "model-b");
+    assert.equal(st.defaultExecutorEffort, "low");
+  } finally {
+    db.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

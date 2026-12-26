@@ -104,3 +104,22 @@ test("R3-10: morphInnerHtml 对同 data-img-key 重复图片按 FIFO 独立保�
   assert.match(morphSrc, /new Map<string,\s*Node\[\]>\(\)/u);
   assert.match(morphSrc, /\.shift\(\)/u);
 });
+
+test("P-18 & P-20: 浏览器按会话隔离与严格 CSP、保留 #FCFDFF 并移除底部冗余 ⌘K 按钮", async () => {
+  const { readFileSync } = await import("node:fs");
+  const { join } = await import("node:path");
+  const indexHtml = readFileSync(join(process.cwd(), "src/renderer/index.html"), "utf8");
+  assert.match(indexHtml, /img-src 'self' data:/u);
+  const hookSrc = readFileSync(join(process.cwd(), "src/renderer/state/use-browser-panel.ts"), "utf8");
+  assert.match(hookSrc, /closeBrowserPage/u);
+  assert.match(hookSrc, /clearSessionBrowser/u);
+  const paneSrc = readFileSync(join(process.cwd(), "src/renderer/components/workbench/WorkbenchBrowserPane.tsx"), "utf8");
+  assert.match(paneSrc, /关闭当前页/u);
+  assert.match(paneSrc, /key=\{sessionKey\}/u);
+
+  const css01 = readFileSync(join(process.cwd(), "src/renderer/styles/01-tokens-layout-chat.css"), "utf8");
+  assert.match(css01, /--bg-canvas:\s*#FCFDFF/u);
+  const composerSrc = readFileSync(join(process.cwd(), "src/renderer/components/Composer.tsx"), "utf8");
+  assert.doesNotMatch(composerSrc, /onOpenCommandPalette/u);
+  assert.doesNotMatch(composerSrc, /⌘K/u);
+});

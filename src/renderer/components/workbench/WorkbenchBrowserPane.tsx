@@ -48,12 +48,14 @@ function collectConversationLinks(messages: ChatMessage[]): string[] {
 
 export const WorkbenchBrowserPane: React.FC<{
   active: boolean;
+  sessionKey: string;
   request: BrowserRequest | null;
   messages: ChatMessage[];
   onOpen: (url: string) => void;
   onUrlChange: (url: string) => void;
+  onClosePage: () => void;
   onQuotePage: (text: string) => void;
-}> = ({ active, request, messages, onOpen, onUrlChange, onQuotePage }) => {
+}> = ({ active, sessionKey, request, messages, onOpen, onUrlChange, onClosePage, onQuotePage }) => {
   const viewRef = useRef<WebviewElement | null>(null);
   const readyRef = useRef(false);
   const [firstUrl, setFirstUrl] = useState(request?.url ?? "");
@@ -66,16 +68,31 @@ export const WorkbenchBrowserPane: React.FC<{
   const links = useMemo(() => (request ? [] : collectConversationLinks(messages)), [request, messages]);
   const currentUrl = request?.url ?? "";
 
-  // 仅响应新的打开请求；面板内跳转只更新 url，不得触发重新加载
+  // 切换会话或关闭页面时重置 webview 状态，确保按会话隔离（P-18）
+  const prevSessionKeyRef = useRef(sessionKey);
   const loadedSeqRef = useRef(request?.seq ?? 0);
   useEffect(() => {
-    if (!request || request.seq === loadedSeqRef.current) return;
+    const switchedSession = prevSessionKeyRef.current !== sessionKey;
+    prevSessionKeyRef.current = sessionKey;
+    if (switchedSession || !request) {
+      readyRef.current = false;
+      loadedSeqRef.current = request?.seq ?? 0;
+      setFirstUrl(request?.url ?? "");
+      setAddress(browserAddressLabel(request?.url ?? ""));
+      setEditing(false);
+      setLoading(false);
+      setNav({ back: false, forward: false });
+      setTitle("");
+      setNotice(null);
+      return;
+    }
+    if (request.seq === loadedSeqRef.current) return;
     loadedSeqRef.current = request.seq;
     setNotice(null);
     setAddress(browserAddressLabel(request.url));
     if (viewRef.current && readyRef.current) void viewRef.current.loadURL(request.url).catch(() => undefined);
     else setFirstUrl(request.url);
-  }, [request]);
+  }, [sessionKey, request]);
 
   useEffect(() => {
     const view = viewRef.current;
@@ -179,6 +196,9 @@ export const WorkbenchBrowserPane: React.FC<{
         <button type="button" className="v-ghost-btn v-icon-btn v-browser-btn" disabled={!isWebUrl(currentUrl)} title="在系统浏览器打开" aria-label="在系统浏览器打开" onClick={() => window.open(currentUrl)}>
           <ExternalOpenIcon size={13} />
         </button>
+        <button type="button" className="v-ghost-btn v-icon-btn v-browser-btn" disabled={!currentUrl} title="关闭当前页" aria-label="关闭当前页" onClick={onClosePage}>
+          <CloseIcon size={13} />
+        </button>
       </div>
 
       <div className="v-browser-stage">
@@ -186,6 +206,7 @@ export const WorkbenchBrowserPane: React.FC<{
         {notice ? <div className="v-browser-notice" role="status">{notice}</div> : null}
         {firstUrl ? (
           <webview
+            key={sessionKey}
             ref={(el: HTMLElement | null) => {
               viewRef.current = el as WebviewElement | null;
             }}

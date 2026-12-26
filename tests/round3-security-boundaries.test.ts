@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -248,4 +248,48 @@ test("R3-10: session-mcp 严格忽略请求体伪造的 callerSessionId；update
   const updaterSrc = readFileSync(join(process.cwd(), "src/backend/updater.ts"), "utf8");
   assert.match(updaterSrc, /spawnSync\("\/usr\/bin\/codesign"/u);
   assert.match(updaterSrc, /res\.stderr/u);
+});
+
+test("P-16 & P-17: 跨工作区 send_session_message 升级审批；无人值守会话变更型 browser_automate 升为 sensitive", () => {
+  // P-16：同工作区不升级，不同工作区或单侧为空均升级
+  assert.equal(
+    sessionMcpEscalates(
+      (id) =>
+        id === "a"
+          ? { permissionMode: "auto", effectiveWorkspaceDir: "/tmp/ws1" }
+          : { permissionMode: "auto", effectiveWorkspaceDir: "/tmp/ws1/" },
+      "a",
+      "send_session_message",
+      { sessionId: "b", message: "ping" },
+    ),
+    false,
+  );
+  assert.equal(
+    sessionMcpEscalates(
+      (id) =>
+        id === "a"
+          ? { permissionMode: "auto", effectiveWorkspaceDir: "/tmp/ws1" }
+          : { permissionMode: "auto", effectiveWorkspaceDir: "/tmp/ws2" },
+      "a",
+      "send_session_message",
+      { sessionId: "b", message: "ping" },
+    ),
+    true,
+  );
+  assert.equal(
+    sessionMcpEscalates(
+      (id) =>
+        id === "a"
+          ? { permissionMode: "auto", effectiveWorkspaceDir: "/tmp/ws1" }
+          : { permissionMode: "auto", effectiveWorkspaceDir: null },
+      "a",
+      "send_session_message",
+      { sessionId: "b", message: "ping" },
+    ),
+    true,
+  );
+
+  // P-17：源码契约检查无人值守会话下 browser_automate 变更型动作升为 sensitive
+  const execSrc = readFileSync(join(process.cwd(), "src/backend/tools/extended-tool-executor.ts"), "utf8");
+  assert.match(execSrc, /isBrowserWriteOrEval\s*&&\s*host\.db\.isAutomationSession\(sessionId\)/u);
 });

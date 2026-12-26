@@ -84,9 +84,11 @@ interface WorkbenchPanelProps extends WorkbenchGitProps {
   ) => Promise<RpcResult<"shuyanqiao.normalize">>;
   onApplyOcrRepair?: (input: Omit<RpcParams<"shuyanqiao.applyRepair">, "sessionId">) => Promise<{ ok: boolean; writtenTarget?: string }>;
   onQuotePlanToComposer: (text: string) => void;
+  browserSessionKey: string;
   browserRequest: BrowserRequest | null;
   onOpenInBrowser: (url: string) => void;
   onBrowserUrlChange: (url: string) => void;
+  onCloseBrowserPage: () => void;
   onQuotePage: (text: string) => void;
 }
 
@@ -136,9 +138,11 @@ export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
   onSelectGitFileDiff,
   onCommitGitChanges,
   onQuotePlanToComposer,
+  browserSessionKey,
   browserRequest,
   onOpenInBrowser,
   onBrowserUrlChange,
+  onCloseBrowserPage,
   onQuotePage,
 }) => {
   const [sourceMode, setSourceMode] = useState(false);
@@ -445,10 +449,12 @@ export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
       {!isFloatingProgress && (browserRequest || effectiveTab === "browser") ? (
         <WorkbenchBrowserPane
           active={effectiveTab === "browser"}
+          sessionKey={browserSessionKey}
           request={browserRequest}
           messages={messages}
           onOpen={onOpenInBrowser}
           onUrlChange={onBrowserUrlChange}
+          onClosePage={onCloseBrowserPage}
           onQuotePage={onQuotePage}
         />
       ) : null}

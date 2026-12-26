@@ -150,7 +150,8 @@ export const App: React.FC = () => {
     setWorkbenchTab(tab);
     setWorkbenchOpen(true);
   }, []);
-  const { browserRequest, openInBrowser, trackBrowserUrl } = useBrowserPanel(
+  const { browserRequest, openInBrowser, trackBrowserUrl, closeBrowserPage, clearSessionBrowser } = useBrowserPanel(
+    activeSession?.summary.id ?? null,
     useCallback(() => showWorkbenchTab("browser"), [showWorkbenchTab]),
   );
 
@@ -416,6 +417,7 @@ export const App: React.FC = () => {
   const handleDeleteSession = async (sessionId: string) => {
     await callRpc("sessions.delete", { sessionId });
     heldArtifactBySessionRef.current.delete(sessionId);
+    clearSessionBrowser(sessionId);
     const remaining = sessions.filter((s) => s.id !== sessionId);
     setSessions(remaining);
     if (activeSessionId === sessionId) {
@@ -883,7 +885,6 @@ export const App: React.FC = () => {
               onDismissCompactStatus={dismissCompactStatus}
               customSlashCommands={customCommands}
               onVoiceTranscribe={handleVoiceTranscribe}
-              onOpenCommandPalette={() => setCommandPaletteOpen(true)}
             />
           </>
         )}
@@ -941,9 +942,11 @@ export const App: React.FC = () => {
             handleDraftChange(text);
             setComposerFocusKey((k) => k + 1);
           }}
+          browserSessionKey={activeSessionId ?? "__draft__"}
           browserRequest={browserRequest}
           onOpenInBrowser={openInBrowser}
           onBrowserUrlChange={trackBrowserUrl}
+          onCloseBrowserPage={closeBrowserPage}
           onQuotePage={(text) => {
             setQuotedText(text);
             setComposerFocusKey((k) => k + 1);

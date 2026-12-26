@@ -3,6 +3,7 @@ import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { resolveBranchView } from "../shared/branch-tree";
+import { nearestSupportedEffort, type ReasoningEffort } from "../shared/model-presets";
 import {
   type AppSettings,
   type AutomationItem,
@@ -320,7 +321,98 @@ export class VatraDatabase {
   }
 
   deleteConnection(id: string): void {
-    this.db.prepare("DELETE FROM connections WHERE id = ?").run(id);
+    inTransaction(this.db, () => {
+      const remaining = this.listConnections().filter((c) => c.id !== id);
+      if (remaining.length === 0) {
+        throw new Error("至少需保留一条模型连接。");
+      }
+      // P-19：原子自动重绑所有引用该连接的会话、双模型组合与默认设置
+      const fallback = remaining.find((c) => c.enabled) ?? remaining[0]!;
+      const fallbackModelId = fallback.defaultModelId || fallback.models[0]?.id || "";
+      const fallbackModelDesc =
+        fallback.models.find((m) => m.id === fallbackModelId) ?? fallback.models[0];
+      const supported = fallbackModelDesc?.supportedEfforts ?? [];
+      const rebindEffort = (raw: unknown): ReasoningEffort => {
+        const cur = typeof raw === "string" && raw.trim() ? raw.trim() : "medium";
+        return supported.length > 0 ? nearestSupportedEffort(supported, cur as ReasoningEffort) : ("medium" as ReasoningEffort);
+      };
+
+      const sessionRows = this.db
+        .prepare(
+          `SELECT id, connection_id, reasoning_effort, planner_connection_id, planner_reasoning_effort,
+                  executor_connection_id, executor_reasoning_effort
+           FROM sessions
+           WHERE connection_id = ? OR planner_connection_id = ? OR executor_connection_id = ?`,
+        )
+        .all(id, id, id) as Array<Record<string, unknown>>;
+      for (const r of sessionRows) {
+        const sets: string[] = [];
+        const vals: Array<string> = [];
+        if (r.connection_id === id) {
+          sets.push("connection_id = ?", "model_id = ?", "reasoning_effort = ?");
+          vals.push(fallback.id, fallbackModelId, rebindEffort(r.reasoning_effort));
+        }
+        if (r.planner_connection_id === id) {
+          sets.push("planner_connection_id = ?", "planner_model_id = ?", "planner_reasoning_effort = ?");
+          vals.push(fallback.id, fallbackModelId, rebindEffort(r.planner_reasoning_effort));
+        }
+        if (r.executor_connection_id === id) {
+          sets.push("executor_connection_id = ?", "executor_model_id = ?", "executor_reasoning_effort = ?");
+          vals.push(fallback.id, fallbackModelId, rebindEffort(r.executor_reasoning_effort));
+        }
+        if (sets.length > 0) {
+          this.db.prepare(`UPDATE sessions SET ${sets.join(", ")} WHERE id = ?`).run(...vals, String(r.id));
+        }
+      }
+
+      const comboRows = this.db
+        .prepare(
+          `SELECT id, planner_connection_id, planner_effort, executor_connection_id, executor_effort
+           FROM model_combos
+           WHERE planner_connection_id = ? OR executor_connection_id = ?`,
+        )
+        .all(id, id) as Array<Record<string, unknown>>;
+      for (const r of comboRows) {
+        const sets: string[] = [];
+        const vals: Array<string> = [];
+        if (r.planner_connection_id === id) {
+          sets.push("planner_connection_id = ?", "planner_model_id = ?", "planner_effort = ?");
+          vals.push(fallback.id, fallbackModelId, rebindEffort(r.planner_effort));
+        }
+        if (r.executor_connection_id === id) {
+          sets.push("executor_connection_id = ?", "executor_model_id = ?", "executor_effort = ?");
+          vals.push(fallback.id, fallbackModelId, rebindEffort(r.executor_effort));
+        }
+        if (sets.length > 0) {
+          this.db.prepare(`UPDATE model_combos SET ${sets.join(", ")} WHERE id = ?`).run(...vals, String(r.id));
+        }
+      }
+
+      const settingRow = this.db
+        .prepare(
+          `SELECT default_planner_connection_id, default_planner_effort,
+                  default_executor_connection_id, default_executor_effort
+           FROM settings WHERE id = 1`,
+        )
+        .get() as Record<string, unknown> | undefined;
+      if (settingRow) {
+        const sets: string[] = [];
+        const vals: Array<string> = [];
+        if (settingRow.default_planner_connection_id === id) {
+          sets.push("default_planner_connection_id = ?", "default_planner_model_id = ?", "default_planner_effort = ?");
+          vals.push(fallback.id, fallbackModelId, rebindEffort(settingRow.default_planner_effort));
+        }
+        if (settingRow.default_executor_connection_id === id) {
+          sets.push("default_executor_connection_id = ?", "default_executor_model_id = ?", "default_executor_effort = ?");
+          vals.push(fallback.id, fallbackModelId, rebindEffort(settingRow.default_executor_effort));
+        }
+        if (sets.length > 0) {
+          this.db.prepare(`UPDATE settings SET ${sets.join(", ")} WHERE id = 1`).run(...vals);
+        }
+      }
+
+      this.db.prepare("DELETE FROM connections WHERE id = ?").run(id);
+    });
   }
 
   // ---- 项目分组与专属规范管理 ----

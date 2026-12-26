@@ -511,6 +511,16 @@ export function useVatraDomainActions({
   const handleDeleteConnection = async (id: string) => {
     const res = await callRpc("connections.delete", { id });
     setConnections(res.nextConnections);
+    // P-19：后端已原子重绑会话/组合/默认设置，立即刷新前端缓存避免展示已删连接
+    const snap = await callRpc("bootstrap.load", {});
+    setModelCombos(snap.modelCombos);
+    setSettings(snap.settings);
+    setSessions(snap.sessions);
+    const curId = activeSessionIdRef.current;
+    const updatedActive = curId ? snap.sessions.find((s) => s.id === curId) : undefined;
+    if (updatedActive) {
+      setActiveSession((prev) => withSessionSummary(prev, updatedActive));
+    }
   };
 
   /** 组合增删后同步组合、设置、会话列表与当前会话摘要；返回更新后的当前会话摘要。 */
