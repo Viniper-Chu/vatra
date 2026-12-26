@@ -651,11 +651,6 @@ export async function executeWorkflowOrSingleTurn(
       ASK_USER_QUESTION_TOOL_DEF,
       PUBLISH_ARTIFACT_TOOL_DEF,
     ];
-    const goalUseConn = session.dualModelEnabled ? ctx.executorConnection : connection;
-    const goalUseKey = session.dualModelEnabled ? ctx.executorApiKey : apiKey;
-    const goalUseModel = session.dualModelEnabled ? session.executorModelId : modelId;
-    const goalUseEffort = session.dualModelEnabled ? session.executorReasoningEffort : reasoningEffort;
-    const goalUseLocal = session.dualModelEnabled ? ctx.executorLocalPolicy : localPolicy;
     const goalLoopGuard = new ToolLoopGuard();
     const stepsSoFar = assistantMessage.agentSteps ?? [];
     let goalHistory = [...frozenHistory];
@@ -685,11 +680,11 @@ export async function executeWorkflowOrSingleTurn(
 
         const { stepText, incomingToolCalls, stepUsage, finishReason, stepRecordMeta } = await streamOneStep({
           phase: session.dualModelEnabled ? "execute" : "single",
-          stepConnection: goalUseConn,
-          stepApiKey: goalUseKey,
-          stepModelId: goalUseModel,
-          stepEffort: goalUseEffort,
-          stepLocalPolicy: goalUseLocal,
+          stepConnection: connection,
+          stepApiKey: apiKey,
+          stepModelId: modelId,
+          stepEffort: reasoningEffort,
+          stepLocalPolicy: localPolicy,
           stepMessages,
           stepTools: goalTools,
           stepSystemPrompt: goalPrompt,
@@ -702,7 +697,7 @@ export async function executeWorkflowOrSingleTurn(
             const nextHistory = await compactPhaseInFlight(
               ctx,
               { history: goalHistory, segments: goalSegments, compactionsUsed: goalCompactions },
-              { stepUsage, finishReason, connection: goalUseConn, apiKey: goalUseKey, modelId: goalUseModel },
+              { stepUsage, finishReason, connection, apiKey, modelId },
               { assistantText: stepText, userNudge: "上下文已自动压缩释放空间，请紧接上一步继续完成目标核验与最终答复。" },
             );
             if (nextHistory) {
@@ -765,7 +760,7 @@ export async function executeWorkflowOrSingleTurn(
         const nextHistory = await compactPhaseInFlight(
           ctx,
           { history: goalHistory, segments: goalSegments, compactionsUsed: goalCompactions },
-          { stepUsage, finishReason, connection: goalUseConn, apiKey: goalUseKey, modelId: goalUseModel },
+          { stepUsage, finishReason, connection, apiKey, modelId },
         );
         if (nextHistory) {
           goalHistory = nextHistory;

@@ -1,8 +1,9 @@
+import type { SessionExecutionTarget } from "../tools/tool-runtime-host";
 import { randomUUID } from "node:crypto";
 import { collectAncestorChain } from "../../shared/branch-tree";
 import { existsSync } from "node:fs";
 import { safeJsonParseObj } from "../../shared/path-utils";
-import type { AgentStepRecord, BlindVerificationRecord, ChatMessage, ChatStreamEvent, ConnectionConfig, SessionSummary } from "../../shared/protocol";
+import type { AgentStepRecord, BlindVerificationRecord, ChatMessage, ChatStreamEvent } from "../../shared/protocol";
 import type { VatraDatabase } from "../db";
 import { resolveLocalPolicy } from "../local-qwen-probe";
 import { executeMathSympySolve, MATH_SYMPY_SOLVE_TOOL_DEF } from "../math-solver";
@@ -65,13 +66,7 @@ export async function runBlindVerification(
 host: {
   db: VatraDatabase;
   activeBlindVerifications: Set<string>;
-  resolveSessionExecutionTarget: (sessionId: string) => Promise<{
-    session: SessionSummary;
-    connection: ConnectionConfig;
-    apiKey?: string;
-    plannerConnection: ConnectionConfig;
-    plannerApiKey?: string;
-  }>;
+  resolveSessionExecutionTarget: (sessionId: string) => Promise<SessionExecutionTarget>;
   emit: (event: ChatStreamEvent) => void;
 },
     sessionId: string,

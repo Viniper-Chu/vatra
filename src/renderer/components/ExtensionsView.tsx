@@ -199,15 +199,26 @@ export const ExtensionsView: React.FC<ExtensionsViewProps> = ({
     );
   }, [skills, query]);
 
+  /** 执行期间占用对应按钮，失败时在页内提示原因。 */
+  const runBusy = async (key: string, action: () => Promise<void>) => {
+    setBusyKey(key);
+    setNotice(null);
+    try {
+      await action();
+    } catch (err) {
+      setNotice(errorMessage(err));
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
   const handleCreateSkill = async () => {
     if (!workspaceDir) return;
     if (!newSkillName.trim() || !newSkillBody.trim()) {
       setNotice("请填写工作区技能名称与执行说明正文。");
       return;
     }
-    setBusyKey("create-skill");
-    setNotice(null);
-    try {
+    await runBusy("create-skill", async () => {
       const savedPath = await onSaveRuleOrSkill({
         targetKind: "skill",
         workspaceDir,
@@ -220,11 +231,7 @@ export const ExtensionsView: React.FC<ExtensionsViewProps> = ({
       setNewSkillDesc("");
       setNewSkillBody("");
       setNotice(`已写入技能文件：${savedPath}`);
-    } catch (err) {
-      setNotice(errorMessage(err));
-    } finally {
-      setBusyKey(null);
-    }
+    });
   };
 
   const handleSaveNewMcp = async () => {
@@ -240,9 +247,7 @@ export const ExtensionsView: React.FC<ExtensionsViewProps> = ({
       setNotice("HTTP 模式请填写服务端点 URL。");
       return;
     }
-    setBusyKey("create-mcp");
-    setNotice(null);
-    try {
+    await runBusy("create-mcp", async () => {
       const args = mcpArgsText
         .split(/\s+/u)
         .map((s) => s.trim())
@@ -262,18 +267,12 @@ export const ExtensionsView: React.FC<ExtensionsViewProps> = ({
       setMcpUrl("");
       setMcpDesc("");
       await onProbeMcp(saved.id);
-    } catch (err) {
-      setNotice(errorMessage(err));
-    } finally {
-      setBusyKey(null);
-    }
+    });
   };
 
   const handleSaveRule = async () => {
     if (!workspaceDir) return;
-    setBusyKey("save-rule");
-    setNotice(null);
-    try {
+    await runBusy("save-rule", async () => {
       const filePath = await onSaveRuleOrSkill({
         targetKind: "rule",
         workspaceDir,
@@ -282,11 +281,7 @@ export const ExtensionsView: React.FC<ExtensionsViewProps> = ({
       setRulePath(filePath);
       setRuleDirty(false);
       setNotice(`已保存项目规则文件：${filePath}`);
-    } catch (err) {
-      setNotice(errorMessage(err));
-    } finally {
-      setBusyKey(null);
-    }
+    });
   };
 
   const handleAddQbDir = async () => {
@@ -315,9 +310,7 @@ export const ExtensionsView: React.FC<ExtensionsViewProps> = ({
       return;
     }
     const targetScope = cmdScope === "workspace" && !workspaceDir ? "user" : cmdScope;
-    setBusyKey("save-command");
-    setNotice(null);
-    try {
+    await runBusy("save-command", async () => {
       await onSaveCustomCommand({
         scope: targetScope,
         workspaceDir,
@@ -332,17 +325,11 @@ export const ExtensionsView: React.FC<ExtensionsViewProps> = ({
       setCmdArgHint("");
       setCmdBody("");
       setNotice("已保存自定义斜杠指令模板，可直接在输入框输入 / 调用。");
-    } catch (err) {
-      setNotice(errorMessage(err));
-    } finally {
-      setBusyKey(null);
-    }
+    });
   };
 
   const handleInstallPresetMcp = async (preset: McpPresetSpec) => {
-    setBusyKey(preset.id);
-    setNotice(null);
-    try {
+    await runBusy(preset.id, async () => {
       await onSaveMcp({
         name: preset.name,
         description: preset.description,
@@ -352,27 +339,17 @@ export const ExtensionsView: React.FC<ExtensionsViewProps> = ({
         enabled: true,
       });
       setNotice(`已添加 MCP 服务「${preset.name}」，可点击「测试探测」确认本机环境可用。`);
-    } catch (err) {
-      setNotice(errorMessage(err));
-    } finally {
-      setBusyKey(null);
-    }
+    });
   };
 
   const handleRunQbSearch = async () => {
     if (!qbQuery.trim()) return;
-    setBusyKey("qb-search");
-    setNotice(null);
-    try {
+    await runBusy("qb-search", async () => {
       const res = await onSearchQuestionBank(qbQuery.trim());
       setQbHits(res.hits);
       setQbSearchedDirs(res.searchedDirs);
       setQbSearched(true);
-    } catch (err) {
-      setNotice(errorMessage(err));
-    } finally {
-      setBusyKey(null);
-    }
+    });
   };
 
   return (
@@ -905,14 +882,11 @@ export const ExtensionsView: React.FC<ExtensionsViewProps> = ({
                           className="v-ghost-btn"
                           style={{ padding: "2px 8px", fontSize: 11.5, color: "var(--accent)" }}
                           disabled={isProbing}
-                          onClick={async () => {
-                            setBusyKey(`probe:${srv.id}`);
-                            try {
+                          onClick={() =>
+                            void runBusy(`probe:${srv.id}`, async () => {
                               await onProbeMcp(srv.id);
-                            } finally {
-                              setBusyKey(null);
-                            }
-                          }}
+                            })
+                          }
                         >
                           {isProbing ? "探测中…" : "测试探测"}
                         </button>

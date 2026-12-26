@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { collectAncestorChain, resolveBranchView } from "../shared/branch-tree";
 import { closeAllBrowserSessions } from "./browser-automation";
 import { normalizeIncomingQuestions, parseSlashPrefix } from "./runtime/step-checklist";
-import { type ToolRuntimeHost } from "./tools/tool-runtime-host";
+import { type SessionExecutionTarget, type ToolRuntimeHost } from "./tools/tool-runtime-host";
 import { safeJsonParseObj } from "../shared/path-utils";
 import { type VatraDatabase } from "./db";
 import { BackgroundJobManager } from "./job-manager";
@@ -24,7 +24,6 @@ import {
   type ApprovalDecisionPayload,
   type PendingApprovalEntry,
   type PendingQuestionEntry,
-  type SessionExecutionTarget,
 } from "./runtime/runtime-helpers";
 import {
   runTickDueAutomations,
@@ -323,9 +322,9 @@ export class RunManager {
         connection: executor.connection,
         apiKey: executor.apiKey,
         plannerConnection: planner.connection,
+        modelId: session.executorModelId,
+        reasoningEffort: session.executorReasoningEffort,
         plannerApiKey: planner.apiKey,
-        executorConnection: executor.connection,
-        executorApiKey: executor.apiKey,
       };
     }
     const single = await this.resolveConnectionWithKey(session.connectionId, "当前会话");
@@ -334,9 +333,9 @@ export class RunManager {
       connection: single.connection,
       apiKey: single.apiKey,
       plannerConnection: single.connection,
+      modelId: session.modelId,
+      reasoningEffort: session.reasoningEffort,
       plannerApiKey: single.apiKey,
-      executorConnection: single.connection,
-      executorApiKey: single.apiKey,
     };
   }
 
@@ -354,9 +353,9 @@ export class RunManager {
       connection,
       apiKey,
       plannerConnection,
+      modelId,
+      reasoningEffort,
       plannerApiKey,
-      executorConnection,
-      executorApiKey,
       assistantMessage,
       userMessageForStartEvent,
       historyForProvider,
@@ -405,7 +404,6 @@ export class RunManager {
 
     const localPolicy = resolveLocalPolicy(connection);
     const plannerLocalPolicy = resolveLocalPolicy(plannerConnection);
-    const executorLocalPolicy = resolveLocalPolicy(executorConnection);
 
     void this.executeRun({
       activeRun,
@@ -414,15 +412,12 @@ export class RunManager {
       historyForProvider,
       connection,
       apiKey,
-      modelId: session.dualModelEnabled ? session.executorModelId : session.modelId,
-      reasoningEffort: session.dualModelEnabled ? session.executorReasoningEffort : session.reasoningEffort,
+      modelId,
+      reasoningEffort,
       localPolicy,
       plannerConnection,
-      plannerApiKey: plannerConnection !== undefined ? plannerApiKey : apiKey,
+      plannerApiKey,
       plannerLocalPolicy,
-      executorConnection,
-      executorApiKey: executorConnection !== undefined ? executorApiKey : apiKey,
-      executorLocalPolicy,
       workflowMode: workflowMode ?? assistantMessage.workflowMode ?? session.workflowMode ?? "default",
       approvedPlanArtifact,
       resolveDone,
@@ -601,14 +596,10 @@ export class RunManager {
     const assistantConnId = usePlannerIdentity ? target.plannerConnection.id : connection.id;
     const assistantModelId = usePlannerIdentity
       ? session.plannerModelId
-      : session.dualModelEnabled
-        ? session.executorModelId
-        : session.modelId;
+      : target.modelId;
     const assistantEffort = usePlannerIdentity
       ? session.plannerReasoningEffort
-      : session.dualModelEnabled
-        ? session.executorReasoningEffort
-        : session.reasoningEffort;
+      : target.reasoningEffort;
 
     const assistantMessage: ChatMessage = createChatMessage({
       id: `msg_${randomUUID()}`,

@@ -1,3 +1,4 @@
+import type { ReasoningEffort } from "../../shared/model-presets";
 import { executionHistory, planHasExecutionEvidence, planWasFulfilled } from "./plan-execution";
 import { EXAM_GUIDANCE, ExamCheckpoint, ExamWorkflow, isExamTurn } from "./exam-workflow";
 import { randomUUID } from "node:crypto";
@@ -76,14 +77,11 @@ args: {
   connection: ConnectionConfig;
   apiKey?: string;
   modelId: string;
-  reasoningEffort: ChatMessage["reasoningEffort"];
+  reasoningEffort: ReasoningEffort;
   localPolicy?: ResolvedLocalPolicy;
   plannerConnection: ConnectionConfig;
   plannerApiKey?: string;
   plannerLocalPolicy?: ResolvedLocalPolicy;
-  executorConnection: ConnectionConfig;
-  executorApiKey?: string;
-  executorLocalPolicy?: ResolvedLocalPolicy;
   workflowMode: WorkflowMode;
   approvedPlanArtifact?: WorkbenchArtifact;
   resolveDone: () => void;
@@ -102,9 +100,6 @@ args: {
     plannerConnection,
     plannerApiKey,
     plannerLocalPolicy,
-    executorConnection,
-    executorApiKey,
-    executorLocalPolicy,
     workflowMode,
     approvedPlanArtifact,
     resolveDone,
@@ -959,9 +954,6 @@ args: {
       plannerConnection,
       plannerApiKey,
       plannerLocalPolicy,
-      executorConnection,
-      executorApiKey,
-      executorLocalPolicy,
     };
     if ((workflowMode === "plan" || workflowMode === "grill" || workflowMode === "goal" || !session.dualModelEnabled) || approvedPlanArtifact) {
       await executeWorkflowOrSingleTurn(modeCtx);

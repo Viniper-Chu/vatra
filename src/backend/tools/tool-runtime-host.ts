@@ -3,16 +3,29 @@ import type {
   ApprovalDecision,
   ChatMessage,
   ChatStreamEvent,
+  ConnectionConfig,
   SessionSummary,
   ToolCallRecord,
   TurnPatternTrace,
   WorkbenchArtifact,
 } from "../../shared/protocol";
+import type { ReasoningEffort } from "../../shared/model-presets";
 import type { ProviderStreamOptions } from "../providers/types";
 import { withWorkspaceWriteLock } from "../workspace-lock";
 import type { VatraDatabase } from "../db";
 import type { BackgroundJobManager } from "../job-manager";
 import { needsUserApproval, type ToolExecOutcome } from "../workspace-tools";
+
+/** 一次会话运行所需的连接与模型：`connection` 组是实际执行者（双模型时为执行模型），`planner` 组单模型时与其相同。 */
+export interface SessionExecutionTarget {
+  session: SessionSummary;
+  connection: ConnectionConfig;
+  apiKey?: string;
+  modelId: string;
+  reasoningEffort: ReasoningEffort;
+  plannerConnection: ConnectionConfig;
+  plannerApiKey?: string;
+}
 
 export interface ToolRuntimeHost {
   childStops: Map<string, () => void>;
@@ -26,13 +39,7 @@ export interface ToolRuntimeHost {
   runningSessionIds(): ReadonlySet<string>;
   emit(event: ChatStreamEvent): void;
   getExcludedBrowserPorts?(): ReadonlySet<number>;
-  resolveSessionExecutionTarget(sessionId: string): Promise<{
-    session: SessionSummary;
-    connection: NonNullable<ReturnType<VatraDatabase["getConnection"]>>;
-    apiKey?: string;
-    plannerConnection: NonNullable<ReturnType<VatraDatabase["getConnection"]>>;
-    plannerApiKey?: string;
-  }>;
+  resolveSessionExecutionTarget(sessionId: string): Promise<SessionExecutionTarget>;
   waitForUserApproval(
     sessionId: string,
     messageId: string,

@@ -51,16 +51,17 @@ export async function executeDualModelTurn(ctx: TurnModeRuntimeContext): Promise
     plannerConnection,
     plannerApiKey,
     plannerLocalPolicy,
-    executorConnection,
-    executorApiKey,
-    executorLocalPolicy,
+    // 双模型时 connection 组即执行模型
+    connection: executorConnection,
+    apiKey: executorApiKey,
+    modelId: executorModelId,
+    reasoningEffort: executorEffort,
+    localPolicy: executorLocalPolicy,
   } = ctx;
 
   // Antigravity 式内嵌「规划 + 执行」双模型协同引擎（支持按需退回重审，单阶段均无固定步数上限）
   const plannerModelId = session.plannerModelId;
   const plannerEffort = session.plannerReasoningEffort;
-  const executorModelId = session.executorModelId;
-  const executorEffort = session.executorReasoningEffort;
   const plannerLabel = resolveModelLabel(plannerConnection, plannerModelId);
   const executorLabel = resolveModelLabel(executorConnection, executorModelId);
 

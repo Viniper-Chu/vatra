@@ -737,3 +737,10 @@ test("单一权威实现门禁：中断检查用 signal.throwIfAborted，事务�
   assert.deepEqual(hits(/\.aborted\)\s*\{?\s*throw new DOMException/u, []), []);
   assert.deepEqual(hits(/["'`]BEGIN\b/u, [join("db", "transaction.ts")]), []);
 });
+
+test("单一权威实现门禁：本轮执行模型只在 resolveSessionExecutionTarget 决定", () => {
+  const offenders = walkFiles(resolve(SRC_ROOT, "backend"), new Set([".ts"]))
+    .filter((f) => /dualModelEnabled\s*\?\s*[\w.]*executor(?:ModelId|ReasoningEffort)/u.test(readFileSync(f, "utf8")))
+    .map((f) => relative(ROOT, f));
+  assert.deepEqual(offenders, [], "请使用执行目标的 modelId / reasoningEffort");
+});

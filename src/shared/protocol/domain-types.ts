@@ -253,7 +253,6 @@ export interface MathCanvasSpec {
     initial: number;
   };
   showDerivative?: boolean;
-  tangentX?: number | null;
   notes?: string;
 }
 

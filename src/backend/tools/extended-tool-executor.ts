@@ -390,10 +390,8 @@ export async function executeExtendedToolCall(
       phase: (readOnlyWorkspace ? "plan" : target.session.dualModelEnabled ? "execute" : "single") as "plan" | "execute" | "single",
       connection: target.connection,
       apiKey: target.apiKey,
-      modelId: target.session.dualModelEnabled ? target.session.executorModelId : target.session.modelId,
-      reasoningEffort: target.session.dualModelEnabled
-        ? target.session.executorReasoningEffort
-        : target.session.reasoningEffort,
+      modelId: target.modelId,
+      reasoningEffort: target.reasoningEffort,
       evaluatorConnection: target.session.dualModelEnabled ? target.plannerConnection : undefined,
       evaluatorApiKey: target.session.dualModelEnabled ? target.plannerApiKey : undefined,
       evaluatorModelId: target.session.dualModelEnabled ? target.session.plannerModelId : undefined,

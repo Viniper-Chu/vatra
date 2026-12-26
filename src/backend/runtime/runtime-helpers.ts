@@ -1,3 +1,4 @@
+import type { ReasoningEffort } from "../../shared/model-presets";
 import type { TurnCheckpointCollector } from "../checkpoint-store";
 import type { VatraDatabase } from "../db";
 import type { ResolvedLocalPolicy } from "../local-qwen-probe";
@@ -40,17 +41,6 @@ export interface PendingQuestionEntry {
   assistantMessage: ChatMessage;
   resolve: (record: CompletedQuestionRecord) => void;
   abortResolve: () => void;
-}
-
-/** 一次会话运行所需的连接与密钥：单模型时三组相同，双模型时 connection 指执行模型。 */
-export interface SessionExecutionTarget {
-  session: SessionSummary;
-  connection: ConnectionConfig;
-  apiKey?: string;
-  plannerConnection: ConnectionConfig;
-  plannerApiKey?: string;
-  executorConnection: ConnectionConfig;
-  executorApiKey?: string;
 }
 
 export interface ActiveRun {
@@ -171,17 +161,15 @@ export interface TurnModeRuntimeContext {
     nextHistory: ChatMessage[];
     nextSegments: LinearContinuationSegment[];
   }>;
+  /** 本轮实际执行的连接与模型；双模型时即执行模型（见 SessionExecutionTarget）。 */
   connection: ConnectionConfig;
   apiKey?: string;
   modelId: string;
-  reasoningEffort: ChatMessage["reasoningEffort"];
+  reasoningEffort: ReasoningEffort;
   localPolicy?: ResolvedLocalPolicy;
   plannerConnection: ConnectionConfig;
   plannerApiKey?: string;
   plannerLocalPolicy?: ResolvedLocalPolicy;
-  executorConnection: ConnectionConfig;
-  executorApiKey?: string;
-  executorLocalPolicy?: ResolvedLocalPolicy;
 }
 
 /**

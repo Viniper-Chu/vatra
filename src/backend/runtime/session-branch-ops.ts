@@ -1,3 +1,4 @@
+import type { SessionExecutionTarget } from "../tools/tool-runtime-host";
 import { randomUUID } from "node:crypto";
 import { collectAncestorChain, resolveBranchView } from "../../shared/branch-tree";
 import type { ChatMessage, WorkbenchArtifact, WorkflowMode } from "../../shared/protocol";
@@ -5,7 +6,7 @@ import type { VatraDatabase } from "../db";
 import type { SecretStore } from "../keychain";
 import { probeConnectionStatus } from "../local-qwen-probe";
 import { extractReferencedFiles } from "../workspace-tools";
-import { INTERRUPTED_CONTINUE_PROMPT, type ActiveRun, type SessionExecutionTarget } from "./runtime-helpers";
+import { INTERRUPTED_CONTINUE_PROMPT, type ActiveRun } from "./runtime-helpers";
 import { createChatMessage } from "../../shared/chat-message";
 
 export interface SessionBranchHost {
@@ -27,7 +28,7 @@ export interface SessionBranchHost {
 
 /** 重新生成 / 编辑重发时的流式助手占位消息（双模型会话以执行模型身份落库）。 */
 function createStreamingAssistant(target: SessionExecutionTarget, parentId: string, at: number): ChatMessage {
-  const { session, connection } = target;
+  const { session, connection, modelId, reasoningEffort } = target;
   return createChatMessage({
     id: `msg_${randomUUID()}`,
     sessionId: session.id,
@@ -38,8 +39,8 @@ function createStreamingAssistant(target: SessionExecutionTarget, parentId: stri
     planHandoffs: [],
     agentSteps: [],
     connectionId: connection.id,
-    modelId: session.dualModelEnabled ? session.executorModelId : session.modelId,
-    reasoningEffort: session.dualModelEnabled ? session.executorReasoningEffort : session.reasoningEffort,
+    modelId,
+    reasoningEffort,
     status: "streaming",
     steered: false,
     createdAt: at,
