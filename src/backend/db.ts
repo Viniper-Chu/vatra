@@ -805,8 +805,10 @@ export class VatraDatabase {
   }
 
   deleteSession(sessionId: string): void {
-    this.db.prepare("UPDATE automation_runs SET session_id = NULL WHERE session_id = ?").run(sessionId);
-    this.db.prepare("DELETE FROM sessions WHERE id = ?").run(sessionId);
+    inTransaction(this.db, () => {
+      this.db.prepare("UPDATE automation_runs SET session_id = NULL WHERE session_id = ?").run(sessionId);
+      this.db.prepare("DELETE FROM sessions WHERE id = ?").run(sessionId);
+    });
   }
 
   touchSession(sessionId: string, at = Date.now()): void {

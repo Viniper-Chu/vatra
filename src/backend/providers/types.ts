@@ -10,6 +10,7 @@ import type {
 import type { ResolvedLocalPolicy } from "../local-qwen-probe";
 import { isLocalConnectionEndpoint, trimBaseUrl } from "../net-policy";
 import { errorMessage } from "../../shared/errors";
+import { waitAbortable } from "./fetch-retry";
 
 export interface ToolSchemaDef {
   name: AgentToolName;
@@ -58,19 +59,7 @@ const STREAM_RETRY_BACKOFF_MS = [1500, 4000];
 
 /** 按第 attempt 次失败退避等待；等待期间中断立即以 AbortError 结束。 */
 export function waitBeforeStreamRetry(attempt: number, signal: AbortSignal): Promise<void> {
-  if (signal.aborted) return Promise.reject(new DOMException("Aborted", "AbortError"));
-  const ms = STREAM_RETRY_BACKOFF_MS[attempt] ?? 4000;
-  return new Promise((resolve, reject) => {
-    const onAbort = () => {
-      clearTimeout(timer);
-      reject(new DOMException("Aborted", "AbortError"));
-    };
-    const timer = setTimeout(() => {
-      signal.removeEventListener("abort", onAbort);
-      resolve();
-    }, ms);
-    signal.addEventListener("abort", onAbort, { once: true });
-  });
+  return waitAbortable(STREAM_RETRY_BACKOFF_MS[attempt] ?? 4000, signal);
 }
 
 /** 解析流内错误帧的人类可读描述；不是错误帧时返回 null。 */

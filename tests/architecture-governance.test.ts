@@ -726,3 +726,14 @@ test("单一权威实现门禁：开关控件只在 components/Switch 渲染", (
     .map((f) => relative(ROOT, f));
   assert.deepEqual(offenders, []);
 });
+
+test("单一权威实现门禁：中断检查用 signal.throwIfAborted，事务只经 inTransaction 开启", () => {
+  const files = walkFiles(SRC_ROOT, new Set([".ts", ".tsx"]));
+  const hits = (re: RegExp, allow: string[]) =>
+    files
+      .filter((f) => !allow.some((a) => f.endsWith(a)))
+      .filter((f) => re.test(readFileSync(f, "utf8")))
+      .map((f) => relative(ROOT, f));
+  assert.deepEqual(hits(/\.aborted\)\s*\{?\s*throw new DOMException/u, []), []);
+  assert.deepEqual(hits(/["'`]BEGIN\b/u, [join("db", "transaction.ts")]), []);
+});

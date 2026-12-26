@@ -2,7 +2,8 @@ import { errorMessage } from "../../shared/errors";
 const RETRYABLE_HTTP_STATUS = new Set([408, 429, 500, 502, 503, 504]);
 const TRANSIENT_NETWORK_RE = /ECONNRESET|ETIMEDOUT|EAI_AGAIN|ENOTFOUND|UND_ERR_SOCKET|fetch failed|socket hang up/iu;
 
-function waitAbortable(ms: number, signal: AbortSignal): Promise<void> {
+/** 可中断等待：到时完成，中断时立即以 AbortError 结束。 */
+export function waitAbortable(ms: number, signal: AbortSignal): Promise<void> {
   if (signal.aborted) {
     return Promise.reject(new DOMException("Aborted", "AbortError"));
   }
@@ -15,7 +16,6 @@ function waitAbortable(ms: number, signal: AbortSignal): Promise<void> {
       signal.removeEventListener("abort", onAbort);
       resolve();
     }, ms);
-    timer.unref?.();
     signal.addEventListener("abort", onAbort, { once: true });
   });
 }
@@ -58,9 +58,7 @@ export async function fetchWithTransientRetry(
     const attemptController = new AbortController();
     let timedOut = false;
     const onOuterAbort = () => attemptController.abort();
-    if (signal.aborted) {
-      throw new DOMException("Aborted", "AbortError");
-    }
+    signal.throwIfAborted();
     signal.addEventListener("abort", onOuterAbort, { once: true });
     const headerTimer =
       headerTimeoutMs > 0 && Number.isFinite(headerTimeoutMs)

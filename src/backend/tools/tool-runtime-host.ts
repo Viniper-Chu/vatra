@@ -220,9 +220,7 @@ export async function requestApprovalGate(
       previewText,
       signal,
     );
-    if (signal.aborted) {
-      throw new DOMException("Aborted", "AbortError");
-    }
+    signal.throwIfAborted();
     mutatePatternTrace(host, assistantMessage, sessionId, (tr) => {
       const list = [...(tr.hitlDecisions ?? [])];
       list.push({

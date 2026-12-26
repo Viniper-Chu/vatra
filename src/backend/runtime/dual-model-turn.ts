@@ -70,9 +70,7 @@ export async function executeDualModelTurn(ctx: TurnModeRuntimeContext): Promise
   let pendingReplanReason: string | undefined;
 
   for (let outerIdx = 0; outerIdx < 7; outerIdx++) {
-    if (controller.signal.aborted) {
-      throw new DOMException("Aborted", "AbortError");
-    }
+    controller.signal.throwIfAborted();
 
     const handoff: PlanHandoffRecord = {
       index: handoffs.length,
@@ -119,9 +117,7 @@ export async function executeDualModelTurn(ctx: TurnModeRuntimeContext): Promise
     let planTransferred = false;
 
     for (let pStep = 0; ; pStep++) {
-      if (controller.signal.aborted) {
-        throw new DOMException("Aborted", "AbortError");
-      }
+      controller.signal.throwIfAborted();
       const stepMessages = buildLinearContinuationMessages(
         planHistory,
         assistantMessage,
@@ -293,9 +289,7 @@ export async function executeDualModelTurn(ctx: TurnModeRuntimeContext): Promise
     let requestedReplan = false;
 
     for (let eStep = 0; ; eStep++) {
-      if (controller.signal.aborted) {
-        throw new DOMException("Aborted", "AbortError");
-      }
+      controller.signal.throwIfAborted();
       const stepTools = execBaseTools.length > 0 ? execBaseTools : undefined;
       const stepMessages = buildLinearContinuationMessages(
         execHistory,

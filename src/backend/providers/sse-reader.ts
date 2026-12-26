@@ -66,13 +66,9 @@ export async function* readSseFrames(
 
   try {
     while (true) {
-      if (signal.aborted) {
-        throw new DOMException("Aborted", "AbortError");
-      }
+      signal.throwIfAborted();
       const { value, done } = await readNextChunk();
-      if (signal.aborted) {
-        throw new DOMException("Aborted", "AbortError");
-      }
+      signal.throwIfAborted();
       if (done) break;
       buffer += decoder.decode(value, { stream: true });
 
@@ -99,9 +95,7 @@ export async function* readSseFrames(
     }
 
     buffer += decoder.decode();
-    if (signal.aborted) {
-      throw new DOMException("Aborted", "AbortError");
-    }
+    signal.throwIfAborted();
     if (buffer.trim()) {
       for (const rawLine of buffer.split(/\r?\n/u)) {
         if (!rawLine || rawLine.startsWith(":")) continue;

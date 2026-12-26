@@ -278,9 +278,7 @@ export async function executeDelegateSubagents(
 
     try {
       for (let stepIdx = 0; stepIdx <= 24; stepIdx++) {
-        if (signal.aborted) {
-          throw new DOMException("Aborted", "AbortError");
-        }
+        signal.throwIfAborted();
 
         const stepMessages: ChatMessage[] =
           steps.length > 0
@@ -340,9 +338,7 @@ export async function executeDelegateSubagents(
         if (stepIdx === 24) break;
         const toolResults: AgentStepRecord["toolCalls"] = [];
         for (const c of calls) {
-          if (signal.aborted) {
-            throw new DOMException("Aborted", "AbortError");
-          }
+          signal.throwIfAborted();
           // Never broaden the tools of a running child. Apply new user restrictions immediately.
           spec.record.permissionMode = db.getSessionSummary(sessionId, new Set([sessionId]))?.permissionMode ?? "ask";
           if (!spec.forcedReadOnly && db.getSettings().subagentAccess === "read_only") {

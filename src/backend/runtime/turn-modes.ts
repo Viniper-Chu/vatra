@@ -89,9 +89,7 @@ async function runLinearReActLoop(
   let correctedToolClaim = false;
 
   for (let loopIdx = 0; ; loopIdx++) {
-    if (controller.signal.aborted) {
-      throw new DOMException("Aborted", "AbortError");
-    }
+    controller.signal.throwIfAborted();
 
     const stepIdx = stepOffset + loopIdx;
     const isForcedSummary = Number.isFinite(stepCap) && loopIdx >= stepCap;
@@ -346,9 +344,7 @@ export async function executeWorkflowOrSingleTurn(
     let planCompactions = 0;
 
     for (let stepIdx = 0; ; stepIdx++) {
-      if (controller.signal.aborted) {
-        throw new DOMException("Aborted", "AbortError");
-      }
+      controller.signal.throwIfAborted();
       const stepMessages = buildLinearContinuationMessages(planHistory, assistantMessage, planSegments);
 
       const { stepText, incomingToolCalls, stepUsage, finishReason, stepRecordMeta } = await streamOneStep({
@@ -396,9 +392,7 @@ export async function executeWorkflowOrSingleTurn(
 
       const stepToolResults: AgentStepRecord["toolCalls"] = [];
       for (const call of nonExitCalls) {
-        if (controller.signal.aborted) {
-          throw new DOMException("Aborted", "AbortError");
-        }
+        controller.signal.throwIfAborted();
         stepToolResults.push(
           await executeRegisteredToolCall(ctx.toolHost, {
             sessionId,
@@ -530,9 +524,7 @@ export async function executeWorkflowOrSingleTurn(
     const grillSegments: LinearContinuationSegment[] = stepsSoFar.map((s) => ({ kind: "agent_step", step: s }));
     let grillCompactions = 0;
     for (let stepIdx = 0; ; stepIdx++) {
-      if (controller.signal.aborted) {
-        throw new DOMException("Aborted", "AbortError");
-      }
+      controller.signal.throwIfAborted();
       const stepMessages = buildLinearContinuationMessages(grillHistory, assistantMessage, grillSegments);
 
       if (stepsSoFar.length > 0) ensureParagraphBreak(ctx, sessionId, assistantMessage);
@@ -578,9 +570,7 @@ export async function executeWorkflowOrSingleTurn(
 
       const stepToolResults: AgentStepRecord["toolCalls"] = [];
       for (const call of incomingToolCalls) {
-        if (controller.signal.aborted) {
-          throw new DOMException("Aborted", "AbortError");
-        }
+        controller.signal.throwIfAborted();
         stepToolResults.push(
           await executeRegisteredToolCall(ctx.toolHost, {
             sessionId,
@@ -674,9 +664,7 @@ export async function executeWorkflowOrSingleTurn(
     let consecutiveZeroToolIters = 0;
 
     for (let iter = currentGoal.currentIteration; ; iter++) {
-      if (controller.signal.aborted) {
-        throw new DOMException("Aborted", "AbortError");
-      }
+      controller.signal.throwIfAborted();
       const goalRoundTag =
         currentGoal.maxIterations > 0 && Number.isFinite(currentGoal.maxIterations)
           ? `第 ${iter}/${currentGoal.maxIterations} 轮`
@@ -690,9 +678,7 @@ export async function executeWorkflowOrSingleTurn(
 
       let iterHadTools = false;
       for (let stepIdx = 0; ; stepIdx++) {
-        if (controller.signal.aborted) {
-          throw new DOMException("Aborted", "AbortError");
-        }
+        controller.signal.throwIfAborted();
         const stepMessages = buildLinearContinuationMessages(goalHistory, assistantMessage, goalSegments);
 
         if (stepsSoFar.length > 0) ensureParagraphBreak(ctx, sessionId, assistantMessage);

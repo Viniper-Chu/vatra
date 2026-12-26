@@ -556,9 +556,7 @@ args: {
         });
 
         for await (const ev of stream) {
-          if (controller.signal.aborted) {
-            throw new DOMException("Aborted", "AbortError");
-          }
+          controller.signal.throwIfAborted();
           if (ev.type === "reasoning-delta") {
             producedOutput = true;
             if (!currentSegment) {
@@ -652,9 +650,7 @@ args: {
     }
 
     closeThinkingSegment();
-    if (controller.signal.aborted) {
-      throw new DOMException("Aborted", "AbortError");
-    }
+    controller.signal.throwIfAborted();
 
     if (
       incomingToolCalls.length === 0 &&

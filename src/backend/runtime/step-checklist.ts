@@ -452,9 +452,7 @@ export async function runIncomingToolBatch<TCall extends { id: string; name: str
 ): Promise<Array<AgentStepRecord["toolCalls"][number]>> {
   const results: Array<AgentStepRecord["toolCalls"][number]> = [];
   const runOne = async (call: TCall): Promise<AgentStepRecord["toolCalls"][number]> => {
-    if (signal.aborted) {
-      throw new DOMException("Aborted", "AbortError");
-    }
+    signal.throwIfAborted();
     const check = opts?.loopGuard?.checkBeforeCall(call.name, call.argsJson);
     if (check?.blocked) {
       return {
@@ -486,9 +484,7 @@ export async function runIncomingToolBatch<TCall extends { id: string; name: str
 
   let idx = 0;
   while (idx < calls.length) {
-    if (signal.aborted) {
-      throw new DOMException("Aborted", "AbortError");
-    }
+    signal.throwIfAborted();
     const first = calls[idx]!;
     if (opts?.isParallelSafe?.(first)) {
       const group: TCall[] = [first];

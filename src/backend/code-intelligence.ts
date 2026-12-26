@@ -193,7 +193,7 @@ export async function executeCodeIntelligenceTool(opts: {
     }
     const sections: string[] = [];
     for (const rawPath of rawPaths) {
-      if (signal.aborted) throw new DOMException("Aborted", "AbortError");
+      signal.throwIfAborted();
       const target = resolveWorkspaceTarget(workspaceRoot, rawPath);
       const display = target.displayPath;
       if (!existsSync(target.absPath)) {
@@ -229,7 +229,7 @@ export async function executeCodeIntelligenceTool(opts: {
     }
     const blocks: string[] = [];
     for (const item of rawSlices) {
-      if (signal.aborted) throw new DOMException("Aborted", "AbortError");
+      signal.throwIfAborted();
       const rec = item && typeof item === "object" ? (item as Record<string, unknown>) : {};
       const rawPath = toolPathArg(rec.path);
       if (!rawPath) continue;

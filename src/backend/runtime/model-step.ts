@@ -35,9 +35,7 @@ export async function collectModelStep(
 ): Promise<CollectedModelStep> {
   const step: CollectedModelStep = { text: "", reasoning: "", calls: [] };
   for await (const ev of getProtocolAdapter(options.connection.protocol).stream(options)) {
-    if (options.signal.aborted) {
-      throw new DOMException("Aborted", "AbortError");
-    }
+    options.signal.throwIfAborted();
     if (ev.type === "reasoning-delta") {
       step.reasoning += ev.text;
       hooks.onReasoning?.(ev.text);
