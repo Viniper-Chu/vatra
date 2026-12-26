@@ -5,7 +5,7 @@ import { computeLineDelta, type TurnCheckpointCollector } from "./checkpoint-sto
 import type { ToolSchemaDef } from "./providers/types";
 import { applySmartTextEdit } from "./workspace-edit-exec";
 import { withWorkspaceWriteLock } from "./workspace-lock";
-import { grepWorkspace, resolveWorkspaceTarget } from "./workspace-tools";
+import { grepWorkspace, resolveWorkspaceTarget, type ToolExecOutcome } from "./workspace-tools";
 import { clampIntArg, type IntArgSpec } from "./tools/int-arg";
 import { toolAction, toolPathArg } from "../shared/tool-taxonomy";
 
@@ -177,25 +177,12 @@ function runSingleTextQuery(
   return grepWorkspace(workspaceRoot, target, matcher, { maxResults, lineChars: 200, extFilter });
 }
 
-interface CodeIntelligenceExecResult {
-  output: string;
-  isError?: boolean;
-  checkpointUpdate?: { checkpoint: WorkspaceCheckpoint; isNew: boolean };
-  meta?: {
-    filePath?: string;
-    lineRange?: string;
-    diffStat?: { added: number; removed: number };
-    fileActionKind?: "created" | "modified";
-    diffPatch?: string;
-  };
-}
-
 export async function executeCodeIntelligenceTool(opts: {
   workspaceRoot: string;
   args: Record<string, unknown>;
   collector?: TurnCheckpointCollector;
   signal: AbortSignal;
-}): Promise<CodeIntelligenceExecResult> {
+}): Promise<ToolExecOutcome> {
   const { workspaceRoot, args, collector, signal } = opts;
   const action = toolAction("code_intelligence", args);
 

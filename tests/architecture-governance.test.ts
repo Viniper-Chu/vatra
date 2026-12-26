@@ -678,3 +678,51 @@ test("单一权威来源门禁：RPC 参数形状只在 rpc-contract 声明，�
   }
   assert.deepEqual(copies, [], `手写了 RPC 参数形状的副本:\n${copies.join("\n")}`);
 });
+
+test("单一权威实现门禁：file:// 地址拼接只在 shared/file-url，网页地址判定只经 browser-url.isWebUrl", () => {
+  const offenders: string[] = [];
+  for (const file of walkFiles(SRC_ROOT, new Set([".ts", ".tsx"]))) {
+    const rel = relative(SRC_ROOT, file).replace(/\\/gu, "/");
+    const src = readFileSync(file, "utf8");
+    if (rel !== "shared/file-url.ts" && /`file:\/\/\$\{|["']file:\/\/["']\s*\+|\bencodeURI\(/u.test(src)) offenders.push(`${rel}: 手写 file:// 地址`);
+    if (rel !== "shared/browser-url.ts" && /\/\^https\?:(?:\\\/\\\/|\$)\/i?u\.test\(/u.test(src)) offenders.push(`${rel}: 手写网页地址判定`);
+  }
+  assert.deepEqual(offenders, []);
+});
+
+test("单一权威来源门禁：同一选择器在全部样式表顶层只声明一次（媒体 / 容器查询内的覆盖除外）", () => {
+  const seen = new Map<string, string>();
+  const repeated: string[] = [];
+  for (const file of walkFiles(resolve(SRC_ROOT, "renderer"), new Set([".css"]))) {
+    const css = readFileSync(file, "utf8").replace(/\/\*[\s\S]*?\*\//gu, "");
+    let depth = 0;
+    let head = "";
+    for (const ch of css) {
+      if (ch === "{") {
+        const selector = head.replace(/\s+/gu, " ").trim();
+        if (depth === 0 && !selector.startsWith("@")) {
+          const first = seen.get(selector);
+          if (first) repeated.push(`${selector}（${first} / ${relative(ROOT, file)}）`);
+          else seen.set(selector, relative(ROOT, file));
+        }
+        depth += 1;
+        head = "";
+      } else if (ch === "}") {
+        depth -= 1;
+        head = "";
+      } else {
+        head = ch === ";" ? "" : head + ch;
+      }
+    }
+  }
+  assert.ok(seen.size > 500, "未能解析样式表");
+  assert.deepEqual(repeated, [], `重复声明会让先写的规则静默失效，请合并:\n${repeated.join("\n")}`);
+});
+
+test("单一权威实现门禁：开关控件只在 components/Switch 渲染", () => {
+  const offenders = walkFiles(resolve(SRC_ROOT, "renderer"), new Set([".tsx"]))
+    .filter((f) => !f.endsWith(`${join("components", "Switch.tsx")}`))
+    .filter((f) => /role="switch"|v-switch/u.test(readFileSync(f, "utf8")))
+    .map((f) => relative(ROOT, f));
+  assert.deepEqual(offenders, []);
+});

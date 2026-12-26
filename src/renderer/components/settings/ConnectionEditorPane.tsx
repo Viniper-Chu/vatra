@@ -18,6 +18,7 @@ import type {
 } from "../../../shared/protocol";
 import { PlusIcon } from "../Icons";
 import { errorMessage } from "../../../shared/errors";
+import { Switch } from "../Switch";
 
 /** 连接编辑回调：设置弹窗原样透传，类型以此为唯一来源。 */
 export interface ConnectionEditorCallbacks {
@@ -295,23 +296,17 @@ export const ConnectionEditorPane: React.FC<ConnectionEditorPaneProps> = ({
                   关闭时不会出现在对话底部切换列表，也不会自动探测本机端口
                 </div>
               </div>
-              <button
-                type="button"
-                role="switch"
-                aria-label="启用此模型连接"
-                aria-checked={enabled}
-                className="v-switch"
-                data-checked={enabled ? "true" : "false"}
-                onClick={() => {
+              <Switch
+                checked={enabled}
+                label="启用此模型连接"
+                onToggle={() => {
                   const nextVal = !enabled;
                   setEnabled(nextVal);
                   if (existing && name.trim() && baseUrl.trim()) {
                     void handleSave(nextVal);
                   }
                 }}
-              >
-                <span className="v-switch-thumb" />
-              </button>
+              />
             </div>
 
             <label className="v-grouped-row">

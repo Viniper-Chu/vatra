@@ -7,6 +7,7 @@ import type {
   WorkspaceCheckpoint,
   WorkspaceFileItem,
   WorkspaceToolName,
+  ToolCallRecord,
 } from "../shared/protocol";
 import { computeLineDelta, type TurnCheckpointCollector } from "./checkpoint-store";
 import { buildUnifiedDiff, truncateDiffForToolOutput } from "../shared/unified-diff";
@@ -777,24 +778,21 @@ export function needsUserApproval(
   return true;
 }
 
+/** 会改动或读取文件的工具统一返回形状；`meta` 写回工具调用记录，供界面展示差异与跳转。 */
+export interface ToolExecOutcome {
+  output: string;
+  isError?: boolean;
+  meta?: Pick<ToolCallRecord, "filePath" | "lineRange" | "diffStat" | "fileActionKind" | "diffPatch">;
+  checkpointUpdate?: { checkpoint: WorkspaceCheckpoint; isNew: boolean };
+}
+
 export async function executeWorkspaceTool(args: {
   workspaceRoot: string;
   name: WorkspaceToolName;
   parsedArgs: Record<string, unknown>;
   collector?: TurnCheckpointCollector;
   signal: AbortSignal;
-}): Promise<{
-  output: string;
-  isError?: boolean;
-  checkpointUpdate?: { checkpoint: WorkspaceCheckpoint; isNew: boolean };
-  meta?: {
-    filePath?: string;
-    lineRange?: string;
-    diffStat?: { added: number; removed: number };
-    fileActionKind?: "created" | "modified";
-    diffPatch?: string;
-  };
-}> {
+}): Promise<ToolExecOutcome> {
   const { workspaceRoot, name, parsedArgs, collector, signal } = args;
 
   try {

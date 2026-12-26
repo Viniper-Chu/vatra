@@ -1,5 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { isArtifactHeld, streamingAssistantId } from "../shared/artifact-visibility";
+import {
+  isArtifactHeld,
+  shouldAutoOpenArtifact,
+  streamingAssistantId,
+  workbenchTabForArtifact,
+} from "../shared/artifact-visibility";
 import { resolveBranchView } from "../shared/branch-tree";
 import { comboDraftSelection } from "../shared/model-combo";
 import {
@@ -78,14 +83,6 @@ function toDraftSelection(s: SessionSummary): DraftModelConfig {
     executorModelId: s.executorModelId,
     executorReasoningEffort: s.executorReasoningEffort,
   };
-}
-
-/** 新产物到达时自动切到的工作台页签；null 表示不打扰。 */
-function autoOpenWorkbenchTab(artifact: WorkbenchArtifact): WorkbenchTab | null {
-  if (artifact.kind === "plan") return artifact.meta?.approvalStatus === "awaiting_approval" ? "plan" : null;
-  if (artifact.kind === "math-canvas") return "canvas";
-  if (artifact.kind === "doc-bundle" || artifact.kind === "ocr-repair" || artifact.kind === "svg") return "preview";
-  return null;
 }
 
 export const App: React.FC = () => {
@@ -249,8 +246,7 @@ export const App: React.FC = () => {
       };
       const revealArtifact = (artifact: WorkbenchArtifact) => {
         setSelectedArtifactId(artifact.id);
-        const tab = autoOpenWorkbenchTab(artifact);
-        if (tab) showWorkbenchTab(tab);
+        if (shouldAutoOpenArtifact(artifact)) showWorkbenchTab(workbenchTabForArtifact(artifact));
       };
       switch (event.type) {
         case "automation.updated":

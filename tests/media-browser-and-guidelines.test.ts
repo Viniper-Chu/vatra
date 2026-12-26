@@ -5,6 +5,7 @@ import test from "node:test";
 import { buildMemoryContextPrompt, discoverContextRuleFiles } from "../src/backend/memory-store";
 import { listMarkdownImagePaths, rememberImageSize, renderMarkdownHtml, trimUnfinishedTail } from "../src/renderer/lib/markdown";
 import { isArtifactHeld, streamingAssistantId } from "../src/shared/artifact-visibility";
+import { resolveFileUrl, toFileUrl } from "../src/shared/file-url";
 import { browserAddressLabel, htmlSnippetUrl, isAllowedBrowserUrl, resolveBrowserInput } from "../src/shared/browser-url";
 
 const readSrc = (rel: string) => readFileSync(join(process.cwd(), rel), "utf8");
@@ -85,4 +86,14 @@ test("内置 AGENT.md 注入每个对话且排在最前，完整不截断", () =
   assert.equal(first.preview.length, first.charCount, "内置准则不得超过注入上限");
   const { prompt } = buildMemoryContextPrompt({ dataDir: join(process.cwd(), "不存在"), workspaceRoot: null });
   assert.ok(prompt.includes("Vatra 工作准则"));
+});
+
+test("本机文件地址：文件名含 #、? 时仍指向原文件，Markdown 图片与产物缩略图同一规则", () => {
+  const path = "/w/第1章#导数?/图 1.png";
+  assert.equal(decodeURIComponent(new URL(toFileUrl(path)).pathname), path);
+  assert.ok(isAllowedBrowserUrl(toFileUrl("/w/演示#2.html")));
+  assert.equal(resolveFileUrl("./a#1.png", "/w/"), "file:///w/a%231.png");
+  assert.equal(resolveFileUrl("a.png", null), "a.png");
+  assert.equal(resolveFileUrl("https://x.y/a.png", "/w"), "https://x.y/a.png");
+  assert.match(renderMarkdownHtml("![图](a%231.png)", { workspaceDir: "/w" }), /src="file:\/\/\/w\/a%231\.png"/u);
 });

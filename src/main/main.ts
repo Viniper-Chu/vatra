@@ -6,6 +6,7 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { resolveDataDir, VATRA_APP_NAME } from "../backend/data-dir";
 import { hydrateMacGuiPath } from "../backend/macos-env";
+import { isWebUrl } from "../shared/browser-url";
 import { installBrowserGuestGuards } from "./browser-guest";
 import { VATRA_APP_VERSION, type ChatStreamEvent, type RpcMethod, type ThemeMode } from "../shared/protocol";
 
@@ -267,16 +268,14 @@ async function createMainWindow(): Promise<void> {
   const blockForeignNavigation = (event: { preventDefault(): void; url: string }) => {
     if (isAppRendererUrl(event.url)) return;
     event.preventDefault();
-    if (/^https?:\/\//iu.test(event.url)) void shell.openExternal(event.url);
+    if (isWebUrl(event.url)) void shell.openExternal(event.url);
   };
   mainWindow.webContents.on("will-navigate", blockForeignNavigation);
   mainWindow.webContents.on("will-frame-navigate", blockForeignNavigation);
   mainWindow.webContents.on("will-redirect", blockForeignNavigation);
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    if (/^https?:\/\//iu.test(url)) {
-      void shell.openExternal(url);
-    }
+    if (isWebUrl(url)) void shell.openExternal(url);
     return { action: "deny" };
   });
 

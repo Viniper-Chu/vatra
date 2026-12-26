@@ -7,13 +7,12 @@ import type {
   ToolCallRecord,
   TurnPatternTrace,
   WorkbenchArtifact,
-  WorkspaceCheckpoint,
 } from "../../shared/protocol";
 import type { ProviderStreamOptions } from "../providers/types";
 import { withWorkspaceWriteLock } from "../workspace-lock";
 import type { VatraDatabase } from "../db";
 import type { BackgroundJobManager } from "../job-manager";
-import { needsUserApproval } from "../workspace-tools";
+import { needsUserApproval, type ToolExecOutcome } from "../workspace-tools";
 
 export interface ToolRuntimeHost {
   childStops: Map<string, () => void>;
@@ -112,12 +111,7 @@ export function publishWorkbenchArtifact(
 export function finishToolCall(
   scope: ToolCallScope,
   record: ToolCallRecord,
-  execRes: {
-    output: string;
-    isError?: boolean;
-    meta?: Pick<ToolCallRecord, "filePath" | "lineRange" | "diffStat" | "fileActionKind" | "diffPatch">;
-    checkpointUpdate?: { checkpoint: WorkspaceCheckpoint; isNew: boolean };
-  },
+  execRes: ToolExecOutcome,
 ): ToolCallResult {
   const { host, sessionId, assistantMessage } = scope;
   const meta = execRes.meta;

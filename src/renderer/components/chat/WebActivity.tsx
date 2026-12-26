@@ -1,13 +1,13 @@
 import React, { useState } from "react";
+import { isWebUrl } from "../../../shared/browser-url";
 import { safeJsonParseObj } from "../../../shared/path-utils";
 import type { ToolCallRecord } from "../../../shared/protocol";
 import { ChevronIcon, ExternalOpenIcon, ToolWebGlobeIcon } from "../Icons";
 
 function webUrl(raw: string): URL | undefined {
-  try {
-    const url = new URL(raw);
-    if (/^https?:$/u.test(url.protocol) && !url.username && !url.password) return url;
-  } catch { /* Historical output may be incomplete. */ }
+  if (!isWebUrl(raw)) return undefined;
+  const url = new URL(raw);
+  return url.username || url.password ? undefined : url;
 }
 
 function sourcesFromOutput(text: string) {

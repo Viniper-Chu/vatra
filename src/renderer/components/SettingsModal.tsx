@@ -56,6 +56,7 @@ import {
   VatraMark,
 } from "./Icons";
 import { errorMessage } from "../../shared/errors";
+import { Switch } from "./Switch";
 
 interface SettingsModalProps extends ConnectionEditorCallbacks, MemorySettingsCallbacks, UsageSettingsCallbacks {
   open: boolean;
@@ -582,14 +583,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           开启后新建的对话自动使用默认自定义组合，关闭则以单模型直答发起
                         </div>
                       </div>
-                      <button
-                        type="button"
-                        role="switch"
-                        aria-label="默认启用规划与执行"
-                        aria-checked={settings.defaultDualModelEnabled}
-                        className="v-switch"
-                        data-checked={settings.defaultDualModelEnabled ? "true" : "false"}
-                        onClick={() => {
+                      <Switch
+                        checked={settings.defaultDualModelEnabled}
+                        label="默认启用规划与执行"
+                        onToggle={() => {
                           const nextEnabled = !settings.defaultDualModelEnabled;
                           const nextDefaultId =
                             nextEnabled && !settings.defaultComboId && modelCombos[0]
@@ -600,9 +597,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             defaultComboId: nextDefaultId,
                           });
                         }}
-                      >
-                        <span className="v-switch-thumb" />
-                      </button>
+                      />
                     </div>
                     <div className="v-grouped-row">
                       <div>
@@ -994,17 +989,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             新开会话时自动选用本组合进行任务拆分与执行
                           </div>
                         </div>
-                        <button
-                          type="button"
-                          role="switch"
-                          aria-label="设为新建对话默认组合"
-                          aria-checked={comboSetAsDefault}
-                          className="v-switch"
-                          data-checked={comboSetAsDefault ? "true" : "false"}
-                          onClick={() => setComboSetAsDefault((v) => !v)}
-                        >
-                          <span className="v-switch-thumb" />
-                        </button>
+                        <Switch
+                          checked={comboSetAsDefault}
+                          label="设为新建对话默认组合"
+                          onToggle={() => setComboSetAsDefault((v) => !v)}
+                        />
                       </div>
                     </div>
 

@@ -44,16 +44,6 @@ export function extractSelectionWithLatex(containerRoot: HTMLElement): { text: s
   return { text, rect };
 }
 
-export function resolveDeliverableImageUrl(filePath: string, workspaceDir?: string | null): string {
-  if (/^(data:|https?:|file:)/iu.test(filePath)) return filePath;
-  const norm = filePath.replace(/\\/gu, "/");
-  if (norm.startsWith("/")) return `file://${encodeURI(norm)}`;
-  if (workspaceDir) {
-    const base = workspaceDir.replace(/[/\\]+$/u, "");
-    return `file://${encodeURI(`${base}/${norm.replace(/^\.\//u, "")}`)}`;
-  }
-  return filePath;
-}
 export const BranchSwitcher: React.FC<{
   info: BranchSiblingInfo;
   disabled?: boolean;

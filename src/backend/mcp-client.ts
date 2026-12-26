@@ -13,6 +13,26 @@ interface McpToolSchemaSummary {
   inputSchema?: Record<string, unknown>;
 }
 
+const MCP_INITIALIZE_PARAMS = {
+  protocolVersion: "2024-11-05",
+  capabilities: {},
+  clientInfo: { name: "Vatra", version: VATRA_APP_VERSION },
+};
+
+/** 解析 tools/list 结果（stdio 与 HTTP 共用）：丢弃无名条目，只保留模型需要的字段。 */
+function parseMcpToolList(result: Record<string, unknown> | undefined): McpToolSchemaSummary[] {
+  if (!Array.isArray(result?.tools)) return [];
+  return (result.tools as Array<Partial<McpToolSchemaSummary> | null>).flatMap((t) => {
+    const name = typeof t?.name === "string" ? t.name.trim() : "";
+    if (!name) return [];
+    return [{
+      name,
+      ...(typeof t?.description === "string" ? { description: t.description } : {}),
+      ...(t?.inputSchema && typeof t.inputSchema === "object" ? { inputSchema: t.inputSchema } : {}),
+    }];
+  });
+}
+
 export const MCP_CALL_TOOL_DEF: ToolSchemaDef = {
   name: "mcp_call_tool",
   description:
@@ -263,11 +283,7 @@ class StdioMcpSessionPool {
       const initResp = await this.sendRawRequest(
         sess,
         "initialize",
-        {
-          protocolVersion: "2024-11-05",
-          capabilities: {},
-          clientInfo: { name: "Vatra", version: VATRA_APP_VERSION },
-        },
+        MCP_INITIALIZE_PARAMS,
         10000,
         signal,
       );
@@ -279,16 +295,7 @@ class StdioMcpSessionPool {
       if (listResp.error) {
         throw new Error(listResp.error.message || "MCP tools/list 返回错误");
       }
-      const rawTools = Array.isArray(listResp.result?.tools)
-        ? (listResp.result!.tools as Array<{ name?: string; description?: string; inputSchema?: Record<string, unknown> }>)
-        : [];
-      sess.tools = rawTools
-        .filter((t) => typeof t?.name === "string" && t.name.trim().length > 0)
-        .map((t) => ({
-          name: String(t.name).trim(),
-          ...(typeof t.description === "string" ? { description: t.description } : {}),
-          ...(t.inputSchema && typeof t.inputSchema === "object" ? { inputSchema: t.inputSchema } : {}),
-        }));
+      sess.tools = parseMcpToolList(listResp.result);
       sess.lastUsedAt = Date.now();
     })().catch((err) => {
       this.close(server.id);
@@ -414,6 +421,17 @@ async function runHttpJsonRpc(
   }
 }
 
+async function listHttpMcpTools(
+  url: string,
+  signal?: AbortSignal,
+): Promise<{ tools: McpToolSchemaSummary[] } | { error: string }> {
+  const res = await runHttpJsonRpc(url, "tools/list", {}, 2, signal);
+  if (!res.ok || res.response?.error) {
+    return { error: res.response?.error?.message || res.error || "HTTP tools/list 失败。" };
+  }
+  return { tools: parseMcpToolList(res.response?.result) };
+}
+
 export async function probeMcpServer(
   server: McpServerConfig,
   contextDirs: { workspaceDir?: string | null; questionBankDirs: string[] },
@@ -511,31 +529,14 @@ export async function probeMcpServer(
   if (!server.url?.trim()) {
     return { ok: false, toolNames: [], message: "HTTP MCP 端点 URL 不能为空。" };
   }
-  const initRes = await runHttpJsonRpc(
-    server.url.trim(),
-    "initialize",
-    {
-      protocolVersion: "2024-11-05",
-      capabilities: {},
-      clientInfo: { name: "Vatra", version: VATRA_APP_VERSION },
-    },
-    1,
-  );
+  const url = server.url.trim();
+  const initRes = await runHttpJsonRpc(url, "initialize", MCP_INITIALIZE_PARAMS, 1);
   if (!initRes.ok) {
     return { ok: false, toolNames: [], message: initRes.error || "HTTP MCP 初始化失败。" };
   }
-  const listRes = await runHttpJsonRpc(server.url.trim(), "tools/list", {}, 2);
-  if (!listRes.ok || listRes.response?.error) {
-    return {
-      ok: false,
-      toolNames: [],
-      message: listRes.response?.error?.message || listRes.error || "HTTP tools/list 失败。",
-    };
-  }
-  const rawTools = Array.isArray(listRes.response?.result?.tools)
-    ? (listRes.response!.result!.tools as Array<{ name?: string }>)
-    : [];
-  const toolNames = rawTools.map((t) => String(t.name ?? "").trim()).filter(Boolean);
+  const listed = await listHttpMcpTools(url);
+  if ("error" in listed) return { ok: false, toolNames: [], message: listed.error };
+  const toolNames = listed.tools.map((t) => t.name);
   return {
     ok: true,
     toolNames,
@@ -557,28 +558,12 @@ async function inspectExternalMcpSchema(
       if (!server.url?.trim()) {
         return { output: `MCP 服务「${server.name}」未配置 URL。`, isError: true };
       }
-      await runHttpJsonRpc(
-        server.url.trim(),
-        "initialize",
-        {
-          protocolVersion: "2024-11-05",
-          capabilities: {},
-          clientInfo: { name: "Vatra", version: VATRA_APP_VERSION },
-        },
-        1,
-        signal,
-      );
-      const listRes = await runHttpJsonRpc(server.url.trim(), "tools/list", {}, 2, signal);
-      if (!listRes.ok || listRes.response?.error) {
-        return {
-          output: listRes.response?.error?.message || listRes.error || "获取 HTTP MCP tools/list 失败。",
-          isError: true,
-        };
-      }
-      const rawTools = Array.isArray(listRes.response?.result?.tools)
-        ? (listRes.response!.result!.tools as McpToolSchemaSummary[])
-        : [];
-      tools = rawTools.filter((t) => typeof t?.name === "string");
+      const url = server.url.trim();
+      // 部分无状态服务不实现 initialize，失败时仍尝试直接列出工具
+      await runHttpJsonRpc(url, "initialize", MCP_INITIALIZE_PARAMS, 1, signal);
+      const listed = await listHttpMcpTools(url, signal);
+      if ("error" in listed) return { output: listed.error, isError: true };
+      tools = listed.tools;
     } else {
       return { output: `请直接查看内置工具定义（${server.name}）。`, isError: true };
     }

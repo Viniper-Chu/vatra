@@ -1,6 +1,7 @@
 import hljs from "highlight.js";
 import katex from "katex";
 import MarkdownIt from "markdown-it";
+import { resolveFileUrl, toFileUrl } from "../../shared/file-url";
 
 type MdInstance = InstanceType<typeof MarkdownIt>;
 type InlineRule = Parameters<MdInstance["inline"]["ruler"]["before"]>[2];
@@ -186,12 +187,6 @@ export function trimUnfinishedTail(source: string): string {
     .replace(/\[([^\]\n]+)\]\([^)\n]*$/u, "$1");
 }
 
-export function toFileUrl(absPath: string): string {
-  const norm = absPath.replace(/\\/gu, "/");
-  const prefixed = norm.startsWith("/") ? norm : `/${norm}`;
-  return `file://${encodeURI(prefixed)}`;
-}
-
 export function normalizeMarkdownLocalLinks(source: string): string {
   // 将含空格或特殊字符的本机路径 Markdown 链接自动包入 <...>，避免因空格中断链接识别
   const segments = source.split(/(```[\s\S]*?```|~~~[\s\S]*?~~~|\$\$[\s\S]*?\$\$)/gu);
@@ -236,7 +231,7 @@ export function resolveLocalHrefTarget(
   if (/^(https?|mailto|tel|blob):/iu.test(trimmed)) return null;
   if (/%[0-9A-Fa-f]{2}/u.test(trimmed)) {
     try {
-      trimmed = decodeURI(trimmed);
+      trimmed = decodeURIComponent(trimmed);
     } catch {
       // 保留含字面百分号但非合法百分号编码的路径
     }
@@ -252,19 +247,7 @@ export function resolveLocalHrefTarget(
     return { localPath: unwrappedPath, lineRange, fileUrl: toFileUrl(unwrappedPath) };
   }
   const cleanRel = unwrappedPath.replace(/^\.\//u, "");
-  if (workspaceDir) {
-    const base = workspaceDir.replace(/[/\\]+$/u, "");
-    return {
-      localPath: cleanRel,
-      lineRange,
-      fileUrl: toFileUrl(`${base}/${cleanRel}`),
-    };
-  }
-  return {
-    localPath: cleanRel,
-    lineRange,
-    fileUrl: cleanRel,
-  };
+  return { localPath: cleanRel, lineRange, fileUrl: resolveFileUrl(cleanRel, workspaceDir) };
 }
 
 function isLikelyInlineFileToken(tokenText: string): boolean {

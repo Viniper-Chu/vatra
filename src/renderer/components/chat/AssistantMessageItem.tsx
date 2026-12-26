@@ -19,7 +19,7 @@ import { MarkdownView } from "./MarkdownView";
 import { InterleavedTurnStream } from "./InterleavedTurnStream";
 import { TurnChangesReviewBar } from "./TurnChangesReviewBar";
 import { BlindVerificationsBlock } from "./UserAndBlindBlocks";
-import { ApprovalCard, extractSelectionWithLatex, resolveDeliverableImageUrl } from "./ToolCallsTimeline";
+import { ApprovalCard, extractSelectionWithLatex } from "./ToolCallsTimeline";
 import { openContextMenu, type ContextMenuItem } from "../ContextMenu";
 import { HoverScrollLabel } from "../HoverScrollLabel";
 import {
@@ -38,6 +38,7 @@ import {
   RefreshIcon,
   ZoomExpandIcon,
 } from "../Icons";
+import { resolveFileUrl } from "../../../shared/file-url";
 import { isArtifactHeld } from "../../../shared/artifact-visibility";
 import { FILE_MUTATE_TOOLS } from "../../../shared/tool-taxonomy";
 import { collectChangedFiles } from "../../../shared/file-changes";
@@ -544,7 +545,7 @@ const AssistantMessageItem: React.FC<AssistantMessageSharedProps & {
       {deliverableImages.length > 0 ? (
         <div className="v-deliverable-gallery">
           {deliverableImages.map((imgItem) => {
-            const imgSrc = resolvedThumbMap[imgItem.path] || resolveDeliverableImageUrl(imgItem.path, workspaceDir);
+            const imgSrc = resolvedThumbMap[imgItem.path] || resolveFileUrl(imgItem.path, workspaceDir);
             const fname = baseFileName(imgItem.path);
             return (
               <div key={imgItem.path} className="v-deliverable-img-card" data-deliverable-path={imgItem.path}>

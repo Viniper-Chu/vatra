@@ -32,7 +32,8 @@ import type {
   RpcParams,
 } from "../../shared/protocol";
 import { callRpc } from "../lib/desktop-api";
-import { toFileUrl } from "../lib/markdown";
+import { workbenchTabForArtifact } from "../../shared/artifact-visibility";
+import { toFileUrl } from "../../shared/file-url";
 import {
   replaceSessionSummary,
   upsertArtifact,
@@ -184,9 +185,7 @@ export function useVatraDomainActions({
     );
     setSessions((prev) => replaceSessionSummary(prev, res.summary));
     setSelectedArtifactId(res.artifact.id);
-    if (res.artifact.kind === "plan") setWorkbenchTab("plan");
-    else if (res.artifact.kind === "math-canvas") setWorkbenchTab("canvas");
-    else setWorkbenchTab("preview");
+    setWorkbenchTab(workbenchTabForArtifact(res.artifact));
     setWorkbenchOpen(true);
   };
 
@@ -251,9 +250,7 @@ export function useVatraDomainActions({
 
   const handleOpenArtifact = (artifact: WorkbenchArtifact) => {
     setSelectedArtifactId(artifact.id);
-    if (artifact.kind === "plan") setWorkbenchTab("plan");
-    else if (artifact.kind === "math-canvas") setWorkbenchTab("canvas");
-    else setWorkbenchTab("preview");
+    setWorkbenchTab(workbenchTabForArtifact(artifact));
     setWorkbenchOpen(true);
   };
 

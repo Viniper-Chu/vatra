@@ -64,6 +64,8 @@ html[data-resolved-theme="light"] {
   --hl-comment: #8A96A8;
   --hl-fn: #39559B;
   --hl-type: #7C4D8C;
+  --vatra-crayon-indigo: #122D59;
+  --vatra-crayon-teal: #116B62;
 }
 
 html[data-resolved-theme="dark"] {
@@ -124,6 +126,8 @@ html[data-resolved-theme="dark"] {
   --hl-comment: #606F85;
   --hl-fn: #A5C4FF;
   --hl-type: #C9A6E8;
+  --vatra-crayon-indigo: #4A7AE0;
+  --vatra-crayon-teal: #22A396;
 }
 
 *,
@@ -290,6 +294,7 @@ body[data-col-resizing="true"] * {
   box-shadow: var(--shadow-stage);
   overflow: hidden;
   transition: border-color 160ms var(--ease-out-quart);
+  container: stage / inline-size;
 }
 .v-stage-wrap[data-resizing="true"] .v-stage-sheet {
   transition: none !important;
@@ -634,6 +639,8 @@ body[data-col-resizing="true"] * {
 .v-msg-user-wrap {
   display: flex;
   justify-content: flex-end;
+  align-items: flex-end;
+  gap: 6px;
 }
 .v-msg-user {
   max-width: min(82%, 580px);
@@ -822,6 +829,7 @@ body[data-col-resizing="true"] * {
 .v-composer-dock {
   flex-shrink: 0;
   padding: 6px 24px 18px;
+  container: composer / inline-size;
 }
 .v-composer-ambient-strip {
   max-width: 740px;
@@ -829,10 +837,11 @@ body[data-col-resizing="true"] * {
   padding: 0 12px;
   display: flex;
   align-items: center;
-  gap: 16px;
   font-size: 12px;
   line-height: 1.4;
   color: var(--text-muted);
+  flex-wrap: wrap;
+  gap: 4px 10px;
 }
 .v-composer-shell {
   max-width: 740px;
@@ -877,6 +886,7 @@ body[data-col-resizing="true"] * {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  flex-wrap: wrap;
 }
 .v-composer-left {
   display: flex;
@@ -884,6 +894,7 @@ body[data-col-resizing="true"] * {
   gap: 6px;
   flex-wrap: wrap;
   min-width: 0;
+  flex: 1 1 310px;
 }
 
 .v-model-trigger {
@@ -1326,10 +1337,8 @@ body[data-col-resizing="true"] * {
   }
 }
 
-.v-settings-pane { container: settings-content / inline-size; }
 .v-settings-pane > * { flex-shrink: 0; }
 .v-settings-edit-grid > *, .v-settings-pane .v-grouped-row > div { min-width: 0; }
-.v-settings-nav { overflow-y: auto; }
 .v-settings-pane .v-segmented { max-width: 100%; flex-wrap: wrap; }
 .v-settings-pane .v-grouped-row { flex-wrap: wrap; gap: 8px 12px; }
 .v-settings-pane .v-grouped-row > div:first-child { flex: 1 1 150px; }
@@ -1343,16 +1352,11 @@ body[data-col-resizing="true"] * {
   .v-settings-pane .v-grouped-row { padding-inline: 10px; }
   .v-settings-pane .v-segmented-item { padding-inline: 8px; }
 }
-.v-composer-dock { container: composer / inline-size; }
-.v-composer-bar { flex-wrap: wrap; }
-.v-composer-left { flex: 1 1 310px; }
 .v-composer-left > div:has(.v-model-trigger) { min-width: 0; max-width: 100%; }
-.v-composer-right { margin-left: auto; }
 .v-composer-bar .v-ghost-btn { white-space: nowrap; }
 .v-composer-bar .v-popover-item[data-danger="true"]:hover:not(:disabled) { background: var(--bg-hover); }
 .v-composer-bar > div > .v-popover,
 .v-composer-left > div > .v-popover { max-height: min(440px, 60vh) !important; max-width: calc(100cqi - 18px); overflow-y: auto; }
-.v-composer-ambient-strip { flex-wrap: wrap; gap: 4px 10px; }
 @container composer (max-width: 510px) {
   .v-composer-bar { gap: 4px; }
   .v-composer-left { gap: 3px; }
@@ -1364,8 +1368,8 @@ body[data-col-resizing="true"] * {
   .v-composer-left > div:has(.v-perm-trigger) > .v-popover { left: 0 !important; right: auto; }
   .v-composer-left > div:has(.v-perm-trigger) { flex-basis: 100%; }
 }
-.v-stage-sheet { container: stage / inline-size; }
-.v-stage-sheet .v-workbench { max-width: min(620px, calc(100cqi - 420px)); }
+/* 宽度上限由 WorkbenchPanel 的拖拽规则决定；此处只保证对话区留有 420px */
+.v-stage-sheet .v-workbench { max-width: calc(100cqi - 420px); }
 .v-composer-bar .v-perm-trigger[data-danger="true"]:is(:hover, :active, [data-active]) { color: var(--danger); background: transparent; }
 .v-composer-bar .v-perm-trigger[data-danger="true"]:hover { background: var(--bg-hover); }
 .v-settings-pane .v-segmented-item[data-danger="true"] { color: var(--danger); }

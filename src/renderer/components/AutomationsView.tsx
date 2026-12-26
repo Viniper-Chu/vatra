@@ -8,6 +8,7 @@ import type {
 } from "../../shared/protocol";
 import { AsymmetricInfinityMark, AutomationClockIcon, FolderIcon, PlusIcon } from "./Icons";
 import { errorMessage } from "../../shared/errors";
+import { Switch } from "./Switch";
 
 interface AutomationsViewProps {
   automations: AutomationItem[];
@@ -446,14 +447,10 @@ export const AutomationsView: React.FC<AutomationsViewProps> = ({
                     >
                       {confirmDeleteId === item.id ? "确认删除" : "删除"}
                     </button>
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-label={`开关任务 ${item.name}`}
-                      aria-checked={item.enabled}
-                      className="v-switch"
-                      data-checked={item.enabled ? "true" : "false"}
-                      onClick={() =>
+                    <Switch
+                      checked={item.enabled}
+                      label={`开关任务 ${item.name}`}
+                      onToggle={() =>
                         void onSaveAutomation({
                           id: item.id,
                           name: item.name,
@@ -464,9 +461,7 @@ export const AutomationsView: React.FC<AutomationsViewProps> = ({
                           enabled: !item.enabled,
                         })
                       }
-                    >
-                      <span className="v-switch-thumb" />
-                    </button>
+                    />
                   </div>
                 </div>
               );

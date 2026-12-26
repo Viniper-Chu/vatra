@@ -6,7 +6,6 @@ import type {
   ExecutableToolName,
   SubagentRunRecord,
   WorkbenchArtifact,
-  WorkspaceCheckpoint,
 } from "../../shared/protocol";
 import { executeBrowserAutomateTool } from "../browser-automation";
 import { isToolEngineEnabled } from "./builtin-engines";
@@ -32,7 +31,7 @@ import {
 import { executeShuyanqiaoOcrRepair } from "../shuyanqiao-bridge";
 import { executeDelegateSubagents, type DelegateSubagentsParams } from "../subagent-runner";
 import { executeWebFetch, executeWebSearch } from "../web-tools";
-import { isHardBlockedDestructiveCommand, isSensitiveReadPath, isSensitiveWritePath } from "../workspace-tools";
+import { isHardBlockedDestructiveCommand, isSensitiveReadPath, isSensitiveWritePath, type ToolExecOutcome } from "../workspace-tools";
 import { desktopOperationIssue } from "./tool-policy";
 import { buildExtendedToolMetadata, DOCUMENT_WRITE_TOOLS, toolFileTargets } from "./tool-metadata";
 import {
@@ -213,33 +212,15 @@ export async function executeExtendedToolCall(
     publishWorkbenchArtifact(host, scope, input, onPublished);
   };
 
-  let execRes: {
-    output: string;
-    isError?: boolean;
-    targetSessionId?: string;
-    checkpointUpdate?: { checkpoint: WorkspaceCheckpoint; isNew: boolean };
-    meta?: {
-      filePath?: string;
-      lineRange?: string;
-      diffStat?: { added: number; removed: number };
-      fileActionKind?: "created" | "modified";
-      diffPatch?: string;
-    };
-  };
+  let execRes: ToolExecOutcome & { targetSessionId?: string };
 
   if (call.name === "code_intelligence") {
-    const codeRes = await executeCodeIntelligenceTool({
+    execRes = await executeCodeIntelligenceTool({
       workspaceRoot: agentWorkspaceRoot,
       args,
       collector: boundWorkspaceRoot ? collector : undefined,
       signal: controller.signal,
     });
-    execRes = {
-      output: codeRes.output,
-      isError: codeRes.isError,
-      checkpointUpdate: codeRes.checkpointUpdate,
-      meta: codeRes.meta,
-    };
   } else if (call.name === "browser_automate") {
     const bRes = await executeBrowserAutomateTool({
       sessionId,

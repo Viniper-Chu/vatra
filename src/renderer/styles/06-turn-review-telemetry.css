@@ -754,6 +754,11 @@ html[data-resolved-theme="dark"] .v-shell-card[data-expanded="true"] {
   text-decoration: underline;
   text-decoration-color: rgba(27, 100, 218, 0.35);
   text-underline-offset: 2px;
+  display: inline-flex;
+  align-items: center;
+  max-width: min(360px, 68%);
+  min-width: 0;
+  transition: color 120ms ease, background-color 120ms ease;
 }
 
 .v-trace-file-btn:hover {
@@ -1178,19 +1183,6 @@ html[data-resolved-theme="dark"] .v-udiff-row[data-kind="del"] {
 ):hover .v-hover-scroll[data-overflow="true"] .v-hover-scroll-track {
   transform: translateX(var(--v-scroll-dist));
   transition: transform var(--v-scroll-dur, 1.8s) linear 0.14s;
-}
-.v-trace-file-btn {
-  display: inline-flex;
-  align-items: center;
-  max-width: min(360px, 68%);
-  min-width: 0;
-}
-.v-trace-target-name {
-  display: inline-flex;
-  align-items: center;
-  max-width: min(320px, 65%);
-  min-width: 0;
-  vertical-align: middle;
 }
 
 /* 顶栏图标化「进度」切换按钮与悬浮进度卡辅助样式 */

@@ -252,7 +252,6 @@ html[data-resolved-theme="dark"] .v-question-option[data-selected="true"] {
   flex-direction: column;
   flex-shrink: 0;
   min-width: 340px;
-  max-width: 60vw;
 }
 .v-workbench-resizer {
   position: absolute;
@@ -560,51 +559,7 @@ html[data-resolved-theme="dark"] .v-question-option[data-selected="true"] {
   color: var(--text-muted);
 }
 
-/* 阶段 4：Apple 开关、MCP 标签、题库查重与一键独立盲算卡 */
-.v-switch {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  width: 34px;
-  height: 20px;
-  cursor: pointer;
-  flex-shrink: 0;
-}
-.v-switch input {
-  opacity: 0;
-  width: 0;
-  height: 0;
-  position: absolute;
-}
-.v-switch-track {
-  width: 34px;
-  height: 20px;
-  border-radius: 999px;
-  background: var(--bg-segment);
-  border: 1px solid var(--border-composer);
-  transition: background-color 160ms var(--ease-out-quart), border-color 160ms ease;
-  position: relative;
-}
-.v-switch-track::after {
-  content: "";
-  position: absolute;
-  top: 2px;
-  left: 2px;
-  width: 14px;
-  height: 14px;
-  border-radius: 50%;
-  background: #FFFFFF;
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.25);
-  transition: transform 180ms var(--ease-spring);
-}
-.v-switch input:checked + .v-switch-track {
-  background: var(--accent);
-  border-color: var(--accent);
-}
-.v-switch input:checked + .v-switch-track::after {
-  transform: translateX(14px);
-}
-
+/* 阶段 4：MCP 标签、题库查重与一键独立盲算卡 */
 .v-ext-card[data-disabled="true"] {
   opacity: 0.62;
 }
