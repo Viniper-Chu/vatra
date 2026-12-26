@@ -580,14 +580,18 @@ export const ExtensionsView: React.FC<ExtensionsViewProps> = ({
                       </span>
                       <div style={{ display: "inline-flex", alignItems: "center", gap: 6, flexShrink: 0 }}>
                         <span className="v-usage-conn-tag">{SCOPE_LABELS[sk.scope]}</span>
-                        <label className="v-switch" title={sk.enabled ? "已启用，点击停用" : "已停用，点击启用"}>
-                          <input
-                            type="checkbox"
-                            checked={sk.enabled}
-                            onChange={() => void onToggleSkill(sk.filePath, !sk.enabled)}
-                          />
-                          <span className="v-switch-track" />
-                        </label>
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={sk.enabled}
+                          aria-label={`开关技能 ${sk.name}`}
+                          data-checked={sk.enabled ? "true" : "false"}
+                          className="v-switch"
+                          title={sk.enabled ? "已启用，点击停用" : "已停用，点击启用"}
+                          onClick={() => void onToggleSkill(sk.filePath, !sk.enabled)}
+                        >
+                          <span className="v-switch-thumb" />
+                        </button>
                       </div>
                     </div>
                     <div className="v-ext-desc">{sk.description}</div>
@@ -879,25 +883,28 @@ export const ExtensionsView: React.FC<ExtensionsViewProps> = ({
                         <span className="v-usage-conn-tag">
                           {srv.transport === "builtin" ? "内置引擎" : srv.transport.toUpperCase()}
                         </span>
-                        <label className="v-switch">
-                          <input
-                            type="checkbox"
-                            checked={srv.enabled}
-                            onChange={() =>
-                              void onSaveMcp({
-                                id: srv.id,
-                                name: srv.name,
-                                description: srv.description,
-                                transport: srv.transport,
-                                command: srv.command,
-                                args: srv.args,
-                                url: srv.url,
-                                enabled: !srv.enabled,
-                              })
-                            }
-                          />
-                          <span className="v-switch-track" />
-                        </label>
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={srv.enabled}
+                          aria-label={`开关服务 ${srv.name}`}
+                          data-checked={srv.enabled ? "true" : "false"}
+                          className="v-switch"
+                          onClick={() =>
+                            void onSaveMcp({
+                              id: srv.id,
+                              name: srv.name,
+                              description: srv.description,
+                              transport: srv.transport,
+                              command: srv.command,
+                              args: srv.args,
+                              url: srv.url,
+                              enabled: !srv.enabled,
+                            })
+                          }
+                        >
+                          <span className="v-switch-thumb" />
+                        </button>
                       </div>
                     </div>
 

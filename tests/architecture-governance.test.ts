@@ -769,3 +769,100 @@ test("渲染层单一时钟与单位格式化门禁：禁止私有 30s 轮询与
   assert.deepEqual(clockHits, [], `请改用 useRelativeClockNow():\n${clockHits.join("\n")}`);
   assert.deepEqual(byteHits, [], `请改用 display-units.formatByteSize():\n${byteHits.join("\n")}`);
 });
+
+test("CSS 架构三门禁：令牌单源闭合、零跨文件重复顶层选择器、backdrop-filter 100% 降透明度覆盖", () => {
+  const styleDir = resolve(SRC_ROOT, "renderer", "styles");
+  const cssFiles = walkFiles(styleDir, new Set([".css"]))
+    .map((f) => relative(styleDir, f).replace(/\\/gu, "/"))
+    .filter((f) => f !== "vatra.css")
+    .sort();
+  const stripCssComments = (s: string) => s.replace(/\/\*[\s\S]*?\*\//gu, "");
+  const splitTopSelectors = (header: string): string[] => {
+    const out: string[] = [];
+    let depth = 0;
+    let cur = "";
+    for (const ch of header) {
+      if (ch === "(" || ch === "[") depth += 1;
+      else if (ch === ")" || ch === "]") depth -= 1;
+      if (ch === "," && depth === 0) {
+        if (cur.trim()) out.push(cur.trim());
+        cur = "";
+      } else {
+        cur += ch;
+      }
+    }
+    if (cur.trim()) out.push(cur.trim());
+    return out;
+  };
+
+  const definedVars = new Set<string>(["--v-scroll-dist", "--v-scroll-dur"]);
+  const usedVars: Array<{ name: string; file: string }> = [];
+  const non01TokenBlocks: string[] = [];
+  const topSelectorsByFile = new Map<string, Set<string>>();
+  const backdropSelectors: Array<{ file: string; sel: string }> = [];
+  const reducedTransparencyBodies: string[] = [];
+
+  const scanCss = (css: string, file: string, inAtBlock: boolean) => {
+    let i = 0;
+    while (i < css.length) {
+      while (i < css.length && /\s/u.test(css[i]!)) i += 1;
+      if (i >= css.length) break;
+      const brace = css.indexOf("{", i);
+      if (brace < 0) break;
+      const header = css.slice(i, brace).trim().replace(/\s+/gu, " ");
+      let depth = 1;
+      let j = brace + 1;
+      while (j < css.length && depth > 0) {
+        if (css[j] === "{") depth += 1;
+        else if (css[j] === "}") depth -= 1;
+        j += 1;
+      }
+      const body = css.slice(brace + 1, j - 1);
+      if (header.startsWith("@media")) {
+        if (header.includes("prefers-reduced-transparency")) reducedTransparencyBodies.push(body);
+        scanCss(body, file, true);
+      } else if (header.startsWith("@container") || header.startsWith("@supports")) {
+        scanCss(body, file, true);
+      } else if (!header.startsWith("@")) {
+        const sels = splitTopSelectors(header);
+        if (!inAtBlock) {
+          for (const sel of sels) {
+            if (
+              file !== "01-tokens-layout-chat.css" &&
+              (sel === ":root" || /^html\[data-resolved-theme="(?:light|dark)"\]$/u.test(sel))
+            ) {
+              non01TokenBlocks.push(`${file}: ${sel}`);
+            }
+            if (!topSelectorsByFile.has(sel)) topSelectorsByFile.set(sel, new Set());
+            topSelectorsByFile.get(sel)!.add(file);
+          }
+        }
+        if (/backdrop-filter\s*:/iu.test(body) && !/backdrop-filter\s*:\s*none/iu.test(body)) {
+          for (const sel of sels) backdropSelectors.push({ file, sel });
+        }
+      }
+      i = j;
+    }
+  };
+
+  for (const file of cssFiles) {
+    const clean = stripCssComments(readFileSync(join(styleDir, file), "utf8"));
+    for (const m of clean.matchAll(/(--[a-zA-Z0-9_-]+)\s*:/gu)) definedVars.add(m[1]!);
+    for (const m of clean.matchAll(/var\(\s*(--[a-zA-Z0-9_-]+)/gu)) usedVars.push({ name: m[1]!, file });
+    scanCss(clean, file, false);
+  }
+
+  const undefinedVars = [...new Set(usedVars.filter((u) => !definedVars.has(u.name)).map((u) => `${u.file}: ${u.name}`))];
+  const dupTopSelectors = [...topSelectorsByFile.entries()]
+    .filter(([, files]) => files.size > 1)
+    .map(([sel, files]) => `${sel} (${[...files].join(", ")})`);
+  const rtText = reducedTransparencyBodies.join("\n");
+  const uncoveredBackdrop = backdropSelectors
+    .filter((b) => !rtText.includes(b.sel))
+    .map((b) => `${b.file}: ${b.sel}`);
+
+  assert.deepEqual(undefinedVars, [], `发现未定义 CSS 自定义属性:\n${undefinedVars.join("\n")}`);
+  assert.deepEqual(non01TokenBlocks, [], `主题令牌块仅允许在 01-tokens-layout-chat.css 定义:\n${non01TokenBlocks.join("\n")}`);
+  assert.deepEqual(dupTopSelectors, [], `发现跨文件重复顶层选择器:\n${dupTopSelectors.join("\n")}`);
+  assert.deepEqual(uncoveredBackdrop, [], `backdrop-filter 未在 prefers-reduced-transparency 覆盖:\n${uncoveredBackdrop.join("\n")}`);
+});

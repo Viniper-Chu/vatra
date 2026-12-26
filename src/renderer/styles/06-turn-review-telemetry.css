@@ -742,6 +742,10 @@ html[data-resolved-theme="dark"] .v-shell-card[data-expanded="true"] {
 }
 
 .v-trace-file-btn {
+  display: inline-flex;
+  align-items: center;
+  max-width: min(360px, 68%);
+  min-width: 0;
   appearance: none;
   border: none;
   background: transparent;
@@ -754,6 +758,7 @@ html[data-resolved-theme="dark"] .v-shell-card[data-expanded="true"] {
   text-decoration: underline;
   text-decoration-color: rgba(27, 100, 218, 0.35);
   text-underline-offset: 2px;
+  transition: color 120ms ease, background-color 120ms ease;
 }
 
 .v-trace-file-btn:hover {
@@ -839,19 +844,11 @@ html[data-resolved-theme="dark"] .v-shell-card[data-expanded="true"] {
 }
 
 .v-udiff-row[data-kind="add"] {
-  background: rgba(21, 128, 61, 0.11);
+  background: var(--diff-add-bg);
 }
 
 .v-udiff-row[data-kind="del"] {
-  background: rgba(220, 38, 38, 0.11);
-}
-
-html[data-resolved-theme="dark"] .v-udiff-row[data-kind="add"] {
-  background: rgba(74, 222, 128, 0.12);
-}
-
-html[data-resolved-theme="dark"] .v-udiff-row[data-kind="del"] {
-  background: rgba(248, 113, 113, 0.13);
+  background: var(--diff-del-bg);
 }
 
 .v-udiff-ln {
@@ -1179,18 +1176,15 @@ html[data-resolved-theme="dark"] .v-udiff-row[data-kind="del"] {
   transform: translateX(var(--v-scroll-dist));
   transition: transform var(--v-scroll-dur, 1.8s) linear 0.14s;
 }
-.v-trace-file-btn {
-  display: inline-flex;
-  align-items: center;
-  max-width: min(360px, 68%);
-  min-width: 0;
-}
 .v-trace-target-name {
   display: inline-flex;
   align-items: center;
   max-width: min(320px, 65%);
   min-width: 0;
   vertical-align: middle;
+  color: var(--text-primary);
+  font-weight: 500;
+  font-size: 12.5px;
 }
 
 /* 顶栏图标化「进度」切换按钮与悬浮进度卡辅助样式 */

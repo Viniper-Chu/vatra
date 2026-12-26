@@ -211,6 +211,7 @@ html[data-resolved-theme="dark"] .v-level-slider::-webkit-slider-runnable-track 
   justify-content: center;
   width: 20px;
   flex-shrink: 0;
+  transition: transform 160ms var(--ease-spring), color 160ms ease;
 }
 .v-project-name {
   flex: 1;
@@ -417,10 +418,6 @@ html[data-resolved-theme="dark"] .v-level-slider::-webkit-slider-runnable-track 
   display: flex;
   flex-direction: column;
 }
-.v-msg-user-wrap {
-  align-items: flex-end;
-  gap: 6px;
-}
 .v-msg-user-meta {
   display: flex;
   align-items: center;
@@ -559,6 +556,7 @@ html[data-resolved-theme="dark"] .v-level-slider::-webkit-slider-runnable-track 
   align-items: center;
   gap: 6px;
   flex-shrink: 0;
+  margin-left: auto;
 }
 .v-mode-pill {
   height: 28px;
@@ -636,9 +634,6 @@ html[data-resolved-theme="dark"] .v-level-slider::-webkit-slider-runnable-track 
   background: transparent;
   color: var(--danger);
   font-weight: 500;
-}
-.v-popover-item[data-danger="true"] {
-  color: var(--danger);
 }
 .v-segmented-item[data-danger="true"][data-active="true"] {
   color: var(--danger);
@@ -870,27 +865,6 @@ html[data-resolved-theme="dark"] .v-level-slider::-webkit-slider-runnable-track 
 .v-trace-verb {
   color: var(--text-muted);
   font-size: 12.2px;
-}
-.v-trace-target-name {
-  color: var(--text-primary);
-  font-weight: 500;
-  font-size: 12.5px;
-}
-.v-trace-file-btn {
-  appearance: none;
-  border: none;
-  background: transparent;
-  padding: 0 3px;
-  border-radius: 5px;
-  font-size: 12.5px;
-  font-weight: 520;
-  color: var(--text-primary);
-  cursor: pointer;
-  transition: color 120ms ease, background-color 120ms ease;
-}
-.v-trace-file-btn:hover {
-  color: var(--accent);
-  background: var(--bg-hover);
 }
 .v-trace-range {
   font-family: ui-monospace, "SF Mono", Menlo, monospace;

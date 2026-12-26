@@ -147,6 +147,36 @@
 - **内置浏览器**：采用 `<webview>`，安全配置只在 `browser-guest.ts`：独立会话分区、无预加载脚本、无 Node、强制沙盒，地址经 `browser-url` 白名单校验，弹窗在面板内打开，系统权限默认拒绝。
 - **内置准则**：`skills/AGENT.md` 随应用分发，以 `builtin` 作用域最先注入；用户级与项目级规则在其后，冲突时以更具体的为准。
 
+## ADR-024：内置技能锚点与 `<webview>` 全链路安全隔离（Round 3，R3-1 / R3-3）
+- **背景**：内置技能目录与规则加载顺序缺少统一锚点；`<webview>` 仍可能受拖拽导航、下载、不安全内容及 `preload` 属性注入影响；工具默认写入路径、`session-mcp` 调用方标识、数研桥及更新器重定向存在边界缝隙。
+- **决策**：新增 `resolveBundledSkillsDir()` 锚定随包技能并确保 `builtin` 规则先于项目规则注入；收紧 `MEMORY_ENTRY_TYPES` 为 `as const`；在主进程补齐 `<webview>` 三事件导航守卫、分区配置（`allowRunningInsecureContent=false`、`navigateOnDragDrop=false`、`will-download` 取消、删除 `preload`/`preloadURL`）与 `isWebUrl` 校验。补齐默认办公写入目标、`isCredentialSecretPath`（含产物目录、`runtime-endpoint.json`、`vatra.sqlite*`）、CDP `Network.setBlockedURLs`（`file://*` 与排除本地端口）、`job_start` `cwd` 提权、`session-mcp` 信任请求头与 `vatra-app-tools` 开关、数研桥修复与更新器重定向/体积/TeamIdentifier 校验。
+- **后果**：新增 `tests/round3-security-boundaries.test.ts` 与 `isWebUrl` / 裸重导出防回归门禁，统一 LCS `computeLineDelta` 至 `src/shared/unified-diff.ts`（R3-2）。
+
+## ADR-025：同步会话互斥锁、可取消盲算复核与状态补丁守卫（Round 3，R3-4 / R3-8）
+- **背景**：异步启动、恢复、重发、编辑重发与压缩操作在首个 `await` 前缺少同步互斥占位，可能并行触发双回合；`blind-verifier` 并发取消与写回存在 5 处竞态；渲染层异步返回直接覆写会话列表易发生乱序回滚。
+- **决策**：在 `RunManager` 增设同步 `claimingSessions` 集合并在 `activeRuns.delete` 做引用身份校验，`checkpoints.restore` / `connections.delete` 增加运行态保护，`server.ts` 对超限请求体返回 `400` + `Connection: close`；`blind-verifier` 改为可取消 `Map<string, { sessionId; controller }>` 并在 `dispose()` 时中止；前端 `session-stream-reducer.ts` 新增 `patchActiveSession` 并引入 `sessionLoadSeqRef`、`gitStatusSeqRef`、`gitDiffSeqRef` 及按会话隔离的 `heldArtifactBySessionRef`。
+- **后果**：新增 `tests/round3-runtime-invariants.test.ts` 与 `tests/round3-frontend-state.test.ts`，彻底杜绝并发竞态与过期响应覆盖。
+
+## ADR-026：SQLite 可重入事务、仓储收口与记忆纯读化（Round 3，R3-5）
+- **背景**：`telemetry-store.ts` 散落在 `db/` 外，嵌套事务缺少 `SAVEPOINT` 保护，`deleteSession` / `deleteProject` 未包事务；记忆检索与构建夹带写入副作用；子进程与会话清理在异常路径上易留孤儿资源。
+- **决策**：新增 `src/backend/db/tx.ts`（`WeakMap` 深度追踪 + `SAVEPOINT` 可重入 `withTx`），将 `telemetry-store.ts` 迁为 `src/backend/db/telemetry-repo.ts` 并删除旧文件；设置 `PRAGMA busy_timeout = 5000` 并抽取 `safeJsonParseArray` 到 `src/shared/path-utils.ts`；把 `listMemoryEntriesForScope` / `buildMemoryContextPrompt` 改为纯只读函数；为 `python-runner` / `voice-transcribe` / `workspace-edit-exec` / `mcp-client` 统一补齐 `stdin` EPIPE 处理与 `1200ms` `.unref()` `SIGKILL` 升级，并在 `sessions.delete` 调用 `RunManager.cleanupSessionResources`（含孤立附件清理）。
+- **后果**：新增 SQLite 仓边界门禁（仅 `src/backend/db/**` 允许直连 `node:sqlite`）与 `tests/round3-storage-and-lifecycle.test.ts`。
+
+## ADR-027：多步工具闭合、双模型统一轨迹与思考/错误单源化（Round 3，R3-4 / R3-6）
+- **背景**：双模型规划/执行/重规划的步骤记录各自维护；历史尾文回注在流式多步工具循环期间误触发导致实时阶段异常；思考档位回退、离线错误文案与 SVG/DOCX Python 模板存在多套副本。
+- **决策**：`dual-model-turn.ts` 在规划、执行与重规划全流程共用单一 `allSteps` 累积器；`resolveHistoricalStepTrailingText` 仅在 `msg.status !== "streaming"` 且存在后续 `user` 消息时启用；将 `formatConnectionError` 移至 `providers/types.ts`、全部回退改用 `nearestSupportedEffort`、`UsageTally.addStep` 纳入 `estReason`、Gemini `outputTokens` 计入 `reasoningTokens`；抽离 `src/backend/svg-dash-py.ts`、`src/backend/minimal-docx-py.ts` 与 `scripts/lib/macos-meta.mjs` 并修复 `office-markdown.ts` / `tex-escape.ts`。
+- **后果**：新增档位回退、离线提示与 SVG/DOCX 模板单源门禁及 `tests/round3-tex-and-scripts.test.ts`。
+
+## ADR-028：`<MarkdownView>` 单一富文本入口与混合图文键控复用（Round 3，R3-7）
+- **背景**：渲染层仍存在 10 处原始 Markdown `dangerouslySetInnerHTML`，代码块按钮在 DOM 属性上附带完整源码；图片与正文混排在同一段落时会产出 `<p><figure>` 并在流式重绘时卸载图片节点。
+- **决策**：将全站 10 处富文本输出统一迁至 `<MarkdownView>`（内置 `[data-code-action="copy"]` 事件委托与 `data-copied="true"` 保留）；`markdown.ts` 将混排段落拆分为 `<div class="v-ans-figs">` 与 `<p>`，代码按钮改用无源码属性 `data-code-action`；`dom-morph.ts` 按 `nodeImgKey` 跨下标原地复用图片节点。
+- **后果**：将富文本单入口门禁扩至全渲染层并覆盖混合段落与代码属性断言。
+
+## ADR-029：CSS 令牌闭合、`<ModalBackdrop>` 栈与三项 CSS 架构门禁（Round 3，R3-8 / R3-9）
+- **背景**：嵌套弹窗（如 `SettingsModal` 内嵌 `FullAccessConfirmModal`）会因全局 Escape 监听重复关闭，点击拖拽易误触背景退出；CSS 存在未定义令牌、13 处跨文件重复顶层选择器、`04-workbench-plan-ocr.css` 冲突开关样式及缺失降透明度/高对比度适配；相对时间时钟与字节格式化存在重复实现。
+- **决策**：新建 `src/renderer/components/ModalBackdrop.tsx`（维护弹窗栈，仅栈顶响应 Escape 并检查指针按下起源）并迁移全部 4 个弹窗；新建 `src/renderer/lib/relative-clock.ts`、`src/renderer/lib/use-copy-feedback.ts` 与 `formatByteSize`；收敛所有主题令牌至 `01-tokens-layout-chat.css`（补齐 `--claude-coral` 与蜡笔令牌、清理重复块与无效选择器、修复 `.v-claude-dots.is-active circle` 降动效规则、100% 补齐 `backdrop-filter` 降透明度适配及 `prefers-contrast: more` 边线），将 `ExtensionsView` 开关统一为语义 `<button role="switch">` 并修复 `DerivativeFieldCanvas` 动效判断。
+- **后果**：在 `tests/architecture-governance.test.ts` 新增 3 项 CSS 架构门禁（令牌闭合与 `01` 单源、括号感知零跨文件重复顶层选择器、`backdrop-filter` 100% 降透明度覆盖）。
+
 ### 待同步到 Obsidian（目标：`~/obsidian/个人知识库/知识笔记/项目/Vatra.md`）
 - 2026-12-22 v0.1.1：修复输出时图片闪烁；产物在回答结束后展示；新增内置浏览器；侧栏图标与对话导轨重绘；内置 `AGENT.md`。
 - 实测范围：类型检查、186 项测试、无头浏览器中的浅色与深色界面。未验：Electron 内 `<webview>` 的真实加载。
